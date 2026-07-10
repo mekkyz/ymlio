@@ -188,3 +188,30 @@ fn no_message_shows_a_value() {
         }
     }
 }
+
+#[test]
+fn a_block_goes_through_json_and_back() {
+    let place = place();
+    let web = "resource.aws_instance.web";
+    let shown = place.run(&["get", "main.tf", web, "--format", "json"]);
+    let data =
+        "{\"ami\": \"ami-1\", \"count\": \"${var.count}\", \"ingress\": [{\"from_port\": 80}, {\"from_port\": 443}]}";
+    let line = format!(
+        "[\n  {{\"file\": \"main.tf\", \"document\": null, \"path\": \"{web}\", \"line\": 2, \"type\": \"map\", \"value\": null, \
+         \"data\": {data}}}\n]\n"
+    );
+    shown.expect(0, &line, &[]);
+    let count = format!("{web}.count");
+    let types = place.run(&["paths", "main.tf", &count, "--format", "json"]);
+    let expected = "\"type\": \"expression\", \"value\": \"var.count\", \"data\": \"${var.count}\"";
+    assert!(types.output.contains(expected), "{}", types.output);
+    place.run(&["set", "main.tf", web, data]).says(0, &[]);
+    assert_eq!(place.read("main.tf"), MAIN);
+    let new = data.replace("443", "8443").replace("${var.count}", "${var.more}");
+    place.run(&["set", "main.tf", web, &new]).says(0, &["2 lines changed"]);
+    let expected = MAIN.replace("443", "8443").replace("var.count", "var.more");
+    assert_eq!(place.read("main.tf"), expected);
+    place
+        .run(&["set", "main.tf", web, "5"])
+        .says(2, &["is a map with 3 keys"]);
+}

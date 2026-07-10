@@ -437,6 +437,23 @@ impl<'tree> Adding<'tree, '_> {
     }
 }
 
+/// True if this new name would be a block without a label.
+pub(super) fn is_block_name(tree: &Tree, path: &Path) -> Result<bool> {
+    let adding = Adding {
+        tree,
+        newline: first_break(tree.text()),
+    };
+    let Some((around, name)) = path.split_last() else {
+        return Ok(false);
+    };
+    let around = tree.find(0, &around)?.value;
+    let names = adding.header(around).map(|header| adding.names(header));
+    let shape = name
+        .as_key()
+        .and_then(|name| adding.shape(&names.unwrap_or_default(), name));
+    Ok(shape == Some(Shape::Block(0)))
+}
+
 fn edit(start: usize, end: usize, text: String) -> Edit {
     Edit {
         span: Span::new(start, end),

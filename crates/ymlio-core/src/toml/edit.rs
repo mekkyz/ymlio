@@ -2,7 +2,7 @@
 
 use super::data::Data;
 use super::scalar::{Quotes, Type, written, written_key};
-use super::{Language, Origin, Statement, hcl, hcl_add, kind_of, parse_toml};
+use super::{Language, Origin, Statement, hcl, hcl_add, hcl_replace, kind_of, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
@@ -29,6 +29,9 @@ pub(super) struct Plan {
 pub(crate) fn set(language: Language, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
     let tree = language.parse(text).valid()?;
     let plan = match tree.find(0, path) {
+        Ok(found) if tree.is_block(found.value) || tree.is_list_of_blocks(found.value) => {
+            return hcl_replace::replace(&tree, path, found.value, value, options.read_as);
+        }
         Ok(found) => replace(&tree, path, &found, value, options.read_as)?,
         Err(problem) if problem.is_missing() => add(&tree, path, value, options, problem)?,
         Err(problem) => return Err(problem),
@@ -215,7 +218,10 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
         let long = old.and_then(|old| hcl::in_heredoc(old, value, first_break(tree.text())));
         long.unwrap_or_else(|| hcl::written(value, read_as == ReadAs::Text))
     } else {
-        value.trim_matches([' ', '\t', '\r', '\n']).to_string()
+        let value = value.trim_matches([' ', '\t', '\r', '\n']);
+        let is_guess = read_as == ReadAs::LikeBefore;
+        let from_json = is_guess.then(|| hcl_replace::from_json(value)).flatten();
+        from_json.unwrap_or_else(|| value.to_string())
     };
     let whole = format!("v={text}\n");
     let tree = Language::Hcl.parse(&whole).valid();
@@ -274,7 +280,7 @@ const NORMAL: Quotes = Quotes {
 };
 
 /// A word that is no TOML is a text, as in YAML.
-fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
+pub(super) fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
     let newline = first_break(tree.text());
     let old = old.map(|old| tree.raw(tree.node(old).span));
     if tree.is_hcl() {
@@ -301,11 +307,14 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
     let old = tree.node(found.value);
     let new = new_value(tree, path, Some(found.value), value, read_as)?;
     if old.is_collection() && tree.origin(found.value) != Some(Origin::Inline) {
-        let what = if tree.is_hcl() { "block" } else { "table" };
-        let message = format!(
-            "{} is a {what}, and a {what} cannot be replaced as a whole",
-            path.name()
-        );
+        let message = if tree.is_hcl() {
+            format!(
+                "{} is more than one block, and only a single one can be replaced",
+                path.name()
+            )
+        } else {
+            format!("{} is a table, and a table cannot be replaced as a whole", path.name())
+        };
         return Err(
             Problem::new("whole-table", message, "name a key in it, or delete it first").at(tree.place_of(found.value)),
         );

@@ -200,7 +200,7 @@ fn what_is_no_value_is_refused() {
     for (at, new, expected) in [
         ("resource.aws_instance.web.count", "1\nx = 2", "the new value"),
         ("resource.aws_instance.web.count", "[1", "not closed"),
-        (tags, "1", "cannot be replaced as a whole"),
+        (tags, "1", "is a block, and the new value is a number"),
     ] {
         let problem = set_as(at, new, ReadAs::Yaml).unwrap_err();
         assert!(problem.contains(expected), "{new}: {problem}");
@@ -635,6 +635,126 @@ fn an_expression_in_a_long_text_has_no_margin() {
     let options = SetOptions::default();
     let (new, _) = set_in(Language::Hcl, text, ("a", "x\n${g(\n1)}\n"), options).unwrap();
     assert_eq!(new, "a = <<-E\n    x\n    ${g(\n1)}\n  E\n");
+}
+
+const RULES: &str = "group \"web\" {\n  name = \"web\" # the shop\n  tags = {\n    Name = \"web\" # stays\n    Team = var.team\n  }\n\n  # for everybody\n  rule {\n    port = 80\n  }\n\n  # only inside\n  rule {\n    port = 443 # tls\n    from = [var.cidr]\n  }\n\n  once { x = 1 }\n}\n";
+
+#[test]
+fn a_block_gets_new_contents_and_keeps_what_is_the_same() {
+    for (at, new, old, expected) in [
+        (
+            "rule[1]",
+            "{ port = 8443, from = [var.cidr] }",
+            "port = 443 #",
+            "port = 8443 #",
+        ),
+        (
+            "rule[1]",
+            "{ port = 443, from = [var.cidr], to = 1 }",
+            "[var.cidr]\n",
+            "[var.cidr]\n    to   = 1\n",
+        ),
+        ("rule[1]", "{ port = 443 }", "    from = [var.cidr]\n", ""),
+        (
+            "rule",
+            "[{ port = 443, from = [var.cidr] }]",
+            "  # for everybody\n  rule {\n    port = 80\n  }\n\n",
+            "",
+        ),
+        (
+            "rule",
+            "[{ port = 80 }]",
+            "  # only inside\n  rule {\n    port = 443 # tls\n    from = [var.cidr]\n  }\n\n",
+            "",
+        ),
+        ("rule[0]", "{\"port\": \"${var.port}\"}", "port = 80", "port = var.port"),
+        (
+            "once",
+            "{ x = 1, y = 2 }",
+            "once { x = 1 }",
+            "once {\n    x = 1\n    y = 2\n  }",
+        ),
+        (
+            "once",
+            "[{ x = 1 }, { x = 2 }]",
+            "once { x = 1 }\n",
+            "once { x = 1 }\n\n  once {\n    x = 2\n  }\n",
+        ),
+        ("once", "{}", "once { x = 1 }", "once { }"),
+        ("once", "[]", "\n  once { x = 1 }\n", ""),
+    ] {
+        let (text, _) = set_in(
+            Language::Terraform,
+            RULES,
+            (&format!("group.web.{at}"), new),
+            SetOptions::default(),
+        )
+        .unwrap_or_else(|problem| panic!("{at}: {problem}"));
+        assert_eq!(text, RULES.replace(old, expected), "{at} {new}");
+    }
+    let new = "{\"name\": \"web\", \"tags\": {\"Name\": \"web\", \"Team\": \"api\"}, \"rule\": {\"port\": 81}}";
+    let (text, notes) = set_in(Language::Terraform, RULES, ("group.web", new), SetOptions::default()).unwrap();
+    let expected = "group \"web\" {\n  name = \"web\" # the shop\n  tags = {\n    Name = \"web\" # stays\n    Team = \"api\"\n  }\n\n  \
+                    # for everybody\n  rule {\n    port = 81\n  }\n}\n";
+    assert_eq!(text, expected);
+    assert_eq!(notes, ["2 comments in the old value are gone"]);
+}
+
+#[test]
+fn the_json_of_a_block_is_the_block() {
+    for text in [RULES, MAIN, SMALL] {
+        let tree = parse_hcl(text).valid().unwrap();
+        for statement in tree.statements().iter().filter(|statement| statement.is_header) {
+            let at = crate::suggest::path_of(&tree, statement.node);
+            let json = crate::JsonWriter::new(&tree).write(statement.node, &at).unwrap();
+            let options = SetOptions::default();
+            let (new, notes) = set_in(Language::Hcl, text, (&at.to_string(), &json), options).unwrap();
+            assert_eq!((new.as_str(), notes.len()), (text, 0), "{at} {json}");
+        }
+    }
+}
+
+#[test]
+fn json_becomes_hcl() {
+    for (json, expected) in [
+        ("{\"a\": \"b\"}", "x = { a = \"b\" }\n"),
+        (
+            "{\"a b\": [1, true, null, {}]}",
+            "x = { \"a b\" = [1, true, null, {}] }\n",
+        ),
+        ("{\"a\": \"${f(var.b, \\\"c\\\")}\"}", "x = { a = f(var.b, \"c\") }\n"),
+        ("{\"a\": \"b-${var.c}\\n\\\"\"}", "x = { a = \"b-${var.c}\\n\\\"\" }\n"),
+        ("{\"${(var.a)}\": \"$${b}\"}", "x = { (var.a) = \"$${b}\" }\n"),
+        ("[\"${var.a}\"]", "x = [var.a]\n"),
+        ("{\"${f(\\\"a\\\")}\": 1}", "x = { f(\"a\") = 1 }\n"),
+        // no JSON stays as it is
+        ("{ \"a\" = 1 }", "x = { \"a\" = 1 }\n"),
+        ("[\"a\",\"b\"]", "x = [\"a\",\"b\"]\n"),
+    ] {
+        let options = SetOptions::default();
+        let new = set_in(Language::Hcl, "", ("x", json), options).map(|(text, _)| text);
+        assert_eq!(new.as_deref(), Ok(expected), "{json}");
+    }
+}
+
+#[test]
+fn a_block_cannot_become_something_else() {
+    for (at, new, expected) in [
+        ("group.web", "5", "is a block, and the new value is a number"),
+        ("group.web.once", "[1]", "has to be a map"),
+        ("group.web.once[0]", "[{}]", "is a block, and the new value is a list"),
+        (
+            "group.web.rule",
+            "5",
+            "is a list of blocks, and the new value is a number",
+        ),
+        ("group.web.rule", "[1]", "has to be a map"),
+        ("group.web", "{ rule = 1 }", "has to be a map"),
+        ("group", "{ web = {} }", "only a single one can be replaced"),
+    ] {
+        let problem = set_in(Language::Terraform, RULES, (at, new), SetOptions::default()).unwrap_err();
+        assert!(problem.contains(expected), "{at} {new}: {problem}");
+    }
 }
 
 #[test]

@@ -1,0 +1,277 @@
+//! Gives a block of HCL new contents. What stays the same keeps its lines and its comments.
+
+use super::data::Data;
+use super::edit::{self, change, new_value, root};
+use super::{Origin, hcl, hcl_add};
+use crate::change::Action;
+use crate::editor::{Done, ReadAs, SetOptions};
+use crate::entries::Places;
+use crate::expected::Checked;
+use crate::find::plural;
+use crate::path::{Path, Step};
+use crate::problem::{Note, Problem, Result};
+use crate::proof::MISTAKE;
+use crate::suggest::path_of;
+use crate::tree::{Kind, NodeId, Style, Tree};
+use crate::write::is_json;
+
+/// JSON in the language of Terraform, where `"${var.x}"` is the expression `var.x`, as `--format json` writes it.
+pub(super) fn from_json(text: &str) -> Option<String> {
+    let tree = crate::parse(text).valid().ok()?;
+    let has_more = text.contains(':') || text.contains("${");
+    let is_known = text.starts_with(['{', '[']) && has_more && is_json(&Places::new(&tree));
+    is_known
+        .then(|| tree.first_root().map(|root| of_json(&tree, root)))
+        .flatten()
+}
+
+fn of_json(tree: &Tree, id: NodeId) -> String {
+    let text = tree.value(id);
+    let list = |items: Vec<String>| items.join(", ");
+    match tree.node(id).kind {
+        Kind::Map if tree.node(id).first.is_none() => "{}".into(),
+        Kind::Map => {
+            let entry = |(key, value)| {
+                let key = tree.value(key);
+                // such as (var.name) = 1
+                let key = match hcl::only_expression(&key) {
+                    Some(key) => key.to_string(),
+                    None => hcl::written_key(&key),
+                };
+                format!("{key} = {}", of_json(tree, value))
+            };
+            format!("{{ {} }}", list(tree.entries(id).map(entry).collect()))
+        }
+        Kind::List => format!(
+            "[{}]",
+            list(tree.children(id).map(|item| of_json(tree, item)).collect())
+        ),
+        _ if tree.node(id).style != Style::Double => text.into_owned(),
+        _ => hcl::only_expression(&text).map_or_else(|| hcl::written(&text, false), ToString::to_string),
+    }
+}
+
+/// Goes from the old contents to the new ones in steps. Each step is proven like a change of its own.
+struct Replacing<'new, 'text> {
+    new: &'new Tree<'text>,
+    text: String,
+    language: super::Language,
+}
+
+pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_as: ReadAs) -> Result<Done> {
+    let language = tree.language().unwrap_or_default();
+    let new = new_value(tree, path, None, value, read_as)?;
+    // a name without a label can also stand for several blocks
+    let is_name = path.steps().last().is_some_and(|step| step.as_key().is_some());
+    let is_plain = || {
+        tree.statements()
+            .iter()
+            .any(|header| header.node == old && header.keys.len() == 1)
+    };
+    let is_list = tree.is_list_of_blocks(old) || new.kind == "a list" && is_name && is_plain();
+    if new.entries.is_none() && !(is_list && new.kind == "a list") {
+        let what = if is_list { "a list of blocks" } else { "a block" };
+        let message = format!("{} is {what}, and the new value is {}", path.name(), new.kind);
+        let hint = "name a key in it, or write all of it as { key = \"value\" }";
+        return Err(Problem::new("whole-table", message, hint).at(tree.place_of(old)));
+    }
+    let place = path_of(tree, old);
+    let whole = format!("v={}\n", new.text);
+    let new_tree = language.parse(&whole).valid()?;
+    let new_node = new_tree.entries(root(&new_tree)?).next().map(|(_, node)| node);
+    let mut replacing = Replacing {
+        new: &new_tree,
+        text: tree.text().to_string(),
+        language,
+    };
+    let Some(new_node) = new_node else {
+        return Err(Problem::new("other-data", "the new value is empty", MISTAKE));
+    };
+    if is_list {
+        replacing.items(&place, new_node)?;
+    } else {
+        replacing.entries(&place, new_node)?;
+    }
+    let text = replacing.text;
+    let after = language.parse(&text).valid()?;
+    let found = after.find(0, &place).ok().map(|found| found.value);
+    let mut expected = Data::of(tree, root(tree)?);
+    let is_right = match found {
+        Some(found) => expected.set(&place, Data::of(&after, found)) && is_same((&after, found), (&new_tree, new_node)),
+        None => expected.delete(&place) && new_tree.children(new_node).next().is_none(),
+    };
+    let data = Data::of(&after, root(&after)?);
+    if !is_right || data != expected {
+        let message = "something outside of the change would be different";
+        return Err(Problem::new("other-data", message, MISTAKE));
+    }
+    let comments = after.comments().count();
+    let lost = tree.comments().count().saturating_sub(comments);
+    let verb = if lost == 1 { "is" } else { "are" };
+    let note = || Note::new(format!("{} in the old value {verb} gone", plural(lost, "comment")));
+    Ok(Done {
+        text,
+        checked: Checked {
+            nodes: data.count(),
+            comments,
+        },
+        changes: vec![change(path, Action::Replace(new.text))],
+        notes: (lost > 0).then(note).into_iter().collect(),
+    })
+}
+
+/// The same data. An expression means the same with another layout, and one block is a list of one.
+fn is_same((old, one): (&Tree, NodeId), (new, two): (&Tree, NodeId)) -> bool {
+    let is_inside = |one, two| is_same((old, one), (new, two));
+    match (old.node(one).kind, new.node(two).kind) {
+        (Kind::Map, Kind::Map) => {
+            let mut entries = old.entries(one);
+            let other = |name: &str| new.entries(two).find(|(key, _)| new.value(*key) == name);
+            old.entries(one).count() == new.entries(two).count()
+                && entries.all(|(key, value)| other(&old.value(key)).is_some_and(|(_, other)| is_inside(value, other)))
+        }
+        (Kind::List, Kind::List) => {
+            let count = old.children(one).count();
+            count == new.children(two).count() && old.children(one).zip(new.children(two)).all(|(a, b)| is_inside(a, b))
+        }
+        (Kind::Map, Kind::List) if old.is_block(one) => {
+            let mut items = new.children(two);
+            matches!((items.next(), items.next()), (Some(only), None) if is_inside(one, only))
+        }
+        (Kind::Scalar, Kind::Scalar) => match (old.meaning_of_expression(one), new.meaning_of_expression(two)) {
+            (None, None) => Data::of(old, one) == Data::of(new, two),
+            (one, two) => one == two,
+        },
+        _ => false,
+    }
+}
+
+impl Replacing<'_, '_> {
+    /// Asks something about the text as it is now.
+    fn now<Answer>(&self, ask: impl FnOnce(&Tree) -> Result<Answer>) -> Result<Answer> {
+        ask(&self.language.parse(&self.text).valid()?)
+    }
+
+    fn delete(&mut self, path: &Path) -> Result<()> {
+        self.text = edit::delete(self.language, &self.text, path)?.text;
+        Ok(())
+    }
+
+    fn set(&mut self, path: &Path, new: NodeId) -> Result<()> {
+        let options = SetOptions {
+            read_as: ReadAs::Yaml,
+            creates_path: true,
+        };
+        let value = self.new.raw(self.new.node(new).span);
+        self.text = edit::set(self.language, &self.text, path, value, options)?.text;
+        Ok(())
+    }
+
+    /// The entries of a block or of a map in braces.
+    fn entries(&mut self, path: &Path, new: NodeId) -> Result<()> {
+        let names = |tree: &Tree, map| tree.entries(map).map(|(key, _)| tree.value(key).into_owned()).collect();
+        let old: Vec<String> = self.now(|tree| Ok(names(tree, tree.find(0, path)?.value)))?;
+        for (key, value) in self.new.entries(new) {
+            let here = path.join(Step::Key(self.new.value(key).into_owned()));
+            self.entry(&here, value, old.iter().any(|old| *old == self.new.value(key)))?;
+        }
+        let kept: Vec<String> = names(self.new, new);
+        for name in old.into_iter().filter(|name| !kept.contains(name)) {
+            self.delete(&path.join(Step::Key(name)))?;
+        }
+        Ok(())
+    }
+
+    fn entry(&mut self, path: &Path, new: NodeId, is_there: bool) -> Result<()> {
+        let kind = self.new.node(new).kind;
+        if !is_there {
+            let is_blocks = kind == Kind::List
+                && self.new.children(new).next().is_some()
+                && self.new.children(new).all(|item| self.new.node(item).kind == Kind::Map)
+                && self.now(|tree| hcl_add::is_block_name(tree, path))?;
+            return if is_blocks {
+                self.add(path, new, 0)
+            } else {
+                self.set(path, new)
+            };
+        }
+        enum Way {
+            Nothing,
+            Items,
+            Entries,
+            Whole,
+        }
+        let way = self.now(|tree| {
+            let old = tree.find(0, path)?.value;
+            let is_map = tree.node(old).kind == Kind::Map && tree.children(old).next().is_some();
+            Ok(match tree.origin(old) {
+                _ if is_same((tree, old), (self.new, new)) => Way::Nothing,
+                Some(Origin::Header | Origin::Tables) => Way::Items,
+                Some(Origin::Implied) if kind == Kind::Map => Way::Entries,
+                Some(Origin::Inline) if kind == Kind::Map && is_map => Way::Entries,
+                _ => Way::Whole,
+            })
+        })?;
+        match way {
+            Way::Nothing => Ok(()),
+            Way::Items => self.items(path, new),
+            Way::Entries => self.entries(path, new),
+            Way::Whole => self.set(path, new),
+        }
+    }
+
+    /// All blocks with the same name. The new value is a list, or a map for a single one.
+    fn items(&mut self, path: &Path, new: NodeId) -> Result<()> {
+        let items: Vec<NodeId> = match self.new.node(new).kind {
+            Kind::List => self.new.children(new).collect(),
+            _ => vec![new],
+        };
+        if items.iter().any(|item| self.new.node(*item).kind != Kind::Map) {
+            let message = format!("{path} is a block, so its new value has to be a map");
+            return Err(Problem::new("not-a-map", message, "write it as { key = \"value\" }"));
+        }
+        if items.is_empty() {
+            return self.delete(path);
+        }
+        // blocks that are only removed leave the others alone
+        let (count, removed) = self.now(|tree| {
+            let old = tree.find(0, path)?.value;
+            let blocks: Vec<NodeId> = match tree.node(old).kind {
+                Kind::List => tree.children(old).collect(),
+                _ => vec![old],
+            };
+            let mut rest = items.iter().peekable();
+            let is_gone = |block: &NodeId| {
+                rest.next_if(|item| is_same((tree, *block), (self.new, **item)))
+                    .is_none()
+            };
+            let gone: Vec<bool> = blocks.iter().map(is_gone).collect();
+            let removed = rest.next().is_none().then_some(gone);
+            Ok((blocks.len(), removed))
+        })?;
+        if let Some(removed) = removed {
+            let gone = removed.iter().enumerate().rev().filter(|(_, is_gone)| **is_gone);
+            return gone
+                .map(|(number, _)| number)
+                .try_for_each(|number| self.delete(&path.join(Step::Index(number))));
+        }
+        for (number, item) in items.iter().take(count).enumerate() {
+            self.entries(&path.join(Step::Index(number)), *item)?;
+        }
+        for number in (items.len()..count).rev() {
+            self.delete(&path.join(Step::Index(number)))?;
+        }
+        self.add(path, new, count)
+    }
+
+    /// Adds a block for each item after the first ones.
+    fn add(&mut self, path: &Path, new: NodeId, first: usize) -> Result<()> {
+        if self.new.node(new).kind != Kind::List {
+            return Ok(());
+        }
+        let items: Vec<NodeId> = self.new.children(new).skip(first).collect();
+        items
+            .into_iter()
+            .try_for_each(|item| self.set(&path.join(Step::NewItem), item))
+    }
+}

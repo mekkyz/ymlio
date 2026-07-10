@@ -595,6 +595,13 @@ fn without_layout(text: &str) -> String {
     result
 }
 
+/// The expression in a text that is only `${ }`, which means the same without the quotes.
+pub(super) fn only_expression(text: &str) -> Option<&str> {
+    let inside = text.strip_prefix("${")?.strip_suffix('}')?;
+    let is_whole = after_letter(text, 0, 0).is_ok_and(|end| end == text.len());
+    (is_whole && !inside.contains('~')).then(|| inside.trim())
+}
+
 /// The same for a value with an expression in it, `None` for any other. A mark in front tells `var.x` from the text
 /// "var.x", and `"${var.x}"` means the same as `var.x`.
 pub(super) fn meaning(raw: &str, value: &str) -> Option<String> {
@@ -611,21 +618,14 @@ pub(super) fn meaning(raw: &str, value: &str) -> Option<String> {
             .to_string();
         (!inside.contains('~')).then_some(inside)
     };
-    let pieces: Vec<_> = pieces(value)
-        .into_iter()
-        .filter(|(_, piece)| !piece.is_empty())
-        .collect();
-    if let [(true, only)] = pieces.as_slice()
-        && only.starts_with('$')
-        && let Some(inside) = inside(only)
-    {
-        return Some(mark(&inside));
+    if let Some(only) = only_expression(value) {
+        return Some(mark(only));
     }
     let piece = |(is_template, piece): (bool, &str)| match inside(piece).filter(|_| is_template) {
         Some(inside) => format!("{}{}}}", slice(piece, 0, 2), without_layout(&inside)),
         None => piece.to_string(),
     };
-    Some(pieces.into_iter().map(piece).collect())
+    Some(pieces(value).into_iter().map(piece).collect())
 }
 
 /// The text of a scalar. `${ }` stays as it is written, also in a text.
