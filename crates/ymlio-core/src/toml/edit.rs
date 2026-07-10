@@ -7,7 +7,9 @@ use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
 use crate::find::{Found, plural};
-use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
+use crate::lines::{
+    blanks_before, first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start,
+};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::{MISTAKE, Proof};
@@ -893,15 +895,25 @@ fn lines_of(tree: &Tree, target: NodeId) -> Vec<Edit> {
             let (first, last) = (statement.span.start as usize, statement.span.end as usize);
             let is_alone = is_first_on_line(text, first) && !slice(text, last, line_end(text, last)).contains('}');
             if !tree.statements().iter().any(is_inside) {
-                parts.push(if is_alone {
-                    without_double_gap(text, Span::new(start, next_line(text, last)))
-                } else {
-                    statement.span
-                });
+                let span = Span::new(start, next_line(text, last));
+                // the empty lines between two parts go with them
+                match parts.last_mut().filter(|before| {
+                    is_alone
+                        && slice(text, before.end as usize, start).trim().is_empty()
+                        && before.end as usize <= start
+                }) {
+                    Some(before) => before.end = span.end,
+                    None if is_alone => parts.push(span),
+                    None => parts.push(Span::new(blanks_before(text, first), last)),
+                }
             }
         }
-        let edit = |span| Edit {
-            span,
+        let edit = |span: Span| Edit {
+            span: if slice(text, 0, span.end as usize).ends_with('\n') {
+                without_gap_at_brace(text, without_double_gap(text, span))
+            } else {
+                span
+            },
             text: String::new(),
         };
         return parts.into_iter().map(edit).collect();
@@ -980,6 +992,20 @@ fn note_below(tree: &Tree, target: NodeId, path: &Path) -> Option<Note> {
     let shown = tree.raw(first.span).trim_end();
     let note = Note::new(format!("the comment below {path} goes with it: {shown}{more}"));
     Some(note.at(tree.place(first.span.start)))
+}
+
+/// Takes the empty lines too that would be directly behind a `{` or in front of a `}`.
+fn without_gap_at_brace(text: &str, span: Span) -> Span {
+    let (mut start, mut end) = (span.start as usize, span.end as usize);
+    let before = slice(text, 0, start).trim_end();
+    let rest = slice(text, end, text.len()).trim_start();
+    if before.ends_with('{') {
+        end = end.max(line_start_of_text(text, text.len() - rest.len()));
+    }
+    if rest.starts_with('}') {
+        start = start.min(next_line(text, before.len()));
+    }
+    Span::new(start, end)
 }
 
 /// Leaves one gap of empty lines where there would be two.

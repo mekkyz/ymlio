@@ -636,3 +636,28 @@ fn an_expression_in_a_long_text_has_no_margin() {
     let (new, _) = set_in(Language::Hcl, text, ("a", "x\n${g(\n1)}\n"), options).unwrap();
     assert_eq!(new, "a = <<-E\n    x\n    ${g(\n1)}\n  E\n");
 }
+
+#[test]
+fn several_blocks_are_deleted_with_the_lines_between_them() {
+    let delete = |text: &str, at: &str| {
+        let tree = parse_hcl(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path(at)).unwrap();
+        editor.finish().unwrap().text
+    };
+    for (text, at, expected) in [
+        ("a {\n  x = 1\n\n  b {}\n\n  b {}\n}\n", "a.b", "a {\n  x = 1\n}\n"),
+        ("a {\n  b {}\n\n  b {}\n\n  x = 1\n}\n", "a.b", "a {\n  x = 1\n}\n"),
+        (
+            "a {\n  b {}\n\n  x = 1\n\n  # c\n  b {}\n\n  y = 1\n}\n",
+            "a.b",
+            "a {\n  x = 1\n\n  y = 1\n}\n",
+        ),
+        ("b {}\n\nb {}\n\nc {}\n", "b", "c {}\n"),
+        ("a { x = 1 }\n", "a.x", "a { }\n"),
+        ("a {\n  x = 1\n}\n", "a.x", "a {\n}\n"),
+        ("c {}\nb {}", "b", "c {}\n"),
+    ] {
+        assert_eq!(delete(text, at), expected, "{text:?}");
+    }
+}
