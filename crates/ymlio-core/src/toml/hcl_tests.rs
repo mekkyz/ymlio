@@ -187,6 +187,9 @@ fn only_a_text_that_is_no_hcl_can_be_yaml() {
             ("x.tfvars", Language::TerraformVariables),
             ("x.tfvars.example", Language::TerraformVariables),
             ("a/terragrunt.HCL", Language::Hcl),
+            ("web.nomad", Language::Hcl),
+            ("aws.pkr.hcl", Language::Hcl),
+            ("aws.pkrvars.hcl", Language::TerraformVariables),
         ] {
             assert_eq!(Language::of(name, text), is_hcl.then_some(language), "{name} {text:?}");
         }

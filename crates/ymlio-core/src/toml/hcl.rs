@@ -24,11 +24,13 @@ pub fn is_hcl_name(name: &str) -> bool {
 
 pub(super) fn language_of(name: &str) -> Option<Language> {
     let name = name.strip_suffix(".example").unwrap_or(name);
+    let name = name.to_ascii_lowercase();
     let (_, end) = name.rsplit_once('.')?;
-    match end.to_ascii_lowercase().as_str() {
+    match end {
         "tf" | "tofu" => Some(Language::Terraform),
         "tfvars" => Some(Language::TerraformVariables),
-        "hcl" => Some(Language::Hcl),
+        "hcl" if name.ends_with(".pkrvars.hcl") => Some(Language::TerraformVariables),
+        "hcl" | "nomad" => Some(Language::Hcl),
         _ => None,
     }
 }

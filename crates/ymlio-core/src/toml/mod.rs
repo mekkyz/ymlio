@@ -54,11 +54,11 @@ pub enum Language {
     /// `.toml`
     #[default]
     Toml,
-    /// `.hcl`, as in Terragrunt, Packer and Nomad.
+    /// `.hcl` and `.nomad`, as in Terragrunt, Packer, Nomad and Docker Bake.
     Hcl,
     /// `.tf`, which has only blocks at the top.
     Terraform,
-    /// `.tfvars`, which has only values at the top.
+    /// `.tfvars` and `.pkrvars.hcl`, which have only values at the top.
     TerraformVariables,
 }
 

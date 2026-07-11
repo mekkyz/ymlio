@@ -50,12 +50,13 @@ fn known(around: Option<&str>, name: &str) -> Option<Shape> {
     Some(shape)
 }
 
-/// The blocks at the top of the files of Terragrunt and Packer.
+/// The names at the top of the files of Terragrunt, Packer, Nomad and Docker Bake.
 fn known_in_hcl(name: &str) -> Option<Shape> {
     match name {
         "inputs" => Some(Shape::Value),
         "locals" | "terraform" | "remote_state" | "dependencies" | "packer" | "build" => Some(Shape::Block(0)),
         "include" | "dependency" | "generate" | "feature" | "variable" => Some(Shape::Block(1)),
+        "job" | "target" | "group" => Some(Shape::Block(1)),
         "source" | "data" => Some(Shape::Block(2)),
         _ => None,
     }
