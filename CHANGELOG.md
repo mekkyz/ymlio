@@ -9,7 +9,7 @@ What changed for users of ymlio, the newest version first.
 - `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths. The other commands
   say that they cannot.
 - `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` also read the files of [Terraform and OpenTofu](docs/terraform.md), and others with
-  the same language (`.tf`, `.tfvars` and `.hcl`). `set` also adds names and blocks there.
+  the same language (`.tf`, `.tfvars`, `.hcl` and `.nomad`). `set` also adds names and blocks there, and gives a block new contents.
 
 ## 1.2, not released yet
 

@@ -176,12 +176,69 @@ note: main.tf: resource.aws_s3_bucket.logs.versioning is a new block
 changed main.tf (4 lines added, 39 stay exactly as they are)
 ```
 
+## Give a block new contents
+
+For a block that is there, the new value is everything that should be in it. What stays the same keeps its lines and comments, and a note
+counts the comments that go with the rest:
+
+```console
+$ ymlio set main.tf 'resource.aws_security_group.web.ingress[0]' '{ from_port = 80, to_port = 80, protocol = "tcp", self = true }' --dry-run
+--- main.tf
++++ main.tf (changed)
+@@ -23,7 +23,7 @@
+     from_port   = 80
+     to_port     = 80
+     protocol    = "tcp"
+-    cidr_blocks = ["0.0.0.0/0"]
++    self        = true
+   }
+ 
+   ingress {
+dry run, nothing was written (1 line added, 1 removed, 42 stay exactly as they are)
+```
+
+For all blocks with one name, the value is a list: `ingress '[{ … }, { … }]'`.
+
+## As JSON, for a script
+
+`--format json` works for `get` and `paths`. An expression looks as in the JSON files of Terraform itself:
+
+```console
+$ ymlio get main.tf module.vpc --format json
+[
+  {"file": "main.tf", "document": null, "path": "module.vpc", "line": 11, "type": "map", "value": null, "data": {"source": "terraform-aws-modules/vpc/aws", "version": "6.5.0", "cidr": "${var.cidr}"}}
+]
+```
+
+A single block is a map, and several with the same name are a list. The type of a value such as `var.cidr` alone is `expression`.
+
+`set` takes such JSON as well. So a script can read a block, change it and write it back, and only the difference changes in the file:
+
+```console
+$ ymlio get main.tf module.vpc --format json > vpc.json
+$ python3 -c 'import json; vpc = json.load(open("vpc.json"))[0]["data"]; vpc["cidr"] = "${var.new_cidr}"; print(json.dumps(vpc))' > new.json
+$ ymlio set main.tf module.vpc "$(cat new.json)" --dry-run
+--- main.tf
++++ main.tf (changed)
+@@ -11,7 +11,7 @@
+ module "vpc" {
+   source  = "terraform-aws-modules/vpc/aws"
+   version = "6.5.0"
+-  cidr    = var.cidr
++  cidr    = var.new_cidr
+ }
+ 
+ resource "aws_security_group" "web" {
+dry run, nothing was written (1 line changed, 42 stay exactly as they are)
+```
+
 ## A text or an expression
 
 - A text stays a text and gets its quotes back.
 - In place of anything else, and for a new name, `var.size`, `lookup(var.a, "b")`, `[1, 2]`, `true` and `5` are written as they are. Any other
   words, such as `t3.large` or `~> 6.0`, become a text in quotes. A note says so if an expression becomes a text.
 - `--text` always writes a text, also with `${` in it. `--yaml` always writes the value as it is, as in the language of the file.
+- JSON with a map in it is written in the language of the file: `{"Env": "${var.env}"}` becomes `{ Env = var.env }`.
 - An expression is one value for ymlio. It is not calculated, and `${ }` in a text stays as it is written.
 - A value that is no valid expression, such as `var.size +`, is refused.
 
@@ -200,8 +257,15 @@ keys that are in a map twice.
 
 ## Other files with this language
 
-ymlio reads files that end with `.tf`, `.tofu`, `.tfvars` or `.hcl`, also with `.example` behind it. So it can change files of Terragrunt,
-Packer, Nomad and TFLint too. A folder still means only its YAML files.
+ymlio reads files that end with `.tf`, `.tofu`, `.tfvars`, `.hcl` or `.nomad`, also with `.example` behind it. So it can also change
+`terragrunt.hcl`, `docker-bake.hcl` and the files of Packer, Nomad and TFLint. A folder still means only its YAML files.
+
+<!-- not run: needs files of other programs -->
+```sh
+ymlio set docker-bake.hcl target.app.platforms '["linux/amd64", "linux/arm64"]'
+ymlio set web.nomad job.web.group.app.count 3
+ymlio set '**/terragrunt.hcl' terraform.source 'git::https://example.com/modules.git//vpc?ref=v1.2.0'
+```
 
 Before a file is written, the new text is read twice, by ymlio and by [hcl-edit](https://crates.io/crates/hcl-edit), which was written by other
 people. Both have to find every value at the same place.
@@ -210,9 +274,7 @@ people. Both have to find every value at the same place.
 
 - ymlio does not format. A new line gets the layout of the line above it, but if its name is longer, the lines above stay as they are.
   `terraform fmt` puts all `=` below each other.
-- A whole block cannot be replaced, only the values in it.
 - All other commands and the interactive view say that they cannot read these files, and change nothing.
-- `--format json` does not work for `get` and `paths`.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` takes the language of its other file.
 - The old form from before Terraform 0.12 with names in quotes, such as `"a" = 1` in a block, cannot be read.
 - `.tf.json` files are JSON and no HCL. ymlio reads them like YAML, because JSON is a part of YAML.
