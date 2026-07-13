@@ -65,6 +65,8 @@ struct Reading<'text> {
     text: &'text str,
     entries: Vec<Entry<'text>>,
     sections: Vec<Section<'text>>,
+    /// The lines with `!include` and `!includedir` of MySQL.
+    includes: Vec<Span>,
     /// Lines in which no program finds a name.
     useless: Vec<Span>,
 }
@@ -347,6 +349,7 @@ impl Settings {
             text,
             entries: Vec::new(),
             sections: Vec::new(),
+            includes: Vec::new(),
             useless: Vec::new(),
         };
         let mut at = text_start(text);
@@ -536,6 +539,15 @@ impl<'text> Reading<'text> {
         let from = skip_blanks(self.text, start);
         let content = slice(self.text, from, end).trim_end();
         if content.is_empty() || content.starts_with(['#', ';']) {
+            return Ok(next);
+        }
+        let is_include = |mark: &str| {
+            content
+                .strip_prefix(mark)
+                .is_some_and(|rest| rest.starts_with([' ', '\t']))
+        };
+        if form == Form::Ini && (is_include("!include") || is_include("!includedir")) {
+            self.includes.push(Span::new(start, end));
             return Ok(next);
         }
         let section = self.sections.last().map(|section| section.end);

@@ -211,6 +211,63 @@ fn a_key_and_a_section_can_have_the_same_name() {
     }
 }
 
+/// The big distributions ship `my.cnf` like this.
+#[test]
+fn an_include_of_mysql_stays_where_it_is() {
+    const MARIADB: &str = "[client-server]\nsocket = /run/mysqld.sock\n\n# more files\n!includedir /etc/mysql/conf.d/\n\
+                           !includedir /etc/mysql/mariadb.conf.d/\n";
+    const MYSQL: &str = "#\n# settings\n#\n\n!includedir /etc/mysql/conf.d/\n";
+    const REDHAT: &str = "#\n# for all\n#\n[client-server]\n\n#\n# more files\n#\n!includedir /etc/my.cnf.d\n\n";
+    let place = Workplace::new(&[("my.cnf", "")]);
+    for (before, arguments, after) in [
+        (
+            MARIADB,
+            vec!["set", "my.cnf", "client-server.port", "3307"],
+            MARIADB.replace("sock\n", "sock\nport = 3307\n"),
+        ),
+        (
+            MARIADB,
+            vec!["set", "my.cnf", "client-server.socket", "/x"],
+            MARIADB.replace("/run/mysqld.sock", "/x"),
+        ),
+        (
+            MARIADB,
+            vec!["delete", "my.cnf", "client-server.socket"],
+            MARIADB.replace("socket = /run/mysqld.sock\n", ""),
+        ),
+        (
+            MARIADB,
+            vec!["delete", "my.cnf", "client-server"],
+            "# more files".to_string() + MARIADB.split_once("# more files").unwrap().1,
+        ),
+        (
+            MYSQL,
+            vec!["set", "my.cnf", "mysqld.port", "3307", "--create"],
+            format!("{MYSQL}\n[mysqld]\nport = 3307\n"),
+        ),
+        (
+            REDHAT,
+            vec!["set", "my.cnf", "client-server.port", "3307"],
+            REDHAT.replace("server]\n", "server]\nport = 3307\n"),
+        ),
+        (
+            REDHAT,
+            vec!["delete", "my.cnf", "client-server"],
+            REDHAT.replace("[client-server]\n\n", "\n"),
+        ),
+    ] {
+        place.write("my.cnf", before);
+        place.run(&arguments).says(0, &[]);
+        assert_eq!(place.read("my.cnf"), after, "{arguments:?}");
+    }
+    place.write("my.cnf", "[a]\nx = 1\n!include b.cnf\ny = 2\n");
+    place
+        .run(&["delete", "my.cnf", "a"])
+        .says(2, &["has an !include between its keys", "line 3"]);
+    assert_eq!(place.run(&["get", "my.cnf", "a.y"]).says(0, &[]).output, "2\n");
+    place.run(&["lint", "my.cnf"]).says(0, &["no findings"]);
+}
+
 #[test]
 fn what_programs_read_differently_stays_as_it_is() {
     let place = place();

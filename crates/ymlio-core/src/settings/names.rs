@@ -102,7 +102,9 @@ impl Settings {
         let is_odd = |entry: &&super::Entry| entry.value.is_none() && !is_word(entry.key);
         let odd = reading.entries.iter().find(is_odd).map(|entry| entry.span);
         match odd.or(reading.useless.first().copied()) {
-            _ if reading.sections.is_empty() => Some("it has no line such as [section]".into()),
+            _ if reading.sections.is_empty() && reading.includes.is_empty() => {
+                Some("it has no line such as [section]".into())
+            }
             Some(span) => Some(format!("line {} is no key = value", reading.place(span).line)),
             None => None,
         }
@@ -130,6 +132,7 @@ mod tests {
             ("app.conf", "a = 1\n", None),
             ("nginx.conf", "http {\n  a b;\n}\n", None),
             ("app.cfg", "[s]\nwhat is this\n", None),
+            ("my.cnf", "!includedir /etc/my.cnf.d\n", Some((Form::Ini, false))),
             ("app.cfg", "s:\n  a: 1\n", None),
             ("setup.cfg", ini, Some((Form::Python, false))),
             ("C:\\x\\tox.ini", ini, Some((Form::Python, false))),

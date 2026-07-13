@@ -155,6 +155,9 @@ $ ymlio get nginx.conf events.worker_connections
 error: nginx.conf: this is neither YAML nor INI, because it has no line such as [section]
 ```
 
+In `my.cnf`, lines with `!include` and `!includedir` stay where they are. ymlio does not look into the files that they name, and a value there
+can win over the one that you set.
+
 `php.ini`, `.gitconfig`, `.editorconfig`, `.properties` and the files of systemd such as `shop.service` have rules of their own, and ymlio does
 not know them. For `.gitconfig` there is `git config`.
 

@@ -27,6 +27,7 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
             text,
             entries: Vec::new(),
             sections: Vec::new(),
+            includes: Vec::new(),
             useless: Vec::new(),
         }
     });
@@ -617,7 +618,17 @@ fn delete_at(settings: Settings, text: &str, is_meant: impl Fn(&Entry) -> bool) 
 /// The header with all keys below it, in every part of the file.
 fn delete_section(settings: Settings, text: &str, path: &Path, name: &str) -> Result<Done> {
     let reading = settings.read(text)?;
-    let edits = parts_of(&reading, name).into_iter().map(|(section, end)| {
+    let parts = parts_of(&reading, name);
+    let is_inside = |include: &&Span| {
+        let mut parts = parts.iter();
+        parts.any(|(section, end)| (section.start..*end).contains(&(include.start as usize)))
+    };
+    if let Some(include) = reading.includes.iter().find(is_inside) {
+        let message =
+            format!("the section {name} has an !include between its keys, and it can be about more than them");
+        return Err(Problem::new("unsure-value", message, BY_HAND).at(reading.place(*include)));
+    }
+    let edits = parts.into_iter().map(|(section, end)| {
         let start = comments_above(settings, text, section.start).unwrap_or(section.start);
         edit(
             without_double_gap(text, Span::new(start, end_with_comments(settings, text, end))),
@@ -640,7 +651,9 @@ fn all_lines(reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Li
         let line = slice_of(reading.text, entry.span).trim_end().to_string();
         (entry.section.map(str::to_string), line)
     };
-    entries.map(line).collect()
+    let includes = reading.includes.iter();
+    let includes = includes.map(|include| (None, slice_of(reading.text, *include).to_string()));
+    entries.map(line).chain(includes).collect()
 }
 
 fn check_rest(settings: Settings, after: &str, expected: &Lines) -> Result<()> {
