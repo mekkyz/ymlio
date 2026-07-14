@@ -57,7 +57,11 @@ impl Settings {
             file if file.ends_with(".ini") || needs_proof(name) => (Form::Ini, false),
             _ => return None,
         };
-        Some(Settings { form, has_passwords })
+        Some(Settings {
+            form,
+            has_passwords,
+            has_all_lists: false,
+        })
     }
 
     /// By the name and the text. A text that is a map or a list in YAML stays YAML, as in 1.0.
@@ -111,9 +115,56 @@ impl Settings {
     }
 }
 
+/// `php.extension[][0]` with the quotes that a path needs, as in `php."extension[]"[0]`.
+pub fn with_list_names(typed: &str) -> String {
+    let mut path = String::new();
+    let (mut start, mut is_quoted, mut depth) = (0, false, 0);
+    let mut rest = typed;
+    while let Some(letter) = rest.chars().next() {
+        let is_name = path.len() > start && !path.ends_with(['"', ']']);
+        if !is_quoted && depth == 0 && is_name && rest.starts_with("[]") {
+            path.insert(start, '"');
+            path.push_str("[]\"");
+            rest = rest.get(2..).unwrap_or_default();
+            continue;
+        }
+        match letter {
+            '"' => is_quoted = !is_quoted,
+            '[' if !is_quoted => depth += 1,
+            ']' if !is_quoted => depth -= 1,
+            // the value of a condition
+            '=' if !is_quoted && depth == 0 => break,
+            _ => {}
+        }
+        path.push(letter);
+        if letter == '.' && !is_quoted {
+            start = path.len();
+        }
+        rest = rest.get(letter.len_utf8()..).unwrap_or_default();
+    }
+    path + rest
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_name_gets_quotes() {
+        for (typed, expected) in [
+            ("a.b[]", "a.\"b[]\""),
+            ("a.é[][0]", "a.\"é[]\"[0]"),
+            ("b[][+]", "\"b[]\"[+]"),
+            ("a[].b[][*]=c[]", "\"a[]\".\"b[]\"[*]=c[]"),
+            ("a.\"b[]\"[1]", "a.\"b[]\"[1]"),
+            ("a[0][]", "a[0][]"),
+            ("[]", "[]"),
+            ("a[x=b[]].c", "a[x=b[]].c"),
+            ("a.b", "a.b"),
+        ] {
+            assert_eq!(with_list_names(typed), expected, "{typed}");
+        }
+    }
 
     #[test]
     fn the_name_and_the_text_decide() {

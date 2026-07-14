@@ -1,26 +1,21 @@
 //! `.env` and INI in the same tree as YAML, so paths, conditions and answers are the same.
 
-use super::{BY_HAND, Entry, Form, Reading, Section, Settings, edit, slice_of};
-use crate::change::{Action, Change, Edit, apply};
+use super::{Entry, Form, Reading, Section, Settings, slice_of};
 use crate::cut::Shown;
-use crate::editor::Done;
-use crate::expected::Checked;
 use crate::find::Found;
-use crate::lines::{line_start_of_text, next_line, slice, text_start};
+use crate::lines::slice;
 use crate::parser::Json;
 use crate::path::{Path, Step};
-use crate::problem::{Advice, Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::problem::{Note, Problem, Result};
 use crate::text::{BYTE_ORDER_MARK, Span, break_length};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, Token, TokenKind, Tree};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Reads a text as `.env` or as INI. Always returns a tree, a mistake is in [`Tree::problems`].
 pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
-    let mut nodes = Nodes::with_capacity(text.len() / 16);
-    let root = nodes.add(node(Kind::Map, Style::Block, Span::new(0, text.len())));
-    let (mut parts, mut problems) = (Vec::new(), Vec::new());
+    let mut problems = Vec::new();
     let reading = settings.read(text).unwrap_or_else(|problem| {
         problems.push(problem);
         Reading {
@@ -31,46 +26,15 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
             useless: Vec::new(),
         }
     });
-    let mut maps: Vec<(&str, NodeId)> = Vec::new();
-    let mut entries = reading.entries.iter().peekable();
-    let mut add_entries = |nodes: &mut Nodes, parts: &mut Vec<_>, map: NodeId, end: usize| {
-        while let Some(entry) = entries.next_if(|entry| (entry.span.start as usize) < end) {
-            add_entry(nodes, parts, (settings, map), entry);
-        }
-    };
-    let first = reading.sections.first().map_or(text.len() + 1, |section| section.start);
-    add_entries(&mut nodes, &mut parts, root, first);
-    for (number, section) in reading.sections.iter().enumerate() {
-        parts.push((TokenKind::Plain, section.name_span));
-        let known = maps.iter().find(|(name, _)| *name == section.name);
-        let map = match known {
-            Some((_, map)) => *map,
-            None => {
-                let key = nodes.add(node(Kind::Scalar, Style::Plain, section.name_span));
-                let header = Span::new(section.start, section.end);
-                let map = nodes.add(node(Kind::Map, Style::Block, header));
-                append(&mut nodes, root, key);
-                append(&mut nodes, root, map);
-                maps.push((section.name, map));
-                map
-            }
-        };
-        let next = reading.sections.get(number + 1);
-        add_entries(
-            &mut nodes,
-            &mut parts,
-            map,
-            next.map_or(text.len() + 1, |next| next.start),
-        );
+    let mut nodes = Nodes::with_capacity(text.len() / 16);
+    let root = nodes.add(node(Kind::Map, Style::Block, Span::new(0, text.len())));
+    let mut parts = add_nodes(&mut nodes, root, settings, &reading);
+    if !problems.is_empty() {
+        parts = vec![(TokenKind::Unread, Span::new(0, text.len()))];
     }
-    let tokens = if problems.is_empty() {
-        tokens(text, settings, &parts)
-    } else {
-        tokens(text, settings, &[(TokenKind::Unread, Span::new(0, text.len()))])
-    };
     Tree {
         text,
-        tokens,
+        tokens: tokens(text, settings, &parts),
         nodes,
         documents: vec![Document {
             span: Span::new(0, text.len()),
@@ -92,34 +56,74 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
     }
 }
 
-fn add_entry(
-    nodes: &mut Nodes,
-    parts: &mut Vec<(TokenKind, Span)>,
-    (settings, map): (Settings, NodeId),
-    entry: &Entry,
-) {
-    let (value, style) = match (entry.value, entry.quote) {
-        (Some(value), Some('"')) => (with_quotes(entry, value), Style::Double),
-        (Some(value), Some(_)) => (with_quotes(entry, value), Style::Single),
-        (Some(value), None) => (value, Style::Plain),
+type Part = (TokenKind, Span);
+
+/// A map for each section, and a list for a key that makes one. Returns the parts of the text with a meaning.
+fn add_nodes(nodes: &mut Nodes, root: NodeId, settings: Settings, reading: &Reading) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut maps: HashMap<&str, NodeId> = HashMap::new();
+    let mut lists: HashMap<(Option<&str>, &str), NodeId> = HashMap::new();
+    let mut counts: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+    for entry in &reading.entries {
+        *counts.entry((entry.section, entry.key)).or_default() += 1;
+    }
+    let mut sections = reading.sections.iter().peekable();
+    let mut map = root;
+    for entry in reading.entries.iter().map(Some).chain([None]) {
+        let start = entry.map_or(u32::MAX, |entry| entry.span.start) as usize;
+        while let Some(section) = sections.next_if(|section| section.start <= start) {
+            parts.push((TokenKind::Plain, section.name_span));
+            map = *maps.entry(section.name).or_insert_with(|| {
+                let key = nodes.add(node(Kind::Scalar, Style::Plain, section.name_span));
+                let map = nodes.add(node(Kind::Map, Style::Block, Span::new(section.start, section.end)));
+                append(nodes, root, key);
+                append(nodes, root, map);
+                map
+            });
+        }
+        let Some(entry) = entry else { break };
+        let Some((value, style)) = value_of(settings, entry) else {
+            continue;
+        };
+        parts.push((TokenKind::Plain, entry.key_span));
+        let name = (entry.section, entry.key);
+        let list = lists.get(&name).copied();
+        let owner = list.unwrap_or_else(|| {
+            let key = nodes.add(node(Kind::Scalar, Style::Plain, entry.key_span));
+            append(nodes, map, key);
+            if !settings.makes_list(entry.key, counts.get(&name).copied().unwrap_or(1)) {
+                return map;
+            }
+            let list = nodes.add(node(Kind::List, Style::Block, value));
+            append(nodes, map, list);
+            lists.insert(name, list);
+            list
+        });
+        let id = nodes.add(node(Kind::Scalar, style, value));
+        append(nodes, owner, id);
+        let kind = match style {
+            Style::Double => TokenKind::Double,
+            Style::Single => TokenKind::Single,
+            _ => TokenKind::Plain,
+        };
+        parts.push((kind, value));
+    }
+    parts
+}
+
+fn value_of(settings: Settings, entry: &Entry) -> Option<(Span, Style)> {
+    match (entry.value, entry.quote) {
+        (Some(value), Some('"')) => Some((with_quotes(entry, value), Style::Double)),
+        (Some(value), Some(_)) => Some((with_quotes(entry, value), Style::Single)),
+        (Some(value), None) => Some((value, Style::Plain)),
         // such as skip-networking in my.cnf
-        (None, _) if !settings.is_env() => (
-            Span::new(entry.key_span.end as usize, entry.key_span.end as usize),
-            Style::Empty,
-        ),
+        (None, _) if !settings.is_env() => {
+            let end = entry.key_span.end as usize;
+            Some((Span::new(end, end), Style::Empty))
+        }
         // docker run takes the value from outside
-        (None, _) => return,
-    };
-    let key = nodes.add(node(Kind::Scalar, Style::Plain, entry.key_span));
-    let id = nodes.add(node(Kind::Scalar, style, value));
-    append(nodes, map, key);
-    append(nodes, map, id);
-    let kind = match style {
-        Style::Double => TokenKind::Double,
-        Style::Single => TokenKind::Single,
-        _ => TokenKind::Plain,
-    };
-    parts.extend([(TokenKind::Plain, entry.key_span), (kind, value)]);
+        (None, _) => None,
+    }
 }
 
 impl Tree<'_> {
@@ -161,18 +165,26 @@ impl Tree<'_> {
 
     /// The section, if a key above all sections has the same name.
     pub(crate) fn section_beside_key(&self, name: &str) -> Option<Found> {
+        self.key_and_section_of(name).map(|(_, section)| section)
+    }
+
+    /// The key above all sections, if a section has the same name.
+    pub(crate) fn key_beside_section(&self, name: &str) -> Option<Found> {
+        self.key_and_section_of(name).map(|(key, _)| key)
+    }
+
+    fn key_and_section_of(&self, name: &str) -> Option<(Found, Found)> {
         let root = self.first_root().filter(|_| self.is_settings())?;
-        let named = |(key, _): &(NodeId, NodeId)| self.value(*key) == name;
-        let (sections, keys): (Vec<_>, Vec<_>) = self
-            .entries(root)
-            .filter(named)
-            .partition(|(_, value)| self.node(*value).is_collection());
-        match (sections.as_slice(), keys.is_empty()) {
-            ([(key, value)], false) => Some(Found {
-                key: Some(*key),
-                value: *value,
-                alias: None,
-            }),
+        let named = self.entries(root).filter(|(key, _)| self.value(*key) == name);
+        let found = named.map(|(key, value)| Found {
+            key: Some(key),
+            value,
+            alias: None,
+        });
+        let is_section = |found: &Found| self.node(found.value).kind == Kind::Map;
+        let (sections, keys): (Vec<_>, Vec<_>) = found.partition(is_section);
+        match (keys.as_slice(), sections.as_slice()) {
+            ([key], [section]) => Some((*key, *section)),
             _ => None,
         }
     }
@@ -188,6 +200,14 @@ impl Tree<'_> {
             key.line, section.line
         );
         Some(Problem::new("double-key", message, "name a key in the section").at(key))
+    }
+
+    /// The same text with a list for each name that is there more than once, to compare it with another one.
+    pub fn with_all_lists(self) -> Self {
+        match self.settings() {
+            Some(settings) => parse_settings(self.text, settings.with_all_lists()),
+            None => self,
+        }
     }
 
     /// The lines in which no program finds a name.
@@ -211,7 +231,7 @@ impl Tree<'_> {
             let is_first = |other: &&&Entry| {
                 let is_same = entry.key == other.key
                     || settings.form == Form::Python && settings.is_same_name(entry.key, other.key);
-                other.section == entry.section && is_same && !entry.key.ends_with("[]")
+                other.section == entry.section && is_same && !settings.makes_list(entry.key, 1)
             };
             let Some(first) = entries.iter().take(number).find(is_first) else {
                 continue;
@@ -252,26 +272,48 @@ impl Tree<'_> {
 
     /// The exact path for steps that can have a dot in a name, as in `tool:pytest.log.level`. `None` if they are right.
     pub(crate) fn path_in_settings(&self, steps: &[&Step]) -> Option<Path> {
-        let settings = self.settings()?;
+        self.settings()?;
         let typed: Path = steps.iter().map(|step| (*step).clone()).collect();
         if steps.is_empty() || self.find(0, &typed).is_ok() {
             return None;
         }
-        let keys: Vec<&str> = steps.iter().map(|step| step.as_key()).collect::<Option<_>>()?;
+        // the number of a line in a list
+        if let Some((Step::Key(number) | Step::Pointer(number), list)) = steps.split_last()
+            && let Ok(number) = number.parse()
+        {
+            let typed = || list.iter().map(|step| (*step).clone()).collect();
+            let list = self.path_of_names(list).unwrap_or_else(typed);
+            let is_list = |found: Found| self.node(found.value).kind == Kind::List;
+            if self.find(0, &list).is_ok_and(is_list) {
+                return Some(list.join(Step::Index(number)));
+            }
+        }
+        let count = steps.iter().take_while(|step| step.as_key().is_some()).count();
+        let (keys, rest) = steps.split_at_checked(count)?;
+        let path = self.path_of_names(keys)?;
+        let rest = rest.iter().map(|step| (*step).clone());
+        Some(path.steps().iter().cloned().chain(rest).collect())
+    }
+
+    fn path_of_names(&self, steps: &[&Step]) -> Option<Path> {
+        let (settings, reading) = (self.settings()?, self.reading_of_settings()?);
+        let keys: Vec<&str> = steps.iter().filter_map(|step| step.as_key()).collect();
         let mut joined = vec![keys.join(".")];
         if steps.iter().any(|step| matches!(step, Step::Pointer(_))) {
             // //registry.npmjs.org/:_authToken looks like a JSON Pointer
             joined.insert(0, format!("/{}", keys.join("/")));
         }
         let path = |keys: &[&str]| keys.iter().map(|key| Step::Key((*key).to_string())).collect::<Path>();
-        let reading = self.reading_of_settings()?;
         for name in &joined {
             if let Some(section) = reading.sections.iter().find(|section| section.name == name) {
                 return Some(path(&[section.name]));
             }
-            if let Some(entry) = reading.entries.iter().find(|entry| entry.is_named(name)) {
+            let mut named = reading.entries.iter().filter(|entry| entry.is_named(name));
+            if let Some(entry) = named.next() {
+                // a.b in [s] and b in [s.a]
+                let is_other = |other: &Entry| (other.section, other.key) != (entry.section, entry.key);
                 let keys: Vec<&str> = entry.section.into_iter().chain([entry.key]).collect();
-                return Some(path(&keys));
+                return (!named.any(is_other)).then(|| path(&keys));
             }
         }
         let name = joined.first()?;
@@ -299,7 +341,7 @@ impl Tree<'_> {
     }
 }
 
-fn is_at(entry: &Entry, start: u32) -> bool {
+pub(super) fn is_at(entry: &Entry, start: u32) -> bool {
     entry.span.start <= start && start <= entry.span.end
 }
 
@@ -413,457 +455,43 @@ pub(crate) fn show(tree: &Tree, path: &Path) -> Result<Shown> {
             single: Some(tree.value(id).into_owned()),
         });
     }
-    let name = path.steps().last().and_then(Step::as_key);
-    let (Some(name), Some(reading)) = (name, tree.reading_of_settings()) else {
-        return Ok(Shown {
-            text: tree.text().to_string(),
-            single: None,
-        });
-    };
-    let parts = parts_of(&reading, name).into_iter();
-    let lines = parts.map(|(section, end)| slice(tree.text(), section.end, end));
-    Ok(Shown {
-        text: lines.collect(),
+    let whole = || Shown {
+        text: tree.text().to_string(),
         single: None,
-    })
+    };
+    let Some(reading) = tree.reading_of_settings().filter(|_| !path.is_empty()) else {
+        return Ok(whole());
+    };
+    let text = if node.kind == Kind::List {
+        let starts: Vec<u32> = tree.children(id).map(|item| tree.node(item).span.start).collect();
+        let is_item = |entry: &&Entry| starts.iter().any(|start| is_at(entry, *start));
+        let items = reading.entries.iter().filter(is_item);
+        items.map(|entry| slice_of(tree.text(), entry.span)).collect()
+    } else {
+        let parts = parts_of(&reading, path).into_iter();
+        parts
+            .map(|(section, end)| slice(tree.text(), section.end, end))
+            .collect()
+    };
+    Ok(Shown { text, single: None })
 }
 
 /// Every part of a section with the end of its last key.
-fn parts_of<'reading, 'text>(reading: &'reading Reading<'text>, name: &str) -> Vec<(&'reading Section<'text>, usize)> {
+pub(super) fn parts_of<'reading, 'text>(
+    reading: &'reading Reading<'text>,
+    path: &Path,
+) -> Vec<(&'reading Section<'text>, usize)> {
+    let name = path.steps().first().and_then(Step::as_key);
     let mut parts = Vec::new();
     for (number, section) in reading.sections.iter().enumerate() {
         let next = reading.sections.get(number + 1).map_or(usize::MAX, |next| next.start);
         let is_inside = |entry: &&Entry| (section.end..next).contains(&(entry.span.start as usize));
         let last = reading.entries.iter().rfind(is_inside);
-        if section.name == name {
+        if Some(section.name) == name {
             parts.push((section, last.map_or(section.end, |entry| entry.span.end as usize)));
         }
     }
     parts
-}
-
-fn change(path: &Path, action: Action) -> Vec<Change> {
-    vec![Change {
-        document: 0,
-        path: path.clone(),
-        action,
-    }]
-}
-
-fn check_path(settings: Settings, path: &Path) -> Result<()> {
-    let count = path.steps().len();
-    let (message, hint) = if settings.is_env() {
-        (
-            "a .env file has only names, and nothing is below a name",
-            "write one name such as PORT",
-        )
-    } else {
-        (
-            "an INI file has only sections with keys in them",
-            "write a path such as server.port",
-        )
-    };
-    let is_right = count == 1 || count == 2 && !settings.is_env();
-    if is_right {
-        Ok(())
-    } else {
-        Err(Problem::new("wrong-path", message, hint))
-    }
-}
-
-pub(crate) fn set(settings: Settings, text: &str, path: &Path, value: &str, creates: bool) -> Result<Done> {
-    check_path(settings, path)?;
-    let tree = parse_settings(text, settings).valid()?;
-    let old = tree.find(0, path);
-    if old.as_ref().is_ok_and(|old| tree.node(old.value).is_collection()) {
-        let message = format!("{path} is a section, and a section has no value of its own");
-        return Err(Problem::new("whole-section", message, "name a key in it"));
-    }
-    let (after, notes) = settings.set(text, path, value, creates)?;
-    let action = if old.is_err() { Action::Add } else { Action::Replace };
-    done(settings, after, change(path, action(value.to_string())), notes)
-}
-
-fn done(settings: Settings, text: String, changes: Vec<Change>, notes: Vec<Note>) -> Result<Done> {
-    let tree = parse_settings(&text, settings).valid()?;
-    let nodes = tree.first_root().map_or(0, |root| tree.below(root).count());
-    let checked = Checked {
-        nodes,
-        comments: tree.all_comments().len(),
-    };
-    Ok(Done {
-        checked,
-        changes,
-        notes,
-        text,
-    })
-}
-
-/// What a path leads to.
-enum Target<'text> {
-    Section(&'text str),
-    /// The start of its value.
-    Entry(u32),
-}
-
-fn target<'text>(tree: &Tree<'text>, path: &Path) -> Result<Target<'text>> {
-    let found = tree.find(0, path)?;
-    let name = found.key.map(|key| tree.raw(tree.node(key).span));
-    match (tree.node(found.value).kind, name) {
-        (Kind::Map, Some(name)) => Ok(Target::Section(name)),
-        (Kind::Map, None) => Err(Problem::new(
-            "whole-document",
-            "the whole file cannot be changed here",
-            "",
-        )),
-        _ => Ok(Target::Entry(tree.node(found.value).span.start)),
-    }
-}
-
-pub(crate) fn delete(settings: Settings, text: &str, path: &Path) -> Result<Done> {
-    check_path(settings, path)?;
-    let tree = parse_settings(text, settings).valid()?;
-    match target(&tree, path)? {
-        Target::Section(name) => delete_section(settings, text, path, name),
-        Target::Entry(start) => delete_at(settings, text, |entry| is_at(entry, start)),
-    }
-}
-
-/// The key on a line, also if it is there twice.
-pub(crate) fn delete_on_line(settings: Settings, text: &str, line: usize) -> Result<Done> {
-    let reading = settings.read(text)?;
-    if let Some(section) = section_on_line(&reading, line) {
-        let path = Path::from_iter([Step::Key(section.name.to_string())]);
-        return delete_section(settings, text, &path, section.name);
-    }
-    let span = on_line(&reading, line)?.span;
-    delete_at(settings, text, |entry| entry.span == span)
-}
-
-fn on_line<'reading, 'text>(reading: &'reading Reading<'text>, line: usize) -> Result<&'reading Entry<'text>> {
-    let is_here = |entry: &&Entry| {
-        let first = reading.place(entry.span).line;
-        let count = slice_of(reading.text, entry.span).lines().count().max(1);
-        (first..first + count).contains(&line)
-    };
-    let entry = reading.entries.iter().find(is_here);
-    entry.ok_or_else(|| Problem::new("no-such-line", format!("there is no name on line {line}"), ""))
-}
-
-fn section_on_line<'reading, 'text>(
-    reading: &'reading Reading<'text>,
-    line: usize,
-) -> Option<&'reading Section<'text>> {
-    let is_here = |section: &&Section| reading.place(section.name_span).line == line;
-    reading.sections.iter().find(is_here)
-}
-
-fn path_of(entry: &Entry) -> Path {
-    let keys = entry.section.into_iter().chain([entry.key]);
-    keys.map(|key| Step::Key(key.to_string())).collect()
-}
-
-/// Stops if some programs find the end of an entry at another place.
-fn check_end(settings: Settings, reading: &Reading, at: usize, has_lines: bool) -> Result<()> {
-    let ends_open = |entry: &Entry| slice_of(reading.text, entry.span).trim_end().ends_with('\\');
-    let Some(entry) = reading.entries.get(at).filter(|_| settings.form == Form::Ini) else {
-        return Ok(());
-    };
-    let before = at.checked_sub(1).and_then(|before| reading.entries.get(before));
-    let is_open = before.is_some_and(|before| before.span.end == entry.span.start && ends_open(before));
-    let is_long = has_lines && (ends_open(entry) || slice_of(reading.text, entry.span).lines().count() > 1);
-    if !is_open && !is_long {
-        return Ok(());
-    }
-    let message = format!(
-        "{} cannot be changed safely: programs do not agree where it ends",
-        path_of(entry)
-    );
-    Err(Problem::new("unsure-value", message, BY_HAND).at(reading.place(entry.span)))
-}
-
-fn delete_at(settings: Settings, text: &str, is_meant: impl Fn(&Entry) -> bool) -> Result<Done> {
-    let reading = settings.read(text)?;
-    let mut entries = reading.entries.iter().enumerate();
-    let Some((at, entry)) = entries.find(|(_, entry)| is_meant(entry)) else {
-        return Err(Problem::new("no-such-key", "there is no such name", ""));
-    };
-    check_end(settings, &reading, at, true)?;
-    let next = reading.entries.get(at + 1);
-    let is_followed = next.is_some_and(|next| next.span.start == entry.span.end);
-    let mut notes = Vec::new();
-    let start = match comments_above(settings, text, entry.span.start as usize) {
-        Some(_) if is_followed => {
-            let message = "the comment above stays, because it can be about the lines below it too";
-            notes.push(Note::new(message));
-            entry.span.start as usize
-        }
-        Some(start) => start,
-        None => entry.span.start as usize,
-    };
-    let span = without_double_gap(text, Span::new(start, entry.span.end as usize));
-    let after = apply(text, &[edit(span, String::new())])?;
-    let expected = all_lines(&reading, |number, _| number != at);
-    check_rest(settings, &after, &expected)?;
-    notes.extend(users(
-        settings,
-        &reading,
-        entry.key,
-        at,
-        "is gone, but this value uses it",
-    ));
-    done(settings, after, change(&path_of(entry), Action::Delete), notes)
-}
-
-/// The header with all keys below it, in every part of the file.
-fn delete_section(settings: Settings, text: &str, path: &Path, name: &str) -> Result<Done> {
-    let reading = settings.read(text)?;
-    let parts = parts_of(&reading, name);
-    let is_inside = |include: &&Span| {
-        let mut parts = parts.iter();
-        parts.any(|(section, end)| (section.start..*end).contains(&(include.start as usize)))
-    };
-    if let Some(include) = reading.includes.iter().find(is_inside) {
-        let message =
-            format!("the section {name} has an !include between its keys, and it can be about more than them");
-        return Err(Problem::new("unsure-value", message, BY_HAND).at(reading.place(*include)));
-    }
-    let edits = parts.into_iter().map(|(section, end)| {
-        let start = comments_above(settings, text, section.start).unwrap_or(section.start);
-        edit(
-            without_double_gap(text, Span::new(start, end_with_comments(settings, text, end))),
-            String::new(),
-        )
-    });
-    let after = apply(text, &edits.collect::<Vec<Edit>>())?;
-    let expected = all_lines(&reading, |_, entry| entry.section != Some(name));
-    check_rest(settings, &after, &expected)?;
-    done(settings, after, change(path, Action::Delete), Vec::new())
-}
-
-/// The section, the key and the line of the entries.
-type Lines = Vec<(Option<String>, String)>;
-
-fn all_lines(reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Lines {
-    let entries = reading.entries.iter().enumerate();
-    let entries = entries.filter(|(number, entry)| is_wanted(*number, entry));
-    let line = |(_, entry): (usize, &Entry)| {
-        let line = slice_of(reading.text, entry.span).trim_end().to_string();
-        (entry.section.map(str::to_string), line)
-    };
-    let includes = reading.includes.iter();
-    let includes = includes.map(|include| (None, slice_of(reading.text, *include).to_string()));
-    entries.map(line).chain(includes).collect()
-}
-
-fn check_rest(settings: Settings, after: &str, expected: &Lines) -> Result<()> {
-    if all_lines(&settings.read(after)?, |_, _| true) == *expected {
-        return Ok(());
-    }
-    let message = "something outside of the change would be different";
-    Err(Problem::new("other-data", message, MISTAKE))
-}
-
-/// Two groups keep one blank line between them, and the file does not end with blank lines.
-fn without_double_gap(text: &str, span: Span) -> Span {
-    let (start, end) = (span.start as usize, span.end as usize);
-    let above = slice(text, 0, start);
-    let has_gap_above = start == text_start(text) || above.ends_with("\n\n") || above.ends_with("\r\n\r\n");
-    let below = next_line(text, end);
-    if has_gap_above && below > end && slice(text, end, below).trim().is_empty() {
-        return Span::new(start, below);
-    }
-    if has_gap_above && end == text.len() && start > text_start(text) {
-        let kept = above.trim_end_matches(['\n', '\r']).len();
-        return Span::new(next_line(text, kept), end);
-    }
-    span
-}
-
-fn is_comment(settings: Settings, line: &str) -> bool {
-    line.starts_with('#') || line.starts_with(';') && !settings.is_env()
-}
-
-/// Takes the comments directly below a section, but not the ones of the next header.
-fn end_with_comments(settings: Settings, text: &str, end: usize) -> usize {
-    let mut last = end;
-    while last < text.len() {
-        let next = next_line(text, last);
-        let line = slice(text, last, next).trim();
-        if line.is_empty() {
-            return last;
-        }
-        if !is_comment(settings, line) {
-            return end;
-        }
-        last = next;
-    }
-    last
-}
-
-/// The start of the comments directly above a line. The ones at the start of the file belong to the file.
-fn comments_above(settings: Settings, text: &str, start: usize) -> Option<usize> {
-    let mut first = start;
-    while first > text_start(text) {
-        let above = slice(text, 0, first);
-        let above = above.strip_suffix('\n').unwrap_or(above);
-        let above = above.strip_suffix('\r').unwrap_or(above).len();
-        let line = line_start_of_text(text, above);
-        if line >= first || !is_comment(settings, slice(text, line, above).trim_start()) {
-            break;
-        }
-        first = line;
-    }
-    (first < start && first > text_start(text)).then_some(first)
-}
-
-/// Other values with `$NAME`, `${NAME}` or `%(NAME)s` in them.
-fn users(settings: Settings, reading: &Reading, name: &str, own: usize, what: &str) -> Vec<Note> {
-    let for_python = format!("%({name})s");
-    let is_used = |value: &str| {
-        !settings.is_env() && value.contains(&for_python)
-            || value.match_indices(name).any(|(at, _)| {
-                let is_start = slice(value, 0, at).ends_with(['$', '{']) && slice(value, 0, at).contains('$');
-                let next = slice(value, at + name.len(), value.len()).chars().next();
-                is_start && !next.is_some_and(|next| next.is_alphanumeric() || next == '_')
-            })
-    };
-    let owner = reading.entries.get(own).map(|entry| entry.section);
-    let entries = reading.entries.iter().enumerate();
-    let using = entries.filter(|(number, entry)| {
-        let value = entry.value.map_or("", |value| slice_of(reading.text, value));
-        // DEFAULT is for all sections
-        let is_near = owner.is_none_or(|owner| entry.section == owner || owner == Some("DEFAULT"));
-        *number != own && is_near && entry.quote != Some('\'') && is_used(value)
-    });
-    let note = |(_, entry): (usize, &Entry)| {
-        let note = Note::new(format!("{name} {what}")).at(reading.place(entry.span));
-        note.advise(Advice::ChangeOthers)
-    };
-    using.map(note).collect()
-}
-
-pub(crate) fn rename(settings: Settings, text: &str, paths: &[(usize, Path)], name: &str) -> Result<Done> {
-    let tree = parse_settings(text, settings).valid()?;
-    let [(_, path)] = paths else {
-        return rename_all(settings, text, paths, name);
-    };
-    check_path(settings, path)?;
-    match target(&tree, path)? {
-        Target::Section(old) => rename_section(settings, text, path, (old, name)),
-        Target::Entry(start) => rename_at(settings, text, name, |entry| is_at(entry, start)),
-    }
-}
-
-/// The same key in several sections. The lines stay where they are, so one after the other works.
-fn rename_all(settings: Settings, text: &str, paths: &[(usize, Path)], name: &str) -> Result<Done> {
-    let (mut text, mut changes, mut notes) = (text.to_string(), Vec::new(), Vec::new());
-    for path in paths {
-        let done = rename(settings, &text, std::slice::from_ref(path), name)?;
-        text = done.text;
-        changes.extend(done.changes);
-        notes.extend(done.notes);
-    }
-    done(settings, text, changes, notes)
-}
-
-/// The key on a line, also if it is there twice.
-pub(crate) fn rename_on_line(settings: Settings, text: &str, line: usize, name: &str) -> Result<Done> {
-    let reading = settings.read(text)?;
-    if let Some(section) = section_on_line(&reading, line) {
-        let path = Path::from_iter([Step::Key(section.name.to_string())]);
-        return rename_section(settings, text, &path, (section.name, name));
-    }
-    let span = on_line(&reading, line)?.span;
-    rename_at(settings, text, name, |entry| entry.span == span)
-}
-
-fn rename_section(settings: Settings, text: &str, path: &Path, (old, name): (&str, &str)) -> Result<Done> {
-    let reading = settings.read(text)?;
-    let stop = |reason: String| {
-        Problem::new(
-            "wrong-key",
-            format!("the section {old} cannot be renamed: {reason}"),
-            "",
-        )
-    };
-    let is_wrong = |letter: char| letter.is_control() || matches!(letter, '[' | ']' | '#' | ';');
-    if name.is_empty() || name.trim() != name || name.contains(is_wrong) {
-        return Err(stop("this is no name for a section".into()));
-    }
-    if let Some(other) = reading
-        .sections
-        .iter()
-        .find(|section| section.name == name && name != old)
-    {
-        let line = reading.place(other.name_span).line;
-        return Err(stop(format!("{name} is there already, on line {line}")));
-    }
-    let edits = reading.sections.iter().filter(|section| section.name == old);
-    let edits: Vec<Edit> = edits.map(|section| edit(section.name_span, name.to_string())).collect();
-    let after = apply(text, &edits)?;
-    let mut expected = all_lines(&reading, |_, _| true);
-    let sections = expected.iter_mut().filter_map(|(section, _)| section.as_mut());
-    sections
-        .filter(|section| *section == old)
-        .for_each(|section| *section = name.to_string());
-    check_rest(settings, &after, &expected)?;
-    done(
-        settings,
-        after,
-        change(path, Action::Rename(name.to_string())),
-        Vec::new(),
-    )
-}
-
-fn rename_at(settings: Settings, text: &str, name: &str, is_meant: impl Fn(&Entry) -> bool) -> Result<Done> {
-    let reading = settings.read(text)?;
-    let mut entries = reading.entries.iter().enumerate();
-    let Some((at, entry)) = entries.find(|(_, entry)| is_meant(entry)) else {
-        return Err(Problem::new("no-such-key", "there is no such name", ""));
-    };
-    check_end(settings, &reading, at, false)?;
-    let old = entry.key;
-    let stop = |reason: String| {
-        let message = format!("{old} cannot be renamed: {reason}");
-        Problem::new("wrong-key", message, "").at(reading.place(entry.span))
-    };
-    if !settings.is_usual_name(name) {
-        let others = if settings.is_env() { " and _" } else { ", _, - and ." };
-        let reason = format!("a name that every program can read has only letters, digits{others}");
-        return Err(stop(reason));
-    }
-    let mut others = reading.entries.iter().enumerate();
-    let is_there = |(number, other): &(usize, &Entry)| {
-        *number != at && other.section == entry.section && settings.is_same_name(other.key, name)
-    };
-    if let Some((_, other)) = others.find(is_there) {
-        let line = reading.place(other.span).line;
-        return Err(stop(format!("{} is there already, on line {line}", other.key)));
-    }
-    let after = apply(text, &[edit(entry.key_span, name.to_string())])?;
-    let of = |reading: &Reading| -> Vec<(Option<String>, String, Option<String>)> {
-        let value = |entry: &Entry| entry.value.map(|value| slice_of(reading.text, value).to_string());
-        let entries = reading.entries.iter();
-        let whole = entries.map(|entry| (entry.section.map(str::to_string), entry.key.to_string(), value(entry)));
-        whole.collect()
-    };
-    let mut expected = of(&reading);
-    if let Some((_, key, _)) = expected.get_mut(at) {
-        *key = name.to_string();
-    }
-    if of(&settings.read(&after)?) != expected {
-        let message = "something outside of the change would be different";
-        return Err(Problem::new("other-data", message, MISTAKE));
-    }
-    let what = format!("is {name} now, but this value still uses the old name");
-    let notes = users(settings, &reading, old, at, &what);
-    done(
-        settings,
-        after,
-        change(&path_of(entry), Action::Rename(name.to_string())),
-        notes,
-    )
 }
 
 #[cfg(test)]
@@ -871,7 +499,7 @@ mod tests {
     use super::*;
     use crate::editor::{Editor, SetOptions};
     use crate::lint::lint_settings;
-    use crate::settings::Settings;
+    use crate::settings::{self, Settings};
 
     fn env() -> Settings {
         Settings::of_name(".env").unwrap()
@@ -942,8 +570,8 @@ mod tests {
         let change = |text: &str, to: Option<&str>| {
             let paths = [(0, "s".parse().unwrap())];
             let done = match to {
-                Some(name) => rename(ini, text, &paths, name),
-                None => super::delete(ini, text, &paths[0].1),
+                Some(name) => settings::rename(ini, text, &paths, name),
+                None => settings::delete(ini, text, &paths[0].1),
             };
             done.map_or_else(|problem| problem.to_string(), |done| done.text)
         };

@@ -126,7 +126,10 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
 }
 
 fn compare_files(old: &Source, new: &Source) -> Result<Report> {
-    let trees = (old.tree_beside(new)?, new.tree_beside(old)?);
+    let trees = (
+        old.tree_beside(new)?.with_all_lists(),
+        new.tree_beside(old)?.with_all_lists(),
+    );
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
     let has_passwords = trees.0.hides_values() || trees.1.hides_values();

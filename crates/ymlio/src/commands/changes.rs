@@ -980,6 +980,9 @@ fn check_collection(
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
+    } else if tree.is_settings() && tree.node(old).kind == Kind::List {
+        let (first, new) = (path.join(Step::Index(0)), path.join(Step::NewItem));
+        format!("{first} is the first one, and {new} a new one")
     } else if (tree.is_toml() || tree.is_settings()) && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
     } else {

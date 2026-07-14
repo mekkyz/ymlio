@@ -132,7 +132,7 @@ impl Snapshot {
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
         let is_toml = reads_as_toml(name, &text);
-        let settings = Settings::of(name, &text);
+        let settings = Settings::of(name, &text).map(Settings::with_all_lists);
         let tree = if is_toml {
             parse_toml(&text)
         } else if let Some(settings) = settings {

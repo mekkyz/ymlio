@@ -13,7 +13,7 @@ use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_lang
 use ymlio_core::text::visible;
 use ymlio_core::{
     Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Settings, Step, Style, Tree, is_toml_name,
-    is_yaml_name, with_double_quotes,
+    is_yaml_name, with_double_quotes, with_list_names,
 };
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
@@ -105,10 +105,13 @@ fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
     }
 }
 
-/// The path as it is typed. For a TOML file or a pattern such as `*.toml`, a key can stand in `'`, as in the file.
+/// The path as it is typed. For a TOML file or a pattern such as `*.toml`, a key can stand in `'`, as in the file, and for INI
+/// a name such as `extension[]` needs no quotes.
 pub(crate) fn with_quotes_for(file: &str, typed: &str) -> String {
     if is_toml_name(file) {
         with_double_quotes(typed)
+    } else if Settings::of_name(file).is_some_and(|settings| !settings.is_env()) && !typed.starts_with('/') {
+        with_list_names(typed)
     } else {
         typed.to_string()
     }
@@ -853,9 +856,6 @@ fn removes_twin(source: &Source, tree: &Tree, problem: &Problem) -> Option<Strin
     }
     let is_meant = |double: &DoubleKey| Some(tree.place(tree.node(double.second).span.start)) == problem.place;
     let first = tree.double_keys().into_iter().find(is_meant)?.first;
-    if tree.is_settings() && tree.value(first).ends_with("[]") {
-        return None;
-    }
     let first = tree.place(tree.node(first).span.start);
     let leads_to = |column| tree.locate_line(first.line, column).ok();
     let place = if leads_to(None).is_some_and(|found| leads_to(Some(first.column)) == Some(found)) {
@@ -871,6 +871,9 @@ fn removes_twin(source: &Source, tree: &Tree, problem: &Problem) -> Option<Strin
 
 /// ymlio does not make a list of a single entry, because the program that reads the file may not take one.
 fn needs_a_list(source: &Source, tree: &Tree, document: usize, list: &Address) -> String {
+    if tree.is_settings() {
+        return "only a name with [] at its end is a list".into();
+    }
     let dash = "every item of a list has a dash in front of it";
     if source.name == STANDARD_INPUT {
         return dash.into();

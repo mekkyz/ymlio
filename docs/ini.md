@@ -78,6 +78,26 @@ $ ymlio paths logging.conf
 "handlers.file"."log.level"	info
 ```
 
+PHP and npm make a list of the lines with a name such as `extension[]`. In a path, `[0]` is the first of them and `[+]` a new one:
+
+<!-- file: php/modules.ini -->
+```ini
+[php]
+extension[] = curl
+extension[] = gd
+```
+
+```console
+$ ymlio set php/modules.ini 'php.extension[][+]' intl
+changed php/modules.ini (1 line added, 3 stay exactly as they are)
+$ ymlio paths php/modules.ini
+php."extension[]"[0]	curl
+php."extension[]"[1]	gd
+php."extension[]"[2]	intl
+$ ymlio delete php/modules.ini 'php.extension[][0]'
+changed php/modules.ini (1 line removed, 3 stay exactly as they are)
+```
+
 If a key and a section are both called `home`, `home.title` works, and `set` with `home` changes the key. `delete` and `rename` need a line
 there, as in `ymlio delete app.ini:3`.
 
@@ -192,12 +212,11 @@ error: app.ini: programs do not agree how the new value of server.port is writte
 - A value that goes on in the next line, with an indent or a `\`. The files of Python tools do not have this stop.
 - A key that differs from another one only in upper and lower case, because many programs see one key there.
 - A key that is there twice. `ymlio delete app.ini:12` deletes the one on line 12.
-- A key such as `a[]`, of which PHP and npm make a list. `get` and `set` cannot name one of its lines, but `delete app.ini:12` can.
 
 ## What does not work
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing.
-- `diff` and `log` need every name to be there once.
+- `diff` and `log` compare a name that is there twice line by line, but not a file in which a key and a section have the same name.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - Every value is a text, also `8080` and `yes`.
 

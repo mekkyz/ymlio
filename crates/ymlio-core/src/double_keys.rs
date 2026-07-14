@@ -76,15 +76,7 @@ impl Tree<'_> {
         if let Some(problem) = self.key_and_section(first, second) {
             return problem;
         }
-        let is_list = self.is_settings() && self.value(first).ends_with("[]");
         let [first, second] = [first, second].map(|key| self.place_of(key));
-        if is_list {
-            let message = format!(
-                "{what} is on line {} and on line {}, because [] makes a list",
-                first.line, second.line
-            );
-            return Problem::new("double-key", message, "'ymlio paths' shows all of its values").at(second);
-        }
         let message = format!(
             "{what} appears twice, on line {} and on line {}",
             first.line, second.line

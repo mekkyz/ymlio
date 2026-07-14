@@ -181,6 +181,90 @@ fn a_note_names_the_values_of_the_same_section_that_use_a_key() {
     assert!(!run.messages.contains("old name"), "{}", run.messages);
 }
 
+/// PHP and npm make a list of the lines with a name such as `extension[]`.
+#[test]
+fn a_name_with_brackets_is_a_list() {
+    const PHP: &str =
+        "[php]\n; the modules\nextension[] = curl\nextension[]=gd\nmemory = 1\n\nextension[] = \"zip\" ; z\n";
+    let place = Workplace::new(&[("a.ini", PHP), ("old.ini", PHP), (".npmrc", "ca[]=\"a\"\nca[]=\"b\"\n")]);
+    for (arguments, expected) in [
+        (
+            vec!["get", "a.ini", "php.extension[]"],
+            "extension[] = curl\nextension[]=gd\nextension[] = \"zip\" ; z\n",
+        ),
+        (vec!["get", "a.ini", "php.extension[][1]"], "gd\n"),
+        (vec!["get", "a.ini", "php.extension[].1"], "gd\n"),
+        (vec!["get", "a.ini", "/php/extension[]/2"], "zip\n"),
+        (vec!["get", "a.ini", "php.\"extension[]\"[*]"], "curl\ngd\nzip\n"),
+        (vec!["get", "--path", "a.ini:7"], "php.\"extension[]\"[2]\n"),
+        (vec!["get", ".npmrc", "ca[][1]"], "b\n"),
+        (
+            vec!["get", "a.ini", "php.memory", "--where", "php.extension[][1]=gd"],
+            "1\n",
+        ),
+        (
+            vec!["paths", "a.ini", "php.extension[]"],
+            "php.\"extension[]\"[0]\tcurl\nphp.\"extension[]\"[1]\tgd\nphp.\"extension[]\"[2]\tzip\n",
+        ),
+    ] {
+        assert_eq!(place.run(&arguments).says(0, &[]).output, expected, "{arguments:?}");
+    }
+    let run = place.run(&["get", "a.ini", "php", "--format", "json"]);
+    assert!(
+        run.output
+            .contains("{\"extension[]\": [\"curl\", \"gd\", \"zip\"], \"memory\": \"1\"}"),
+        "{}",
+        run.output
+    );
+    for (arguments, new) in [
+        (
+            vec!["set", "a.ini", "php.extension[][1]", "xml"],
+            PHP.replace("gd", "xml"),
+        ),
+        (vec!["set", "a.ini:7", "xml"], PHP.replace("zip", "xml")),
+        (
+            vec!["set", "a.ini", "php.extension[][+]", "xml"],
+            format!("{PHP}extension[] = xml\n"),
+        ),
+        (vec!["set", "a.ini", "php.zend[][+]", "x"], format!("{PHP}zend[] = x\n")),
+        (vec!["set", "a.ini", "php.zend[]", "x"], format!("{PHP}zend[] = x\n")),
+        (
+            vec!["set", "a.ini", "php.extension[][*]", "x"],
+            PHP.replace("curl", "x").replace("gd", "x").replace("zip", "x"),
+        ),
+        (
+            vec!["delete", "a.ini", "php.extension[][1]"],
+            PHP.replace("extension[]=gd\n", ""),
+        ),
+        (
+            vec!["delete", "a.ini", "php.extension[][0]", "php.extension[][2]"],
+            "[php]\n; the modules\nextension[]=gd\nmemory = 1\n".into(),
+        ),
+        (
+            vec!["delete", "a.ini", "php.extension[]"],
+            "[php]\n; the modules\nmemory = 1\n".into(),
+        ),
+        (
+            vec!["rename", "a.ini", "php.extension[]", "ext[]"],
+            PHP.replace("extension[]", "ext[]"),
+        ),
+    ] {
+        place.write("a.ini", PHP);
+        place.run(&arguments).says(0, &[]);
+        assert_eq!(place.read("a.ini"), new, "{arguments:?}");
+    }
+    place.write(
+        "a.ini",
+        &PHP.replace("gd\n", "gd2\n").replace("memory", "a = 1\na = 2\nmemory"),
+    );
+    place.write("old.ini", &PHP.replace("memory", "a = 1\na = 3\nmemory"));
+    let run = place.run(&["diff", "old.ini", "a.ini"]);
+    assert_eq!(
+        (run.code, run.output.as_str()),
+        (1, "~ php.\"extension[]\"[1]: gd -> gd2\n~ php.a[1]: 3 -> 2\n")
+    );
+}
+
 #[test]
 fn a_key_and_a_section_can_have_the_same_name() {
     const BOTH: &str = "home = Start\n\n[home]\ntitle = Hi\n\n[other]\na = 1\n";
@@ -301,11 +385,18 @@ fn what_programs_read_differently_stays_as_it_is() {
             vec!["set", "setup.cfg", "options.requires", "a\nb"],
             "has more than one line",
         ),
-        (vec!["set", "twice.ini", "s.\"c[]\"", "1"], "names with [] are a list"),
-        (vec!["get", "twice.ini", "s.\"c[]\""], "because [] makes a list"),
         (
-            vec!["delete", "twice.ini", "s.\"c[]\""],
-            "ymlio delete twice.ini:8 takes the one on line 8",
+            vec!["set", "twice.ini", "s.c[]", "1"],
+            "s.\"c[]\"[0] is the first one, and s.\"c[]\"[+] a new one",
+        ),
+        (
+            vec!["set", "twice.ini", "s.b[+]", "1"],
+            "only a name with [] at its end is a list",
+        ),
+        (vec!["set", "twice.ini", "s.c[][2]", "1"], "the list has 2 items"),
+        (
+            vec!["get", "twice.ini", "s.a"],
+            "ymlio delete twice.ini:2 removes the first one",
         ),
         (vec!["sort", "app.ini", "server"], "this is an INI file"),
     ] {
@@ -392,6 +483,15 @@ fn diff_and_log_know_the_values() {
         run.output,
         run.messages
     );
+    for typed in ["s.t.log.level", "\"s.t\".\"log.level\"", "/s.t/log.level"] {
+        let run = place.run(&["log", "app.ini", typed]);
+        assert!(
+            run.output.contains("info  first"),
+            "{typed} {}{}",
+            run.output,
+            run.messages
+        );
+    }
     let run = place.run(&["log", ".npmrc", "--patch"]);
     assert!(
         run.output.contains("_authToken") && !run.output.contains("hunter"),

@@ -11,7 +11,7 @@ use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Tree};
+use ymlio_core::{Problem, Settings, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",
@@ -84,7 +84,15 @@ fn run(call: &Call) -> Result<Answer> {
         has_lines: call.has("patch"),
     };
     // looked up in the file of today, so that they mean the same as in every other command
-    if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
+    let in_sections = Settings::of_name(&named.file).is_some();
+    if let Some(wanted) = wanted.as_ref().filter(|_| in_sections && named.line.is_none())
+        && let Ok(source) = Source::read(call, &named.file)
+        && let Ok(tree) = source.any_tree()
+        && let Ok((_, path)) = choice.one(call, &source, &tree, wanted)
+    {
+        // s.t.log.level can be a key with a dot, and a removed one stays as it is typed
+        request.path = Some(path.to_string());
+    } else if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
         let tree = source.any_tree()?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
