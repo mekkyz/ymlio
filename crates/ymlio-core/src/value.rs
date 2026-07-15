@@ -18,7 +18,7 @@ impl Tree<'_> {
             return toml::value(node, raw);
         }
         if self.is_settings() {
-            return settings::value(node.style, raw);
+            return settings::value(self.settings(), node.style, raw);
         }
         match node.style {
             _ if node.kind == Kind::Alias => Cow::Borrowed(self.alias(id)),

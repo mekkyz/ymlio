@@ -45,10 +45,17 @@ impl Settings {
     /// What the name of a file says about it. A `.conf` file can be something else, see [`Settings::of`].
     pub fn of_name(name: &str) -> Option<Settings> {
         let file = file_of(name);
-        let is_aws = name.replace('\\', "/").ends_with(".aws/credentials");
+        let place = name.replace('\\', "/");
+        let is_aws = place.ends_with(".aws/credentials");
+        // also .git/modules/lib/config and ~/.config/git/config
+        let is_git = file == "config" && place.contains(".git/") || place.ends_with("git/config");
         let (form, has_passwords) = match file.as_str() {
             _ if is_env_name(name) => (Form::Env, true),
             ".npmrc" => (Form::Npm, true),
+            // a url can have a token in it
+            ".gitconfig" | "gitconfig" => (Form::Git, true),
+            _ if is_git => (Form::Git, true),
+            ".gitmodules" | ".lfsconfig" => (Form::Git, false),
             ".pypirc" => (Form::Python, true),
             ".my.cnf" | ".odbc.ini" | "odbc.ini" => (Form::Ini, true),
             _ if is_aws => (Form::Ini, true),
@@ -192,6 +199,12 @@ mod tests {
             (".pypirc", ini, Some((Form::Python, true))),
             ("/home/me/.aws/credentials", ini, Some((Form::Ini, true))),
             ("credentials", ini, None),
+            ("a/.gitconfig", ini, Some((Form::Git, true))),
+            (".git/config", ini, Some((Form::Git, true))),
+            ("shop/.git/modules/lib/config", ini, Some((Form::Git, true))),
+            (".config/git/config", ini, Some((Form::Git, true))),
+            (".gitmodules", ini, Some((Form::Git, false))),
+            ("config", ini, None),
         ] {
             assert_eq!(of(name, text), expected, "{name} {text:?}");
         }

@@ -131,10 +131,42 @@ changed setup.cfg (1 line added, 8 stay exactly as they are)
 `set` replaces a value of several lines with one line, and `delete` takes all of its lines. ymlio does not write a new value with several
 lines.
 
+## Files of git
+
+`.gitconfig`, `.git/config` and `.gitmodules` are read as git does it, with the names that `git config` has. `[remote "origin"]` is
+`remote.origin`:
+
+<!-- file: .gitmodules -->
+```ini
+[submodule "lib/cart"]
+	path = lib/cart
+	url = https://git.example/cart.git
+[submodule "lib/mail"]
+	path = lib/mail
+	url = https://git.example/mail.git
+```
+
+```console
+$ ymlio get .gitmodules 'submodule[*].url'
+https://git.example/cart.git
+https://git.example/mail.git
+$ ymlio set .gitmodules submodule.lib/cart.branch main
+note: .gitmodules: submodule.lib/cart.branch is a new key
+changed .gitmodules (1 line added, 6 stay exactly as they are)
+$ ymlio get .gitmodules submodule.lib/cart
+	path = lib/cart
+	url = https://git.example/cart.git
+	branch = main
+```
+
+A key that is there several times, such as `remote.origin.fetch`, is a list: `[0]` is the first line, and `[+]` adds one. Quotes and `\` are
+written where git needs them. `rename .git/config remote.origin upstream` changes only the header, and a note names the lines that still use
+the old name. ymlio does not look into the files that `[include]` names.
+
 ## Files with a token
 
-`.npmrc`, `.pypirc`, `.my.cnf`, `odbc.ini` and `.aws/credentials` often have a password or a token in them. As for
-[`.env` files](env.md#what-is-never-shown), only `get` shows a value there:
+`.npmrc`, `.pypirc`, `.my.cnf`, `odbc.ini`, `.aws/credentials`, `.gitconfig` and `.git/config` often have a password or a token in them. As
+for [`.env` files](env.md#what-is-never-shown), only `get` shows a value there:
 
 <!-- file: .npmrc -->
 ```ini
@@ -175,11 +207,11 @@ $ ymlio get nginx.conf events.worker_connections
 error: nginx.conf: this is neither YAML nor INI, because it has no line such as [section]
 ```
 
-In `my.cnf`, lines with `!include` and `!includedir` stay where they are. ymlio does not look into the files that they name, and a value there
-can win over the one that you set.
+In `my.cnf`, lines with `!include` and `!includedir` stay where they are. ymlio does not look into the files that they name, and a value
+there can win over the one that you set.
 
-`php.ini`, `.gitconfig`, `.editorconfig`, `.properties` and the files of systemd such as `shop.service` have rules of their own, and ymlio does
-not know them. For `.gitconfig` there is `git config`.
+`php.ini`, `.editorconfig`, `.properties` and the files of systemd such as `shop.service` have rules of their own, and ymlio does not know
+them.
 
 ## Programs do not agree
 

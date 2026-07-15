@@ -13,6 +13,8 @@ What changed for users of ymlio, the newest version first.
 - The same commands work in [INI files](docs/ini.md) such as `app.ini`, `setup.cfg` and `.npmrc`, with paths such as `server.port`, and in
   `.conf`, `.cfg` and `.cnf` files that are INI. `set` stops where programs would read the new line in different ways. Of `.npmrc`, `.pypirc`
   and others that often have a token in them, only `get` shows a value.
+- They work in `.gitconfig`, `.git/config` and [`.gitmodules`](docs/ini.md#files-of-git) too, with the names that `git config` has, such as
+  `remote.origin.url`.
 - The modules for Python and JavaScript read and change `.env` and INI files too.
 - `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
   [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.

@@ -3,6 +3,7 @@
 //! Programs read them in different ways. A line is changed only if the usual programs agree on the new one.
 
 mod change;
+mod git;
 mod names;
 mod tree;
 
@@ -15,6 +16,7 @@ use crate::change::Edit;
 use crate::lines::{blanks_before, line_end, next_line, skip_blanks, slice, text_start};
 use crate::problem::{Problem, Result};
 use crate::text::{Lines, Span};
+use std::ops::Range;
 
 /// How a file with a `key = value` on each line is read.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -35,6 +37,8 @@ enum Form {
     Python,
     /// `.npmrc`, where a key such as `//registry.npmjs.org/:_authToken` has a `:` in it.
     Npm,
+    /// `.gitconfig`, where `[remote "origin"]` is a section in a section.
+    Git,
 }
 
 const PASSWORDS: &str = "the message does not show the line, because it could be a password";
@@ -86,7 +90,11 @@ impl Settings {
 
     /// For a message, such as `an INI file`.
     pub fn language(self) -> &'static str {
-        if self.is_env() { "a .env file" } else { "an INI file" }
+        match self.form {
+            Form::Env => "a .env file",
+            Form::Git => "a config file of git",
+            _ => "an INI file",
+        }
     }
 
     /// For two versions of a file, which are compared line by line where a name is there twice.
@@ -99,7 +107,46 @@ impl Settings {
 
     /// `extension[]` is a list for PHP and npm.
     fn makes_list(self, key: &str, count: usize) -> bool {
-        matches!(self.form, Form::Ini | Form::Npm) && key.ends_with("[]") || self.has_all_lists && count > 1
+        matches!(self.form, Form::Ini | Form::Npm) && key.ends_with("[]")
+            || (self.has_all_lists || self.form == Form::Git) && count > 1
+    }
+
+    /// The names of a section in a path, each with its place in the header. Only git has two.
+    fn names_of(self, section: &str) -> Vec<(Range<usize>, String)> {
+        match self.form {
+            Form::Git => git::names(section),
+            _ => vec![(0..section.len(), section.to_string())],
+        }
+    }
+
+    /// Equal for two names of a section that are the same one, and for the start of a path that leads there.
+    fn id_of<'name>(self, names: impl IntoIterator<Item = &'name str>) -> Vec<String> {
+        let mut names: Vec<String> = names.into_iter().map(str::to_string).collect();
+        if let Some(first) = names.first_mut().filter(|_| self.form == Form::Git) {
+            first.make_ascii_lowercase();
+        }
+        names
+    }
+
+    fn id_of_section(self, section: Option<&str>) -> Vec<String> {
+        let names = section.map(|section| self.names_of(section)).unwrap_or_default();
+        self.id_of(names.iter().map(|(_, name)| name.as_str()))
+    }
+
+    /// Equal for two keys that are always the same one.
+    fn id_of_key(self, key: &str) -> String {
+        match self.form {
+            Form::Git => key.to_ascii_lowercase(),
+            _ => key.to_string(),
+        }
+    }
+
+    /// What a program reads.
+    fn plain(self, written: &str) -> String {
+        match self.form {
+            Form::Git => git::value(written),
+            _ => written.to_string(),
+        }
     }
 
     /// A name that every program can read.
@@ -110,6 +157,7 @@ impl Settings {
             Form::Env => return !name.is_empty() && name.bytes().all(is_letter) && !is_number(name),
             Form::Ini | Form::Python => b"-.",
             Form::Npm => b"-.:/@[]",
+            Form::Git => return git::is_key(name),
         };
         let name = match self.form {
             Form::Ini => name.strip_suffix("[]").unwrap_or(name),
@@ -120,7 +168,7 @@ impl Settings {
 
     /// `Port` and `port` are the same key for Python and git.
     fn is_same_name(self, one: &str, two: &str) -> bool {
-        one == two || matches!(self.form, Form::Ini | Form::Python) && one.eq_ignore_ascii_case(two)
+        one == two || matches!(self.form, Form::Ini | Form::Python | Form::Git) && one.eq_ignore_ascii_case(two)
     }
 
     fn doubt_of(self, text: &str, entry: &Entry, value: &str) -> Option<&'static str> {
@@ -134,6 +182,7 @@ impl Settings {
                 Some("some programs start a comment at this ; or #")
             }
             (Form::Ini, _) if has_comment(text, entry) => Some(COMMENT),
+            (Form::Git, _) if entry.value.is_none() => Some("git reads a name without = as true"),
             _ => None,
         }
     }
@@ -148,10 +197,10 @@ impl Settings {
         };
         let mut at = text_start(text);
         while at < text.len() {
-            at = if self.is_env() {
-                reading.env_line(at)?
-            } else {
-                reading.ini_line(at, self.form)?
+            at = match self.form {
+                Form::Env => reading.env_line(at)?,
+                Form::Git => reading.git_line(at)?,
+                form => reading.ini_line(at, form)?,
             };
         }
         Ok(reading)

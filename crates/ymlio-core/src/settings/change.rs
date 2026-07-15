@@ -1,7 +1,7 @@
 //! Changes in `.env` and INI files.
 
 use super::tree::{is_at, parse_settings, parts_of};
-use super::{BY_HAND, COMMENT, Entry, Form, Reading, Section, Settings, around_key, edit, has_comment, slice_of};
+use super::{BY_HAND, COMMENT, Entry, Form, Reading, Section, Settings, around_key, edit, git, has_comment, slice_of};
 use crate::change::{Action, Change, Edit, apply};
 use crate::editor::Done;
 use crate::expected::Checked;
@@ -144,17 +144,25 @@ impl<'text> Open<'text> {
         let path = self.tree.path_in_settings(&steps).unwrap_or_else(|| path.clone());
         let is_key = |step: &&Step| step.as_key().is_some();
         let keys = path.steps().iter().take_while(is_key).count();
-        let is_env = self.settings.is_env();
-        let is_right = (1..=if is_env { 1 } else { 2 }).contains(&keys) && path.steps().len() <= keys + 1;
+        let most = match self.settings.form {
+            Form::Env => 1,
+            Form::Git => 3,
+            _ => 2,
+        };
+        let is_right = (1..=most).contains(&keys) && path.steps().len() <= keys + 1;
         if is_right {
             return Ok(path);
         }
-        let (message, hint) = match is_env {
-            true => (
+        let (message, hint) = match self.settings.form {
+            Form::Env => (
                 "a .env file has only names, and nothing is below a name",
                 "write one name such as PORT",
             ),
-            false => (
+            Form::Git => (
+                "a config file of git has only sections with keys in them",
+                "write a path such as remote.origin.url",
+            ),
+            _ => (
                 "an INI file has only sections with keys in them",
                 "write a path such as server.port",
             ),
@@ -196,7 +204,8 @@ impl<'text> Open<'text> {
     }
 
     fn path_of_section(&self, section: &Section) -> Path {
-        Path::from_iter([Step::Key(section.name.to_string())])
+        let names = self.settings.names_of(section.name).into_iter();
+        names.map(|(_, name)| Step::Key(name)).collect()
     }
 
     fn path_of_entry(&self, at: usize) -> Path {
@@ -213,14 +222,22 @@ impl<'text> Open<'text> {
         value.map_or_else(Path::default, |value| path_of(&self.tree, value))
     }
 
-    /// The entries with the same key in the same section.
-    fn twins(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
-        let own = self.reading.entries.get(at);
-        let entries = self.reading.entries.iter().enumerate();
-        let is_twin = move |entry: &Entry| own.is_some_and(|own| own.section == entry.section && own.key == entry.key);
-        entries
-            .filter(move |(number, entry)| *number != at && is_twin(entry))
-            .map(|(number, _)| number)
+    fn is_same_section(&self, one: Option<&str>, two: Option<&str>) -> bool {
+        one == two || self.settings.id_of_section(one) == self.settings.id_of_section(two)
+    }
+
+    /// True if another entry has the same key in the same section.
+    fn has_twin(&self, at: usize) -> bool {
+        let Some(own) = self.reading.entries.get(at) else {
+            return false;
+        };
+        let key = self.settings.id_of_key(own.key);
+        let mut entries = self.reading.entries.iter().enumerate();
+        entries.any(|(number, entry)| {
+            number != at
+                && self.settings.id_of_key(entry.key) == key
+                && self.is_same_section(own.section, entry.section)
+        })
     }
 
     /// The edit, and the number of the entry that it changes, or `None` for a new one.
@@ -233,8 +250,9 @@ impl<'text> Open<'text> {
         let found = match (self.tree.find(0, place), place.steps()) {
             (Ok(found), _) => Some(found),
             // home = 1 beside [home]
-            (Err(problem), [Step::Key(key)]) if problem.code == "double-key" => {
-                Some(self.tree.key_beside_section(key).ok_or(problem)?)
+            (Err(problem), [around @ .., Step::Key(key)]) if problem.code == "double-key" => {
+                let map = self.tree.find(0, &around.iter().cloned().collect())?.value;
+                Some(self.tree.key_beside_section(map, key).ok_or(problem)?)
             }
             (Err(problem), steps) => {
                 let is_new = problem.is_missing() && steps.last().is_some_and(|step| step.as_key().is_some());
@@ -270,6 +288,12 @@ impl<'text> Open<'text> {
                 );
                 Err(Problem::new("whole-list", message, hint))
             }
+            // git takes one more line for every key
+            Kind::Scalar if list.is_some() && self.settings.form == Form::Git => {
+                let entry = self.entry_of(id).and_then(|at| self.reading.entries.get(at));
+                let (edit, notes) = self.add_behind(entry.ok_or_else(other_data)?, &name, value)?;
+                Ok((edit, notes, None))
+            }
             // a scalar has no items
             _ if list.is_some() => Err(self
                 .tree
@@ -295,9 +319,19 @@ impl<'text> Open<'text> {
         if let Some(doubt) = entry.doubt {
             return Err(stop(doubt));
         }
+        let is_git = self.settings.form == Form::Git;
         let Some(span) = entry.value else {
-            return Err(stop("the line has no ="));
+            if !is_git {
+                return Err(stop("the line has no ="));
+            }
+            let (written, notes) = self.settings.written(name, value)?;
+            let end = entry.key_span.end as usize;
+            return Ok((edit(Span::new(end, end), format!(" = {written}")), notes));
         };
+        if is_git && git::is_quoted(slice_of(self.text, span)) {
+            let written = git::written(value, true).ok_or_else(|| no_form(name))?;
+            return Ok((edit(span, written), Vec::new()));
+        }
         let comment = (self.settings.form == Form::Ini && has_comment(self.text, entry)).then(|| Note::new(COMMENT));
         let comment = comment.map(|note| note.at(self.reading.place(entry.span)));
         if let Some(quote) = entry.quote
@@ -313,7 +347,8 @@ impl<'text> Open<'text> {
         let around = usize::from(entry.quote.is_some());
         let whole = Span::new(span.start as usize - around, span.end as usize + around);
         // A= and then a comment
-        let gap = if span.is_empty() && slice(self.text, span.end as usize, whole.end as usize + 1) == "#" {
+        let behind = slice(self.text, whole.end as usize, self.text.len());
+        let gap = if span.is_empty() && (behind.starts_with('#') || is_git && behind.starts_with(';')) {
             " "
         } else {
             ""
@@ -335,8 +370,13 @@ impl<'text> Open<'text> {
     }
 
     fn check_line_before(&self, last: &Entry, name: &str) -> Result<()> {
-        let is_open = slice_of(self.text, last.span).trim_end().ends_with('\\');
-        if is_open && matches!(self.settings.form, Form::Env | Form::Ini) {
+        let ends_open = slice_of(self.text, last.span).trim_end().ends_with('\\');
+        let is_open = match self.settings.form {
+            Form::Env | Form::Ini => ends_open,
+            Form::Python | Form::Npm => false,
+            Form::Git => last.doubt.is_some(),
+        };
+        if is_open {
             let message = format!("{name} has no safe place, the line before ends with \\");
             return Err(Problem::new("unsure-value", message, BY_HAND));
         }
@@ -346,7 +386,11 @@ impl<'text> Open<'text> {
     /// The part of a line in front of its value, with the blanks of another entry.
     fn beginning_like(&self, like: &Entry, key: &str) -> String {
         let [before, between] = around_key(self.text, like);
-        let between = if self.settings.is_env() { "=" } else { between };
+        let between = match like.value {
+            _ if self.settings.is_env() => "=",
+            Some(_) => between,
+            None => " = ",
+        };
         format!("{before}{key}{between}")
     }
 
@@ -364,10 +408,16 @@ impl<'text> Open<'text> {
         notes.push(Note::new(format!("{name} is a new key")));
         let (section, key) = self.home(path, creates)?;
         if !settings.is_usual_name(key) {
-            let message = format!("{name} is no name that every program can read");
-            return Err(Problem::new("wrong-key", message, "a name has letters, digits and _"));
+            let (reader, sign) = match settings.form {
+                Form::Git => ("git", "-"),
+                _ => ("every program", "_"),
+            };
+            let message = format!("{name} is no name that {reader} can read");
+            let hint = format!("a name has letters, digits and {sign}");
+            return Err(Problem::new("wrong-key", message, hint));
         }
-        let is_beside = |entry: &&Entry| entry.section == section;
+        let section = section.as_deref();
+        let is_beside = |entry: &&Entry| self.is_same_section(entry.section, section);
         let beside: Vec<&Entry> = reading.entries.iter().filter(is_beside).collect();
         if let Some(last) = beside.last() {
             self.check_line_before(last, &name)?;
@@ -390,23 +440,32 @@ impl<'text> Open<'text> {
             );
             return Err(Problem::new("double-key", message, BY_HAND).at(reading.place(other.span)));
         }
-        let header = section.and_then(|name| reading.sections.iter().rfind(|section| section.name == name));
+        let is_header = |header: &&Section| section.is_some() && self.is_same_section(Some(header.name), section);
+        let header = reading.sections.iter().rfind(is_header);
         let at = match (settings.form, beside.last(), header) {
             (Form::Env, ..) => text.len(),
             (_, Some(last), _) => last.span.end as usize,
             (_, None, Some(header)) => header.end,
             (_, None, None) => text.len(),
         };
+        if let Some(last) = reading.entries.last().filter(|_| at == text.len()) {
+            self.check_line_before(last, &name)?;
+        }
         let beginning = match beside.iter().rev().find(|entry| entry.value.is_some()) {
             Some(like) => self.beginning_like(like, key),
             None if matches!(settings.form, Form::Env | Form::Npm) => format!("{key}="),
+            None if settings.form == Form::Git => {
+                let like = reading.entries.iter().find(|entry| entry.value.is_some());
+                like.map_or_else(|| format!("\t{key} = "), |like| self.beginning_like(like, key))
+            }
             None => format!("{key} = "),
         };
         let line = format!("{beginning}{written}");
         let newline = first_break(text);
         let line = match section {
             Some(section) if header.is_none() => {
-                let gap = if text.trim().is_empty() { "" } else { newline };
+                let has_gap = !text.trim().is_empty() && settings.form != Form::Git;
+                let gap = if has_gap { newline } else { "" };
                 format!("{gap}[{section}]{newline}{line}")
             }
             _ => line,
@@ -414,43 +473,68 @@ impl<'text> Open<'text> {
         Ok((edit(Span::new(at, at), self.as_line(at, &line)), notes))
     }
 
-    /// The section and the name of a new key.
-    fn home<'path>(&self, path: &'path Path, creates: bool) -> Result<(Option<&'path str>, &'path str)> {
+    /// The section as it is written in a header, and the name of a new key.
+    fn home<'path>(&self, path: &'path Path, creates: bool) -> Result<(Option<String>, &'path str)> {
         let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
         let name = name_of(path);
-        match keys.as_slice() {
-            [key] => {
-                let has_own = self.reading.entries.iter().any(|entry| entry.section.is_none());
-                if self.reading.sections.is_empty() || has_own || self.settings.form == Form::Npm {
-                    return Ok((None, key));
-                }
-                let message = format!("{name} has no section, and all keys of this file have one");
-                Err(Problem::new("no-section", message, "write the path as section.key"))
-            }
-            [section, key] if creates || self.reading.sections.iter().any(|known| known.name == *section) => {
-                Ok((Some(section), key))
-            }
-            // the program knows how --create is written
-            _ => {
-                let message = format!("there is no section for {name}. The rest of the path is missing too");
-                Err(Problem::new("missing-steps", message, ""))
-            }
+        let Some((key, around @ [first, ..])) = keys.split_last() else {
+            let has_own = self.reading.entries.iter().any(|entry| entry.section.is_none());
+            let is_usual = self.reading.sections.is_empty() || has_own;
+            let key = keys
+                .first()
+                .filter(|_| is_usual && self.settings.form != Form::Git || self.settings.form == Form::Npm);
+            return key.map(|key| (None, *key)).ok_or_else(|| {
+                let message = match self.settings.form {
+                    Form::Git => format!("{name} has no section, and git needs one"),
+                    _ => format!("{name} has no section, and all keys of this file have one"),
+                };
+                Problem::new("no-section", message, "write the path as section.key")
+            });
+        };
+        let id = self.settings.id_of(around.iter().copied());
+        let mut sections = self.reading.sections.iter();
+        if let Some(known) = sections.rfind(|section| self.settings.id_of_section(Some(section.name)) == id) {
+            return Ok((Some(known.name.to_string()), key));
         }
+        if !creates {
+            // the program knows how --create is written
+            let message = format!("there is no section for {name}. The rest of the path is missing too");
+            return Err(Problem::new("missing-steps", message, ""));
+        }
+        let section = match around.get(1) {
+            _ if self.settings.form == Form::Git && !git::is_word(first) => {
+                let message = format!("{first} is no name for a section");
+                return Err(Problem::new("wrong-key", message, "it has letters, digits and -"));
+            }
+            Some(part) if part.contains(char::is_control) => {
+                let message = "a name in a header cannot have a line break in it";
+                return Err(Problem::new("wrong-key", message, ""));
+            }
+            Some(part) => format!("{first} {}", git::with_quotes(part)),
+            None => (*first).to_string(),
+        };
+        Ok((Some(section), key))
     }
 
     /// Reads the new text again. Only the wanted value may be different.
     fn prove(&self, text: &str, path: &Path, value: &str, changed: Option<usize>) -> Result<()> {
         let after = self.settings.read(text).map_err(|_| other_data())?;
         let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
+        let settings = self.settings;
+        let (key, around) = keys.split_last().ok_or_else(other_data)?;
+        let (key, section) = (settings.id_of_key(key), settings.id_of(around.iter().copied()));
         let is_new = |entry: &Entry| {
-            entry.section.into_iter().chain([entry.key]).eq(keys.iter().copied())
-                && entry.value.is_some_and(|span| slice_of(text, span) == value)
+            settings.id_of_key(entry.key) == key
+                && settings.id_of_section(entry.section) == section
+                && entry
+                    .value
+                    .is_some_and(|span| settings.plain(slice_of(text, span)) == value)
         };
-        let expected = all_lines(&self.reading, |number, _| Some(number) != changed);
+        let expected = all_lines(settings, &self.reading, |number, _| Some(number) != changed);
         let is_right = |(place, entry): (usize, &Entry)| {
             changed.is_none_or(|changed| changed == place)
                 && is_new(entry)
-                && all_lines(&after, |number, _| number != place) == expected
+                && all_lines(settings, &after, |number, _| number != place) == expected
         };
         let is_proven = after.entries.iter().enumerate().any(is_right);
         if is_proven { Ok(()) } else { Err(other_data()) }
@@ -481,6 +565,9 @@ impl<'text> Open<'text> {
         let Some(owner) = self.reading.entries.get(own) else {
             return Vec::new();
         };
+        if self.settings.form == Form::Git {
+            return Vec::new();
+        }
         let name = owner.key;
         let for_python = format!("%({name})s");
         let is_used = |value: &str| {
@@ -525,6 +612,10 @@ fn delete_entries(open: &Open, path: &Path, entries: &[usize]) -> Result<Done> {
 fn delete_entry(open: &Open, at: usize) -> Result<(String, Vec<Note>)> {
     let (settings, reading, text) = (open.settings, &open.reading, open.text);
     let entry = reading.entries.get(at).ok_or_else(other_data)?;
+    if entry.is_beside_header(text) {
+        let message = format!("{} is on the line of its section", open.path_of_entry(at));
+        return Err(Problem::new("unsure-value", message, BY_HAND).at(reading.place(entry.span)));
+    }
     open.check_end(at, true)?;
     let next = reading.entries.get(at + 1);
     let is_followed = next.is_some_and(|next| next.span.start == entry.span.end);
@@ -540,8 +631,12 @@ fn delete_entry(open: &Open, at: usize) -> Result<(String, Vec<Note>)> {
     };
     let span = without_double_gap(text, Span::new(start, entry.span.end as usize));
     let after = apply(text, &[edit(span, String::new())])?;
-    check_rest(settings, &after, &all_lines(reading, |number, _| number != at))?;
-    if open.twins(at).next().is_none() {
+    check_rest(
+        settings,
+        &after,
+        &all_lines(settings, reading, |number, _| number != at),
+    )?;
+    if !open.has_twin(at) {
         notes.extend(open.users(at, "is gone, but this value uses it"));
     }
     Ok((after, notes))
@@ -550,7 +645,7 @@ fn delete_entry(open: &Open, at: usize) -> Result<(String, Vec<Note>)> {
 /// The header with all keys below it, in every part of the file.
 fn delete_section(open: &Open, path: &Path) -> Result<Done> {
     let (settings, reading, text) = (open.settings, &open.reading, open.text);
-    let parts = parts_of(reading, path);
+    let parts = parts_of(reading, settings, path);
     let is_inside = |include: &&Span| {
         let mut parts = parts.iter();
         parts.any(|(section, end)| (section.start..*end).contains(&(include.start as usize)))
@@ -565,38 +660,48 @@ fn delete_section(open: &Open, path: &Path) -> Result<Done> {
         let mut parts = parts.iter();
         !parts.any(|(section, end)| (section.start..*end).contains(&(entry.span.start as usize)))
     };
-    let expected = all_lines(reading, is_kept);
-    let edits = parts.iter().map(|(section, end)| {
+    let expected = all_lines(settings, reading, is_kept);
+    let mut spans: Vec<Span> = Vec::new();
+    for (section, end) in parts {
         let start = comments_above(settings, text, section.start).unwrap_or(section.start);
-        let end = end_with_comments(settings, text, *end);
-        edit(without_double_gap(text, Span::new(start, end)), String::new())
-    });
-    let after = apply(text, &edits.collect::<Vec<Edit>>())?;
+        let span = without_double_gap(text, Span::new(start, end_with_comments(settings, text, end)));
+        match spans.last_mut().filter(|last| last.end >= span.start) {
+            Some(last) => last.end = last.end.max(span.end),
+            None => spans.push(span),
+        }
+    }
+    let edits: Vec<Edit> = spans.into_iter().map(|span| edit(span, String::new())).collect();
+    let after = apply(text, &edits)?;
     check_rest(settings, &after, &expected)?;
     done(settings, after, change(path, Action::Delete), Vec::new())
 }
 
 /// The section, the key and the line of the entries.
-type Lines = Vec<(Option<String>, String)>;
+type Lines = Vec<(Vec<String>, String)>;
 
-fn all_lines(reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Lines {
+fn all_lines(settings: Settings, reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Lines {
     let entries = reading.entries.iter().enumerate();
     let entries = entries.filter(|(number, entry)| is_wanted(*number, entry));
     let line = |(_, entry): (usize, &Entry)| {
         let line = slice_of(reading.text, entry.span).trim_end().to_string();
-        (entry.section.map(str::to_string), line)
+        (settings.id_of_section(entry.section), line)
     };
     let includes = reading.includes.iter();
-    let includes = includes.map(|include| (None, slice_of(reading.text, *include).to_string()));
+    let includes = includes.map(|include| (Vec::new(), slice_of(reading.text, *include).to_string()));
     entries.map(line).chain(includes).collect()
 }
 
 fn check_rest(settings: Settings, after: &str, expected: &Lines) -> Result<()> {
-    if all_lines(&settings.read(after)?, |_, _| true) == *expected {
+    if all_lines(settings, &settings.read(after)?, |_, _| true) == *expected {
         Ok(())
     } else {
         Err(other_data())
     }
+}
+
+fn no_form(name: &str) -> Problem {
+    let message = format!("the new value of {name} has a character that no value can have");
+    Problem::new("no-form", message, "")
 }
 
 fn other_data() -> Problem {
@@ -659,30 +764,63 @@ fn comments_above(settings: Settings, text: &str, start: usize) -> Option<usize>
 
 fn rename_section(open: &Open, path: &Path, name: &str) -> Result<Done> {
     let (settings, reading) = (open.settings, &open.reading);
+    let is_git = settings.form == Form::Git;
     let old = name_of(path);
     let stop = |reason: String| {
         let message = format!("the section {old} cannot be renamed: {reason}");
         Problem::new("wrong-key", message, "")
     };
-    let is_wrong = |letter: char| letter.is_control() || matches!(letter, '[' | ']' | '#' | ';');
-    if name.is_empty() || name.trim() != name || name.contains(is_wrong) {
+    let is_wrong = |letter: char| letter.is_control() || !is_git && matches!(letter, '[' | ']' | '#' | ';');
+    let is_part = path.steps().len() > 1;
+    if name.is_empty() || name.trim() != name || name.contains(is_wrong) || is_git && !is_part && !git::is_word(name) {
         return Err(stop("this is no name for a section".into()));
     }
-    let is_there = |section: &&Section| section.name == name && name != old;
+    let last = path.steps().len().saturating_sub(1);
+    let old_id = settings.id_of(path.steps().iter().filter_map(Step::as_key));
+    let new_path = path.steps().iter().take(last).filter_map(Step::as_key).chain([name]);
+    let new_id = settings.id_of(new_path);
+    let id_of = |section: &Section| settings.id_of_section(Some(section.name));
+    let is_there = |section: &&Section| new_id != old_id && id_of(section).starts_with(&new_id);
     if let Some(other) = reading.sections.iter().find(is_there) {
         let line = reading.place(other.name_span).line;
         return Err(stop(format!("{name} is there already, on line {line}")));
     }
-    let edits = reading.sections.iter().filter(|section| section.name == old);
-    let edits: Vec<Edit> = edits.map(|section| edit(section.name_span, name.to_string())).collect();
+    let mut edits = Vec::new();
+    for section in reading
+        .sections
+        .iter()
+        .filter(|section| id_of(section).starts_with(&old_id))
+    {
+        let names = settings.names_of(section.name);
+        let (place, _) = names.get(last).ok_or_else(other_data)?;
+        let written = match slice(section.name, place.start, place.end).starts_with('"') {
+            true if is_part => git::with_quotes(name),
+            _ if is_part => return Err(stop("its header has an old form, with a dot".into())),
+            _ => name.to_string(),
+        };
+        let start = section.name_span.start as usize;
+        edits.push(edit(Span::new(start + place.start, start + place.end), written));
+    }
     let after = apply(open.text, &edits)?;
-    let mut expected = all_lines(reading, |_, _| true);
-    let sections = expected.iter_mut().filter_map(|(section, _)| section.as_mut());
-    let old_ones = sections.filter(|section| **section == old);
-    old_ones.for_each(|section| *section = name.to_string());
+    let mut expected = all_lines(settings, reading, |_, _| true);
+    for (section, _) in expected.iter_mut().filter(|(section, _)| section.starts_with(&old_id)) {
+        section.splice(..new_id.len(), new_id.iter().cloned());
+    }
     check_rest(settings, &after, &expected)?;
     let changes = change(path, Action::Rename(name.to_string()));
-    done(settings, after, changes, Vec::new())
+    let old = path.steps().last().and_then(Step::as_key).filter(|_| is_git && is_part);
+    let using = reading.entries.iter().filter(|entry| {
+        let value = entry.value.map(|value| settings.plain(slice_of(open.text, value)));
+        value
+            .zip(old)
+            .is_some_and(|(value, old)| value == old || value.contains(&format!("/{old}/")))
+    });
+    let note = |entry: &Entry| {
+        let message = format!("{} is {name} now, but this value still has the old name", name_of(path));
+        let note = Note::new(message).at(reading.place(entry.span));
+        note.advise(Advice::ChangeOthers)
+    };
+    done(settings, after, changes, using.map(note).collect())
 }
 
 fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Result<Done> {
@@ -698,13 +836,18 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
         open.check_end(*at, false)?;
     }
     if !settings.is_usual_name(name) {
-        let others = if settings.is_env() { " and _" } else { ", _, - and ." };
+        let others = match settings.form {
+            Form::Env => " and _",
+            Form::Git => " and -",
+            _ => ", _, - and .",
+        };
         let reason = format!("a name that every program can read has only letters, digits{others}");
         return Err(stop(reason));
     }
     let mut others = reading.entries.iter().enumerate();
     let is_there = |(number, other): &(usize, &Entry)| {
-        !entries.contains(number) && other.section == first.section && settings.is_same_name(other.key, name)
+        let is_near = || open.is_same_section(other.section, first.section);
+        !entries.contains(number) && settings.is_same_name(other.key, name) && is_near()
     };
     if let Some((_, other)) = others.find(is_there) {
         let line = reading.place(other.span).line;
@@ -750,6 +893,7 @@ impl Settings {
                 (Form::Env, Some('\'')) => !value.contains(['\'', '\\']),
                 (Form::Env, Some('"')) => !value.contains(['"', '\\', '$', '`']),
                 (Form::Env, Some(_)) => false,
+                (Form::Git, _) => false,
                 (Form::Python, _) => {
                     // ` #` is a comment for tox and pytest, and a part of the value for all others
                     let has_blank = |at: usize| self.has_passwords || slice(value, 0, at).ends_with([' ', '\t']);
@@ -767,6 +911,10 @@ impl Settings {
     }
 
     fn written(self, name: &str, value: &str) -> Result<(String, Vec<Note>)> {
+        if self.form == Form::Git {
+            let written = git::written(value, false).ok_or_else(|| no_form(name))?;
+            return Ok((written, Vec::new()));
+        }
         if self.fits(value, None) {
             return Ok((value.to_string(), Vec::new()));
         }

@@ -1,6 +1,6 @@
 //! `.env` and INI in the same tree as YAML, so paths, conditions and answers are the same.
 
-use super::{Entry, Form, Reading, Section, Settings, slice_of};
+use super::{Entry, Form, Reading, Section, Settings, git, slice_of};
 use crate::cut::Shown;
 use crate::find::Found;
 use crate::lines::slice;
@@ -61,32 +61,47 @@ type Part = (TokenKind, Span);
 /// A map for each section, and a list for a key that makes one. Returns the parts of the text with a meaning.
 fn add_nodes(nodes: &mut Nodes, root: NodeId, settings: Settings, reading: &Reading) -> Vec<Part> {
     let mut parts = Vec::new();
-    let mut maps: HashMap<&str, NodeId> = HashMap::new();
-    let mut lists: HashMap<(Option<&str>, &str), NodeId> = HashMap::new();
-    let mut counts: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+    let mut maps: HashMap<Vec<String>, NodeId> = HashMap::new();
+    let mut lists: HashMap<(Vec<String>, String), NodeId> = HashMap::new();
+    let mut counts: HashMap<(Vec<String>, String), usize> = HashMap::new();
+    let name_of = |entry: &Entry| (settings.id_of_section(entry.section), settings.id_of_key(entry.key));
     for entry in &reading.entries {
-        *counts.entry((entry.section, entry.key)).or_default() += 1;
+        *counts.entry(name_of(entry)).or_default() += 1;
     }
     let mut sections = reading.sections.iter().peekable();
     let mut map = root;
     for entry in reading.entries.iter().map(Some).chain([None]) {
         let start = entry.map_or(u32::MAX, |entry| entry.span.start) as usize;
         while let Some(section) = sections.next_if(|section| section.start <= start) {
-            parts.push((TokenKind::Plain, section.name_span));
-            map = *maps.entry(section.name).or_insert_with(|| {
-                let key = nodes.add(node(Kind::Scalar, Style::Plain, section.name_span));
-                let map = nodes.add(node(Kind::Map, Style::Block, Span::new(section.start, section.end)));
-                append(nodes, root, key);
-                append(nodes, root, map);
-                map
-            });
+            let id = settings.id_of_section(Some(section.name));
+            map = root;
+            for (depth, (name, _)) in settings.names_of(section.name).into_iter().enumerate() {
+                let from = section.name_span.start as usize;
+                let name = Span::new(from + name.start, from + name.end);
+                let style = match depth {
+                    0 => Style::Plain,
+                    _ if slice_of(reading.text, name).starts_with('"') => Style::Single,
+                    _ => Style::Literal,
+                };
+                parts.push((TokenKind::Plain, name));
+                let owner = map;
+                map = *maps
+                    .entry(id.iter().take(depth + 1).cloned().collect())
+                    .or_insert_with(|| {
+                        let key = nodes.add(node(Kind::Scalar, style, name));
+                        let map = nodes.add(node(Kind::Map, Style::Block, Span::new(section.start, section.end)));
+                        append(nodes, owner, key);
+                        append(nodes, owner, map);
+                        map
+                    });
+            }
         }
         let Some(entry) = entry else { break };
-        let Some((value, style)) = value_of(settings, entry) else {
+        let Some((value, style)) = value_of(settings, reading.text, entry) else {
             continue;
         };
         parts.push((TokenKind::Plain, entry.key_span));
-        let name = (entry.section, entry.key);
+        let name = name_of(entry);
         let list = lists.get(&name).copied();
         let owner = list.unwrap_or_else(|| {
             let key = nodes.add(node(Kind::Scalar, Style::Plain, entry.key_span));
@@ -111,10 +126,14 @@ fn add_nodes(nodes: &mut Nodes, root: NodeId, settings: Settings, reading: &Read
     parts
 }
 
-fn value_of(settings: Settings, entry: &Entry) -> Option<(Span, Style)> {
+fn value_of(settings: Settings, text: &str, entry: &Entry) -> Option<(Span, Style)> {
     match (entry.value, entry.quote) {
         (Some(value), Some('"')) => Some((with_quotes(entry, value), Style::Double)),
         (Some(value), Some(_)) => Some((with_quotes(entry, value), Style::Single)),
+        (Some(value), None) if settings.form == Form::Git => {
+            let is_plain = !slice_of(text, value).contains(['"', '\\']);
+            Some((value, if is_plain { Style::Plain } else { Style::Double }))
+        }
         (Some(value), None) => Some((value, Style::Plain)),
         // such as skip-networking in my.cnf
         (None, _) if !settings.is_env() => {
@@ -163,19 +182,19 @@ impl Tree<'_> {
         Some(Note::new(doubt).at(reading.place(entry.span)))
     }
 
-    /// The section, if a key above all sections has the same name.
-    pub(crate) fn section_beside_key(&self, name: &str) -> Option<Found> {
-        self.key_and_section_of(name).map(|(_, section)| section)
+    /// The section, if a key beside it has the same name.
+    pub(crate) fn section_beside_key(&self, map: NodeId, name: &str) -> Option<Found> {
+        self.key_and_section_of(map, name).map(|(_, section)| section)
     }
 
-    /// The key above all sections, if a section has the same name.
-    pub(crate) fn key_beside_section(&self, name: &str) -> Option<Found> {
-        self.key_and_section_of(name).map(|(key, _)| key)
+    /// The key, if a section beside it has the same name.
+    pub(crate) fn key_beside_section(&self, map: NodeId, name: &str) -> Option<Found> {
+        self.key_and_section_of(map, name).map(|(key, _)| key)
     }
 
-    fn key_and_section_of(&self, name: &str) -> Option<(Found, Found)> {
-        let root = self.first_root().filter(|_| self.is_settings())?;
-        let named = self.entries(root).filter(|(key, _)| self.value(*key) == name);
+    fn key_and_section_of(&self, map: NodeId, name: &str) -> Option<(Found, Found)> {
+        self.settings()?;
+        let named = self.entries(map).filter(|(key, _)| self.value(*key) == name);
         let found = named.map(|(key, value)| Found {
             key: Some(key),
             value,
@@ -192,7 +211,7 @@ impl Tree<'_> {
     /// `home = 1` and `[home]` are two things.
     pub(crate) fn key_and_section(&self, first: NodeId, second: NodeId) -> Option<Problem> {
         let name = self.value(first);
-        self.section_beside_key(&name)
+        self.section_beside_key(self.parent(first)?, &name)
             .filter(|found| found.key == Some(second))?;
         let [key, section] = [first, second].map(|key| self.place(self.node(key).span.start));
         let message = format!(
@@ -231,13 +250,15 @@ impl Tree<'_> {
             let is_first = |other: &&&Entry| {
                 let is_same = entry.key == other.key
                     || settings.form == Form::Python && settings.is_same_name(entry.key, other.key);
-                other.section == entry.section && is_same && !settings.makes_list(entry.key, 1)
+                settings.id_of_section(other.section) == settings.id_of_section(entry.section)
+                    && is_same
+                    && !settings.makes_list(entry.key, 2)
             };
             let Some(first) = entries.iter().take(number).find(is_first) else {
                 continue;
             };
             let what = match settings.form {
-                Form::Env | Form::Npm => "programs take the last one",
+                Form::Env | Form::Npm | Form::Git => "programs take the last one",
                 Form::Ini => "some programs take the last one, and others refuse the file",
                 Form::Python => "the tools of Python refuse the file",
             };
@@ -298,6 +319,9 @@ impl Tree<'_> {
     fn path_of_names(&self, steps: &[&Step]) -> Option<Path> {
         let (settings, reading) = (self.settings()?, self.reading_of_settings()?);
         let keys: Vec<&str> = steps.iter().filter_map(|step| step.as_key()).collect();
+        if settings.form == Form::Git {
+            return self.path_in_git(&keys);
+        }
         let mut joined = vec![keys.join(".")];
         if steps.iter().any(|step| matches!(step, Step::Pointer(_))) {
             // //registry.npmjs.org/:_authToken looks like a JSON Pointer
@@ -334,6 +358,37 @@ impl Tree<'_> {
             }
             _ => None,
         }
+    }
+
+    /// The first name is the section and the last one the key. What is between them is one name, also with dots in it.
+    fn path_in_git(&self, keys: &[&str]) -> Option<Path> {
+        let root = self.first_root()?;
+        let (first, rest) = keys.split_first()?;
+        let named = |map: Option<NodeId>, is_name: &dyn Fn(&str) -> bool| {
+            let mut entries = self.entries(map?);
+            entries
+                .find(|(key, _)| is_name(&self.value(*key)))
+                .map(|(key, value)| (self.value(key).into_owned(), value))
+        };
+        let (first, section) = named(Some(root), &|name| name.eq_ignore_ascii_case(first))
+            .map_or_else(|| ((*first).to_string(), None), |(name, map)| (name, Some(map)));
+        let is_map = |id: &NodeId| self.node(*id).kind == Kind::Map;
+        let mut path = vec![first];
+        let whole = rest.join(".");
+        if let Some((part, _)) = named(section, &|name| name == whole).filter(|(_, map)| is_map(map)) {
+            path.push(part);
+        } else if let Some((key, parts)) = rest.split_last() {
+            let part = parts.join(".");
+            let map = if parts.is_empty() {
+                section
+            } else {
+                path.push(part.clone());
+                named(section, &|name| name == part).map(|(_, map)| map).filter(is_map)
+            };
+            let known = named(map, &|name| name.eq_ignore_ascii_case(key));
+            path.push(known.map_or_else(|| (*key).to_string(), |(name, _)| name));
+        }
+        Some(path.into_iter().map(Step::Key).collect())
     }
 
     fn reading_of_settings(&self) -> Option<Reading<'_>> {
@@ -420,7 +475,15 @@ fn with_quotes(entry: &Entry, value: Span) -> Span {
 
 /// The text between the quotes, or all lines of a value for Python. Escapes stay, because programs read them in different
 /// ways.
-pub(crate) fn value(style: Style, raw: &str) -> Cow<'_, str> {
+pub(crate) fn value(settings: Option<Settings>, style: Style, raw: &str) -> Cow<'_, str> {
+    if settings.is_some_and(|settings| settings.form == Form::Git) {
+        return match style {
+            Style::Double => git::value(raw).into(),
+            Style::Single => git::name_in_quotes(raw).into(),
+            Style::Literal => raw.to_ascii_lowercase().into(),
+            _ => raw.into(),
+        };
+    }
     match style {
         Style::Single | Style::Double => raw.get(1..raw.len().saturating_sub(1)).unwrap_or_default().into(),
         _ if raw.contains('\n') => {
@@ -435,8 +498,10 @@ pub(crate) fn value(style: Style, raw: &str) -> Cow<'_, str> {
 /// Equal for two values that the usual programs read in the same way.
 pub(crate) fn meaning(tree: &Tree, id: NodeId) -> String {
     let node = tree.node(id);
-    let text = value(node.style, tree.raw(node.span));
+    let text = tree.value(id);
+    let is_git = tree.settings().is_some_and(|settings| settings.form == Form::Git);
     let mark = match node.style {
+        Style::Double | Style::Plain if is_git => "",
         Style::Double if text.contains(['\\', '$']) => "\"",
         Style::Plain if text.contains(['\\', '$', '#', '`']) => " ",
         Style::Empty => "\0",
@@ -459,35 +524,42 @@ pub(crate) fn show(tree: &Tree, path: &Path) -> Result<Shown> {
         text: tree.text().to_string(),
         single: None,
     };
-    let Some(reading) = tree.reading_of_settings().filter(|_| !path.is_empty()) else {
+    let (Some(settings), Some(reading)) = (tree.settings(), tree.reading_of_settings()) else {
         return Ok(whole());
     };
+    if path.is_empty() {
+        return Ok(whole());
+    }
     let text = if node.kind == Kind::List {
         let starts: Vec<u32> = tree.children(id).map(|item| tree.node(item).span.start).collect();
         let is_item = |entry: &&Entry| starts.iter().any(|start| is_at(entry, *start));
         let items = reading.entries.iter().filter(is_item);
         items.map(|entry| slice_of(tree.text(), entry.span)).collect()
     } else {
-        let parts = parts_of(&reading, path).into_iter();
+        let is_whole = |section: &Section| settings.names_of(section.name).len() == path.steps().len();
+        // the sections in a section are shown with their headers
+        let start = |section: &Section| if is_whole(section) { section.end } else { section.start };
+        let parts = parts_of(&reading, settings, path).into_iter();
         parts
-            .map(|(section, end)| slice(tree.text(), section.end, end))
+            .map(|(section, end)| slice(tree.text(), start(section), end))
             .collect()
     };
     Ok(Shown { text, single: None })
 }
 
-/// Every part of a section with the end of its last key.
+/// Every part of a section with the end of its last key. For git, the sections in it too.
 pub(super) fn parts_of<'reading, 'text>(
     reading: &'reading Reading<'text>,
+    settings: Settings,
     path: &Path,
 ) -> Vec<(&'reading Section<'text>, usize)> {
-    let name = path.steps().first().and_then(Step::as_key);
+    let wanted = settings.id_of(path.steps().iter().filter_map(Step::as_key));
     let mut parts = Vec::new();
     for (number, section) in reading.sections.iter().enumerate() {
         let next = reading.sections.get(number + 1).map_or(usize::MAX, |next| next.start);
         let is_inside = |entry: &&Entry| (section.end..next).contains(&(entry.span.start as usize));
         let last = reading.entries.iter().rfind(is_inside);
-        if Some(section.name) == name {
+        if settings.id_of_section(Some(section.name)).starts_with(&wanted) {
             parts.push((section, last.map_or(section.end, |entry| entry.span.end as usize)));
         }
     }

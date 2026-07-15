@@ -57,7 +57,7 @@ impl Tree<'_> {
         for (depth, step) in path.steps().iter().enumerate() {
             let next = self.next(found, step);
             let is_last = depth + 1 == path.steps().len();
-            if !is_last && let Some(section) = step.as_key().and_then(|key| self.section_beside_key(key)) {
+            if !is_last && let Some(section) = step.as_key().and_then(|key| self.section_beside_key(found.value, key)) {
                 found = section;
                 continue;
             }

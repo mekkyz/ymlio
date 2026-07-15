@@ -45,10 +45,10 @@ comment or a part of a text. The exit code is 1 then.
   text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
 
 **Version 1.6 makes one exception**, for `.env` and INI
-- A file with a name such as `.env`, `.env.local`, `web.env`, `app.ini` or `setup.cfg` is read as what it is, and so is a `.conf`, `.cfg` or
-  `.cnf` file that [is INI](ini.md#which-files-are-ini). If it is YAML with a map or a list, it is
-  read as YAML as before. An empty file, or one with only comments, is no YAML any more: `set .env PORT 80` writes `PORT=80` there. Before, it
-  was `PORT: 80`, which most programs cannot read in such a file.
+- A file with a name such as `.env`, `.env.local`, `web.env`, `app.ini`, `setup.cfg` or `.gitconfig` is read as what it is, and so is a
+  `.conf`, `.cfg` or `.cnf` file that [is INI](ini.md#which-files-are-ini). If it is YAML with a map or a list, it is read as YAML as
+  before. An empty file, or one with only comments, is no YAML any more: `set .env PORT 80` writes `PORT=80` there. Before, it was
+  `PORT: 80`, which most programs cannot read in such a file.
 - `lint` can find something in a `.env` or INI file. Before, a file with `A=1` in it was a single text in YAML, and always fine.
 
 **Only a major version (2.0) may change or remove**
