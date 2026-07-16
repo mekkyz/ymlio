@@ -74,7 +74,7 @@ broken.yml:1: possible repair: write "Note: read this"
   + 1 | title: "Note: read this"
 
   With this change the file can be read. Nothing was written, ymlio lint broken.yml --repair writes it.
-  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
+  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line, ymlio lint broken.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -131,7 +131,9 @@ Leave out files and folders with these names, also patterns and paths such as `c
 
 ### `--repair`
 
-Write the possible repair of a broken file.
+`--repair <NUMBER>`
+
+Write the possible repair, `=2` for the second one.
 
 ### `--dry-run`
 

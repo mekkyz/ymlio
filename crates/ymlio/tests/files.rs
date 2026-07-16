@@ -1154,3 +1154,40 @@ fn a_removed_folder_has_its_line_in_the_file() {
         ],
     );
 }
+
+/// The first repair is only the most likely one.
+#[test]
+fn the_second_possible_repair_can_be_written_too() {
+    const TEXT: &str = "prices:\n  small: 4\n large: 9\nnote: x\n";
+    let place = Workplace::new(&[("p.yml", TEXT)]);
+    place.run(&["lint", "p.yml"]).says(
+        1,
+        &[
+            "ymlio lint p.yml --repair writes it.\n",
+            "Another possible repair",
+            ", ymlio lint p.yml --repair=2 writes it\n",
+        ],
+    );
+    for (flag, expected) in [
+        ("--repair", "  large"),
+        ("--repair=1", "  large"),
+        ("--repair=2", "large"),
+    ] {
+        for arguments in [["lint", "p.yml", flag], ["lint", flag, "p.yml"]] {
+            place.write("p.yml", TEXT);
+            let ran = place.run(&arguments);
+            ran.says(0, &["A repair is a guess", "changed p.yml (1 line changed"]);
+            assert!(!ran.messages.contains("writes it"), "{}", ran.messages);
+            assert_eq!(place.read("p.yml"), TEXT.replace(" large", expected), "{flag}");
+        }
+    }
+    place.write("p.yml", TEXT);
+    for (flag, words) in [
+        ("--repair=9", "possible repairs known, nothing was written"),
+        ("--repair=0", "--repair=0 is no number of a repair"),
+        ("--repair=x", "--repair=x is no number of a repair"),
+    ] {
+        place.run(&["lint", "p.yml", flag]).expect(2, "", &[words]);
+    }
+    assert_eq!(place.read("p.yml"), TEXT);
+}

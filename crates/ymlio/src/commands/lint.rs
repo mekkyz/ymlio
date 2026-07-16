@@ -2,8 +2,8 @@
 
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::many::is_several;
-use super::{Entry, Group, dry_run, switch};
-use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, is_safe};
+use super::{Entry, Group, dry_run, option};
+use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, json_of, read, settle, shown_name};
@@ -64,7 +64,12 @@ A .toml file is checked as TOML if you name it or a pattern such as *.toml. In a
 
 fn define(command: Command) -> Command {
     findings_arguments(command)
-        .arg(switch("repair", "Write the possible repair of a broken file"))
+        .arg(
+            option("repair", "NUMBER", "Write the possible repair, =2 for the second one")
+                .num_args(0..=1)
+                .require_equals(true)
+                .default_missing_value("1"),
+        )
         .arg(dry_run("With --repair: only show it, write nothing"))
 }
 
@@ -75,12 +80,12 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let format = format(call)?;
     let ignored = ignored::<Rule>(call)?;
-    if call.has("repair") {
+    if let Some(number) = call.value("repair") {
         match words.as_slice() {
             [name] if name != STANDARD_INPUT && !is_several(name) => {
                 // without a repair, the possible one is shown in any case
                 if !call.has("dry-run") {
-                    repair(call, name)?;
+                    repair(call, name, &number)?;
                 }
             }
             _ => {
@@ -184,8 +189,13 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(say_summary(&checked, names.len() - templates.len(), ""))
 }
 
-/// Writes the best repair and shows it. The rest of the command looks at the file after that.
-fn repair(call: &Call, name: &str) -> Result<()> {
+/// Writes a repair and shows it. The rest of the command looks at the file after that.
+fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
+    let is_number = |number: &usize| *number > 0;
+    let number = number.parse().ok().filter(is_number).ok_or_else(|| {
+        let message = format!("--repair={number} is no number of a repair");
+        Failure::wrong_use(message).tip("--repair writes the first one, and --repair=2 the second one")
+    })?;
     settle(name)?;
     let source = Source::read(call, name)?;
     let json = json_of(name);
@@ -205,10 +215,15 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());
     }
-    let best = tree.repairs().into_iter().next();
-    let is_known = best.is_some();
+    let mut choices = choices(&tree);
+    let is_known = !choices.is_empty();
+    if is_known && number > choices.len() {
+        let count = plural(choices.len(), "possible repair");
+        return Err(Failure::new(format!("only {count} known, nothing was written")).in_file(name));
+    }
+    let best = is_known.then(|| choices.swap_remove(number - 1));
     let best = best.filter(|best| !is_conflict(&tree) && is_safe(&tree, best, json));
-    let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
+    let (Some(best), Some(written)) = (best, explain_written(name, &tree, number - 1)) else {
         let reason = if is_conflict(&tree) {
             "one side of a merge conflict would be lost, so choose one yourself"
         } else if is_known {
