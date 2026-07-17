@@ -177,3 +177,45 @@ fn a_patch_names_the_quoted_merge_keys_that_are_left() {
     patch.says(0, &[note]);
     place.run(&["set", "j.json", "c.<<", "1", "-n"]).says(0, &[note]);
 }
+
+#[test]
+fn a_note_names_the_places_that_still_have_a_deleted_name() {
+    const TEXT: &str = "\
+services:
+  web:
+    image: db
+    depends_on: [db, cache]
+  job:
+    depends_on: {db: {condition: service_healthy}}
+  db:
+    image: postgres
+    environment: {db: 1}
+  cache:
+volumes: {db: }
+";
+    let place = Workplace::new(&[("c.yml", TEXT)]);
+    let note = "note: c.yml: db is gone, but it is still named at services.web.image, services.web.depends_on[0], services.job.depends_on.db, nothing \
+                changes there\n";
+    place.run(&["delete", "c.yml", "services.db"]).says(0, &[note]);
+    for (paths, expected) in [
+        (vec!["services.cache"], 1),
+        (vec!["services.cache", "services.web.depends_on[1]"], 0),
+        // nobody uses the name of a single value
+        (vec!["services.db.image"], 0),
+        (vec!["services.db.environment"], 0),
+        (vec!["services.web.depends_on"], 0),
+    ] {
+        place.write("c.yml", TEXT);
+        let ran = place.run(&[&["delete", "c.yml"], paths.as_slice()].concat());
+        assert_eq!(ran.code, 0);
+        assert_eq!(
+            ran.messages.matches("is still named at").count(),
+            expected,
+            "{paths:?} {}",
+            ran.messages
+        );
+    }
+    place.write("c.yml", TEXT);
+    let ran = place.run(&["delete", "c.yml", "services.db", "--format", "json"]);
+    ran.says(0, &["db is gone, but it is still named at"]);
+}

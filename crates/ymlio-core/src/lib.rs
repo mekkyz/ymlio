@@ -81,7 +81,7 @@ pub use anchors::{Anchors, Size};
 pub use change::{Action, Change, Changed, Edit, apply};
 pub use combine::{File, combine, combine_documents, extend};
 pub use cut::Shown;
-pub use delete::delete_order;
+pub use delete::{delete_order, still_named};
 pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};

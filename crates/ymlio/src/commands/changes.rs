@@ -19,7 +19,7 @@ use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Settings,
-    SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action, still_named,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -735,11 +735,14 @@ impl Deleted {
         Ok(self.places.insert(place, (document, path)).is_none())
     }
 
-    pub(super) fn still_there(&self, before: &Tree, after: &str) -> Option<Note> {
-        if self.has_items {
-            return None;
-        }
-        still_there(before, after, self.places.values().rev())
+    pub(super) fn still_there(&self, before: &Tree, after: &str) -> Vec<Note> {
+        let places = || self.places.values().rev();
+        let merged = (!self.has_items).then(|| still_there(before, after, places()));
+        merged
+            .flatten()
+            .into_iter()
+            .chain(still_named(before, after, places()))
+            .collect()
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
