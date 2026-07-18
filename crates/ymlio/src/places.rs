@@ -176,14 +176,22 @@ impl Wanted {
                 {
                     Some((_, "0")) => Failure::wrong_use(format!("{word} is not a line, the first one is 1")),
                     Some((file, end)) => Failure::wrong_use(format!("{end} is not a line of {file}"))
-                        .tip(format!("a line is a number, such as {file}:14")),
+                        .tip(format!("a line is a number, such as {file}:{}", a_line_of(file))),
                     None => Failure::wrong_use("PATH is missing")
                         .tip(format!("ymlio paths {} lists them", shell_word(word)))
-                        .tip(format!("a line works too, such as {word}:14")),
+                        .tip(format!("a line works too, such as {word}:{}", a_line_of(word))),
                 },
             ),
         }
     }
+}
+
+/// A line for an example, which a short file has too.
+fn a_line_of(file: &str) -> usize {
+    const USUAL: usize = 14;
+    let text = std::fs::read(file).unwrap_or_default();
+    let lines = text.split_inclusive(|byte| *byte == b'\n').take(USUAL).count();
+    if lines == 0 { USUAL } else { lines }
 }
 
 fn needs_one_value(call: &Call, file: &str, address: &Address) -> Failure {

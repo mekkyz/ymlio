@@ -610,13 +610,15 @@ impl Changing<'_> {
         let mut problem = about_value(call, request, value, problem);
         if problem.code == "missing-steps" {
             let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(now, document, address));
-            let (reason, _) = problem.message.split_once(". The rest").unwrap_or_default();
+            let reason = problem.message.split_once(". The rest");
+            let reason = reason.map_or(problem.message.as_str(), |(reason, _)| reason);
+            let all = if now.is_settings() { "it" } else { "all of it" };
             problem = Problem {
                 code: "no-such-key",
                 message: if is_star {
                     reason.to_string()
                 } else {
-                    format!("{}, --create adds all of it", problem.message)
+                    format!("{}, --create adds {all}", problem.message)
                 },
                 place: None,
                 hint: String::new(),

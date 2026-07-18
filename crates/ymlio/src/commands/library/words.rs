@@ -115,9 +115,7 @@ fn without_action(text: &str) -> Option<(String, Option<usize>)> {
 /// The sentence of the program, with the words of the language in place of its flags.
 pub(super) fn error_text(message: &Message, language: Language) -> String {
     let create = language.switch("create");
-    let mut text = message
-        .text
-        .replace("--create adds all of it", &format!("{create} adds all of it"));
+    let mut text = message.text.replace("--create adds ", &format!("{create} adds "));
     if let Some((sentence, list)) = text.split_once(", choose one with --document:\n") {
         text = match list.split_whitespace().next() {
             Some(first) => {

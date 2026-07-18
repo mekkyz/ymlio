@@ -498,7 +498,8 @@ impl<'text> Open<'text> {
         }
         if !creates {
             // the program knows how --create is written
-            let message = format!("there is no section for {name}. The rest of the path is missing too");
+            let around: Path = around.iter().map(|key| Step::Key((*key).to_string())).collect();
+            let message = format!("there is no section {around}");
             return Err(Problem::new("missing-steps", message, ""));
         }
         let section = match around.get(1) {

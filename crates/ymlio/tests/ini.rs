@@ -364,7 +364,10 @@ fn what_programs_read_differently_stays_as_it_is() {
             vec!["set", "app.ini", "server.PORT", "1", "--create"],
             "upper and lower case",
         ),
-        (vec!["set", "app.ini", "servr.port", "1"], "--create adds all of it"),
+        (
+            vec!["set", "app.ini", "servr.port", "1"],
+            "there is no section servr, --create adds it",
+        ),
         (vec!["set", "app.ini", "server", "1"], "name a key in it"),
         (vec!["set", "app.ini", "last.flag", "1"], "the line has no ="),
         (

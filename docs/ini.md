@@ -33,7 +33,7 @@ The comments, the quotes and the blanks around `=` stay, and a new key is writte
 
 ```console
 $ ymlio set app.ini cache.size 10
-error: app.ini: there is no section for cache.size. The rest of the path is missing too, --create adds all of it
+error: app.ini: there is no section cache, --create adds it
 $ ymlio set app.ini cache.size 10 --create --dry-run
 note: app.ini: cache.size is a new key
 --- app.ini

@@ -1191,3 +1191,10 @@ fn the_second_possible_repair_can_be_written_too() {
     }
     assert_eq!(place.read("p.yml"), TEXT);
 }
+
+#[test]
+fn a_tip_names_a_line_that_is_there() {
+    let place = Workplace::new(&[("a.yml", "a: 1\nb: 2\n"), ("long.yml", &"# x\n".repeat(20))]);
+    place.run(&["get", "a.yml"]).says(2, &["such as a.yml:2\n"]);
+    place.run(&["get", "long.yml"]).says(2, &["such as long.yml:14\n"]);
+}

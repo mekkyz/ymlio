@@ -149,7 +149,10 @@ fn value_from_input(call: &Call, named: &Named, count: usize) -> Result<String> 
     match (named.line, count) {
         (None, 0) => return Err(Failure::wrong_use("PATH is missing")),
         (None, 1) | (Some(_), 0) => {}
-        (None, _) => return Err(Failure::wrong_use("--stdin is for one PATH, without a VALUE behind it")),
+        (None, _) => {
+            let failure = Failure::wrong_use("--stdin is for one PATH, without a VALUE behind it");
+            return Err(failure.tip("all other values need a call of their own"));
+        }
         (Some(_), _) => {
             return Err(Failure::wrong_use(
                 "--stdin is for FILE:LINE alone, without a VALUE behind it",

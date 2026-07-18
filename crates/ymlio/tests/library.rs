@@ -644,6 +644,17 @@ fn a_number_from_javascript_can_have_lost_its_point() {
 }
 
 #[test]
+fn a_new_section_needs_the_word_of_the_language() {
+    let fields = format!(
+        "\"do\": \"change\", \"file\": \"app.ini\", \"text\": \"[s]\\na = 1\\n\", \"document\": null, \"steps\": [{}], \
+         \"create\": false, \"yaml\": false, \"replace\": false",
+        set("cache.ttl", "60")
+    );
+    let answer = ask(&Workplace::new(&[]), &fields);
+    answer.fails("app.ini: there is no section cache, create=True adds it", "null", true);
+}
+
+#[test]
 fn an_error_names_the_way_out_in_words_of_python() {
     let one = |step: String| change(COMPOSE, &[step], "");
     one(set("services.web.imgae", "1")).fails(
