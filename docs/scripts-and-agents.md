@@ -1,7 +1,7 @@
 # ymlio for scripts and AI agents
 
-Each command changes only the lines that it has to, so comments stay, and nobody has to read the whole file first or check it again
-afterwards. The examples below use this file:
+Each command changes only the lines that it has to, and comments stay. `ymlio paths` shows where a value is, so nobody has to read the
+whole file first.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -9,135 +9,91 @@ services:
   web:
     image: ghcr.io/shop/web:1.9 # set by the release
     ports: ["8080:80"]
+    environment:
+      - PORT=80
+    depends_on: [db]
   db:
     image: postgres:17
 ```
 
 | To | Command |
 |---|---|
-| list every value with its path | `ymlio paths compose.yml` |
+| list every value with its path | `ymlio paths compose.yml`, and `--depth 2` for an outline |
 | read a value | `ymlio get compose.yml services.web.image` |
-| change or add values | `ymlio set compose.yml services.web.image nginx:1.29 services.web.tty true` |
+| change or add values, all of them or none | `ymlio set compose.yml services.web.image nginx:1.29 services.web.tty true` |
+| add a key and the map around it, which is missing too | `ymlio set compose.yml services.cache.image redis:7 --create` |
 | add an item at the end of a list | `ymlio set compose.yml 'services.web.ports[+]' 8443:443` |
 | put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| ymlio patch compose.yml -` |
-| remove an entry with its comments | `ymlio delete compose.yml services.db` |
-| rename a key | `ymlio rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
+| change an item such as `- PORT=80` | `ymlio set compose.yml 'services.web.environment[PORT=]' PORT=8000` |
+| remove an entry with its comments | `ymlio delete compose.yml services.db`, a note says where its name still is, such as in `depends_on` |
+| rename a key | `ymlio rename compose.yml services.db data`, with the same note |
+| move an entry | `ymlio move compose.yml services.web.environment x-environment` |
+| set one password without showing it | `ymlio set .env DB_PASSWORD --stdin < password.txt`, a line break at the end is left out |
+| see what is really different | `ymlio diff old.yml new.yml` |
 | find out who changed a value, when and why | `ymlio log compose.yml services.web.image` |
-| find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
+| find out why a file does not load | `ymlio lint compose.yml`, `--repair` writes the repair that it shows, and `--repair=2` the second one, which gives other data |
 | find keys that Compose, Kubernetes or GitHub does not know | `ymlio validate compose.yml` |
 
-`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON and TOML files need a pattern such as
-`'packages/**/package.json'`. `--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one
-file:
+A new key in a map that is there needs no `--create`, but a new key in a folder or with a star does. A text stays a text. In place of
+anything else, and for a new key, `8080` is a number, `true` a switch and `'[a, b]'` a list, and `--text` makes a text of it.
 
-| To | Command |
+`FILE` can also be a folder, which means its `.yml` and `.yaml` files, or a pattern such as `'packages/**/package.json'`:
+
+| To change | Command |
 |---|---|
-| change one kind of object | `ymlio set k8s spec.replicas 3 --where kind=Deployment` |
-| change one object of a file, or remove it | `ymlio delete k8s/shop.yml --document Service/web` |
-| change a value only where it is still the old one | `ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
-| add a key where it is missing | `ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
-| give images a new tag | `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
+| one kind of object | `ymlio set k8s spec.replicas 3 --where kind=Deployment` |
+| all but one | `ymlio set k8s spec.replicas 3 --where kind=Deployment --without metadata.name=worker` |
+| one object of a file | `ymlio delete k8s/shop.yml --document Service/web` |
+| only what is still the old value | `ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
+| only where a key is missing | `ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
+| the tag of images | `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
 
-In a path, `[*]` is every entry and `[**]` any depth, `containers[name=web]` is the item with this name, and a key with a dot or a star is in
-double quotes: `'paths."@app/*"'`. [All about paths](path-syntax.md)
+`[*]` is every entry, `[**]` any depth, and `containers[name=web]` the item with this name. You can copy each path that `paths` prints, in
+single quotes if it has a bracket, a star or a quote in it. [All about paths](path-syntax.md)
 
-For a large file, start with an outline. `--depth 2` opens two steps, and shows how much is below:
+## Other files
 
-```console
-$ ymlio paths compose.yml --depth 2
-services.web	{2 keys}
-services.db	{1 key}
-```
-
-The same commands work in [JSON files](json.md) such as `tsconfig.json`, also with comments, and what they write there is always JSON.
-In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` work.
-In [`.env` files](env.md) and [INI files](ini.md), all of these but `sort` work. In `.env`, `.npmrc` and others that often have a password,
-only `get` shows a value. So a program or an agent can list the names and change a value, and no password gets into its log.
-
-## Try it first
-
-With `--dry-run`, nothing is written. `--format json` prints the change with its path and line:
-
-```console
-$ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --format json
-{
-  "written": false,
-  "changes": [
-    {"file": "compose.yml", "document": null, "path": "services.web.image", "change": "changed", "old": "ghcr.io/shop/web:1.9", "old_line": 3, "new": "ghcr.io/shop/web:2.0", "new_line": 3}
-  ],
-  "skipped": []
-}
-```
-
-Without `--dry-run`, `old` and `new` are missing, because a value could be a password in a public log. A new password is better not in the
-command at all: `ymlio set k8s/secret.yml stringData.password --stdin` takes it [from a pipe or a file](env.md#a-password-that-is-not-in-your-command).
-
-If nothing would change, `changes` is `[]`, and without JSON the standard output is empty.
-
-To change a value only if it is still the old one, name that with `--where`:
-
-```console
-$ ymlio set compose.yml services.db.image postgres:18 --where services.db.image=postgres:16 --format json 2> /dev/null
-{
-  "errors": [
-    {"message": "compose.yml: services.db.image has another value than postgres:16", "code": "other-value", "tips": ["ymlio get compose.yml services.db.image shows the values"], "command": null}
-  ]
-}
-```
-
-`code` is `other-value` then, and the exit code is 2.
-
-## Several changes at once
-
-`set` takes more than one pair of a path and a value, `delete` more than one path, and `patch` a list of operations. All of it is written or
-nothing.
+- [JSON](json.md) such as `tsconfig.json`: the same commands, and comments stay.
+- [TOML](toml.md) such as `Cargo.toml`, with paths such as `dependencies.serde.version`: `get`, `paths`, `set`, `delete`, `rename`, `sort`,
+  `lint`, `diff` and `log`. The version of a dependency becomes a text, also if it is `1`.
+- [`.env`](env.md) and [INI](ini.md) such as `app.ini`, `setup.cfg` and `.gitmodules`, with paths such as `server.port` and
+  `submodule.lib/ui.url`: the same without `sort`. Of files that often have a password, such as `.env` and `.npmrc`, only `get` shows a
+  value.
 
 ## Read the answer
 
-The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for an error. After an error nothing was written, also in a
-folder, unless only the answer could not be printed.
-
-A script can run `set`, `rename`, `move` and `sort` again: the second time, nothing changes and the exit code is 0. Only `[+]` adds one more
-item each time. `delete` gives 2 if the entry is gone already, but not for a path with a star, and `set` gives 2 if it looks for the old
-value, such as with `--where`.
-
-If ymlio knows the right key, the field `command` has your command corrected:
+A change shows no values, because one could be a password in a public log. `--dry-run` shows the new lines and writes nothing:
 
 ```console
-$ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
-{
-  "errors": [
-    {"message": "compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it", "code": null, "tips": ["did you mean ymlio set compose.yml services.web.image nginx:1.29 --format json"], "command": "ymlio set compose.yml services.web.image nginx:1.29 --format json"}
-  ]
-}
-```
-
-Values are on standard output and messages on standard error. Without a terminal, only `ymlio edit` can ask something. The fields and the
-exit codes [stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
-
-## Undo
-
-ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back. It also takes back everything
-else in the file that is not committed, so commit your own changes first:
-
-<!-- run
-git init -q . && git add . && git -c user.name=a -c user.email=a@example.com commit -qm start
--->
-```console
+$ ymlio set compose.yml services.db.image postgres:18 --dry-run
+--- compose.yml
++++ compose.yml (changed)
+@@ -6,4 +6,4 @@
+       - PORT=80
+     depends_on: [db]
+   db:
+-    image: postgres:17
++    image: postgres:18
+dry run, nothing was written (1 line changed, 8 stay exactly as they are)
 $ ymlio set compose.yml services.db.image postgres:18
-changed compose.yml (1 line changed, 5 stay exactly as they are)
-$ git restore compose.yml
-$ ymlio get compose.yml services.db.image
-postgres:17
+changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
+
+The exit code is 0 if all is right, also if it was right before, 1 for a finding or a difference, and 2 for an error. After an error nothing
+was written, also in a folder. `lint` gives 1 as long as it finds something, also after a repair.
+
+Values are on standard output, messages on standard error, and only `ymlio edit` asks something. `--format json` gives each change with its
+line, and for an error often the corrected command. All of this [stays the same](stability.md) in every version 1.x. There is more about
+[each field](programs.md#json) and [a second run](programs.md#exit-codes).
+
+There is no backup file: `git diff` shows a change, and `git restore` takes back all that is not committed.
 
 ## Tell an agent about it
 
 [SKILL.md](../skills/ymlio/SKILL.md) has the usual commands in the open form that many AI agents find by themselves. To use it, copy the
-folder `skills/ymlio` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough, because the first page
-of the help has the rest:
+folder `skills/ymlio` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough:
 
 ```text
-Change YAML and JSON files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
+Change YAML, JSON, TOML, .env and INI files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
 `ymlio --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
 ```
