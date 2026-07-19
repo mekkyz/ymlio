@@ -295,6 +295,49 @@ fn a_key_and_a_section_can_have_the_same_name() {
     }
 }
 
+#[test]
+fn diff_and_log_tell_a_key_from_a_section_with_the_same_name() {
+    const BOTH: &str = "home = Start\n\n[home]\ntitle = Hi\n";
+    let place = Workplace::new(&[
+        ("both.ini", BOTH),
+        ("other.ini", "home = End\n\n[home]\ntitle = Ho\n"),
+        ("key.ini", "home = Start\n"),
+        ("section.ini", "[home]\ntitle = Hi\n"),
+        ("section.yml", "home:\n  title: Hi\n"),
+    ]);
+    for (old, new, code, output) in [
+        ("both.ini", "both.ini", 0, "no difference in meaning\n"),
+        (
+            "both.ini",
+            "other.ini",
+            1,
+            "~ home: Start -> End\n~ home.title: Hi -> Ho\n",
+        ),
+        ("both.ini", "section.ini", 1, "- home: Start\n"),
+        ("key.ini", "both.ini", 1, "+ home: {title: Hi}\n"),
+        ("key.ini", "section.ini", 1, "- home: Start\n+ home: {title: Hi}\n"),
+        ("section.ini", "section.yml", 0, "no difference in meaning\n"),
+        ("section.yml", "section.ini", 0, "no difference in meaning\n"),
+    ] {
+        let run = place.run(&["diff", old, new]);
+        let shown = format!("{}{}", run.output, run.messages);
+        assert_eq!((run.code, shown.as_str()), (code, output), "{old} {new}");
+    }
+    commit(&place, &["both.ini"], "first");
+    place.write("both.ini", &BOTH.replace("Start", "End"));
+    commit(&place, &["both.ini"], "second");
+    let run = place.run(&["log", "both.ini", "home"]);
+    assert!(
+        run.output.contains("changed  home (key number 1)  Start -> End"),
+        "{}",
+        run.output
+    );
+    run.says(
+        0,
+        &["note: a key and a section have the same name, the key is the one with"],
+    );
+}
+
 /// The big distributions ship `my.cnf` like this.
 #[test]
 fn an_include_of_mysql_stays_where_it_is() {
@@ -448,6 +491,21 @@ fn lint_finds_what_is_there_twice() {
     assert!(lines[2].starts_with("twice.ini:6:1: a is there already on line 2, and some programs take the last one"));
 }
 
+/// In a new repository if there is none.
+fn commit(place: &Workplace, files: &[&str], message: &str) {
+    for arguments in [
+        &["init", "-q"][..],
+        &[&["add", "-f"], files].concat(),
+        &["commit", "-qm", message],
+    ] {
+        let mut command = Command::new("git");
+        command.current_dir(place.path("")).env("HOME", place.home());
+        command.args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"]);
+        let output = command.args(arguments).output();
+        assert!(output.is_ok_and(|output| output.status.success()), "{arguments:?}");
+    }
+}
+
 #[test]
 fn diff_and_log_know_the_values() {
     let place = place();
@@ -460,25 +518,12 @@ fn diff_and_log_know_the_values() {
         (run.code, run.output.as_str()),
         (1, "~ server.port: 80 -> 81\n- old.a: 1\n+ old.A: 1\n")
     );
-    let git = |arguments: &[&str]| {
-        let mut command = Command::new("git");
-        command.current_dir(place.path("")).env("HOME", place.home());
-        command.args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"]);
-        assert!(
-            command
-                .args(arguments)
-                .output()
-                .is_ok_and(|output| output.status.success())
-        );
-    };
-    git(&["init", "-q"]);
-    git(&["add", "-f", "app.ini", ".npmrc"]);
-    git(&["commit", "-qm", "first"]);
+    commit(&place, &["app.ini", ".npmrc"], "first");
     place.run(&["set", "app.ini", "server.port", "81"]).says(0, &[]);
     place
         .run(&["set", ".npmrc", "//registry.npmjs.org/:_authToken", "hunter3"])
         .says(0, &[]);
-    git(&["commit", "-qam", "second"]);
+    commit(&place, &["app.ini", ".npmrc"], "second");
     let run = place.run(&["log", "app.ini", "server.port"]);
     assert!(
         run.output.contains("changed  80 -> 81  second"),

@@ -208,6 +208,10 @@ impl Snapshot {
     }
 
     /// The other entries with the name of this one.
+    pub(super) fn settings(&self) -> Option<Settings> {
+        self.settings
+    }
+
     pub(super) fn doubles_of(&self, path: PathId) -> Option<&[PathId]> {
         self.doubles.get(&path).map(Vec::as_slice)
     }

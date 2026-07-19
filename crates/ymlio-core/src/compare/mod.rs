@@ -116,6 +116,16 @@ pub struct Report {
 
 /// Compares the data of two texts.
 pub fn compare(old: &Data, new: &Data) -> Report {
+    if old.tree.is_settings() == new.tree.is_settings() {
+        return compare_all(old, new);
+    }
+    match (old.without_sections(), new.without_sections()) {
+        (None, None) => compare_all(old, new),
+        (one, two) => compare_all(one.as_ref().unwrap_or(old), two.as_ref().unwrap_or(new)),
+    }
+}
+
+fn compare_all(old: &Data, new: &Data) -> Report {
     let mut comparison = Comparison {
         old,
         new,

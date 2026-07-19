@@ -248,7 +248,8 @@ error: app.ini: programs do not agree how the new value of server.port is writte
 ## What does not work
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing.
-- `diff` and `log` compare a name that is there twice line by line, but not a file in which a key and a section have the same name.
+- `diff` and `log` compare a name that is there twice line by line. If a key and a section have the same name, `log` calls
+  the key `home (key number 1)`.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - Every value is a text, also `8080` and `yes`.
 
