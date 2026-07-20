@@ -52,6 +52,47 @@ fn changes(report: &Json) -> Vec<String> {
 }
 
 #[test]
+fn a_change_names_its_object_only_in_json() {
+    let place = Workplace::new(&[
+        ("k/all.yml", &SHOP.replace("metadata", "n: 1\nmetadata")),
+        ("k/one.yml", "kind: Job\nmetadata: {name: load}\nn: 1\n"),
+        ("k/open.yml", "kind: Job\nmetadata: {name: \"{{ name }}\"}\nn: 1\n"),
+        ("k/plain.yml", "n: 1\n"),
+        ("patch.yml", "- {op: replace, path: /n, value: 2}\n"),
+    ]);
+    for (arguments, expected) in [
+        (
+            vec!["set", "k", "n", "2", "--all-documents"],
+            vec!["Deployment/web", "Service/web", "Job/load", "-", "-"],
+        ),
+        (vec!["set", "k/one.yml", "n", "2"], vec!["Job/load"]),
+        (
+            vec!["delete", "k/all.yml", "--document", "Service/web"],
+            vec!["Service/web"],
+        ),
+        (vec!["patch", "k/one.yml", "patch.yml"], vec!["Job/load"]),
+    ] {
+        let ran = place.run(&[&arguments[..], &["-n", "--format", "json"]].concat());
+        let report = read_json(&ran.output);
+        let object = |change: &Json| match change {
+            Json::Map(fields) => fields.iter().find_map(|(name, value)| match value {
+                Json::Text(text) if name == "object" => Some(text.clone()),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let changes = report.get("changes").list().iter();
+        let objects: Vec<_> = changes.map(|change| object(change).unwrap_or("-".into())).collect();
+        assert_eq!(objects, expected, "{arguments:?} {}{}", ran.output, ran.messages);
+    }
+    place.run(&["set", "k/o*.yml", "n", "2", "-n"]).expect(
+        0,
+        "k/one.yml:3   n  1 -> 2\nk/open.yml:3  n  1 -> 2\n",
+        &[],
+    );
+}
+
+#[test]
 fn the_list_has_every_change_and_values_only_in_a_dry_run() {
     for (arguments, expected, values) in [
         (

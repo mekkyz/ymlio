@@ -279,6 +279,13 @@ pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
     }
 }
 
+/// `kind/name` of a document, `None` if it has none or if a template makes the name.
+pub(crate) fn object_name(tree: &Tree, document: usize) -> Option<String> {
+    let title = tree.document_title(document);
+    let is_known = !title.kind.is_empty() && !title.name.is_empty() && !title.name.contains('{');
+    is_known.then(|| visible(&document_name(&title, document)).into_owned())
+}
+
 /// The names of all documents for `--document`, with the number for each one that has no name of its own.
 pub(crate) fn document_names(tree: &Tree) -> Vec<String> {
     let titles: Vec<_> = (0..tree.documents().len())

@@ -19,6 +19,8 @@ What changed for users of ymlio, the newest version first.
 - `ymlio lint FILE --repair=2` writes the second possible repair, and the message has the command for each one.
 - If you delete a service that is still in the `depends_on` of another one, a note says where. It is the same for each map and each key without
   a value.
+- With `--format json`, each change of a Kubernetes object has its kind and name in the field [`object`](docs/programs.md), such as
+  `Deployment/mail`.
 - `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
   [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
 
