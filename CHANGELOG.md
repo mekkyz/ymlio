@@ -89,6 +89,7 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
 - In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
   `(length(spec.containers))` is no unknown key.
+- If a file is empty, `get` and the other commands say so. Before, it was "there is no document 1", with a tip that did not help.
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
   of 0.6.
