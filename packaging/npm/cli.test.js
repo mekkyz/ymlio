@@ -227,6 +227,9 @@ test("wrong arguments, which JavaScript would ignore", () => {
     assert.match(stops(TypeError, () => new ymlio.Config(text)).message, /ymlio\.open/);
   }
   write("a.yml", "a: 1\n");
+  for (const wrong of [() => ymlio.open("a.yml", "utf8"), () => ["a.yml"].map(ymlio.open)]) {
+    assert.match(stops(TypeError, wrong).message, /only a file/);
+  }
   const doc = ymlio.open("a.yml");
   for (const wrong of [
     () => doc.set("a", 2, { craete: true }),
