@@ -10,7 +10,7 @@
 
 <p align="center"><a href="https://confq.dev/">Website</a> · <a href="https://confq.dev/docs/">Documentation</a> · <a href="https://confq.dev/playground/">Try it in your browser</a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: confq takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, confq puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-light.gif" width="620"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/change-dark.gif"><img alt="A recording of a terminal: confq get shows the image nginx:1.27 in a compose.yml, confq set changes it to nginx:1.29, and git diff shows only this one line. The comment behind it is still there." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/change-light.gif" width="620"></picture></p>
 
 confq changes a value in one file or in a whole folder, and your comments, blank lines and order stay where they are. If anything else would
 change, it writes nothing. It is made for people, scripts and AI agents.
@@ -44,6 +44,8 @@ Or with `brew install mekkyz/tap/confq`, `npm install --global @confq/cli` or `c
 
 One small file for each service. Afterwards, only what you changed goes back.
 [Kubernetes manifests](https://confq.dev/docs/documents/) become one file for each object.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: confq takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, confq puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-light.gif" width="620"></picture></p>
 
 <!-- run
 printf '%s\n' '# The shop' 'services:' '  web:' '    image: nginx:1.27   # the page' '    environment: {APP_VERSION: 1.10}' '' '  # the nightly backup needs this name' '  db:' "    image: 'postgres:17'" > compose.yml
