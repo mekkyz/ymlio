@@ -116,13 +116,18 @@ impl Tree<'_> {
             |code, message: String, hint: &str| Err(Problem::new(code, message, hint).at(self.place(node.span.start)));
         let (is_for_map, position) = (step.as_key().is_some(), step.as_position());
         match (node.kind, step.as_key(), position) {
-            (Kind::Map, Some(key), _) => self.child_of_map(collection, key),
             // the path stays the same if a second block with this name comes
-            (Kind::Map, None, Some(Position::At(0))) if self.is_block(collection) => Ok(Found {
+            (Kind::Map, _, Some(Position::At(0))) if self.is_single_block(collection) => Ok(Found {
                 key: None,
                 value: collection,
                 alias: None,
             }),
+            (Kind::Map, _, Some(Position::At(_))) if self.is_single_block(collection) => problem(
+                "no-such-item",
+                "there is only one block".into(),
+                "it is [0] and a new one is [+]",
+            ),
+            (Kind::Map, Some(key), _) => self.child_of_map(collection, key),
             (Kind::List, _, Some(Position::At(index))) => match self.children(collection).nth(index) {
                 Some(value) => Ok(Found {
                     key: None,

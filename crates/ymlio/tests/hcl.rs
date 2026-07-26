@@ -215,3 +215,37 @@ fn a_block_goes_through_json_and_back() {
         .run(&["set", "main.tf", web, "5"])
         .says(2, &["is a map with 3 keys"]);
 }
+
+#[test]
+fn a_star_works_the_same_for_one_block_and_for_several() {
+    let one = "resource \"a_b\" \"web\" {\n  name = \"web\"\n  ingress {\n    from = 80\n    to   = 81\n  }\n}\n";
+    let two = one.replace("  }\n}", "  }\n  ingress {\n    from = 443\n    to   = 444\n  }\n}");
+    let place = Workplace::new(&[("one.tf", one), ("two.tf", &two)]);
+    let rule = "resource.a_b.web.ingress[*]";
+    let from = &format!("{rule}.from");
+    place.run(&["get", "one.tf", from]).expect(0, "80\n", &[]);
+    place.run(&["get", "two.tf", from]).expect(0, "80\n443\n", &[]);
+    let at_80 = &format!("{rule}.from=80");
+    let to = &format!("{rule}.to");
+    for file in ["one.tf", "two.tf"] {
+        place.run(&["get", file, to, "--where", at_80]).expect(0, "81\n", &[]);
+        let names = [
+            "get",
+            file,
+            "resource.a_b[*].name",
+            "--where",
+            "resource.a_b[*].ingress[*].from=80",
+        ];
+        place.run(&names).expect(0, "web\n", &[]);
+        place.run(&["set", file, to, "82", "--where", at_80]).says(0, &[]);
+        place
+            .run(&["set", file, &format!("{rule}.new"), "1", "-n"])
+            .says(0, &["line"]);
+    }
+    assert_eq!(place.read("one.tf"), one.replace("81", "82"));
+    assert_eq!(place.read("two.tf"), two.replace("81", "82"));
+    for file in ["one.tf", "two.tf"] {
+        place.run(&["delete", file, rule]).says(0, &[]);
+        assert_eq!(place.read(file), "resource \"a_b\" \"web\" {\n  name = \"web\"\n}\n");
+    }
+}

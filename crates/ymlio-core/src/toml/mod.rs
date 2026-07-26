@@ -22,6 +22,7 @@ pub use hcl::{is_hcl_name, parse_hcl};
 pub use reader::parse_toml;
 pub(crate) use show::get;
 
+use crate::path::Path;
 use crate::text::Span;
 use crate::tree::{Node, NodeId, Tree};
 use std::borrow::Cow;
@@ -170,6 +171,16 @@ impl Tree<'_> {
     /// True for `name { }` in HCL.
     pub fn is_block(&self, id: NodeId) -> bool {
         self.is_hcl() && self.origin(id) == Some(Origin::Header) && self.parent(id).is_some()
+    }
+
+    /// True for the only block of its name in HCL. It is still a list of blocks, so that nothing changes if a second one comes.
+    /// With a number at its end, the path leads to the block itself.
+    pub fn is_only_block(&self, id: NodeId, path: &Path) -> bool {
+        self.is_single_block(id) && !path.steps().last().is_some_and(|step| step.as_position().is_some())
+    }
+
+    pub(crate) fn is_single_block(&self, id: NodeId) -> bool {
+        self.is_block(id) && !self.parent(id).is_some_and(|around| self.is_list_of_blocks(around))
     }
 
     /// True for several blocks of the same name in HCL.

@@ -1,7 +1,7 @@
 use super::{Language, parse_hcl};
 use crate::lint::lint_other;
 use crate::second_opinion::{SecondOpinion, ask};
-use crate::{Editor, Path, ReadAs, SetOptions};
+use crate::{Address, Editor, Path, ReadAs, SetOptions};
 
 const MAIN: &str = r##"# The web servers
 terraform {
@@ -782,5 +782,41 @@ fn several_blocks_are_deleted_with_the_lines_between_them() {
         ("c {}\nb {}", "b", "c {}\n"),
     ] {
         assert_eq!(delete(text, at), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn one_block_has_the_same_paths_as_several() {
+    let one = "a \"b\" {\n  in {\n    x = 1\n    y = 2\n  }\n}\n";
+    let two = one.replace("  }\n}", "  }\n  in {\n    x = 3\n  }\n}");
+    let places = |text: &str, at: &str| -> Result<String, String> {
+        let tree = parse_hcl(text).valid().unwrap();
+        let address: Address = at.parse().unwrap();
+        let found = tree.matches(0, &address).map_err(|problem| problem.to_string())?;
+        let paths: Vec<_> = found.iter().map(|place| place.path.to_string()).collect();
+        Ok(paths.join(" "))
+    };
+    for (at, in_one, in_two) in [
+        ("a.b.in[0].x", "a.b.in[0].x", ""),
+        ("a.b.in.0.x", "a.b.in[0].x", ""),
+        ("/a/b/in/0/x", "/a/b/in/0/x", ""),
+        ("a.b.in[x=1].y", "a.b.in[0].y", ""),
+        ("a.b.in[*]", "a.b.in[0]", "a.b.in[1]"),
+        ("a.b.in[*].x", "a.b.in[0].x", "a.b.in[1].x"),
+        ("a[*].in[*].x", "a.b.in[0].x", "a.b.in[1].x"),
+        ("a.b.in[*][*]", "a.b.in[0].x a.b.in[0].y", "a.b.in[1].x"),
+        ("a.b.in[0][*]", "a.b.in[0].x a.b.in[0].y", ""),
+    ] {
+        assert_eq!(places(one, at).as_deref(), Ok(in_one), "{at}");
+        let both = format!("{in_one} {in_two}");
+        assert_eq!(places(&two, at).as_deref(), Ok(both.trim_end()), "{at}");
+    }
+    for (at, expected) in [
+        ("a.b.in[1].x", "there is nothing at a.b.in[1]: there is only one block"),
+        ("a.b.in[x=2].y", "no item of the list has this x"),
+        ("a.b.in[0][x=1]", "this is a map, not a list"),
+    ] {
+        let problem = places(one, at).unwrap_err();
+        assert!(problem.contains(expected), "{at}: {problem}");
     }
 }
