@@ -597,11 +597,16 @@ fn without_layout(text: &str) -> String {
     result
 }
 
+/// True for the marks in `${~ x ~}`, which take away the blanks around it.
+fn takes_blanks(inside: &str) -> bool {
+    inside.starts_with('~') || inside.ends_with('~')
+}
+
 /// The expression in a text that is only `${ }`, which means the same without the quotes.
 pub(super) fn only_expression(text: &str) -> Option<&str> {
     let inside = text.strip_prefix("${")?.strip_suffix('}')?;
     let is_whole = after_letter(text, 0, 0).is_ok_and(|end| end == text.len());
-    (is_whole && !inside.contains('~')).then(|| inside.trim())
+    (is_whole && !takes_blanks(inside)).then(|| inside.trim())
 }
 
 /// The same for a value with an expression in it, `None` for any other. A mark in front tells `var.x` from the text
@@ -618,7 +623,7 @@ pub(super) fn meaning(raw: &str, value: &str) -> Option<String> {
             .get(2..piece.len().saturating_sub(1))
             .unwrap_or_default()
             .to_string();
-        (!inside.contains('~')).then_some(inside)
+        (!takes_blanks(&inside)).then_some(inside)
     };
     if let Some(only) = only_expression(value) {
         return Some(mark(only));
