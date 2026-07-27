@@ -33,7 +33,12 @@ pub(crate) fn set(language: Language, text: &str, path: &Path, value: &str, opti
             return hcl_replace::replace(&tree, path, found.value, value, options.read_as);
         }
         Ok(found) => replace(&tree, path, &found, value, options.read_as)?,
-        Err(problem) if problem.is_missing() => add(&tree, path, value, options, problem)?,
+        Err(problem) if problem.is_missing() => {
+            if let Some(done) = hcl_replace::add_with_blocks(&tree, path, value, options)? {
+                return Ok(done);
+            }
+            add(&tree, path, value, options, problem)?
+        }
         Err(problem) => return Err(problem),
     };
     prove(&tree, plan)

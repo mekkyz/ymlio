@@ -1,7 +1,7 @@
 use super::{Language, parse_hcl};
 use crate::lint::lint_other;
 use crate::second_opinion::{SecondOpinion, ask};
-use crate::{Address, Editor, Path, ReadAs, SetOptions};
+use crate::{Address, Editor, JsonWriter, Path, ReadAs, SetOptions};
 
 const MAIN: &str = r##"# The web servers
 terraform {
@@ -709,7 +709,7 @@ fn the_json_of_a_block_is_the_block() {
         let tree = parse_hcl(text).valid().unwrap();
         for statement in tree.statements().iter().filter(|statement| statement.is_header) {
             let at = crate::suggest::path_of(&tree, statement.node);
-            let json = crate::JsonWriter::new(&tree).write(statement.node, &at).unwrap();
+            let json = JsonWriter::new(&tree).write(statement.node, &at).unwrap();
             let options = SetOptions::default();
             let (new, notes) = set_in(Language::Hcl, text, (&at.to_string(), &json), options).unwrap();
             assert_eq!((new.as_str(), notes.len()), (text, 0), "{at} {json}");
@@ -821,4 +821,44 @@ fn one_block_has_the_same_paths_as_several() {
         let problem = places(one, at).unwrap_err();
         assert!(problem.contains(expected), "{at}: {problem}");
     }
+}
+
+#[test]
+fn a_new_block_gets_the_blocks_in_it_from_lists() {
+    let text = "a \"b\" {\n  in {\n    x = 1\n  }\n}\n";
+    let options = SetOptions::default();
+    let new = |at: &str, value: &str| set_in(Language::Hcl, text, (at, value), options);
+    let expected = "\na \"c\" {\n  n = \"new\"\n\n  in {\n    x = 2\n  }\n\n  in {\n    x = 3\n  }\n}\n";
+    for value in [
+        "{\"n\": \"new\", \"in\": [{\"x\": 2}, {\"x\": 3}]}",
+        "[{\"n\": \"new\", \"in\": [{\"x\": 2}, {\"x\": 3}]}]",
+        "{ n = \"new\", in = [{ x = 2 }, { x = 3 }] }",
+    ] {
+        let (new, notes) = new("a.c", value).unwrap();
+        assert_eq!(new, format!("{text}{expected}"), "{value}");
+        assert_eq!(notes, ["a.c is a new block"]);
+    }
+    // blocks in it can have labels too
+    let labels =
+        "resource \"a\" \"b\" {\n  dynamic \"in\" {\n    for_each = [1]\n    content {\n      x = 1\n    }\n  }\n}\n";
+    let json = "[{\"dynamic\": {\"in\": [{\"for_each\": [1], \"content\": [{\"x\": 1}]}]}}]";
+    let (copy, _) = set_in(Language::Terraform, labels, ("resource.a.c", json), options).unwrap();
+    let blank = labels.replace("[1]\n", "[1]\n\n").replace("\"b\"", "\"c\"");
+    assert_eq!(copy, format!("{labels}\n{blank}"));
+    // one more with the same label
+    let (more, notes) = new("a.b[+]", "{\"in\": [{\"x\": 2}]}").unwrap();
+    assert_eq!(more, format!("{text}\na \"b\" {{\n  in {{\n    x = 2\n  }}\n}}\n"));
+    assert_eq!(notes, ["a.b[1] is a new block"]);
+    // a name that is no block here stays a value
+    let (value, _) = new("a.b.other", "[{\"x\": 2}]").unwrap();
+    assert!(value.contains("\n  other = [{ x = 2 }]\n"), "{value}");
+    let (value, _) = new("a.c", "{\"other\": [{\"x\": 2}]}").unwrap();
+    assert!(value.contains("\na \"c\" {\n  other = [{ x = 2 }]\n}\n"), "{value}");
+    // two blocks for a single one with a label
+    let (two, _) = new("a.b", "[{\"in\": [{\"x\": 1}]}, {\"in\": [{\"x\": 2}]}]").unwrap();
+    assert_eq!(two, format!("{text}\na \"b\" {{\n  in {{\n    x = 2\n  }}\n}}\n"));
+    let terraform = "resource \"a\" \"b\" {\n  x = 1\n}\n";
+    let two = ("resource.a.b", "[{\"x\": 1}, {\"x\": 2}]");
+    let problem = set_in(Language::Terraform, terraform, two, options).unwrap_err();
+    assert!(problem.contains("Terraform allows only one block"), "{problem}");
 }

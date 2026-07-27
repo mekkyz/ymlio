@@ -61,14 +61,7 @@ struct Replacing<'new, 'text> {
 pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_as: ReadAs) -> Result<Done> {
     let language = tree.language().unwrap_or_default();
     let new = new_value(tree, path, None, value, read_as)?;
-    // a name without a label can also stand for several blocks
-    let is_name = path.steps().last().is_some_and(|step| step.as_key().is_some());
-    let is_plain = || {
-        tree.statements()
-            .iter()
-            .any(|header| header.node == old && header.keys.len() == 1)
-    };
-    let is_list = tree.is_list_of_blocks(old) || new.kind == "a list" && is_name && is_plain();
+    let is_list = tree.is_list_of_blocks(old) || new.kind == "a list" && tree.is_only_block(old, path);
     if new.entries.is_none() && !(is_list && new.kind == "a list") {
         let what = if is_list { "a list of blocks" } else { "a block" };
         let message = format!("{} is {what}, and the new value is {}", path.name(), new.kind);
@@ -118,6 +111,70 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
         changes: vec![change(path, Action::Replace(new.text))],
         notes: (lost > 0).then(note).into_iter().collect(),
     })
+}
+
+/// True for a list that can stand for blocks.
+fn is_blocks(tree: &Tree, id: NodeId) -> bool {
+    let mut items = tree.children(id).peekable();
+    let is_filled = tree.node(id).kind == Kind::List && items.peek().is_some();
+    is_filled && items.all(|item| tree.node(item).kind == Kind::Map)
+}
+
+/// Adds a block with other blocks in it, which are lists in the new value. `None` for anything else.
+pub(super) fn add_with_blocks(tree: &Tree, path: &Path, value: &str, options: SetOptions) -> Result<Option<Done>> {
+    if !tree.is_hcl() {
+        return Ok(None);
+    }
+    let new = new_value(tree, path, None, value, options.read_as)?;
+    let language = tree.language().unwrap_or_default();
+    let whole = format!("v={}\n", new.text);
+    let new_tree = language.parse(&whole).valid()?;
+    let new_node = new_tree.entries(root(&new_tree)?).next().map(|(_, node)| node);
+    let has_blocks = |node: &NodeId| new_tree.below(*node).any(|id| is_blocks(&new_tree, id));
+    let Some(new_node) = new_node.filter(has_blocks) else {
+        return Ok(None);
+    };
+    let empty = SetOptions {
+        read_as: ReadAs::Yaml,
+        ..options
+    };
+    let first = edit::set(language, tree.text(), path, "{}", empty)?;
+    let Some(place) = first.changes.first().map(|change| change.path.clone()) else {
+        return Ok(None);
+    };
+    let before = language.parse(&first.text).valid()?;
+    if !before.is_block(before.find(0, &place)?.value) {
+        return Ok(None);
+    }
+    let mut replacing = Replacing {
+        new: &new_tree,
+        text: first.text.clone(),
+        language,
+    };
+    if before.is_only_block(before.find(0, &place)?.value, &place) {
+        replacing.items(&place, new_node)?;
+    } else {
+        replacing.entries(&place, new_node)?;
+    }
+    let text = replacing.text;
+    let after = language.parse(&text).valid()?;
+    let found = after.find(0, &place)?.value;
+    let mut expected = Data::of(&before, root(&before)?);
+    let is_right = expected.set(&place, Data::of(&after, found)) && is_same((&after, found), (&new_tree, new_node));
+    let data = Data::of(&after, root(&after)?);
+    if !is_right || data != expected {
+        let message = "something outside of the change would be different";
+        return Err(Problem::new("other-data", message, MISTAKE));
+    }
+    Ok(Some(Done {
+        checked: Checked {
+            nodes: data.count(),
+            comments: after.comments().count(),
+        },
+        changes: vec![change(&place, Action::Add(new.text))],
+        notes: first.notes,
+        text,
+    }))
 }
 
 /// The same data. An expression means the same with another layout, and one block is a list of one.
@@ -185,14 +242,9 @@ impl Replacing<'_, '_> {
     fn entry(&mut self, path: &Path, new: NodeId, is_there: bool) -> Result<()> {
         let kind = self.new.node(new).kind;
         if !is_there {
-            let is_blocks = kind == Kind::List
-                && self.new.children(new).next().is_some()
-                && self.new.children(new).all(|item| self.new.node(item).kind == Kind::Map)
-                && self.now(|tree| hcl_add::is_block_name(tree, path))?;
-            return if is_blocks {
-                self.add(path, new, 0)
-            } else {
-                self.set(path, new)
+            return match self.now(|tree| hcl_add::count_labels(tree, path))? {
+                Some(labels) => self.new_blocks(path, new, labels),
+                None => self.set(path, new),
             };
         }
         enum Way {
@@ -217,6 +269,22 @@ impl Replacing<'_, '_> {
             Way::Items => self.items(path, new),
             Way::Entries => self.entries(path, new),
             Way::Whole => self.set(path, new),
+        }
+    }
+
+    /// Blocks for a new name, each label is a step on the way to them.
+    fn new_blocks(&mut self, path: &Path, new: NodeId, labels: usize) -> Result<()> {
+        if labels > 0 && self.new.node(new).kind == Kind::Map {
+            let entries: Vec<(NodeId, NodeId)> = self.new.entries(new).collect();
+            return entries.into_iter().try_for_each(|(key, value)| {
+                let label = Step::Key(self.new.value(key).into_owned());
+                self.new_blocks(&path.join(label), value, labels - 1)
+            });
+        }
+        if is_blocks(self.new, new) {
+            self.add(path, new, 0)
+        } else {
+            self.set(path, new)
         }
     }
 

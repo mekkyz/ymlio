@@ -438,21 +438,24 @@ impl<'tree> Adding<'tree, '_> {
     }
 }
 
-/// True if this new name would be a block without a label.
-pub(super) fn is_block_name(tree: &Tree, path: &Path) -> Result<bool> {
+/// How many labels a block with this new name needs. `None` if it is no block.
+pub(super) fn count_labels(tree: &Tree, path: &Path) -> Result<Option<usize>> {
     let adding = Adding {
         tree,
         newline: first_break(tree.text()),
     };
     let Some((around, name)) = path.split_last() else {
-        return Ok(false);
+        return Ok(None);
     };
     let around = tree.find(0, &around)?.value;
     let names = adding.header(around).map(|header| adding.names(header));
     let shape = name
         .as_key()
         .and_then(|name| adding.shape(&names.unwrap_or_default(), name));
-    Ok(shape == Some(Shape::Block(0)))
+    Ok(match shape {
+        Some(Shape::Block(count)) => Some(count),
+        _ => None,
+    })
 }
 
 fn edit(start: usize, end: usize, text: String) -> Edit {
