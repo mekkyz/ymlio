@@ -97,7 +97,8 @@ Such a file often has passwords in it, so the messages of `set`, `delete` and `l
 
 ## Change one of several equal blocks
 
-Choose the block by a value in it, or by its number. The first one is `[0]`.
+Choose the block by a value in it, or by its number. The first one is `[0]`, and `[*]` is every one. All of this also works if there is only
+one block, so a script does not break when a second one comes.
 
 ```console
 $ ymlio set main.tf 'resource.aws_security_group.web.ingress[from_port=443].cidr_blocks[0]' 10.0.0.0/8
@@ -206,16 +207,18 @@ For all blocks with one name, the value is a list: `ingress '[{ … }, { … }]'
 ```console
 $ ymlio get main.tf module.vpc --format json
 [
-  {"file": "main.tf", "document": null, "path": "module.vpc", "line": 11, "type": "map", "value": null, "data": {"source": "terraform-aws-modules/vpc/aws", "version": "6.5.0", "cidr": "${var.cidr}"}}
+  {"file": "main.tf", "document": null, "path": "module.vpc", "line": 11, "type": "seq", "value": null, "data": [{"source": "terraform-aws-modules/vpc/aws", "version": "6.5.0", "cidr": "${var.cidr}"}]}
 ]
 ```
 
-A single block is a map, and several with the same name are a list. The type of a value such as `var.cidr` alone is `expression`.
+A block is always in a list, also if it is the only one with its name, as `terraform show -json` and hcl2json write it. With `[0]` at the end,
+the path leads to the block itself. The type of a value such as `var.cidr` alone is `expression`.
 
-`set` takes such JSON as well. So a script can read a block, change it and write it back, and only the difference changes in the file:
+`set` takes such JSON as well. So a script can read a block, change it and write it back, and only the difference changes in the file. A single
+block can be a list or a map there:
 
 ```console
-$ ymlio get main.tf module.vpc --format json > vpc.json
+$ ymlio get main.tf 'module.vpc[0]' --format json > vpc.json
 $ python3 -c 'import json; vpc = json.load(open("vpc.json"))[0]["data"]; vpc["cidr"] = "${var.new_cidr}"; print(json.dumps(vpc))' > new.json
 $ ymlio set main.tf module.vpc "$(cat new.json)" --dry-run
 --- main.tf

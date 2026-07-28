@@ -122,6 +122,7 @@ a text over several lines is no error. For the same path, both have the same ent
 | `!Ref web` | `"web"` | `"web"` |
 | `{{ name }}` | the text | the text |
 | `var.name` in a `.tf` file | `"var.name"` | `"${var.name}"` |
+| `backend "s3" { }` in a `.tf` file | null | `[{}]`, a list also for a single block |
 
 For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
 map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.

@@ -27,6 +27,8 @@ pub struct JsonWriter<'t> {
 /// What is left to write.
 enum Task {
     Value(NodeId),
+    /// What is in a block of HCL. The brackets around it are written already, or the path leads to the block itself.
+    Block(NodeId),
     Text(String),
     Close(NodeId),
 }
@@ -46,7 +48,8 @@ impl<'t> JsonWriter<'t> {
         self.lost_tags.len()
     }
 
-    /// The data on one line. The path is only for messages.
+    /// The data on one line. A block of HCL is a list also if there is only one, except at a path that ends with `[0]`. For
+    /// anything else, the path is only for messages.
     pub fn write(&mut self, value: NodeId, path: &Path) -> Result<String> {
         let tree = self.tree;
         if tree.is_toml() && !tree.is_hcl() {
@@ -56,7 +59,12 @@ impl<'t> JsonWriter<'t> {
         let value = tree.resolve(value)?;
         let mut written = String::new();
         let mut around = HashSet::new();
-        let mut tasks = vec![Task::Value(value)];
+        let first = if tree.is_single_block(value) && !tree.is_only_block(value, path) {
+            Task::Block(value)
+        } else {
+            Task::Value(value)
+        };
+        let mut tasks = vec![first];
         while let Some(task) = tasks.pop() {
             let before = written.len();
             match task {
@@ -65,7 +73,11 @@ impl<'t> JsonWriter<'t> {
                     around.remove(&id);
                     written.push(if tree.node(id).kind == Kind::Map { '}' } else { ']' });
                 }
-                Task::Value(id) => {
+                Task::Value(id) if tree.is_single_block(id) => {
+                    written.push('[');
+                    tasks.extend([Task::Text("]".into()), Task::Block(id)]);
+                }
+                Task::Value(id) | Task::Block(id) => {
                     let id = tree.resolve(id)?;
                     if id != value && tree.has_own_tag(id) {
                         self.lost_tags.insert(id);
@@ -303,12 +315,29 @@ mod tests {
                     m = { (var.k) = f({ g = 1 }), \"a-b\" = null, c : true, f(\"d\") = 1, 2 = 3, a.b = 4, a[\"b\"].c = 5, a/b = 6 }\n  h = <<-E\n    one\n      two\n  E\n  \
                     i { p = 1 }\n  j { p = 1 }\n  j {}\n}\n";
         let tree = crate::parse_hcl(text).valid().unwrap();
-        let path = "a".parse().unwrap();
-        let written = JsonWriter::new(&tree).write(tree.find(0, &path).unwrap().value, &path);
-        let expected = "{\"b\": {\"x\": \"${var.y}\", \"t\": \"p-${var.z}\", \"l\": \"$${c} \\\"d\\\"\", \"n\": [1.50, 1, -2, 1e3], \
+        let written = |path: &str| {
+            let path = path.parse().unwrap();
+            let value = tree.find(0, &path).unwrap().value;
+            JsonWriter::new(&tree).write(value, &path).unwrap()
+        };
+        let expected = "[{\"x\": \"${var.y}\", \"t\": \"p-${var.z}\", \"l\": \"$${c} \\\"d\\\"\", \"n\": [1.50, 1, -2, 1e3], \
                         \"m\": {\"${(var.k)}\": \"${f({ g = 1 })}\", \"a-b\": null, \"c\": true, \"${f(\\\"d\\\")}\": 1, \"2\": 3, \"a.b\": 4, \"a[\\\"b\\\"].c\": 5, \"${a/b}\": 6}, \"h\": \"one\\n  two\\n\", \
-                        \"i\": {\"p\": 1}, \"j\": [{\"p\": 1}, {}]}}";
-        assert_eq!(written.as_deref(), Ok(expected));
+                        \"i\": [{\"p\": 1}], \"j\": [{\"p\": 1}, {}]}]";
+        assert_eq!(written("a.b"), expected);
+        assert_eq!(
+            written("a.b[0]"),
+            expected.trim_start_matches('[').trim_end_matches(']')
+        );
+        assert_eq!(written("a"), format!("{{\"b\": {expected}}}"));
+        assert_eq!(written(""), format!("{{\"a\": {{\"b\": {expected}}}}}"));
+        for (path, expected) in [
+            ("a.b.i", "[{\"p\": 1}]"),
+            ("a.b.i[0]", "{\"p\": 1}"),
+            ("a.b.j", "[{\"p\": 1}, {}]"),
+            ("a.b.j[1]", "{}"),
+        ] {
+            assert_eq!(written(path), expected, "{path}");
+        }
     }
 
     #[test]
