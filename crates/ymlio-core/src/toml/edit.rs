@@ -416,7 +416,7 @@ impl<'tree, 'text> Table<'tree, 'text> {
 }
 
 /// The start of a line with the comments directly above it. The ones at the start of the file belong to the file.
-fn start_with_comments(tree: &Tree, span: Span) -> usize {
+pub(super) fn start_with_comments(tree: &Tree, span: Span) -> usize {
     let text = tree.text();
     let start = line_start_of_text(text, span.start as usize);
     let comments = tree.all_comments();

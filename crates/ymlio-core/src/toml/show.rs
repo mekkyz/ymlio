@@ -1,13 +1,16 @@
 //! Shows a value as TOML of its own.
 
 use super::data::Data;
-use super::hcl::shown_block;
-use super::{Origin, parse_toml};
+use super::edit::start_with_comments;
+use super::hcl::{comments_end, shown_block, without_margin};
+use super::{Origin, parse_hcl, parse_toml};
 use crate::cut::Shown;
 use crate::lines::{line_start_of_text, next_line, slice};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::proof::MISTAKE;
+use crate::suggest::path_of;
+use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::BTreeMap;
 
@@ -26,12 +29,7 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
             let text = shown_block(tree.raw(node.span));
             return Ok(Shown { text, single: None });
         }
-        let message = format!("{path} is more than one block");
-        return Err(Problem::new(
-            "only-blocks",
-            message,
-            "name one of them, ymlio paths FILE --depth 3 lists them",
-        ));
+        return blocks(tree, value).ok_or_else(|| cannot_show(path));
     }
     if path.is_empty() {
         return Ok(Shown {
@@ -47,10 +45,51 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
     };
     let after = parse_toml(&text);
     if after.first_root().map(|root| Data::of(&after, root)) != Some(expected) || after.check().is_err() {
-        let message = format!("{path} cannot be shown as a text of its own");
-        return Err(Problem::new("other-data", message, MISTAKE));
+        return Err(cannot_show(path));
     }
     Ok(Shown { text, single: None })
+}
+
+fn cannot_show(path: &Path) -> Problem {
+    let message = format!("{path} cannot be shown as a text of its own");
+    Problem::new("other-data", message, MISTAKE)
+}
+
+/// All blocks below a name, as they are in the file. `None` if the text would mean something else.
+fn blocks(tree: &Tree, value: NodeId) -> Option<Shown> {
+    let text = tree.text();
+    let is_block = |id: &NodeId| tree.origin(*id) == Some(Origin::Header);
+    let container = std::iter::successors(tree.parent(value), |id| tree.parent(*id)).find(is_block)?;
+    let is_outer = |block: NodeId| {
+        let around = std::iter::successors(tree.parent(block), |id| tree.parent(*id));
+        around.take_while(|id| *id != value).all(|id| !is_block(&id))
+    };
+    let headers = tree.statements().iter().filter(|statement| statement.is_header);
+    let headers = headers.filter(|header| tree.is_within(header.node, value) && is_outer(header.node));
+    let mut spans: Vec<Span> = headers.map(|header| header.span).collect();
+    spans.sort();
+    let mut shown = String::new();
+    let mut end = None;
+    for span in spans {
+        let start = start_with_comments(tree, span);
+        if let Some(end) = end.replace(comments_end(tree, span.end as usize)) {
+            let is_next = slice(text, end, start).trim_matches([' ', '\t', '\r']) == "\n";
+            shown.push_str(if is_next { "\n" } else { "\n\n" });
+        }
+        shown.push_str(slice(text, start, end.unwrap_or(start)));
+    }
+    let shown = without_margin(&(shown + "\n"));
+    let place = path_of(tree, value);
+    let below = path_of(tree, container).steps().len();
+    let after = parse_hcl(&shown).valid().ok()?;
+    let found = after
+        .find(0, &place.steps().iter().skip(below).cloned().collect())
+        .ok()?;
+    let is_right = Data::of(&after, found.value) == Data::of(tree, value);
+    is_right.then_some(Shown {
+        text: shown,
+        single: None,
+    })
 }
 
 /// The lines of a table without the part of the names that leads to it. Its own keys come before the tables in it.

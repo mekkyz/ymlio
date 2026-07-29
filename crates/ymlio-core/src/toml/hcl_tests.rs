@@ -862,3 +862,28 @@ fn a_new_block_gets_the_blocks_in_it_from_lists() {
     let problem = set_in(Language::Terraform, terraform, two, options).unwrap_err();
     assert!(problem.contains("Terraform allows only one block"), "{problem}");
 }
+
+#[test]
+fn several_blocks_are_shown_as_they_are() {
+    let web = "resource \"a\" \"web\" {\n  in {\n    x = 1\n  }\n  in { x = 2 } # two\n  y = 1\n\n  # three\n  in {\n    x = 3\n  }\n}\n";
+    let text = format!(
+        "# top\n{web}\noutput \"o\" {{\n  value = 1\n}}\n\n# the other\nresource \"a\" \"api\" {{\n  t = <<E\nz\nE\n}}\n"
+    );
+    let ins = "in {\n  x = 1\n}\nin { x = 2 } # two\n\n# three\nin {\n  x = 3\n}\n";
+    assert_eq!(value(&text, "resource.a.web.in"), ins);
+    let (_, api) = text.split_once("\n# the").unwrap();
+    let both = format!("{web}\n# the{api}");
+    for at in ["resource", "resource.a"] {
+        assert_eq!(value(&text, at), both, "{at}");
+    }
+    assert_eq!(value(&text, "output"), "output \"o\" {\n  value = 1\n}\n");
+    for text in [RULES, MAIN, SMALL] {
+        let tree = parse_hcl(text).valid().unwrap();
+        for id in tree.below(tree.first_root().unwrap()) {
+            let at = crate::suggest::path_of(&tree, id);
+            if tree.node(id).is_collection() {
+                tree.get(0, &at).unwrap();
+            }
+        }
+    }
+}

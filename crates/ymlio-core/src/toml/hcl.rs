@@ -847,9 +847,13 @@ pub(super) fn shown_block(raw: &str) -> String {
         return format!("{}\n", inside.trim());
     }
     let start = next_line(inside, 0);
-    let inside = slice(inside, start, line_start_of_text(inside, inside.len()));
-    let margin = margin_of(inside);
-    lines(inside)
+    without_margin(slice(inside, start, line_start_of_text(inside, inside.len())))
+}
+
+/// The lines without the blanks that all of them start with.
+pub(super) fn without_margin(text: &str) -> String {
+    let margin = margin_of(text);
+    lines(text)
         .map(|line| {
             line.get(margin.min(line.trim_end_matches(['\r', '\n']).len())..)
                 .unwrap_or(line)
