@@ -606,6 +606,11 @@ fn only_the_meaning_is_compared() {
         ("a = { \"b\" = 1.0 }\n", "a = {\n  b : 1\n}\n"),
         ("a = <<E\nb\nE\n", "a = \"b\\n\"\n"),
         ("a \"b\" {}\n", "a b {\n}\n"),
+        (
+            "a = [f(\"${g({\n  x = 1\n})} y\")]\n",
+            "a = [f(\"${g({\n      x = 1\n    })} y\")]\n",
+        ),
+        ("a = f(<<E\nb\nE\n, 1)\n", "a = f(<<-E\n    b\n  E\n  , 1)\n"),
     ] {
         assert_eq!(differences(old, new), [""; 0], "{old:?} {new:?}");
     }
@@ -623,6 +628,11 @@ fn only_the_meaning_is_compared() {
             "~ a: f({ b = 1 c = 2 }) -> f({ b = 1 })",
         ),
         ("a = 5\n", "a = \"5\"\n", "~ a: 5 -> \"5\""),
+        (
+            "a = f(<<E\nb\nE\n)\n",
+            "a = f(<<E\n b\nE\n)\n",
+            "~ a: f(<<E b E ) -> f(<<E b E )",
+        ),
         ("a { b = 1 }\n", "a { b = 1 }\na { b = c.d }\n", "+ a[1]: {b = c.d}"),
         ("a { b = 1 }\na { b = 2 }\n", "a { b = 1 }\n", "- a[1]: {b = 2}"),
         ("a = { b = 1 }\n", "a = [1]\n", "~ a: {b = 1} -> [1]"),
@@ -876,6 +886,8 @@ fn several_blocks_are_shown_as_they_are() {
     for at in ["resource", "resource.a"] {
         assert_eq!(value(&text, at), both, "{at}");
     }
+    let twice = "a {\n  b = { c = 1, c = 2 }\n}\n";
+    assert_eq!(value(twice, "a"), "b = { c = 1, c = 2 }\n");
     assert_eq!(value(&text, "output"), "output \"o\" {\n  value = 1\n}\n");
     for text in [RULES, MAIN, SMALL] {
         let tree = parse_hcl(text).valid().unwrap();
@@ -886,4 +898,15 @@ fn several_blocks_are_shown_as_they_are() {
             }
         }
     }
+}
+
+#[test]
+fn a_long_text_stays_the_same_in_a_block_that_is_shown() {
+    let text = "a {\n  b {\n    x = <<E\n      one\n        two\n    E\n    y = f(<<E\n  one\n    E\n      , 1)\n    z = <<-E\n      one\n    E\n  }\n}\n";
+    let expected = "x = <<E\n      one\n        two\nE\ny = f(<<E\n  one\nE\n  , 1)\nz = <<-E\n  one\nE\n";
+    assert_eq!(value(text, "a.b"), expected);
+    let two = text.replace("  }\n}", "  }\n  b { x = 2 }\n}");
+    let inside =
+        "  x = <<E\n      one\n        two\n  E\n  y = f(<<E\n  one\n  E\n    , 1)\n  z = <<-E\n    one\n  E\n";
+    assert_eq!(value(&two, "a.b"), format!("b {{\n{inside}}}\nb {{ x = 2 }}\n"));
 }

@@ -27,6 +27,14 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
         let is_block = node.kind == Kind::Map && node.style == Style::Block;
         if is_block && tree.origin(value) == Some(Origin::Header) {
             let text = shown_block(tree.raw(node.span));
+            let is_right = |after: Tree| {
+                after
+                    .first_root()
+                    .is_some_and(|root| is_the_same((tree, value), (&after, root)))
+            };
+            if !parse_hcl(&text).valid().is_ok_and(is_right) {
+                return Err(cannot_show(path));
+            }
             return Ok(Shown { text, single: None });
         }
         return blocks(tree, value).ok_or_else(|| cannot_show(path));
@@ -53,6 +61,19 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
 fn cannot_show(path: &Path) -> Problem {
     let message = format!("{path} cannot be shown as a text of its own");
     Problem::new("other-data", message, MISTAKE)
+}
+
+/// True if both have the same values in the same order.
+fn is_the_same((old, one): (&Tree, NodeId), (new, two): (&Tree, NodeId)) -> bool {
+    let meaning = |tree: &Tree, id: NodeId| {
+        let node = tree.node(id);
+        let text = tree
+            .meaning_of_expression(id)
+            .unwrap_or_else(|| tree.value(id).into_owned());
+        (node.kind, tree.type_in_hcl(id), (!node.is_collection()).then_some(text))
+    };
+    let one = old.below(one).map(|id| meaning(old, id));
+    one.eq(new.below(two).map(|id| meaning(new, id)))
 }
 
 /// All blocks below a name, as they are in the file. `None` if the text would mean something else.
@@ -85,7 +106,7 @@ fn blocks(tree: &Tree, value: NodeId) -> Option<Shown> {
     let found = after
         .find(0, &place.steps().iter().skip(below).cloned().collect())
         .ok()?;
-    let is_right = Data::of(&after, found.value) == Data::of(tree, value);
+    let is_right = is_the_same((tree, value), (&after, found.value));
     is_right.then_some(Shown {
         text: shown,
         single: None,

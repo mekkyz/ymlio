@@ -8,6 +8,7 @@ use crate::path::{Path, Step};
 use crate::text::{Span, offset};
 use crate::tree::{Kind, Node, NodeId, Style, TokenKind, Tree};
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// How deep quotes, brackets and `${ }` can be in each other in one expression.
 const DEEPEST: usize = 100;
@@ -574,10 +575,16 @@ fn without_layout(text: &str) -> String {
             at += first.len_utf8();
             continue;
         }
-        let end = match first {
-            '"' => quote_end(text, at, 0).ok(),
-            '<' => heredoc(text, at).map(|found| found.end),
-            _ => Some(at + name_length(slice(text, at, text.len()))).filter(|end| *end > at),
+        if let Some(found) = heredoc(text, at) {
+            result.push_str(&format!("<<\n{}>>", long_text(text, &found)));
+            gap = None;
+            at = found.end;
+            continue;
+        }
+        let quote = (first == '"').then(|| quote_end(text, at, 0).ok()).flatten();
+        let end = match quote {
+            Some(end) => Some(end),
+            None => Some(at + name_length(slice(text, at, text.len()))).filter(|end| *end > at),
         };
         let end = end.unwrap_or(at + first.len_utf8());
         let last = result.chars().next_back();
@@ -591,10 +598,27 @@ fn without_layout(text: &str) -> String {
         if is_between {
             result.push(' ');
         }
-        result.push_str(slice(text, at, end));
+        if quote.is_some() {
+            result.push_str(&text_without_layout(slice(text, at, end)));
+        } else {
+            result.push_str(slice(text, at, end));
+        }
         at = end;
     }
     result
+}
+
+/// The same for each `${ }` in a text.
+fn text_without_layout(text: &str) -> String {
+    let piece = |(is_template, piece): (bool, &str)| {
+        let inside = piece.get(2..piece.len().saturating_sub(1)).unwrap_or_default();
+        if is_template && !takes_blanks(inside) {
+            format!("{}{}}}", slice(piece, 0, 2), without_layout(inside))
+        } else {
+            piece.to_string()
+        }
+    };
+    pieces(text).into_iter().map(piece).collect()
 }
 
 /// True for the marks in `${~ x ~}`, which take away the blanks around it.
@@ -618,38 +642,30 @@ pub(super) fn meaning(raw: &str, value: &str) -> Option<String> {
         "a text" if value.contains("${") || value.contains("%{") => {}
         _ => return None,
     }
-    let inside = |piece: &str| {
-        let inside = piece
-            .get(2..piece.len().saturating_sub(1))
-            .unwrap_or_default()
-            .to_string();
-        (!takes_blanks(&inside)).then_some(inside)
-    };
     if let Some(only) = only_expression(value) {
         return Some(mark(only));
     }
-    let piece = |(is_template, piece): (bool, &str)| match inside(piece).filter(|_| is_template) {
-        Some(inside) => format!("{}{}}}", slice(piece, 0, 2), without_layout(&inside)),
-        None => piece.to_string(),
-    };
-    Some(pieces(value).into_iter().map(piece).collect())
+    Some(text_without_layout(value))
 }
 
 /// The text of a scalar. `${ }` stays as it is written, also in a text.
 pub(super) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
     match node.style {
         Style::Double => text_of(raw),
-        Style::Literal => heredoc(raw, 0).map_or(Cow::Borrowed(raw), |found| {
-            let body = slice(raw, found.body, found.last_line);
-            let margin = if found.is_indented { margin_of(body) } else { 0 };
-            let line = |line: &'text str| {
-                let start = if line.trim().is_empty() { 0 } else { margin };
-                slice(line, start, line.len()).replace("\r\n", "\n")
-            };
-            Cow::Owned(text_lines(body).into_iter().map(line).collect())
-        }),
+        Style::Literal => heredoc(raw, 0).map_or(Cow::Borrowed(raw), |found| Cow::Owned(long_text(raw, &found))),
         _ => Cow::Borrowed(raw),
     }
+}
+
+/// The text between the marks.
+fn long_text(text: &str, found: &Heredoc) -> String {
+    let body = slice(text, found.body, found.last_line);
+    let margin = if found.is_indented { margin_of(body) } else { 0 };
+    let line = |line: &str| {
+        let start = if line.trim().is_empty() { 0 } else { margin };
+        slice(line, start, line.len()).replace("\r\n", "\n")
+    };
+    text_lines(body).into_iter().map(line).collect()
 }
 
 /// A name or a text in quotes.
@@ -850,13 +866,44 @@ pub(super) fn shown_block(raw: &str) -> String {
     without_margin(slice(inside, start, line_start_of_text(inside, inside.len())))
 }
 
-/// The lines without the blanks that all of them start with.
+/// The lines without the blanks that all of them start with. In a `<<END`, blanks are a part of the text and stay.
 pub(super) fn without_margin(text: &str) -> String {
-    let margin = margin_of(text);
-    lines(text)
+    let texts = long_texts(text);
+    let mut end = 0;
+    let lines: Vec<(&str, bool)> = lines(text)
         .map(|line| {
-            line.get(margin.min(line.trim_end_matches(['\r', '\n']).len())..)
-                .unwrap_or(line)
+            let start = end;
+            end += line.len();
+            (line, texts.iter().any(|text| text.contains(&start)))
         })
-        .collect()
+        .collect();
+    let blanks = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+    let others = lines
+        .iter()
+        .filter(|(line, is_text)| !is_text && !line.trim().is_empty());
+    let margin = others.map(|(line, _)| blanks(line)).min().unwrap_or(0);
+    let shown = lines.iter().map(|(line, is_text)| {
+        let gone = if *is_text { 0 } else { margin.min(blanks(line)) };
+        slice(line, gone, line.len())
+    });
+    shown.collect()
+}
+
+/// Where the lines of each `<<END` are, without the ones of `<<-END`.
+fn long_texts(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        at = match (text.as_bytes().get(at), heredoc(text, at)) {
+            (_, Some(long)) => {
+                if !long.is_indented {
+                    found.push(long.body..long.last_line);
+                }
+                long.end
+            }
+            (Some(b'"'), _) => quote_end(text, at, 0).unwrap_or(at + 1),
+            _ => comment_end(text, at).unwrap_or(at + 1),
+        };
+    }
+    found
 }
