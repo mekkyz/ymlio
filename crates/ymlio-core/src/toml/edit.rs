@@ -156,6 +156,10 @@ pub(super) struct Value {
     lines: Option<Vec<String>>,
     /// What is in a map, for a block of HCL.
     pub(super) entries: Option<Vec<(String, Value)>>,
+    /// How many words in a map or a list of HCL got quotes.
+    quoted: usize,
+    /// The first names of expressions that can also be texts.
+    unsure: Vec<String>,
 }
 
 impl Value {
@@ -167,6 +171,8 @@ impl Value {
             is_collection: false,
             lines: None,
             entries: None,
+            quoted: 0,
+            unsure: Vec::new(),
         }
     }
 
@@ -206,6 +212,8 @@ impl Value {
             is_collection: tree.node(node).is_collection(),
             lines: is_map.then(lines).flatten(),
             entries: None,
+            quoted: 0,
+            unsure: Vec::new(),
         })
     }
 }
@@ -219,6 +227,7 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
         ReadAs::LikeBefore => is_text || !hcl::is_expression_at(language, path, value),
         ReadAs::Yaml => false,
     };
+    let mut quoted = 0;
     let text = if as_text {
         let long = old.and_then(|old| hcl::in_heredoc(old, value, first_break(tree.text())));
         long.unwrap_or_else(|| hcl::written(value, read_as == ReadAs::Text))
@@ -226,7 +235,15 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
         let value = value.trim_matches([' ', '\t', '\r', '\n']);
         let is_guess = read_as == ReadAs::LikeBefore;
         let from_json = is_guess.then(|| hcl_replace::from_json(value)).flatten();
-        from_json.unwrap_or_else(|| value.to_string())
+        let is_other = is_guess && from_json.is_none() && value.starts_with(['[', '{']);
+        let with_quotes = is_other.then(|| with_quotes(language, path, value)).flatten();
+        match with_quotes {
+            Some((text, count)) => {
+                quoted = count;
+                text
+            }
+            None => from_json.unwrap_or_else(|| value.to_string()),
+        }
     };
     let whole = format!("v={text}\n");
     let tree = Language::Hcl.parse(&whole).valid();
@@ -255,7 +272,12 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
             ));
         }
     };
-    Ok(value_of(&tree, node))
+    let unsure = |id: &NodeId| hcl::unsure_root(tree.raw(tree.node(*id).span)).map(ToString::to_string);
+    Ok(Value {
+        quoted,
+        unsure: single_values(&tree, node).iter().filter_map(unsure).collect(),
+        ..value_of(&tree, node)
+    })
 }
 
 /// A value of HCL with everything in it.
@@ -276,7 +298,44 @@ fn value_of(tree: &Tree, node: NodeId) -> Value {
         is_collection: tree.node(node).is_collection(),
         lines: None,
         entries: is_simple.then(|| tree.entries(node).map(entry).collect()),
+        quoted: 0,
+        unsure: Vec::new(),
     }
+}
+
+/// The single values in a new map or list, or the new value itself. Not the keys.
+fn single_values(tree: &Tree, node: NodeId) -> Vec<NodeId> {
+    let collections = tree.below(node).filter(|id| tree.node(*id).is_collection());
+    let values = collections.flat_map(|id| match tree.node(id).kind {
+        Kind::Map => tree.entries(id).map(|(_, value)| value).collect::<Vec<_>>(),
+        _ => tree.children(id).collect(),
+    });
+    let values = values.chain([node]);
+    values.filter(|id| !tree.node(*id).is_collection()).collect()
+}
+
+/// Puts quotes around the words in a new map or list that would get them alone. Returns how many there are.
+fn with_quotes(language: Language, path: &Path, text: &str) -> Option<(String, usize)> {
+    let whole = format!("v={text}\n");
+    let tree = Language::Hcl.parse(&whole).valid().ok()?;
+    let node = tree.entries(root(&tree).ok()?).next()?.1;
+    let is_word = |id: &NodeId| {
+        let raw = tree.raw(tree.node(*id).span);
+        let steps = path_of(&tree, *id);
+        let below = steps.steps().iter().skip(1);
+        let place = path.steps().iter().chain(below).cloned().collect();
+        !hcl::is_expression_at(language, &place, raw)
+    };
+    let words = single_values(&tree, node).into_iter().filter(is_word);
+    let edits: Vec<Edit> = words
+        .map(|id| Edit {
+            span: tree.node(id).span,
+            text: hcl::written(tree.raw(tree.node(id).span), false),
+        })
+        .collect();
+    let new = apply(&whole, &edits).ok()?;
+    let new = new.strip_prefix("v=")?.strip_suffix('\n')?;
+    Some((new.to_string(), edits.len()))
 }
 
 const NORMAL: Quotes = Quotes {
@@ -330,6 +389,9 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
     if was != new.kind && !old.is_collection() && !new.is_collection {
         let message = format!("{path} was {was} and is {} now", new.kind);
         notes.push(Note::new(message));
+    }
+    if new.is_collection {
+        notes.extend(notes_on_words(tree, path, &new, read_as));
     }
     let lost = tree
         .comments()
@@ -486,7 +548,7 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     if is_block {
         let mut plan = hcl_add::add(tree, around, &missing, &value, problem)?;
         plan.notes
-            .extend(note_unsure(tree, &plan.change.path, &value, options.read_as));
+            .extend(notes_on_words(tree, &plan.change.path, &value, options.read_as));
         return Ok(plan);
     }
     let mut expected = Data::of(tree, root(tree)?);
@@ -495,8 +557,8 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     }
     let new_key = missing.first().filter(|step| tree.is_hcl() && step.as_key().is_some());
     let new_key = new_key.map(|step| Note::new(format!("{} is a new key", path_around.join(step.clone()))));
-    let unsure = note_unsure(tree, path, &value, options.read_as);
-    let mut notes: Vec<Note> = new_key.into_iter().chain(unsure).collect();
+    let words = notes_on_words(tree, path, &value, options.read_as);
+    let mut notes: Vec<Note> = new_key.into_iter().chain(words).collect();
     if options.read_as == ReadAs::LikeBefore
         && matches!(value.kind, "a number with a fraction" | "a date or a time")
         && !value.is_collection
@@ -526,21 +588,30 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     })
 }
 
-/// A new word such as `my_file.txt` looks like a reference in HCL.
-fn note_unsure(tree: &Tree, path: &Path, value: &Value, read_as: ReadAs) -> Option<Note> {
-    let is_guessed = tree.is_hcl() && value.kind == "an expression" && read_as == ReadAs::LikeBefore;
-    let is_there = |root: &str| {
-        tree.find(
-            0,
-            &["resource", root]
-                .map(|key| Step::Key(key.into()))
-                .into_iter()
-                .collect(),
-        )
-        .is_ok()
+/// Says what a new value of HCL without quotes became. A new word such as `my_file.txt` looks like a reference.
+pub(super) fn notes_on_words(tree: &Tree, path: &Path, value: &Value, read_as: ReadAs) -> Vec<Note> {
+    if !tree.is_hcl() || read_as != ReadAs::LikeBefore {
+        return Vec::new();
+    }
+    let quoted = (value.quoted > 0).then(|| {
+        let it = if value.quoted == 1 {
+            "it as it is"
+        } else {
+            "them as they are"
+        };
+        let words = plural(value.quoted, "word");
+        format!("{path}: {words} in the new value got quotes, --yaml writes {it}")
+    });
+    let is_there = |root: &String| {
+        let resource = ["resource", root].map(|key| Step::Key(key.into()));
+        tree.find(0, &resource.into_iter().collect()).is_ok()
     };
-    let is_unsure = is_guessed && hcl::unsure_root(&value.text).is_some_and(|root| !is_there(root));
-    is_unsure.then(|| Note::new(format!("{path} is an expression now, --text writes a text")))
+    let is_unsure = value.unsure.iter().any(|root| !is_there(root));
+    let unsure = is_unsure.then(|| match value.is_collection {
+        true => format!("{path}: a part of the new value is an expression now, quotes make it a text"),
+        false => format!("{path} is an expression now, --text writes a text"),
+    });
+    quoted.into_iter().chain(unsure).map(Note::new).collect()
 }
 
 impl Adding<'_, '_> {

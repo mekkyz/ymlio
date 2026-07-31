@@ -102,14 +102,16 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
     let lost = tree.comments().count().saturating_sub(comments);
     let verb = if lost == 1 { "is" } else { "are" };
     let note = || Note::new(format!("{} in the old value {verb} gone", plural(lost, "comment")));
+    let mut notes = edit::notes_on_words(tree, path, &new, read_as);
+    notes.extend((lost > 0).then(note));
     Ok(Done {
-        text,
         checked: Checked {
             nodes: data.count(),
             comments,
         },
         changes: vec![change(path, Action::Replace(new.text))],
-        notes: (lost > 0).then(note).into_iter().collect(),
+        notes: if text == tree.text() { Vec::new() } else { notes },
+        text,
     })
 }
 
@@ -166,13 +168,15 @@ pub(super) fn add_with_blocks(tree: &Tree, path: &Path, value: &str, options: Se
         let message = "something outside of the change would be different";
         return Err(Problem::new("other-data", message, MISTAKE));
     }
+    let mut notes = first.notes;
+    notes.extend(edit::notes_on_words(tree, &place, &new, options.read_as));
     Ok(Some(Done {
         checked: Checked {
             nodes: data.count(),
             comments: after.comments().count(),
         },
         changes: vec![change(&place, Action::Add(new.text))],
-        notes: first.notes,
+        notes,
         text,
     }))
 }

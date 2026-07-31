@@ -910,3 +910,80 @@ fn a_long_text_stays_the_same_in_a_block_that_is_shown() {
         "  x = <<E\n      one\n        two\n  E\n  y = f(<<E\n  one\n  E\n    , 1)\n  z = <<-E\n    one\n  E\n";
     assert_eq!(value(&two, "a.b"), format!("b {{\n{inside}}}\nb {{ x = 2 }}\n"));
 }
+
+#[test]
+fn a_word_in_a_new_map_or_list_is_a_text_as_a_word_alone() {
+    let text =
+        "resource \"a\" \"b\" {\n  tags = { Name = \"web\" }\n\n  lifecycle {\n    ignore_changes = [x]\n  }\n}\n";
+    let options = SetOptions {
+        creates_path: true,
+        ..SetOptions::default()
+    };
+    let set = |at: &str, value: &str| {
+        let (new, notes) = set_in(Language::Terraform, text, (at, value), options).unwrap();
+        let line = new.lines().find(|line| !text.contains(line)).unwrap_or_default();
+        (line.trim().to_string(), notes.last().cloned().unwrap_or_default())
+    };
+    let one = ": 1 word in the new value got quotes, --yaml writes it as it is";
+    let two = ": 2 words in the new value got quotes, --yaml writes them as they are";
+    for (at, value, expected, note) in [
+        ("tags", "{Name: web2}", "tags = {Name: \"web2\"}", one),
+        (
+            "tags",
+            "{ Name = web2, n = 5 }",
+            "tags = { Name = \"web2\", n = 5 }",
+            one,
+        ),
+        ("tags", "{Name: \"web2\"}", "tags = {Name: \"web2\"}", ""),
+        ("tags", "{Name: var.x}", "tags = {Name: var.x}", ""),
+        (
+            "tags",
+            "{Name: my web, b: [t3.large, true]}",
+            "tags = {Name: \"my web\", b: [\"t3.large\", true]}",
+            two,
+        ),
+        ("tags", "{Name: nginx:1.29}", "tags = {Name: \"nginx:1.29\"}", one),
+        ("tags", "{Name: lower(web)}", "tags = {Name: lower(web)}", ""),
+        ("ids", "[10.0.0.0/8, \"b\"]", "ids  = [\"10.0.0.0/8\", \"b\"]", one),
+        (
+            "lifecycle.ignore_changes",
+            "[tags, ami]",
+            "ignore_changes = [tags, ami]",
+            "",
+        ),
+        (
+            "script",
+            "[my_file.txt]",
+            "script = [my_file.txt]",
+            ": a part of the new value is an expression now, quotes make it a text",
+        ),
+    ] {
+        let (line, said) = set(&format!("resource.a.b.{at}"), value);
+        assert_eq!(line, expected, "{value}");
+        if note.is_empty() {
+            assert!(!said.contains("new value"), "{value}: {said}");
+        } else {
+            assert_eq!(said, format!("resource.a.b.{at}{note}"));
+        }
+    }
+    let (_, note) = set("module.net", "{source: \"a\", version: 1.2}");
+    assert_eq!(note, format!("module.net{one}"));
+    let keys = set("variable.x", "{type: string, default: abc}");
+    assert_eq!(
+        keys.1,
+        "variable.x: 1 word in the new value got quotes, --yaml writes it as it is"
+    );
+    let values = |value: &str| {
+        set_in(
+            Language::TerraformVariables,
+            "a = 1\n",
+            ("b", value),
+            SetOptions::default(),
+        )
+        .unwrap()
+        .0
+    };
+    assert_eq!(values("var.x"), "a = 1\nb = \"var.x\"\n");
+    assert_eq!(values("{c: d}"), "a = 1\nb = {c: \"d\"}\n");
+    assert_eq!(values("[1, true]"), "a = 1\nb = [1, true]\n");
+}

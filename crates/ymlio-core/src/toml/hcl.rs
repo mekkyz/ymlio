@@ -837,6 +837,9 @@ pub(super) fn is_expression(text: &str) -> bool {
 /// The same where Terraform wants something special, such as a type.
 pub(super) fn is_expression_at(language: Language, path: &Path, text: &str) -> bool {
     let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
+    if language == Language::TerraformVariables && kind_of(text) == "an expression" {
+        return text.trim_start().starts_with(['[', '{']);
+    }
     if matches!(keys.last(), Some(&("version" | "required_version"))) && kind_of(text) == "a number" {
         return false;
     }

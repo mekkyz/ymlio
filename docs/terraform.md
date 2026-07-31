@@ -240,6 +240,8 @@ dry run, nothing was written (1 line changed, 42 stay exactly as they are)
 - A text stays a text and gets its quotes back.
 - In place of anything else, and for a new name, `var.size`, `lookup(var.a, "b")`, `[1, 2]`, `true` and `5` are written as they are. Any other
   words, such as `t3.large` or `~> 6.0`, become a text in quotes. A note says so if an expression becomes a text.
+- The same is true for the words in a new map or list: `{Name: web, Env: var.env}` becomes `{Name: "web", Env: var.env}`, and a note counts them.
+- A `.tfvars` file can only have values, so `var.size` is a text there.
 - `--text` always writes a text, also with `${` in it. `--yaml` always writes the value as it is, as in the language of the file.
 - JSON with a map in it is written in the language of the file: `{"Env": "${var.env}"}` becomes `{ Env = var.env }`.
 - An expression is one value for ymlio. It is not calculated, and `${ }` in a text stays as it is written.
