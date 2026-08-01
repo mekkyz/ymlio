@@ -855,6 +855,9 @@ fn a_new_block_gets_the_blocks_in_it_from_lists() {
     let (copy, _) = set_in(Language::Terraform, labels, ("resource.a.c", json), options).unwrap();
     let blank = labels.replace("[1]\n", "[1]\n\n").replace("\"b\"", "\"c\"");
     assert_eq!(copy, format!("{labels}\n{blank}"));
+    let (aligned, _) = new("a.c", "{\"in\": [{\"x\": 2}], \"n\": 1, \"long\": \"b\\n\", \"m\": {}}").unwrap();
+    let c = "a \"c\" {\n  n    = 1\n  long = \"b\\n\"\n  m    = {}\n\n  in {\n    x = 2\n  }\n}\n";
+    assert_eq!(aligned, format!("{text}\n{c}"));
     // one more with the same label
     let (more, notes) = new("a.b[+]", "{\"in\": [{\"x\": 2}]}").unwrap();
     assert_eq!(more, format!("{text}\na \"b\" {{\n  in {{\n    x = 2\n  }}\n}}\n"));

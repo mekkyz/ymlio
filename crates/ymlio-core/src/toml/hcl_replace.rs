@@ -136,11 +136,21 @@ pub(super) fn add_with_blocks(tree: &Tree, path: &Path, value: &str, options: Se
     let Some(new_node) = new_node.filter(has_blocks) else {
         return Ok(None);
     };
-    let empty = SetOptions {
+    // the lines of the block come together, so that they are aligned
+    let block = if is_blocks(&new_tree, new_node) {
+        new_tree.children(new_node).next().unwrap_or(new_node)
+    } else {
+        new_node
+    };
+    let raw = |id: NodeId| new_tree.raw(new_tree.node(id).span);
+    let lines = new_tree.entries(block).filter(|(_, value)| !has_blocks(value));
+    let lines = lines.map(|(key, value)| format!("{} = {}\n", raw(key), raw(value)));
+    let options_for_steps = SetOptions {
         read_as: ReadAs::Yaml,
         ..options
     };
-    let first = edit::set(language, tree.text(), path, "{}", empty)?;
+    let start = format!("{{\n{}}}", lines.collect::<String>());
+    let first = edit::set(language, tree.text(), path, &start, options_for_steps)?;
     let Some(place) = first.changes.first().map(|change| change.path.clone()) else {
         return Ok(None);
     };
