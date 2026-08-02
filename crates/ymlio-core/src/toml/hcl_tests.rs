@@ -990,3 +990,41 @@ fn a_word_in_a_new_map_or_list_is_a_text_as_a_word_alone() {
     assert_eq!(values("{c: d}"), "a = 1\nb = {c: \"d\"}\n");
     assert_eq!(values("[1, true]"), "a = 1\nb = [1, true]\n");
 }
+
+#[test]
+fn hcl_and_its_json_have_no_difference() {
+    let text = "a = 1\nb = 1.0\nc = 2.50\nd = var.x\ne = \"x-${ var.y }\"\nf = null\ng = [true]\nh = \"1\"\nin {\n  x = 80\n}\nn \"m\" {}\nn \"m\" {}\no = { (var.k) = 1, \"p-${var.q}\" = 2 }\np = var.x ? 1 : <<-E\n  r\nE\nq { name = var.x }\nq { name = var.y }\n";
+    let tree = parse_hcl(text).valid().unwrap();
+    let whole = JsonWriter::new(&tree)
+        .write(tree.first_root().unwrap(), &Path::default())
+        .unwrap();
+    // a map can stand for a single block too
+    let yaml = whole.replace("[{\"x\": 80}]", "{\"x\": 80}");
+    let differences = |other: &str| {
+        let other = crate::parse(other);
+        let one = crate::compare::Data::read_beside(&tree, &other).unwrap();
+        let two = crate::compare::Data::read_beside(&other, &tree).unwrap();
+        let there = crate::compare::compare(&one, &two).differences;
+        let back = crate::compare::compare(&two, &one).differences;
+        assert_eq!(there.len(), back.len());
+        there.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+    };
+    let options = SetOptions::default();
+    let at_p = JsonWriter::new(&tree).write(tree.find(0, &path("p")).unwrap().value, &path("p"));
+    let at_p = format!("[{}, {{}}]", at_p.unwrap());
+    let (new, _) = set_in(Language::Hcl, "s = 1\n", ("s", &at_p), options).unwrap();
+    assert_eq!(new, "s = [var.x ? 1 : <<-E\n  r\nE\n, {}]\n");
+    for (old, new, expected) in [
+        ("", "", ""),
+        ("\"h\": \"1\"", "\"h\": 1", "~ h: \"1\" -> 1"),
+        ("\"d\": \"${var.x}\"", "\"d\": \"var.x\"", "~ d: var.x -> var.x"),
+        ("2.50", "2.51", "~ c: 2.50 -> 2.51"),
+        ("{\"x\": 80}", "{\"x\": 81}", "~ in.x: 80 -> 81"),
+        ("[{}, {}]", "[{}]", "- n.m[1]: {}"),
+    ] {
+        for json in [&whole, &yaml] {
+            let found = differences(&json.replace(old, new));
+            assert_eq!(found.replace("in[0]", "in"), expected, "{new}");
+        }
+    }
+}

@@ -27,6 +27,11 @@ pub(super) fn from_json(text: &str) -> Option<String> {
 
 fn of_json(tree: &Tree, id: NodeId) -> String {
     let text = tree.value(id);
+    let inside = |id| {
+        let text = of_json(tree, id);
+        // nothing can follow on the line of an end mark
+        if hcl::ends_with_mark(&text) { text + "\n" } else { text }
+    };
     let list = |items: Vec<String>| items.join(", ");
     match tree.node(id).kind {
         Kind::Map if tree.node(id).first.is_none() => "{}".into(),
@@ -38,14 +43,11 @@ fn of_json(tree: &Tree, id: NodeId) -> String {
                     Some(key) => key.to_string(),
                     None => hcl::written_key(&key),
                 };
-                format!("{key} = {}", of_json(tree, value))
+                format!("{key} = {}", inside(value))
             };
             format!("{{ {} }}", list(tree.entries(id).map(entry).collect()))
         }
-        Kind::List => format!(
-            "[{}]",
-            list(tree.children(id).map(|item| of_json(tree, item)).collect())
-        ),
+        Kind::List => format!("[{}]", list(tree.children(id).map(inside).collect())),
         _ if tree.node(id).style != Style::Double => text.into_owned(),
         _ => hcl::only_expression(&text).map_or_else(|| hcl::written(&text, false), ToString::to_string),
     }

@@ -4,6 +4,7 @@ use super::Comparison;
 use super::data::{COMMON_TAG, Data, ValueId};
 use crate::sequence::{common, longest_increasing};
 use crate::text::on_one_line;
+use crate::toml::only_expression;
 use crate::tree::Kind;
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +33,9 @@ impl Data<'_> {
     pub(super) fn identity(&self, id: ValueId) -> Option<Identity> {
         let text = |map: ValueId, key: &str| {
             let child = self.child(map, key).map(|child| self.value(child));
-            child.map(|child| child.text.to_string()).unwrap_or_default()
+            let text = child.map(|child| child.text.as_ref()).unwrap_or_default();
+            let expression = only_expression(text).filter(|_| self.is_beside_hcl);
+            expression.unwrap_or(text).to_string()
         };
         if self.value(id).kind != Kind::Map {
             return None;

@@ -626,10 +626,18 @@ fn takes_blanks(inside: &str) -> bool {
     inside.starts_with('~') || inside.ends_with('~')
 }
 
+/// An expression as Terraform writes it in JSON. The end mark of a long text needs a line of its own.
+pub(super) fn in_braces(expression: &str) -> String {
+    let end = if ends_with_mark(expression) { "\n" } else { "" };
+    format!("${{{expression}{end}}}")
+}
+
 /// The expression in a text that is only `${ }`, which means the same without the quotes.
 pub(super) fn only_expression(text: &str) -> Option<&str> {
     let inside = text.strip_prefix("${")?.strip_suffix('}')?;
-    let is_whole = after_letter(text, 0, 0).is_ok_and(|end| end == text.len());
+    let is_whole = |text: &str| after_letter(text, 0, 0).is_ok_and(|end| end == text.len());
+    // hcl2json writes no line break behind the end mark of a long text
+    let is_whole = is_whole(text) || ends_with_mark(inside) && is_whole(&in_braces(inside));
     (is_whole && !takes_blanks(inside)).then(|| inside.trim())
 }
 

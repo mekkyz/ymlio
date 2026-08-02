@@ -3,6 +3,7 @@
 use crate::problem::{Problem, Result};
 use crate::reader::{Form, Meaning, read};
 use crate::text::excerpt;
+use crate::toml::meaning_in_json;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -58,6 +59,8 @@ pub struct Data<'tree> {
     /// Each distinct meaning once, children first.
     pub(super) shapes: Vec<Rc<Shape>>,
     pub(super) meanings: HashMap<Rc<Shape>, usize>,
+    /// For any other language than HCL that is compared with it.
+    pub(super) is_beside_hcl: bool,
 }
 
 struct Open {
@@ -73,6 +76,11 @@ struct Open {
 impl<'tree> Data<'tree> {
     /// Reads the data of a text. Fails for mistakes, templates, duplicate keys and unknown or endless aliases.
     pub fn read(tree: &'tree Tree<'tree>) -> Result<Data<'tree>> {
+        Data::read_beside(tree, tree)
+    }
+
+    /// The same to compare it with another text. Beside HCL, `"${var.x}"` is `var.x`, and there is only one kind of number.
+    pub fn read_beside(tree: &'tree Tree<'tree>, other: &Tree) -> Result<Data<'tree>> {
         tree.check()?;
         if tree.is_template() {
             let message = "this is a template, so nobody knows what it means before it has run";
@@ -85,6 +93,7 @@ impl<'tree> Data<'tree> {
                 values: Vec::new(),
                 shapes: Vec::new(),
                 meanings: HashMap::new(),
+                is_beside_hcl: other.is_hcl() && !tree.is_hcl(),
             },
             anchored: HashMap::new(),
             merged_entries: 0,
@@ -286,7 +295,11 @@ impl<'tree> Collector<'tree> {
         // a key means the same with and without quotes in HCL
         let is_plain = tree.node(id).is_plain() && !(is_key && tree.is_hcl());
         let tag = tree.explicit_tag(id).filter(|tag| tag != "!");
-        let expression = tree.meaning_of_expression(id).filter(|_| !is_key);
+        let expression = if is_key {
+            tree.meaning_of_key(id)
+        } else {
+            tree.meaning_of_expression(id)
+        };
         let shape = match &tag {
             _ if let Some(expression) = expression => Shape::Expression(expression),
             Some(tag) => with_tag(tag, &text),
@@ -296,6 +309,11 @@ impl<'tree> Collector<'tree> {
             }
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),
+        };
+        let shape = if self.data.is_beside_hcl {
+            as_in_hcl(shape)
+        } else {
+            shape
         };
         let value = Value {
             node: Some(id),
@@ -308,6 +326,17 @@ impl<'tree> Collector<'tree> {
             meaning: 0,
         };
         self.add(value, shape)
+    }
+}
+
+/// What the JSON of Terraform means with a value.
+fn as_in_hcl(shape: Shape) -> Shape {
+    match shape {
+        Shape::Integer(number) if number.trim_start_matches('-').bytes().all(|byte| byte.is_ascii_digit()) => {
+            Shape::Decimal(decimal(&number, 0.0))
+        }
+        Shape::Text(text) => meaning_in_json(&text).map_or(Shape::Text(text), Shape::Expression),
+        other => other,
     }
 }
 

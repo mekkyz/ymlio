@@ -257,6 +257,8 @@ $ ymlio diff main.tf new.tf
 ~ module.vpc.version: "6.5.0" -> "6.6.0"
 ```
 
+A file has no difference to its own JSON either, as hcl2json writes it: `ymlio diff main.tf main.tf.json`.
+
 `ymlio log main.tf module.vpc.version` lists every commit that changed this version ([more](log.md)). `ymlio lint '**/*.tf'` finds mistakes and
 keys that are in a map twice.
 

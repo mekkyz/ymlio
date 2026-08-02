@@ -6,6 +6,7 @@ use crate::problem::{Problem, Result};
 use crate::reader::{Meaning, read};
 use crate::template;
 use crate::text::excerpt;
+use crate::toml::expression_in_json;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::is_json_number;
 use std::collections::{HashMap, HashSet};
@@ -180,20 +181,15 @@ impl<'t> JsonWriter<'t> {
 fn key_name(tree: &Tree, key: NodeId) -> String {
     let key = tree.resolve(key).unwrap_or(key);
     match tree.node(key).kind {
-        Kind::Scalar if tree.is_expression_key(key) => in_braces(&tree.value(key)),
+        Kind::Scalar if tree.is_expression_key(key) => expression_in_json(&tree.value(key)),
         Kind::Scalar => tree.value(key).into_owned(),
         _ => tree.raw(tree.node(key).span).to_string(),
     }
 }
 
-/// An expression of HCL as Terraform writes it in JSON.
-fn in_braces(expression: &str) -> String {
-    format!("${{{expression}}}")
-}
-
 fn single_value(tree: &Tree, id: NodeId) -> String {
     match tree.type_in_hcl(id) {
-        Some("expression") => return string(&in_braces(&tree.value(id))),
+        Some("expression") => return string(&expression_in_json(&tree.value(id))),
         Some("tag:yaml.org,2002:str") => return string(&tree.value(id)),
         Some("tag:yaml.org,2002:int" | "tag:yaml.org,2002:float") => {
             return number(&tree.value(id)).unwrap_or_else(|| string(&tree.value(id)));

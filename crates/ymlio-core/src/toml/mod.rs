@@ -109,6 +109,21 @@ fn kind_of(language: Language, raw: &str) -> &'static str {
     }
 }
 
+/// An expression of HCL as Terraform writes it in JSON.
+pub(crate) fn expression_in_json(expression: &str) -> String {
+    hcl::in_braces(expression)
+}
+
+/// The expression in a text such as `${var.x}` in the JSON of Terraform.
+pub(crate) fn only_expression(text: &str) -> Option<&str> {
+    hcl::only_expression(text)
+}
+
+/// What a text in the JSON of Terraform means if it has an expression in it, as [`Tree::meaning_of_expression`].
+pub(crate) fn meaning_in_json(text: &str) -> Option<String> {
+    hcl::meaning("\"\"", text)
+}
+
 /// How a map or a list came into the file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Origin {
@@ -186,6 +201,14 @@ impl Tree<'_> {
     /// True for several blocks of the same name in HCL.
     pub fn is_list_of_blocks(&self, id: NodeId) -> bool {
         self.is_hcl() && self.origin(id) == Some(Origin::Tables)
+    }
+
+    /// What a key of HCL with an expression in it means, as [`Tree::meaning_of_expression`].
+    pub(crate) fn meaning_of_key(&self, key: NodeId) -> Option<String> {
+        if self.is_expression_key(key) {
+            return hcl::meaning(self.raw(self.node(key).span), "");
+        }
+        self.is_hcl().then(|| meaning_in_json(&self.value(key))).flatten()
     }
 
     /// True for a key such as `(var.name)` or `format("%s", var.name)` in a map of HCL.

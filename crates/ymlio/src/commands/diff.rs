@@ -124,10 +124,14 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
         if is_named { one.name.clone() } else { other.name.clone() }
     };
     let trees = (old.hcl_tree(&name(old, new))?, new.hcl_tree(&name(new, old))?);
-    let data =
-        |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
-    let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
-    Ok(compare(&old, &new))
+    let in_file = |problem, source: &Source| Failure::from(problem).in_file(source.shown_name());
+    let (one, two) = (
+        Data::read_beside(&trees.0, &trees.1),
+        Data::read_beside(&trees.1, &trees.0),
+    );
+    let one = one.map_err(|problem| in_file(problem, old))?;
+    let two = two.map_err(|problem| in_file(problem, new))?;
+    Ok(compare(&one, &two))
 }
 
 fn print_report(report: &Report) -> Result<()> {

@@ -288,13 +288,19 @@ impl Comparison<'_> {
         }
         let (old, new) = (self.old.value(old_id), self.new.value(new_id));
         // one block of HCL is a map, and several of the same name are a list
-        let blocks = |data: &Data, value: &data::Value, id| match value.kind {
+        let blocks = |(data, other): (&Data, &Data), value: &data::Value, id| match value.kind {
             Kind::Map if value.node.is_some_and(|node| data.tree.is_block(node)) => Some(vec![id]),
             Kind::List if value.node.is_some_and(|node| data.tree.is_list_of_blocks(node)) => Some(value.items.clone()),
+            // JSON has both forms for them
+            Kind::Map if !data.tree.is_hcl() && other.tree.is_hcl() => Some(vec![id]),
+            Kind::List if !data.tree.is_hcl() && other.tree.is_hcl() => Some(value.items.clone()),
             _ => None,
         };
         if old.kind != new.kind
-            && let (Some(old), Some(new)) = (blocks(self.old, old, old_id), blocks(self.new, new, new_id))
+            && let (Some(old), Some(new)) = (
+                blocks((self.old, self.new), old, old_id),
+                blocks((self.new, self.old), new, new_id),
+            )
         {
             self.items(step, &old, &new);
             return;
