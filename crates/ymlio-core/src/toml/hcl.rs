@@ -250,8 +250,17 @@ fn skip(text: &str, start: usize, ends: &[u8], depth: usize) -> Read<Skipped> {
                 open.push((close, at));
                 at + 1
             }
-            b')' | b']' | b'}' => {
-                if open.pop().is_none_or(|(close, _)| close != *byte) {
+            b')' | b']' | b'}' => match open.pop() {
+                Some((close, _)) if close == *byte => at + 1,
+                Some((_, start)) => {
+                    return wrong(
+                        start,
+                        "unclosed-bracket",
+                        "this bracket is not closed",
+                        "add the closing bracket",
+                    );
+                }
+                None => {
                     return wrong(
                         at,
                         "wrong-bracket",
@@ -259,8 +268,7 @@ fn skip(text: &str, start: usize, ends: &[u8], depth: usize) -> Read<Skipped> {
                         "remove it or open it first",
                     );
                 }
-                at + 1
-            }
+            },
             _ => at + 1,
         };
         end = at;

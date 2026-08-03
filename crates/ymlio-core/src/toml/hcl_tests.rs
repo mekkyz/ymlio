@@ -208,6 +208,8 @@ fn what_is_no_value_is_refused() {
         let problem = set_as(at, new, ReadAs::Yaml).unwrap_err();
         assert!(problem.contains(expected), "{new}: {problem}");
     }
+    let problem = set_as("resource.aws_instance.web.count", "3 # more", ReadAs::Yaml).unwrap_err();
+    assert!(problem.contains("a comment stands beside the new value"), "{problem}");
 }
 
 // only the second parser knows the grammar of an expression
@@ -251,6 +253,8 @@ fn a_mistake_has_its_line() {
         ("a = <<X\n  b\n", "line 1, column 5"),
         ("a = [1 2\n", "line 1, column 5"),
         ("a = 1 }\n", "line 1, column 7"),
+        ("a {\n  b = [1\n  c = 2\n}\n", "line 2, column 7"),
+        ("a = f([1)\n", "line 1, column 7"),
         ("a = 1 /* b\n", "line 1, column 7"),
         ("a\n", "line 1, column 2"),
         ("\"a\" = 1\n", "line 1, column 1"),

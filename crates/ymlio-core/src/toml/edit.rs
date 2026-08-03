@@ -263,6 +263,14 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
     let mut entries = tree.entries(root(&tree)?);
     let node = match (entries.next(), entries.next()) {
         (Some((_, node)), None) if tree.raw(tree.node(node).span) == text => node,
+        (Some(_), None) if tree.comments().next().is_some() => {
+            let message = "a comment stands beside the new value";
+            return Err(Problem::new(
+                "several-values",
+                message,
+                "leave it out, the one in the file stays",
+            ));
+        }
         _ => {
             let message = "the new value is more than one value";
             return Err(Problem::new(
