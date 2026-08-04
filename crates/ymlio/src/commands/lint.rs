@@ -4,9 +4,9 @@ use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, read, shown_name};
+use crate::input::{STANDARD_INPUT, note_hcl, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::find_most_yaml;
+use crate::search::{find_most_yaml, pattern_for_hcl, tip_for_hcl};
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint, lint_other};
 use ymlio_core::text::{self, visible};
@@ -95,7 +95,11 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at"));
+        let failure = Failure::new("there are no .yml or .yaml files to look at");
+        return Err(match words.iter().find_map(|word| pattern_for_hcl(word)) {
+            Some(pattern) => failure.tip(tip_for_hcl(&pattern)),
+            None => failure,
+        });
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
@@ -107,8 +111,9 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let name = shown_name(name);
         let text = text::decode(&content).ok();
+        note_hcl(name, text.unwrap_or_default());
+        let name = shown_name(name);
         let language = Language::of(name, text.unwrap_or_default());
         let report = match language.map_or_else(
             || lint(&content, &ignored),

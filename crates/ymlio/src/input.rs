@@ -4,14 +4,14 @@ use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
-use crate::output::say_messages;
+use crate::output::{say_messages, say_note};
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use ymlio_core::lint::lint;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Language, Tree, is_hcl_name, is_toml_name, is_yaml_name, parse, text};
+use ymlio_core::{Language, Tree, is_hcl_name, is_only_hcl, is_toml_name, is_yaml_name, parse, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -88,7 +88,8 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {name}"));
-            match similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name)) {
+            let is_wanted = if is_hcl_name(name) { is_hcl_name } else { is_yaml_name };
+            match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }
@@ -144,6 +145,7 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
+        note_hcl(&self.name, &self.text);
         refuse_toml(&self.name, &self.text)?;
         valid(self.shown_name(), &self.text)
     }
@@ -172,6 +174,16 @@ impl Source {
             Err(_) if Language::of(&self.name, &self.text).is_none() && is_for_later() => Ok(None),
             Err(failure) => Err(failure),
         }
+    }
+}
+
+/// Says once that a pipe with HCL is read as YAML, because it has no name.
+pub(crate) fn note_hcl(name: &str, text: &str) {
+    static SAID: Once = Once::new();
+    if name == STANDARD_INPUT && is_only_hcl(text) {
+        SAID.call_once(|| {
+            say_note("standard input is read as YAML, but this is HCL. Save it in a file such as main.tf, its name says what it is");
+        });
     }
 }
 

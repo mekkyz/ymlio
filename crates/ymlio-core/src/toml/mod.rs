@@ -39,6 +39,18 @@ pub fn reads_as_toml(name: &str, text: &str) -> bool {
     Language::of(name, text) == Some(Language::Toml)
 }
 
+/// True for a text of HCL that can be neither TOML nor a map or a list of YAML.
+pub fn is_only_hcl(text: &str) -> bool {
+    let tree = Language::Hcl.parse(text);
+    let is_filled = tree
+        .first_root()
+        .is_some_and(|root| tree.children(root).next().is_some());
+    is_filled
+        && tree.problems().is_empty()
+        && !Language::Toml.parse(text).problems().is_empty()
+        && !is_yaml_collection(text)
+}
+
 fn is_yaml_collection(text: &str) -> bool {
     let tree = crate::parse(text);
     // each line of a broken file can look like a key, as in: a = "b: c"

@@ -1,6 +1,6 @@
 //! Finds files by name, by folder and by a pattern such as `k8s/**/*.yml`.
 
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
 use crate::input::{explain, explain_folder};
@@ -473,6 +473,55 @@ fn read_set(pattern: &[char], letter: char) -> Option<(bool, usize)> {
         }
     }
     Some((is_in != is_opposite, end + 1))
+}
+
+/// The failure for a folder without YAML, with a pattern if there is HCL in it.
+pub(crate) fn no_yaml_in(word: &str) -> Failure {
+    let failure = Failure::new(format!("there are no .yml or .yaml files in {word}"));
+    match pattern_for_hcl(word) {
+        Some(pattern) => failure.tip(tip_for_hcl(&pattern)),
+        None => failure,
+    }
+}
+
+pub(crate) fn tip_for_hcl(pattern: &str) -> String {
+    format!(
+        "a folder means its YAML files, so name HCL with a pattern: {}",
+        shell_word(pattern)
+    )
+}
+
+/// Such as `infra/**/*.tf` for a folder that has such a file.
+pub(crate) fn pattern_for_hcl(folder: &str) -> Option<String> {
+    const DEEPEST: usize = 3;
+    let name = name_of_hcl(Path::new(folder), DEEPEST)?;
+    let files = match name.rsplit_once('.') {
+        Some((_, end)) if is_hcl_name(&format!(".{end}")) => format!("*.{end}"),
+        _ => name,
+    };
+    Some(match folder.trim_end_matches('/') {
+        "." => format!("**/{files}"),
+        folder => format!("{folder}/**/{files}"),
+    })
+}
+
+/// The name of the first file with HCL, the ones closest to the folder first.
+fn name_of_hcl(folder: &Path, deepest: usize) -> Option<String> {
+    let entries = fs::read_dir(folder).ok()?.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_str()?.to_string();
+        let is_shown = !name.starts_with('.') && !name.contains(char::is_control);
+        is_shown.then(|| (name, entry.path(), entry.file_type().is_ok_and(|kind| kind.is_dir())))
+    });
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort();
+    let is_wanted = |(name, _, is_folder): &&(String, _, bool)| !is_folder && is_hcl_name(name);
+    if let Some((name, _, _)) = entries.iter().find(is_wanted) {
+        return Some(name.clone());
+    }
+    let below = deepest.checked_sub(1)?;
+    let mut folders = entries.iter().filter(|(_, _, is_folder)| *is_folder);
+    folders.find_map(|(_, path, _)| name_of_hcl(path, below))
 }
 
 #[cfg(test)]

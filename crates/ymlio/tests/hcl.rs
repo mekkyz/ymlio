@@ -263,3 +263,46 @@ fn a_star_works_the_same_for_one_block_and_for_several() {
         assert_eq!(place.read(file), "resource \"a_b\" \"web\" {\n  name = \"web\"\n}\n");
     }
 }
+
+#[test]
+fn a_sentence_says_how_to_reach_hcl() {
+    let place = Workplace::new(&[
+        ("infra/web/main.tf", MAIN),
+        ("infra/x.yml", "a: 1\n"),
+        ("tf/main.tf", MAIN),
+    ]);
+    let tip = "a folder means its YAML files, so name HCL with a pattern: ";
+    let name = "resource.aws_instance.web.ami";
+    for command in [
+        vec!["get", "tf", name],
+        vec!["paths", "tf"],
+        vec!["set", "tf", name, "x"],
+        vec!["lint", "tf"],
+    ] {
+        place
+            .run(&command)
+            .says(2, &["there are no .yml", &format!("{tip}'tf/**/*.tf'")]);
+    }
+    place.run(&["get", "tf/**/*.tf", name]).expect(0, "ami-1\n", &[]);
+    // a folder with YAML answers as before
+    place.run(&["lint", "infra"]).says(0, &["1 file"]);
+    place
+        .run(&["get", "tf/mian.tf", name])
+        .says(2, &["there is no file tf/mian.tf", "ymlio get tf/main.tf"]);
+    let note = "standard input is read as YAML, but this is HCL";
+    for (command, code) in [
+        (vec!["get", "-", name], 2),
+        (vec!["paths", "-"], 0),
+        (vec!["lint", "-"], 0),
+    ] {
+        let ran = place.run_with(MAIN, &command);
+        ran.says(code, &[]);
+        assert_eq!(ran.messages.matches(note).count(), 1, "{command:?}: {}", ran.messages);
+    }
+    place
+        .run_with("a: {b: 1}\n", &["paths", "-"])
+        .expect(0, "a.b\t1\n", &[]);
+    place
+        .run_with(MAIN, &["diff", "-", "tf/main.tf"])
+        .expect(0, "", &["no difference"]);
+}
