@@ -306,3 +306,18 @@ fn a_sentence_says_how_to_reach_hcl() {
         .run_with(MAIN, &["diff", "-", "tf/main.tf"])
         .expect(0, "", &["no difference"]);
 }
+
+#[test]
+fn combine_never_mixes_yaml_and_hcl_without_a_word() {
+    let place = Workplace::new(&[("main.tf", MAIN), ("a.yml", "a: 1\n")]);
+    place
+        .run(&["combine", "a.yml", "-o", "main.tf", "--extend"])
+        .says(2, &["nothing was added to main.tf: this is HCL"]);
+    place.run(&["combine", "a.yml", "-o", "main.tf"]).says(2, &["--force"]);
+    assert_eq!(place.read("main.tf"), MAIN);
+    let new = ["combine", "a.yml", "-o", "new.tf"];
+    place
+        .run(&new)
+        .says(0, &["new.tf becomes a YAML file", "created new.tf"]);
+    assert_eq!(place.read("new.tf"), "a.yml:\n  a: 1\n");
+}
