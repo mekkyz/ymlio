@@ -70,6 +70,9 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
         let hint = "name a key in it, or write all of it as { key = \"value\" }";
         return Err(Problem::new("whole-table", message, hint).at(tree.place_of(old)));
     }
+    if new.kind == "a list" && new.text.trim_start_matches('[').trim_start().starts_with(']') {
+        return edit::delete(language, tree.text(), path);
+    }
     let place = path_of(tree, old);
     let whole = format!("v={}\n", new.text);
     let new_tree = language.parse(&whole).valid()?;

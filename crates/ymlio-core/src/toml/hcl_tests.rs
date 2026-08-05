@@ -768,6 +768,7 @@ fn a_block_cannot_become_something_else() {
             "is a list of blocks, and the new value is a number",
         ),
         ("group.web.rule", "[1]", "has to be a map"),
+        ("group.web[0]", "[]", "is a block, and the new value is a list"),
         ("group.web", "{ rule = 1 }", "has to be a map"),
         ("group", "{ web = {} }", "only a single one can be replaced"),
     ] {
@@ -1030,5 +1031,19 @@ fn hcl_and_its_json_have_no_difference() {
             let found = differences(&json.replace(old, new));
             assert_eq!(found.replace("in[0]", "in"), expected, "{new}");
         }
+    }
+}
+
+#[test]
+fn an_empty_list_removes_all_blocks_of_a_name() {
+    let text = "p \"a\" {}\np \"b\" { x = 1 }\n\nq \"c\" {\n  in {}\n}\n";
+    for (at, expected) in [
+        ("p.a", text.replace("p \"a\" {}\n", "")),
+        ("p.b", text.replace("p \"b\" { x = 1 }\n", "")),
+        ("q.c", text.split("\nq").next().unwrap().to_string()),
+        ("q.c.in", text.replace("  in {}\n", "")),
+    ] {
+        let (new, _) = set_in(Language::Hcl, text, (at, "[]"), SetOptions::default()).unwrap();
+        assert_eq!(new, expected, "{at}");
     }
 }
