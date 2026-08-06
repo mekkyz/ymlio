@@ -1047,3 +1047,17 @@ fn an_empty_list_removes_all_blocks_of_a_name() {
         assert_eq!(new, expected, "{at}");
     }
 }
+
+#[test]
+fn a_block_is_shown_with_what_stands_beside_its_braces() {
+    for text in [
+        "a { x = 1\n  y = 2\n}\n",
+        "a {\n  x = 1\n  y = 2 }\n",
+        "a { x = 1\n  y = 2 }\n",
+    ] {
+        let shown = value(text, "a");
+        let lines: Vec<_> = shown.lines().map(str::trim).collect();
+        assert_eq!(lines, ["x = 1", "y = 2"], "{text}");
+    }
+    assert_eq!(value("a { # x\n  y = 2\n}\n", "a"), "y = 2\n");
+}

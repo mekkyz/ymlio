@@ -881,8 +881,15 @@ pub(super) fn shown_block(raw: &str) -> String {
     if !inside.contains('\n') {
         return format!("{}\n", inside.trim());
     }
-    let start = next_line(inside, 0);
-    without_margin(slice(inside, start, line_start_of_text(inside, inside.len())))
+    let first = next_line(inside, 0);
+    let is_empty = without_comments_above(slice(inside, 0, first)).is_empty();
+    let last = line_start_of_text(inside, inside.len());
+    let (start, end) = (if is_empty { first } else { 0 }, inside.trim_end().len().max(first));
+    if end <= last {
+        without_margin(slice(inside, start, last))
+    } else {
+        without_margin(slice(inside, start, end)) + "\n"
+    }
 }
 
 /// The lines without the blanks that all of them start with. In a `<<END`, blanks are a part of the text and stay.
