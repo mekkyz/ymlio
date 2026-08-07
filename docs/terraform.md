@@ -164,6 +164,15 @@ $ ymlio get main.tf resource.aws_s3_bucket.logs
 bucket = "my-logs"
 ```
 
+`get` shows what is in this block. A shorter name shows all blocks below it:
+
+```console
+$ ymlio get main.tf resource.aws_s3_bucket
+resource "aws_s3_bucket" "logs" {
+  bucket = "my-logs"
+}
+```
+
 Inside of a resource, only its provider knows if a name such as `versioning` is a block or a map. ymlio takes it from the rest of the file. If
 the name is new there, it stops and names both ways:
 
