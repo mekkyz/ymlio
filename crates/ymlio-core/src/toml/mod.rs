@@ -14,7 +14,7 @@ mod sort;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use edit::{delete, finish, set};
+pub(crate) use edit::{Target, delete, finish, set};
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
 pub(crate) use packages::{has_requirements, is_about, name_in};
