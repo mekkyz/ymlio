@@ -75,6 +75,30 @@ fn get_takes_paths_lines_and_names_of_items() {
 }
 
 #[test]
+fn a_file_without_a_value_says_so() {
+    let place = Workplace::new(&[("empty.yml", "\u{FEFF}\n"), ("notes.yml", "# only this\n")]);
+    for (file, message) in [
+        ("empty.yml", "error: empty.yml: the file is empty\n"),
+        ("notes.yml", "error: notes.yml: the file has no keys and no values\n"),
+    ] {
+        for arguments in [
+            vec!["get", file, "a"],
+            vec!["delete", file, "a"],
+            vec!["get", file, "a", "--document", "1"],
+            vec!["get", file, "a", "--document", "2"],
+            vec!["get", file, "a", "--document", "Service/web"],
+        ] {
+            let ran = place.run(&arguments);
+            assert_eq!(
+                (ran.code, ran.output.as_str(), ran.messages.as_str()),
+                (2, "", message),
+                "{arguments:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_file_with_a_number_in_its_name_wins() {
     let place = Workplace::new(&[("odd:2", "a: 1\nb: 2\n"), ("odd", "c: 3\n")]);
     place.run(&["get", "odd:2", "a"]).expect(0, "1\n", &[]);

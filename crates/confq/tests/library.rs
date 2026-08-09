@@ -459,7 +459,8 @@ fn get_gives_values_and_source_gives_the_text() {
         "2",
         false,
     );
-    get("# nothing\n", "g").fails("a.yml: there is no document 1, the text has 0", "null", true);
+    get("", "g").fails("a.yml: the file is empty", "null", true);
+    get("# nothing\n", "g").fails("a.yml: the file has no keys and no values", "null", true);
 }
 
 #[test]
