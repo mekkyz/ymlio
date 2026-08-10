@@ -91,6 +91,12 @@ def npm(version, programs, output):
         files,
         main="index.js",
         types="index.d.ts",
+        # only these can be loaded, so that a later version can move the other files and add more names
+        exports={
+            ".": {"types": "./index.d.ts", "default": "./index.js"},
+            f"./bin/{NAME}.js": f"./bin/{NAME}.js",
+            "./package.json": "./package.json",
+        },
         # npx only starts a package with two commands if both are the same file
         bin=dict.fromkeys((NAME, OLD_NAME), f"bin/{NAME}.js"),
         engines={"node": ">=18"},
