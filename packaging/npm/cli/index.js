@@ -29,7 +29,10 @@ ConfqError.prototype.name = "ConfqError";
 class MissingError extends ConfqError {}
 MissingError.prototype.name = "MissingError";
 
-function open(file) {
+function open(file, ...others) {
+  if (others.length > 0) {
+    throw new TypeError("open takes only a file and no options, in map write (file) => confq.open(file)");
+  }
   const name = typeof file === "string" ? file : fileURLToPath(file);
   let content;
   try {

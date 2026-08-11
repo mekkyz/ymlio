@@ -227,6 +227,9 @@ test("wrong arguments, which JavaScript would ignore", () => {
     assert.match(stops(TypeError, () => new confq.Config(text)).message, /confq\.open/);
   }
   write("a.yml", "a: 1\n");
+  for (const wrong of [() => confq.open("a.yml", "utf8"), () => ["a.yml"].map(confq.open)]) {
+    assert.match(stops(TypeError, wrong).message, /only a file/);
+  }
   const doc = confq.open("a.yml");
   for (const wrong of [
     () => doc.set("a", 2, { craete: true }),
