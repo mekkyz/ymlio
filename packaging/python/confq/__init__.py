@@ -134,7 +134,7 @@ class Config:
     def update(
         self,
         path: Path,
-        values: Dict[str, Value],
+        values: Dict[str, Any],
         *,
         document: Document = None,
         create: bool = False,

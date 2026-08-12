@@ -561,7 +561,10 @@ class Wheels(Case):
 
     @unittest.skipUnless(shutil.which("mypy"), "mypy is not installed")
     def test_the_types_are_complete(self):
-        ran = subprocess.run(["mypy", "--strict", str(SITE / "confq")], stdout=subprocess.PIPE)
+        script = 'import confq\nenv = {"LANG": "C"}\ndoc = confq.open("a.yml")\ndoc.set("env", env)\ndoc.update("env", env)\n'
+        files = [str(SITE / "confq"), str(self.write("script.py", script))]
+        environment = {**os.environ, "MYPYPATH": str(SITE)}
+        ran = subprocess.run(["mypy", "--strict", *files], stdout=subprocess.PIPE, env=environment)
         self.assertEqual(ran.returncode, 0, ran.stdout.decode())
 
 
