@@ -41,12 +41,29 @@ const MOST_LINES: usize = 2;
 
 /// `None` if the text is valid.
 pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
-    explain_as(name, tree, false)
+    explain_as(name, tree, None)
 }
 
-/// The same after the best repair was written.
-pub(crate) fn explain_written(name: &str, tree: &Tree) -> Option<Broken> {
-    explain_as(name, tree, true)
+/// The same after one of the [`choices`] was written, counted from 0.
+pub(crate) fn explain_written(name: &str, tree: &Tree, number: usize) -> Option<Broken> {
+    explain_as(name, tree, Some(number))
+}
+
+/// The best repair, and the others that lead to other values.
+pub(crate) fn choices(tree: &Tree) -> Vec<Repair> {
+    let mut repairs = tree.repairs().into_iter();
+    let Some(best) = repairs.next() else {
+        return Vec::new();
+    };
+    let mut choices = vec![best];
+    for other in repairs {
+        let is_known = choices.iter().any(|known| advice(known) == advice(&other));
+        let is_best = |best: &Repair| says_the_same(tree, &other.text, &best.text);
+        if !is_known && !choices.first().is_some_and(is_best) {
+            choices.push(other);
+        }
+    }
+    choices
 }
 
 /// A merge conflict has two sides, and a repair loses one of them.
@@ -110,7 +127,7 @@ pub(crate) fn is_safe(tree: &Tree, repair: &Repair, json: Json) -> bool {
     tree.comments().all(is_same) && (has_cause("merge-conflict") || !lines.any(is_unclear))
 }
 
-fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
+fn explain_as(name: &str, tree: &Tree, written: Option<usize>) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
         let what = format!("this is not YAML, it looks like {words}");
@@ -119,8 +136,9 @@ fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     if tree.needs_to_run() {
         return Some(template(name, tree, problem));
     }
-    let repairs = tree.repairs();
-    let Some((best, others)) = repairs.split_first() else {
+    let repairs = choices(tree);
+    let (chosen, is_written) = (written.unwrap_or_default(), written.is_some());
+    let Some(best) = repairs.get(chosen) else {
         return Some(without_repair(name, tree, problem));
     };
     let named = language_of(name).json();
@@ -143,7 +161,10 @@ fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     let end = if is_written {
         "A repair is a guess, so look at it.".into()
     } else {
-        nothing_written(name, tree, best, json)
+        match command_for(name, tree, (best, 0), json) {
+            Some(command) => format!("Nothing was written, {command} writes it."),
+            None => "Nothing was written.".into(),
+        }
     };
     rows.push(text(match tree.read_again(&best.text).unknown_aliases().first() {
         _ if !is_enough(tree, best, json) => format!("After this change the file still has a mistake. {end}"),
@@ -155,27 +176,18 @@ fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
         let stop = format!("Reading stopped at line {}: {}.", line(problem), problem.message);
         rows.push(Row::Stop(visible(&stop).into_owned()));
     }
-    let mut known = vec![advice(best)];
-    for other in others {
-        let advice = advice(other);
-        if known.contains(&advice) || says_the_same(tree, &other.text, &best.text) {
-            continue;
-        }
+    for (number, other) in repairs.iter().enumerate().filter(|(number, _)| *number != chosen) {
         // the cause is already there, so only what to do is new
         let sentences = |repair: &Repair| repair.causes.iter().map(sentence).collect::<Vec<_>>();
-        rows.push(text(
-            if sentences(other) == sentences(best) && other.causes.len() == 1 {
-                let hint = other
-                    .causes
-                    .first()
-                    .map(|cause| cause.hint.as_str())
-                    .unwrap_or_default();
-                format!("Another possible repair: {hint}")
-            } else {
-                format!("Another possible repair, {advice}")
-            },
-        ));
-        known.push(advice);
+        let is_same_cause = sentences(other) == sentences(best) && other.causes.len() == 1;
+        let what = match other.causes.first().filter(|_| is_same_cause) {
+            Some(cause) => format!(": {}", cause.hint),
+            None => format!(", {}", advice(other)),
+        };
+        // the text has changed after a repair
+        let command = command_for(name, tree, (other, number), json).filter(|_| !is_written);
+        let command = command.map_or_else(String::new, |command| format!(", {command} writes it"));
+        rows.push(text(format!("Another possible repair{what}{command}")));
     }
     if first.code == "merge-conflict" && is_known_name(name) && !is_written_again(name) {
         rows.push(Row::Tip(format!(
@@ -186,16 +198,18 @@ fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     Some(broken(name, first, &first.message, rows))
 }
 
-/// With the command that writes the repair, if the text is a file.
-fn nothing_written(name: &str, tree: &Tree, best: &Repair, json: Json) -> String {
+/// The command that writes this repair, if the text is a file.
+fn command_for(name: &str, tree: &Tree, (repair, number): (&Repair, usize), json: Json) -> Option<String> {
     let is_file = !name.starts_with('-') && Path::new(name).is_file();
-    if !is_file || is_conflict(tree) || !is_safe(tree, best, json) {
-        return "Nothing was written.".into();
+    if !is_file || is_conflict(tree) || !is_safe(tree, repair, json) {
+        return None;
     }
-    format!(
-        "Nothing was written, ymlio lint {} --repair writes it.",
-        shell_word(name)
-    )
+    let choice = if number > 0 {
+        format!("={}", number + 1)
+    } else {
+        String::new()
+    };
+    Some(format!("ymlio lint {} --repair{choice}", shell_word(name)))
 }
 
 fn says_the_same(tree: &Tree, one: &str, two: &str) -> bool {

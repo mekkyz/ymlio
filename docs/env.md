@@ -1,0 +1,192 @@
+# Change a value in .env and show no password
+
+ymlio reads and changes `.env` files with the same commands as YAML. Only the value that you name changes, and only `get` shows a value.
+
+<!-- file: .env -->
+```ini
+# The shop
+
+# where it listens
+export PORT=8080   # the same as in compose.yml
+DB_USER=shop
+DB_PASSWORD="s3cret pass"
+DB_URL=postgres://${DB_USER}@db/shop
+```
+
+```console
+$ ymlio set .env PORT 9090
+.env:4  PORT  changed
+changed .env (1 line changed, 6 stay exactly as they are)
+$ ymlio get .env PORT
+9090
+$ ymlio paths .env
+note: only names are listed, because the values can be passwords, 'ymlio get FILE NAME' shows one
+PORT
+DB_USER
+DB_PASSWORD
+DB_URL
+```
+
+The export, the quotes and the comments stay. `set` puts a new name at the end of the file. A name that looks like a typo needs `--create`:
+
+```console
+$ ymlio set .env DB_USR ada
+error: .env: there is no key DB_USR, and it looks like a typo of DB_USER
+
+  tip: did you mean ymlio set .env DB_USER <value>
+  tip: --create adds it as a new key
+```
+
+`<value>` stands there because no message repeats a value, also not the one that you have typed.
+
+## What is never shown
+
+A `.env` file is full of passwords, and the output of a command often ends in the log of a build server. So apart from `get`, no command prints
+a value of it: `paths` lists the names, and `set --dry-run`, `diff` and `log` say only which names change. With `--format json`, `value` and
+`data` are `null` in `paths`, and `old` and `new` are missing.
+
+```console
+$ ymlio set .env DB_PASSWORD 'other pass' --dry-run
+.env:6  DB_PASSWORD  changed
+dry run, nothing was written
+```
+
+## A password that is not in your command
+
+A value that you type is in the history of your shell, and other users of the machine can see it in the list of programs. With `--stdin`, the
+value comes from a pipe or a file:
+
+<!-- file: password.txt -->
+```text
+other pass
+```
+
+```console
+$ ymlio set .env DB_PASSWORD --stdin < password.txt
+.env:6  DB_PASSWORD  changed
+changed .env (1 line changed, 6 stay exactly as they are)
+```
+
+<!-- not run: needs the program pass with a password in it -->
+```sh
+pass show shop/db | ymlio set .env DB_PASSWORD --stdin
+```
+
+- This works in every file that `set` knows, also in YAML, JSON and TOML, and there too no message and no `--dry-run` shows the old or the new
+  value.
+- The value is always a text, exactly as it comes in. So `0123`, `"x"` and `a # b` stay what they are.
+- One line break at the end is not a part of it, because `echo` and most editors add one. All other line breaks and blanks stay. For a key
+  file that needs its last line break, add an empty line: `(cat key.pem; echo) | ymlio set k8s/secret.yml 'stringData."tls.key"' --stdin`.
+- If nothing comes in, nothing is written, because then mostly the command in front of the pipe has failed.
+- `--stdin` is for one path in one call, and for `FILE:LINE`. A pattern gives all its files the same value.
+- `-` as VALUE is the text `-` and no standard input.
+
+## Many files
+
+A pattern in quotes changes several files, all of them or none:
+
+<!-- file: api/.env.local -->
+```ini
+PORT=8081
+TOKEN=abc
+```
+
+<!-- file: api/.env.example -->
+```ini
+PORT=
+TOKEN=
+```
+
+```console
+$ ymlio set '**/.env*' PORT 80 --dry-run
+note: api/.env.example is left out as an example, name a file or '.env.example' in the pattern to add it
+.env:4            PORT  changed
+api/.env.local:1  PORT  changed
+2 values in 2 files would change. Nothing was written.
+```
+
+Files with `example`, `sample`, `template`, `dist` or `schema` in their name are mostly in git, and a password does not belong there. So a
+pattern finds them only if it has this word itself, as in `'**/.env.example'`. `.envrc` is a script and no `.env` file. A folder still means
+only its YAML files.
+
+`--create --where HOST` adds a new name in every file that has `HOST`.
+
+## Delete, rename and check
+
+```console
+$ ymlio rename .env DB_USER DB_NAME --dry-run
+note: .env: line 7: DB_USER is DB_NAME now, but this value still uses the old name, nothing changes there
+.env:5  DB_USER  renamed to DB_NAME
+dry run, nothing was written
+```
+
+`delete` takes the comment directly above a name with it. If another name follows on the next line, the comment stays, because it can be the
+heading of all of them. If a name is there twice, `delete .env:12` deletes the one on line 12.
+
+`lint` finds a name that is there twice, a quote that is never closed, the marks of a merge conflict, and lines in which no program finds a
+name. It says nothing about lines that only some programs can read.
+
+`diff` compares the values and not the lines, so another order or other quotes are no difference:
+
+<!-- file: old.env -->
+```ini
+DB_USER='shop'
+PORT=80
+DEBUG=1
+```
+
+```console
+$ ymlio diff old.env .env
+~ PORT
+- DEBUG
++ DB_PASSWORD
++ DB_URL
+```
+
+`log` lists the commits that changed a value, if the file is in git. [How it works](log.md) is the same as for YAML.
+
+## Programs do not agree
+
+There is no standard for `.env` files. `docker run --env-file` takes a line as it is, bash runs the file as a script, and the packages for
+other languages are in between:
+
+| Line | `docker run` | bash | Packages |
+|---|---|---|---|
+| `A="b c"` | `"b c"`, with the quotes | `b c` | `b c` |
+| `A=b c` | `b c` | an error | `b c` |
+| `A=b # c` | `b # c` | `b` | `b` |
+| `A=b#c` | `b#c` | `b#c` | `b` for Node and Ruby, `b#c` for Python, Go and Docker Compose |
+| `export A=b` | an error | `b` | `b` |
+| `A = b` | an error | an error | `b` |
+| `A=$B` | `$B` | the value of `B` | the value of `B` for Ruby, Go and Compose, for Python only with `${B}`, never for Node |
+| `A="$B"` | `"$B"`, with the quotes | the value of `B` | as in the line above |
+| `A="b\nc"` | `"b\nc"`, with the quotes | `b\nc` | two lines, but `b\nc` for Ruby |
+| `A="b"c` | `"b"c` | `bc` | four different answers |
+| `A: b` | an error | an error | `b` for Ruby, Go, Compose and the package `dotenv` for Node, nothing for Python and `node --env-file` |
+| `A` | the value from outside | nothing | nothing, or an error for Go |
+
+"Packages" are `dotenv` and `--env-file` for Node, `python-dotenv`, `dotenv` for Ruby, `godotenv`, and the reader of Docker Compose, all in
+their versions of December 2026.
+
+So ymlio writes a value in a form that bash and all these packages read in the same way: without quotes if possible, else in `'` or `"`.
+Quotes that are there stay. For new quotes, a note says that `docker run --env-file` takes them as a part of the value. If there is no such
+form, as for a value with `'` and `"` in it, nothing is written. A line that programs read in different ways, such as `A="b"c`, is not
+changed either. `get` shows the text in the file, and one note if programs make something else of it.
+
+## In a script
+
+The modules for [Python](python.md) and [JavaScript](javascript.md) read and change `.env` files too. A number such as `8080` is written as
+it is, `get` returns every value as a text, and `paths` has no values.
+
+## What does not work
+
+- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing.
+  `ymlio .env` lists the names and does not open the view, because it would show the values.
+- `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.
+- Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
+- A file such as `web.env` that has `PORT: 80` in it, and nothing else, is YAML and is read as YAML.
+- A name with a dot needs quotes in a path, as in `'"spring.port"'`.
+
+---
+
+Next: [change a value in an INI file](ini.md)

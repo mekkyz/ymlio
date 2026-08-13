@@ -2,6 +2,34 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.6, not released yet
+
+### Added
+
+- `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` also work in [`.env` files](docs/env.md) such as `.env.local`. Only the
+  value that you name changes. As such a file is full of passwords, only `get` shows a value: `paths` lists the names, and no message, no
+  `--dry-run` and no JSON of a change has a value in it.
+- A pattern such as `'**/.env*'` changes many `.env` files together. It leaves out files such as `.env.example`, and a note says so.
+- The same commands work in [INI files](docs/ini.md) such as `app.ini`, `setup.cfg` and `.npmrc`, with paths such as `server.port`, and in
+  `.conf`, `.cfg` and `.cnf` files that are INI. `set` stops where programs would read the new line in different ways. Of `.npmrc`, `.pypirc`
+  and others that often have a token in them, only `get` shows a value.
+- They work in `.gitconfig`, `.git/config` and [`.gitmodules`](docs/ini.md#files-of-git) too, with the names that `git config` has, such as
+  `remote.origin.url`.
+- The modules for Python and JavaScript read and change `.env` and INI files too.
+- `ymlio lint FILE --repair=2` writes the second possible repair, and the message has the command for each one.
+- If you delete a service that is still in the `depends_on` of another one, a note says where. It is the same for each map and each key without
+  a value.
+- With `--format json`, each change of a Kubernetes object has its kind and name in the field [`object`](docs/programs.md), such as
+  `Deployment/mail`.
+- `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
+  [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
+
+### Changed
+
+- A line such as `PORT=80` that gets another value is counted as changed and no longer as one line added and one removed.
+- An empty `.env` file, or one with only comments, gets `PORT=80` from `set`. Before, it was `PORT: 80`, as in YAML
+  ([more](docs/stability.md)).
+
 ## 1.5, not released yet
 
 The most important changes:

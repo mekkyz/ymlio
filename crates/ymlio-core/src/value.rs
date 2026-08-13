@@ -1,6 +1,7 @@
 //! The value and the tag of a node, computed from its source.
 
 use crate::reader::{Reading, has_old_break, read};
+use crate::settings;
 use crate::text::break_length;
 use crate::toml;
 use crate::tree::{Kind, NodeId, Style, TagPrefix, Tree};
@@ -15,6 +16,9 @@ impl Tree<'_> {
         let raw = self.raw(node.span);
         if self.is_toml() {
             return toml::value(node, raw);
+        }
+        if self.is_settings() {
+            return settings::value(self.settings(), node.style, raw);
         }
         match node.style {
             _ if node.kind == Kind::Alias => Cow::Borrowed(self.alias(id)),
@@ -102,7 +106,7 @@ impl Tree<'_> {
     /// How programs read a scalar. Quoted and tagged scalars are text unless they contain an old line break.
     pub fn reading(&self, id: NodeId) -> Reading {
         let node = self.node(id);
-        if self.is_toml() {
+        if self.is_toml() || self.is_settings() && node.style != Style::Empty {
             // the words of YAML such as << and ~ mean nothing there
             Reading::TEXT
         } else if node.is_plain() {

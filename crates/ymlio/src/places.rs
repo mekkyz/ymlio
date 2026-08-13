@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
 use ymlio_core::{
-    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Step, Style, Tree, is_package_in_toml,
-    is_toml_name, is_yaml_name, with_double_quotes,
+    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Settings, Step, Style, Tree,
+    is_package_in_toml, is_toml_name, is_yaml_name, with_double_quotes, with_list_names,
 };
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
@@ -112,10 +112,13 @@ fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
     }
 }
 
-/// The path as it is typed. For a TOML file or a pattern such as `*.toml`, a key can stand in `'`, as in the file.
+/// The path as it is typed. For a TOML file or a pattern such as `*.toml`, a key can stand in `'`, as in the file, and for INI
+/// a name such as `extension[]` needs no quotes.
 pub(crate) fn with_quotes_for(file: &str, typed: &str) -> String {
     if is_toml_name(file) {
         with_double_quotes(typed)
+    } else if Settings::of_name(file).is_some_and(|settings| !settings.is_env()) && !typed.starts_with('/') {
+        with_list_names(typed)
     } else {
         typed.to_string()
     }
@@ -180,10 +183,10 @@ impl Wanted {
                 {
                     Some((_, "0")) => Failure::wrong_use(format!("{word} is not a line, the first one is 1")),
                     Some((file, end)) => Failure::wrong_use(format!("{end} is not a line of {file}"))
-                        .tip(format!("a line is a number, such as {file}:14")),
+                        .tip(format!("a line is a number, such as {file}:{}", a_line_of(file))),
                     None => Failure::wrong_use("PATH is missing")
                         .tip(format!("ymlio paths {} lists them", shell_word(word)))
-                        .tip(format!("a line works too, such as {word}:14")),
+                        .tip(format!("a line works too, such as {word}:{}", a_line_of(word))),
                 },
             ),
         }
@@ -198,6 +201,14 @@ fn below_yaml(name: &str, tree: &Tree, line: usize, end: usize) -> Failure {
         end - 1
     );
     Failure::new(message).in_file(name)
+}
+
+/// A line for an example, which a short file has too.
+fn a_line_of(file: &str) -> usize {
+    const USUAL: usize = 14;
+    let text = std::fs::read(file).unwrap_or_default();
+    let lines = text.split_inclusive(|byte| *byte == b'\n').take(USUAL).count();
+    if lines == 0 { USUAL } else { lines }
 }
 
 fn needs_one_value(call: &Call, file: &str, address: &Address) -> Failure {
@@ -283,6 +294,13 @@ pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
     } else {
         format!("{}/{}", title.kind, title.name)
     }
+}
+
+/// `kind/name` of a document, `None` if it has none or if a template makes the name.
+pub(crate) fn object_name(tree: &Tree, document: usize) -> Option<String> {
+    let title = tree.document_title(document);
+    let is_known = !title.kind.is_empty() && !title.name.is_empty() && !title.name.contains('{');
+    is_known.then(|| visible(&document_name(&title, document)).into_owned())
 }
 
 /// The names of all documents for `--document`, with the number for each one that has no name of its own.
@@ -659,6 +677,15 @@ impl Choice {
 
     fn in_words(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted, problem: Problem) -> Failure {
         let name = source.shown_name();
+        // nginx.conf is one long text in YAML
+        let root = tree.documents().first().and_then(|document| document.root);
+        let is_one_text = root.is_some_and(|root| !tree.node(root).is_collection());
+        if problem.is_missing()
+            && is_one_text
+            && let Some(reason) = Settings::why_not(&source.name, &source.text)
+        {
+            return Failure::new(reason).in_file(name);
+        }
         if let Wanted::Path { typed, .. } = wanted
             && problem.is_missing()
             && matches!(call.command().as_str(), "ymlio get" | "ymlio paths")
@@ -693,6 +720,13 @@ impl Choice {
             && let Some(tip) = removes_twin(source, tree, &problem)
         {
             return Failure::from(Problem { hint: tip, ..problem }).in_file(name);
+        }
+        if let ("ymlio delete", "double-key", Some(place)) = (call.command().as_str(), problem.code, problem.place)
+            && tree.is_settings()
+        {
+            let (file, line) = (shell_word(&source.name), place.line);
+            let failure = Failure::new(problem.message).in_file(name);
+            return failure.tip(format!("ymlio delete {file}:{line} takes the one on line {line}"));
         }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document
@@ -884,6 +918,9 @@ fn removes_twin(source: &Source, tree: &Tree, problem: &Problem) -> Option<Strin
 
 /// ymlio does not make a list of a single entry, because the program that reads the file may not take one.
 fn needs_a_list(source: &Source, tree: &Tree, document: usize, list: &Address) -> String {
+    if tree.is_settings() {
+        return "only a name with [] at its end is a list".into();
+    }
     let dash = "every item of a list has a dash in front of it";
     if source.name == STANDARD_INPUT {
         return dash.into();

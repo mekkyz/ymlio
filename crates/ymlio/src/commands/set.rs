@@ -4,11 +4,13 @@ use super::changes::{Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
-use crate::command_line::{Call, completion};
+use crate::command_line::{Call, HIDDEN_VALUE, completion, example};
 use crate::failure::{Answer, Failure, Result};
+use crate::input::{STANDARD_INPUT, read};
 use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
+use std::io::IsTerminal;
 use ymlio_core::suggest::from_other_tools;
 use ymlio_core::{ReadAs, SetOptions};
 
@@ -18,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. A file with a name that ends with .toml is TOML.
+All changes are made or none. A .toml file is TOML, and in .env and .ini all is text.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
@@ -60,11 +62,9 @@ fn define(command: Command) -> Command {
         )
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
-        .arg(switch(
-            "yaml",
-            "Read every VALUE as YAML, with its # comment,\nor as TOML in a .toml file",
-        ))
+        .arg(switch("yaml", "Read every VALUE as YAML, or as TOML in .toml"))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
+        .arg(switch("stdin", "Take the VALUE from standard input, as a text"))
         .arg(switch(
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",
@@ -74,9 +74,13 @@ fn define(command: Command) -> Command {
 
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
-    let words = call.values("words");
+    let mut words = call.values("words");
     refuse_files_as_paths(call, &word, &words)?;
     let named = Named::read(&word);
+    let is_secret = call.has("stdin");
+    if is_secret {
+        words.push(value_from_input(call, &named, words.len())?);
+    }
     let mut rest = words.as_slice();
     let mut steps = Vec::new();
     if let Some(wanted) = Wanted::line(&word, &named) {
@@ -96,6 +100,11 @@ fn run(call: &Call) -> Result<Answer> {
     }
     for pair in rest.chunks(2) {
         let [path, value] = pair else {
+            if call.hides_values() {
+                // it can be the second half of a password
+                let failure = Failure::wrong_use("there is no VALUE for the last word");
+                return Err(failure.tip("a value with a blank in it needs quotes"));
+            }
             let path = pair.concat();
             return Err(Failure::wrong_use(format!("there is no VALUE for the path {path}"))
                 .tip("set takes pairs: ymlio set FILE PATH VALUE PATH VALUE"));
@@ -109,6 +118,7 @@ fn run(call: &Call) -> Result<Answer> {
     call.only_one("text", "yaml")?;
     let steps = with_new_tag(call, steps)?;
     let read_as = match (call.has("text"), call.has("yaml")) {
+        _ if is_secret => ReadAs::Text,
         (true, _) => ReadAs::Text,
         (_, true) => ReadAs::Yaml,
         _ => ReadAs::LikeBefore,
@@ -122,13 +132,56 @@ fn run(call: &Call) -> Result<Answer> {
         },
         is_trial: call.has("dry-run"),
         has_json: wants_json_of_changes(call, &named.file)?,
+        is_secret,
     };
     change(call, &named.file, &request)
 }
 
+/// The text from a pipe or a file, without its last line break. A message never repeats it.
+fn value_from_input(call: &Call, named: &Named, count: usize) -> Result<String> {
+    for other in ["yaml", "tag"] {
+        call.only_one("stdin", other)?;
+    }
+    if named.file == STANDARD_INPUT {
+        let message = "standard input can be the file or the value, not both";
+        return Err(Failure::wrong_use(message));
+    }
+    match (named.line, count) {
+        (None, 0) => return Err(Failure::wrong_use("PATH is missing")),
+        (None, 1) | (Some(_), 0) => {}
+        (None, _) => {
+            let failure = Failure::wrong_use("--stdin is for one PATH, without a VALUE behind it");
+            return Err(failure.tip("all other values need a call of their own"));
+        }
+        (Some(_), _) => {
+            return Err(Failure::wrong_use(
+                "--stdin is for FILE:LINE alone, without a VALUE behind it",
+            ));
+        }
+    }
+    let from_file = || example(format!("such as {} < password.txt", call.corrected("", "")));
+    if std::io::stdin().is_terminal() {
+        let failure = Failure::new("nothing comes from standard input, so there is no value");
+        return Err(failure.tip(from_file()));
+    }
+    let content = read(call, STANDARD_INPUT)?;
+    let text =
+        String::from_utf8(content).map_err(|_| Failure::new("the value from standard input is no UTF-8 text"))?;
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    if text.is_empty() {
+        // the command in front of the pipe has failed, or the file is empty
+        let failure = Failure::new("standard input is empty, so there is no value");
+        return Err(failure.tip("'' as VALUE and without --stdin writes an empty text"));
+    }
+    Ok(text.to_string())
+}
+
 fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
     if !call.has("tag") {
-        steps.iter().filter(|work| is_pattern_for_images(work)).for_each(|_| {
+        let is_typed = |_: &&Work| !call.has("stdin");
+        let patterns = steps.iter().filter(is_typed).filter(|work| is_pattern_for_images(work));
+        patterns.for_each(|_| {
             say_note("a * in the name of an image is written as it is, only --tag reads it as any letters");
         });
         return Ok(steps);
@@ -168,7 +221,9 @@ fn without_value(call: &Call, path: &str) -> Failure {
             let text = value.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
             let left = left.trim();
             let right = from_other_tools(left).map_or(left.to_string(), |right| right.to_string());
-            let command = call.corrected_with(path, &right, text.unwrap_or(value));
+            let value = text.unwrap_or(value);
+            let value = if call.hides_values() { HIDDEN_VALUE } else { value };
+            let command = call.corrected_with(path, &right, value);
             failure.tip(format!("did you mean {command}"))
         }
         None => failure,

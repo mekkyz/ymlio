@@ -6,6 +6,7 @@ mod hidden;
 mod layout;
 mod likely;
 mod line_hash;
+mod names;
 mod notes;
 mod plain;
 mod values;
@@ -22,6 +23,7 @@ use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, pa
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::reader::{Meaning, read};
+use crate::settings::{Settings, parse_settings};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, is_like_key, line_start};
@@ -499,7 +501,7 @@ fn language(tree: &Tree) -> &'static str {
     }
 }
 
-/// Like [`lint`] for a file of this language. Only a few traps of YAML are left in TOML.
+/// Like [`lint`] for a file of this language. Only a few traps of YAML are left in TOML, and none in `.env` and INI.
 pub fn lint_in(content: &[u8], language: Language, ignored: &[Rule]) -> Result<Report> {
     without_wrong_comments(lint_all_in(content, language, ignored))
 }
@@ -507,6 +509,11 @@ pub fn lint_in(content: &[u8], language: Language, ignored: &[Rule]) -> Result<R
 /// Like [`lint_all`] for a file of this language.
 pub fn lint_all_in(content: &[u8], language: Language, ignored: &[Rule]) -> Report {
     let text = decode(content);
+    if let Language::Settings(settings) = language
+        && text.as_ref().map_or(true, |text| settings.can_read(text))
+    {
+        return lint_settings(content, settings, ignored);
+    }
     let toml = (language == Language::Toml).then(|| language.parse(text.as_deref().unwrap_or_default()));
     let Some(tree) = toml.filter(Tree::is_toml) else {
         return lint_all(content, language.json(), ignored);
@@ -524,6 +531,34 @@ pub fn lint_all_in(content: &[u8], language: Language, ignored: &[Rule]) -> Repo
         Err(problem) => report.findings.push(unreadable(problem)),
     }
     report.findings.retain(|finding| !ignored.contains(&finding.rule));
+    report
+}
+
+/// The text of a file for [`Format::mark_lines`]. In `.env` and INI, it has only the names, because a password could be guessed
+/// from the hash of its line.
+pub fn text_to_mark<'text>(text: &'text str, language: Language) -> Cow<'text, str> {
+    let tree = matches!(language, Language::Settings(_)).then(|| language.parse(text));
+    tree.filter(Tree::is_settings)
+        .map_or(Cow::Borrowed(text), |tree| Cow::Owned(names::only_names(&tree)))
+}
+
+/// Only lines that no program can use and names that are there twice are findings.
+fn lint_settings(content: &[u8], settings: Settings, ignored: &[Rule]) -> Report {
+    let mut report = Report::default();
+    match decode(content) {
+        Ok(text) => {
+            let tree = parse_settings(text, settings);
+            let exceptions = Exceptions::read(&tree);
+            report.findings = names::check(&tree);
+            report.findings.retain(|finding| !exceptions.allows(&tree, finding));
+            report.findings.retain(|finding| !ignored.contains(&finding.rule));
+            if tree.problems().is_empty() {
+                report.wrong_comments = exceptions.wrong_names;
+            }
+        }
+        Err(problem) if !ignored.contains(&Rule::Syntax) => report.findings.push(unreadable(&problem)),
+        Err(_) => {}
+    }
     report
 }
 

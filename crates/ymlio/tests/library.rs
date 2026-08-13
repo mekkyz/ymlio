@@ -1082,6 +1082,17 @@ fn a_number_from_javascript_can_have_lost_its_point() {
 }
 
 #[test]
+fn a_new_section_needs_the_word_of_the_language() {
+    let fields = format!(
+        "\"do\": \"change\", \"file\": \"app.ini\", \"text\": \"[s]\\na = 1\\n\", \"document\": null, \"steps\": [{}], \
+         \"create\": false, \"parse\": false, \"change_type\": false",
+        set("cache.ttl", "60")
+    );
+    let answer = ask(&Workplace::new(&[]), &fields);
+    answer.fails("app.ini: there is no section cache, create=True adds it", "null", true);
+}
+
+#[test]
 fn an_error_names_the_way_out_in_words_of_python() {
     let one = |step: String| change(COMPOSE, &[step], "");
     one(set("services.web.imgae", "1")).fails(
@@ -1772,4 +1783,31 @@ fn the_call_stands_in_no_help() {
     for arguments in [&["--help"][..], &["help", "set"], &["completion", "bash"]] {
         assert!(!place.run(arguments).output.contains("--library"), "{arguments:?}");
     }
+}
+
+/// Only `get` gives a value, and every value is a text.
+#[test]
+fn an_env_file_gives_a_value_only_to_get() {
+    let ask_env = |fields: &str| {
+        let text = string("export PORT=80 # x\nSECRET='hunter2'\n");
+        let fields = format!("\"file\": \".env\", \"text\": {text}, \"document\": null, {fields}");
+        ask(&Workplace::new(&[]), &fields)
+    };
+    let change = |step: &str| {
+        ask_env(&format!(
+            "\"do\": \"change\", \"steps\": [{step}], \"create\": false, \"change_type\": false, \"parse\": false"
+        ))
+    };
+    assert_eq!(
+        ask_env("\"do\": \"get\", \"path\": \"PORT\"").0.trim(),
+        "{\"value\": \"80\"}"
+    );
+    let paths = ask_env("\"do\": \"paths\", \"path\": \"\"");
+    assert_eq!(paths.at("entries[1].path"), "SECRET");
+    assert!(!paths.0.contains("hunter2"), "{}", paths.0);
+    let expected = "export PORT=8080 # x\nSECRET='hunter2'\n";
+    assert_eq!(change(&set("PORT", "8080")).at("text"), expected);
+    assert_eq!(change(&set("PORT", "\"8080\"")).at("text"), expected);
+    assert_eq!(change(&delete("SECRET")).at("text"), "export PORT=80 # x\n");
+    change(&set("PORT", "[1]")).fails(".env: PORT: a .env file holds only single texts", "null", false);
 }

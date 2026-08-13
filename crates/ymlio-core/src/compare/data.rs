@@ -1,7 +1,9 @@
 //! The data of a text, with aliases and merge keys resolved.
 
+use crate::double_keys::DoubleKey;
 use crate::problem::{Problem, Result};
 use crate::reader::{Form, Meaning, read};
+use crate::settings;
 use crate::text::{excerpt, shown_name};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::borrow::Cow;
@@ -45,6 +47,8 @@ pub(super) enum Shape {
     Tagged(String, String),
     Map(Option<String>, Vec<(usize, usize)>),
     List(Option<String>, Vec<usize>),
+    /// The name of a section, because a key beside it can have the same name.
+    Section(String),
 }
 
 /// The data of all documents of a text.
@@ -71,6 +75,16 @@ struct Open {
 impl<'tree> Data<'tree> {
     /// Reads the data of a text. Fails for mistakes, templates, duplicate keys and unknown or endless aliases.
     pub fn read(tree: &'tree Tree<'tree>) -> Result<Data<'tree>> {
+        Data::read_with(tree, tree.is_settings())
+    }
+
+    /// The same for a comparison with YAML, where a section is a key like any other.
+    pub(super) fn without_sections(&self) -> Option<Data<'tree>> {
+        let has_sections = self.shapes.iter().any(|shape| matches!(**shape, Shape::Section(_)));
+        has_sections.then(|| Data::read_with(self.tree, false).ok())?
+    }
+
+    fn read_with(tree: &'tree Tree<'tree>, has_sections: bool) -> Result<Data<'tree>> {
         tree.check()?;
         if tree.is_template() {
             let message = "this is a template, so nobody knows what it means before it has run";
@@ -86,9 +100,11 @@ impl<'tree> Data<'tree> {
             },
             anchored: HashMap::new(),
             merged_entries: 0,
+            has_sections,
         };
-        if let Some(problem) = tree.double_key_problems().into_iter().next() {
-            return Err(problem);
+        let is_problem = |double: &DoubleKey| tree.key_and_section(double.first, double.second).is_none();
+        if let Some(double) = tree.double_keys().into_iter().find(is_problem) {
+            return Err(tree.problem_of(double));
         }
         for root in tree.roots() {
             let value = collector.read_document(root)?;
@@ -131,6 +147,7 @@ struct Collector<'tree> {
     /// Complete values with an anchor.
     anchored: HashMap<NodeId, ValueId>,
     merged_entries: usize,
+    has_sections: bool,
 }
 
 impl<'tree> Collector<'tree> {
@@ -195,7 +212,7 @@ impl<'tree> Collector<'tree> {
         })
     }
 
-    fn put(&self, around: &mut Open, id: NodeId, value: ValueId) -> Result<()> {
+    fn put(&mut self, around: &mut Open, id: NodeId, value: ValueId) -> Result<()> {
         let tree = self.data.tree;
         if tree.node(around.node).kind == Kind::List {
             around.items.push(value);
@@ -211,9 +228,21 @@ impl<'tree> Collector<'tree> {
             around.merged.extend(sources);
             return Ok(());
         }
+        let is_section = tree.is_settings() && self.data.value(value).kind == Kind::Map;
+        let key = if is_section && (self.has_sections || around.keys.contains(&self.data.meaning(key))) {
+            let name = self.data.value(key).clone();
+            let shape = Shape::Section(name.text.to_string());
+            self.add(name, shape)
+        } else {
+            key
+        };
         if !around.keys.insert(self.data.meaning(key)) {
-            let message = format!("the key {} appears twice", self.data.show(key));
             let place = tree.place_of(key_node);
+            if tree.is_settings() {
+                let message = format!("the name {} appears twice", self.data.show(key));
+                return Err(Problem::new("double-key", message, "").at(place));
+            }
+            let message = format!("the key {} appears twice", self.data.show(key));
             return Err(Problem::new("double-key", message, "remove one of them").at(place));
         }
         around.entries.push((key, value));
@@ -289,6 +318,8 @@ impl<'tree> Collector<'tree> {
             // a key is always a text in TOML
             _ if tree.is_toml() && is_key => Shape::Text(text.to_string()),
             _ if tree.is_toml() => in_toml(tree, id),
+            _ if tree.is_settings() && is_key => Shape::Text(text.to_string()),
+            _ if tree.is_settings() => Shape::Text(settings::meaning(tree, id)),
             Some(tag) => with_tag(tag, &text),
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),

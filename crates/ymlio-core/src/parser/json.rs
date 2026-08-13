@@ -8,7 +8,7 @@ use crate::tree::{Comment, Kind, Node, NodeId, Style, Syntax, Token, TokenKind, 
 use std::sync::OnceLock;
 
 /// What the name of a file says about JSON in it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Json {
     /// This is YAML, as in `web.yml`.
     #[default]

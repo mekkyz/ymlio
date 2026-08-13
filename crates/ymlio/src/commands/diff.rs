@@ -9,7 +9,7 @@ use crate::preview::Changes;
 use clap::{Arg, Command};
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
 use ymlio_core::text::visible;
-use ymlio_core::{is_markdown_name, json};
+use ymlio_core::{Settings, is_markdown_name, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "diff",
@@ -24,7 +24,8 @@ Comments, quotes, the order of keys and other layout do not count.
 With --no-values, only the paths are shown, as for the public log of a build
 server. The exit code is 1 if there is a difference.
 
-A .toml file is read as TOML, and a pipe is read like the other file.
+TOML, .env and INI work too, and a pipe is read like the other file. For .env
+files, only the names are shown, because the values are often passwords.
 
 'git diff' can use it for YAML files. Put the line '*.yml diff=ymlio' into the
 file .gitattributes and run this once:
@@ -118,7 +119,8 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
         Ok(report) => print_report(&report, has_values)?,
         Err(failure) => {
             failure.messages.iter().for_each(|message| say_note(&message.text));
-            if has_values {
+            let has_passwords = |name| Settings::of_name(name).is_some_and(Settings::has_passwords);
+            if has_values && !has_passwords(name) && !has_passwords(new_name) {
                 Changes::new(&old.text, &new.text).print_lines(name)?;
             } else {
                 print_bytes(b"  the text is different\n")?;
@@ -147,11 +149,20 @@ fn compare_any(old: Source, new: Source) -> Result<Report> {
 }
 
 fn compare_files(old: &Source, new: &Source) -> Result<Report> {
-    let trees = (old.tree_beside(new)?, new.tree_beside(old)?);
+    let trees = (
+        old.tree_beside(new)?.with_all_lists(),
+        new.tree_beside(old)?.with_all_lists(),
+    );
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
+    let has_passwords = trees.0.hides_values() || trees.1.hides_values();
     let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
-    Ok(compare(&old, &new))
+    let mut report = compare(&old, &new);
+    if has_passwords {
+        let differences = report.differences.into_iter();
+        report.differences = differences.map(Difference::hide_values).collect();
+    }
+    Ok(report)
 }
 
 /// A difference in the text of an answer.
@@ -195,7 +206,7 @@ pub(super) fn json_list(differences: &[Difference], space: &str, has_values: boo
         }
         fields.push(format!("\"path\": {}", json::string(&difference.path.to_string())));
         let mut add = |name: &str, shown: &Shown| {
-            if has_values {
+            if has_values && !shown.text.is_empty() {
                 fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
             }
             if let Some(place) = shown.place {

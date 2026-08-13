@@ -8,9 +8,9 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::STANDARD_INPUT;
 use crate::output::print_bytes;
-use crate::places::document_names;
+use crate::places::{document_names, object_name};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use ymlio_core::{Changed, NodeId, Path, Tree, json, parse_named};
 
 /// The changes in the order of the files, and what was left out.
@@ -37,7 +37,7 @@ impl Report {
         let before = parse_named(&change.place, before);
         let after = before.read_again(after);
         let names = document_names(&before);
-        let mut known = HashSet::new();
+        let (mut known, mut objects) = (HashSet::new(), HashMap::new());
         for value in &change.values {
             let document = value.document;
             let find = |tree: &Tree, path: &Path| {
@@ -71,11 +71,15 @@ impl Report {
                 let mut fields = fields(&change.place, &names, document, &shown, what);
                 for (name, found) in [("old", old), ("new", new)] {
                     let Some((text, line)) = found else { continue };
-                    if let Some(text) = text.filter(|_| is_trial) {
+                    if let Some(text) = text.filter(|_| is_trial && !change.hides_values) {
                         fields.push(format!("\"{name}\": {}", json::string(&text)));
                     }
                     fields.push(format!("\"{name}_line\": {line}"));
                 }
+                let name = objects
+                    .entry(document)
+                    .or_insert_with(|| object_name(&before, document));
+                fields.extend(name.as_deref().map(object_field));
                 self.changes.push(object(&fields));
             }
         }
@@ -85,6 +89,7 @@ impl Report {
     pub(super) fn add_patch(&mut self, file: &str, before: &Tree, changed: &Changed, document: usize) {
         let after = before.read_again(&changed.text);
         let names = document_names(before);
+        let name = object_name(before, document);
         let patched = patched(before, document, &changed.changes);
         for one in patched.iter().filter(|one| !one.is_as_before(document, before, &after)) {
             let (Some(what), Some(path)) = (what_changed(&one.old, &one.new), one.new.as_ref().or(one.old.as_ref()))
@@ -93,7 +98,8 @@ impl Report {
             };
             let tree = if one.new.is_some() { &after } else { before };
             let shown = without_pointer(tree, document, path).to_string();
-            let fields = fields(file, &names, document, &shown, what);
+            let mut fields = fields(file, &names, document, &shown, what);
+            fields.extend(name.as_deref().map(object_field));
             self.changes.push(object(&fields));
         }
     }
@@ -149,6 +155,10 @@ fn fields(file: &str, names: &[String], document: usize, path: &str, what: &str)
         format!("\"path\": {}", json::string(path)),
         format!("\"change\": \"{what}\""),
     ]
+}
+
+pub(super) fn object_field(name: &str) -> String {
+    format!("\"object\": {}", json::string(name))
 }
 
 fn object(fields: &[String]) -> String {

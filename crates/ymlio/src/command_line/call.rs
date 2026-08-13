@@ -1,6 +1,8 @@
 //! One use of a command: its flags and its words.
 
 use crate::failure::{Failure, Result};
+use crate::places::Named;
+use crate::search::hides_values;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use std::cell::RefCell;
@@ -12,15 +14,29 @@ pub(crate) struct Call {
     /// Everything after `ymlio`, as it was typed.
     arguments: Vec<String>,
     matches: ArgMatches,
+    /// The file is one such as `.env`, so no message repeats a value.
+    hides_values: bool,
 }
+
+/// In the place of a value that is not repeated.
+pub(crate) const HIDDEN_VALUE: &str = "<value>";
+
+/// The same as a word of its own. It gets no quotes, so that nobody can run the command as it is.
+const HIDDEN_WORD: &str = "\u{E000}";
 
 impl Call {
     pub(crate) fn new(name: &'static str, arguments: Vec<String>, matches: ArgMatches) -> Call {
+        let hidden = without_values(name, &arguments);
         Call {
             name,
-            arguments,
+            hides_values: hidden.is_some(),
+            arguments: hidden.unwrap_or(arguments),
             matches,
         }
+    }
+
+    pub(crate) fn hides_values(&self) -> bool {
+        self.hides_values
     }
 
     /// Such as `ymlio get`.
@@ -231,6 +247,52 @@ impl Call {
     }
 }
 
+/// The words without the values of `set` and of conditions, `None` for a file that shows its values.
+pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
+    const FLAGS_WITH_WORD: [&str; 4] = ["--where", "--without", "--document", "--format"];
+    let is_condition = |flag: &str| matches!(flag, "--where" | "--without");
+    let condition = |typed: &str| {
+        let path = typed.split_once('=').map(|(path, _)| path);
+        path.map_or(typed.to_string(), |path| format!("{path}={HIDDEN_VALUE}"))
+    };
+    let mut hidden: Vec<String> = arguments.first().cloned().into_iter().collect();
+    let (mut file, mut count, mut has_flags, mut flag_before) = (None, 0, true, None);
+    for word in arguments.iter().skip(1) {
+        if let Some(flag) = flag_before.take() {
+            hidden.push(if is_condition(flag) {
+                condition(word)
+            } else {
+                word.clone()
+            });
+            continue;
+        }
+        if has_flags && word.len() > 1 && word.starts_with('-') && !super::numbers::is_value(word) {
+            has_flags = word != "--";
+            flag_before = FLAGS_WITH_WORD.contains(&word.as_str()).then_some(word);
+            hidden.push(match word.split_once('=') {
+                Some((flag, value)) if is_condition(flag) => format!("{flag}={}", condition(value)),
+                Some((flag, _)) if !FLAGS_WITH_WORD.contains(&flag) => format!("{flag}={HIDDEN_VALUE}"),
+                _ => word.clone(),
+            });
+            continue;
+        }
+        let Some(file) = &file else {
+            file = Some(word);
+            hidden.push(word.clone());
+            continue;
+        };
+        count += 1;
+        // FILE:LINE has no path in front of the value
+        let is_first_a_value = !std::path::Path::new(file.as_str()).exists() && Named::read(file).line.is_some();
+        hidden.push(match command {
+            "set" if (count % 2 == 0) != is_first_a_value => HIDDEN_WORD.into(),
+            "set" => condition(word),
+            _ => word.clone(),
+        });
+    }
+    file.filter(|file| hides_values(file)).map(|_| hidden)
+}
+
 /// What stands in front of a word: nothing, or a flag such as `--without=`.
 fn flag_before<'word>(word: &'word str, wrong: &str) -> Option<&'word str> {
     let flag = word.strip_suffix(wrong)?;
@@ -256,7 +318,7 @@ pub(crate) fn example(tip: String) -> String {
 
 /// What was typed, corrected and with all its flags, if the tip has it. `None` for any other command, because a script could run it.
 pub(crate) fn command_in(tip: &str) -> Option<String> {
-    if EXAMPLES.with_borrow(|all| all.iter().any(|one| one == tip)) {
+    if EXAMPLES.with_borrow(|all| all.iter().any(|one| one == tip)) || tip.contains(HIDDEN_VALUE) {
         return None;
     }
     let meant = tip
@@ -280,9 +342,17 @@ fn with_flag(arguments: &[String], flag: &str) -> String {
     let mut command = format!("{} {flag}", corrected(before, "", ""));
     for word in behind {
         command.push(' ');
-        command.push_str(&shell_word(word));
+        command.push_str(&word_in_command(word));
     }
     suggested(command)
+}
+
+fn word_in_command(word: &str) -> String {
+    if word == HIDDEN_WORD {
+        HIDDEN_VALUE.into()
+    } else {
+        shell_word(word)
+    }
 }
 
 /// The command with one word replaced, ready to paste into a shell.
@@ -309,7 +379,7 @@ fn corrected_from(start: usize, arguments: &[String], wrong: &str, right: &str) 
             }
             _ => argument.clone(),
         };
-        words.push(shell_word(&word));
+        words.push(word_in_command(&word));
     }
     let command = words.join(" ");
     let is_long = command.chars().count() > LONGEST || command.contains(char::is_control);

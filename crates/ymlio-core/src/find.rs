@@ -55,7 +55,13 @@ impl Tree<'_> {
             alias: None,
         };
         for (depth, step) in path.steps().iter().enumerate() {
-            found = self.next(found, step).map_err(|problem| {
+            let next = self.next(found, step);
+            let is_last = depth + 1 == path.steps().len();
+            if !is_last && let Some(section) = step.as_key().and_then(|key| self.section_beside_key(found.value, key)) {
+                found = section;
+                continue;
+            }
+            found = next.map_err(|problem| {
                 let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
                 let is_bare = self.bare_action(found.value).is_some();
                 if (is_bare || matches!(problem.code, "not-a-map" | "not-a-list"))

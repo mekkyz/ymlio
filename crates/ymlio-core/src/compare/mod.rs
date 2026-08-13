@@ -20,7 +20,7 @@ pub const MOST_DIFFERENCES: usize = 1000;
 /// A value prepared for display.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shown {
-    /// The value on one line, shortened if needed.
+    /// The value on one line, shortened if needed. Empty for a value that must not be shown.
     pub text: String,
     /// Where it is written, for an alias at its anchor. `None` for a file without a value.
     pub place: Option<Place>,
@@ -70,6 +70,18 @@ impl Difference {
         self.line(false)
     }
 
+    /// Takes the values out, for files with passwords.
+    pub fn hide_values(mut self) -> Difference {
+        match &mut self.what {
+            What::Changed { old, new } => {
+                old.text.clear();
+                new.text.clear();
+            }
+            What::Added(value) | What::Removed(value) | What::Moved { value, .. } => value.text.clear(),
+        }
+        self
+    }
+
     /// `~` changed, `+` added, `-` removed, `>` moved.
     fn line(&self, has_values: bool) -> String {
         let path = &self.shown_path;
@@ -82,14 +94,16 @@ impl Difference {
             (Some(number), path) => format!("{}, {path}", document(number)),
         };
         let value = |shown: &Shown| {
-            if has_values {
+            if has_values && !shown.text.is_empty() {
                 format!(": {}", shown.text)
             } else {
                 String::new()
             }
         };
         match &self.what {
-            What::Changed { old, new } if has_values => format!("~ {place}{} -> {}", value(old), new.text),
+            What::Changed { old, new } if has_values && !(old.text.is_empty() && new.text.is_empty()) => {
+                format!("~ {place}{} -> {}", value(old), new.text)
+            }
             What::Changed { .. } => format!("~ {place}"),
             What::Added(new) => format!("+ {place}{}", value(new)),
             What::Removed(old) => format!("- {place}{}", value(old)),
@@ -119,6 +133,16 @@ pub struct Report {
 
 /// Compares the data of two texts.
 pub fn compare(old: &Data, new: &Data) -> Report {
+    if old.tree.is_settings() == new.tree.is_settings() {
+        return compare_all(old, new);
+    }
+    match (old.without_sections(), new.without_sections()) {
+        (None, None) => compare_all(old, new),
+        (one, two) => compare_all(one.as_ref().unwrap_or(old), two.as_ref().unwrap_or(new)),
+    }
+}
+
+fn compare_all(old: &Data, new: &Data) -> Report {
     let mut comparison = Comparison {
         old,
         new,

@@ -7,19 +7,20 @@ use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, language_of, refuse_toml, settle};
-use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
+use crate::input::{STANDARD_INPUT, Source, language_of, refuse_other_languages, settle};
+use crate::output::{one_line, plural, print_bytes, print_text, say, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
-use crate::writing::save;
+use crate::writing::{save, save_unseen};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
-    Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json, parse, shown_action,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Settings,
+    SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json, parse,
+    shown_action, still_named,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -121,6 +122,8 @@ pub(super) struct Request {
     pub(super) options: SetOptions,
     pub(super) is_trial: bool,
     pub(super) has_json: bool,
+    /// The new value is from `--stdin`, so it can be a password.
+    pub(super) is_secret: bool,
 }
 
 impl Request {
@@ -158,14 +161,26 @@ impl Request {
             },
             is_trial: self.is_trial,
             has_json: self.has_json,
+            is_secret: self.is_secret,
         }
     }
 
     /// Stops at TOML if a step only knows YAML and JSON.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
-        let is_for_yaml = |work: &Work| matches!(work, Work::Move { .. });
+        let settings = Settings::of(&source.name, &source.text);
+        let is_for_yaml =
+            |work: &Work| matches!(work, Work::Move { .. }) || settings.is_some() && matches!(work, Work::Sort { .. });
         if self.steps.iter().any(is_for_yaml) {
-            refuse_toml(&source.name, &source.text)?;
+            refuse_other_languages(&source.name, &source.text)?;
+        }
+        let has_yaml = self.options.read_as == ReadAs::Yaml;
+        if let Some(settings) = settings.filter(|_| has_yaml || self.has_tag()) {
+            let flag = if has_yaml { "--yaml" } else { "--tag" };
+            let message = format!(
+                "{flag} does not work here, because every value of {} is a text",
+                settings.language()
+            );
+            return Err(Failure::wrong_use(message).in_file(source.shown_name()));
         }
         Ok(())
     }
@@ -262,9 +277,12 @@ pub(super) struct After {
     pub(super) text: String,
     pub(super) changes: Vec<Change>,
     pub(super) notes: Vec<Note>,
-    /// For the modules.
     /// For `--format json`.
     pub(super) report: Option<Report>,
+    /// True if the changed lines can have passwords in them.
+    pub(super) hides_values: bool,
+    /// What `--dry-run` lists then.
+    pub(super) names: String,
 }
 
 impl After {
@@ -274,6 +292,8 @@ impl After {
             changes: changed.changes,
             notes: plain_notes(tree, changed.notes),
             report: None,
+            hides_values: tree.hides_values(),
+            names: String::new(),
         })
     }
 }
@@ -282,13 +302,17 @@ impl After {
 pub(super) fn finish(source: &Source, after: &After, is_trial: bool) -> Result<Answer> {
     say_notes(source.shown_name(), &after.notes);
     source.note_change_below(&after.text);
+    let save = if after.hides_values { save_unseen } else { save };
     if let Some(report) = &after.report {
         if !is_trial {
             save(&source.name, &source.text, &after.text)?;
         }
         return report.print(!is_trial && after.text != source.text);
     }
-    if is_trial {
+    if is_trial && after.hides_values {
+        print_bytes(after.names.as_bytes())?;
+        say("dry run, nothing was written");
+    } else if is_trial {
         Changes::new(&source.text, &after.text).print(source.shown_name())?;
     } else if source.name == STANDARD_INPUT {
         print_text(&after.text)?;
@@ -310,6 +334,10 @@ fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
 }
 
 impl Changing<'_> {
+    pub(super) fn hides_values(&self) -> bool {
+        self.tree.hides_values() || self.request.is_secret
+    }
+
     /// Changes the only file of this call.
     fn change(&self) -> Result<After> {
         let Changing {
@@ -325,7 +353,8 @@ impl Changing<'_> {
             || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
         // nobody has typed the path that belongs to a line
         let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
-        if !request.has_star() && !is_for_several && !is_line && !request.has_json && !request.has_tag() {
+        let has_list = request.has_json || self.hides_values();
+        if !request.has_star() && !is_for_several && !is_line && !has_list && !request.has_tag() {
             self.look_at_conditions(&mut count)?;
             let changed = self.apply()?;
             count.say_idle(request, source.shown_name());
@@ -346,7 +375,10 @@ impl Changing<'_> {
             change.after.report = Some(report);
         } else if !request.is_trial {
             many::say_changes(std::slice::from_ref(&change));
+        } else if change.hides_values {
+            change.after.names = many::names(std::slice::from_ref(&change));
         }
+        change.after.hides_values = change.hides_values;
         Ok(change.after)
     }
 
@@ -357,6 +389,27 @@ impl Changing<'_> {
             report: self.request.has_json.then(Report::default),
             ..After::new(self.source, self.tree, same)?
         })
+    }
+
+    /// A password in place of a whole map is a mistake.
+    pub(super) fn check_secret(&self, tree: &Tree, document: usize, path: &Path) -> Result<()> {
+        let Ok(found) = tree.find(document, path) else {
+            return Ok(());
+        };
+        if !self.request.is_secret || tree.children(found.value).next().is_none() {
+            return Ok(());
+        }
+        let what = if tree.node(found.value).kind == Kind::Map {
+            "a map"
+        } else {
+            "a list"
+        };
+        let message = format!(
+            "{} is {what}, and the new value would replace all of it",
+            path_or_file(path)
+        );
+        let failure = Failure::new(message).in_file(self.source.shown_name());
+        Err(failure.tip("name a value in it, or delete it first"))
     }
 
     fn apply(&self) -> Result<Changed> {
@@ -383,6 +436,7 @@ impl Changing<'_> {
                     let options = self.options_for(&found, value);
                     for (document, path) in &found {
                         check_value(call, source, now, (*document, path), wanted, value, options)?;
+                        self.check_secret(now, *document, path)?;
                     }
                     say_typed_break(source, now, &found, value, options);
                     let result = editor.set_in_documents(&found, value, options).map(drop);
@@ -538,13 +592,15 @@ impl Changing<'_> {
         let mut problem = about_value(call, request, value, problem);
         if problem.code == "missing-steps" {
             let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(now, document, address));
-            let (reason, _) = problem.message.split_once(". The rest").unwrap_or_default();
+            let reason = problem.message.split_once(". The rest");
+            let reason = reason.map_or(problem.message.as_str(), |(reason, _)| reason);
+            let all = if now.is_settings() { "it" } else { "all of it" };
             problem = Problem {
                 code: "no-such-key",
                 message: if is_star {
                     reason.to_string()
                 } else {
-                    format!("{}, --create adds all of it", problem.message)
+                    format!("{}, --create adds {all}", problem.message)
                 },
                 place: None,
                 hint: String::new(),
@@ -557,6 +613,14 @@ impl Changing<'_> {
             .flatten();
         let failure = request.choice.explain(call, source, now, wanted, problem);
         failure.tip(tip.unwrap_or_default())
+    }
+}
+
+fn path_or_file(path: &Path) -> String {
+    if path.is_empty() {
+        "the whole file".into()
+    } else {
+        path.to_string()
     }
 }
 
@@ -647,11 +711,15 @@ impl Deleted {
         Ok(self.places.insert(place, (document, path)).is_none())
     }
 
-    pub(super) fn still_there(&self, before: &Tree, after: &str) -> Option<Note> {
-        if self.has_items || self.places.is_empty() || !after.contains("<<") {
-            return None;
-        }
-        still_there(&before.read_again(after), self.places.values().rev())
+    pub(super) fn still_there(&self, before: &Tree, after: &str) -> Vec<Note> {
+        let places = || self.places.values().rev();
+        let has_merge = !self.has_items && !self.places.is_empty() && after.contains("<<");
+        let merged = has_merge.then(|| still_there(&before.read_again(after), places()));
+        merged
+            .flatten()
+            .into_iter()
+            .chain(still_named(before, after, places()))
+            .collect()
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
@@ -894,14 +962,20 @@ fn check_collection(
     if tree.children(old).next().is_none() || !is_single(value) {
         return Ok(());
     }
-    let shown = one_line(value, 30);
+    let shown = match tree.hides_values() {
+        true => "the new value".to_string(),
+        false => one_line(value, 30),
+    };
     let message = format!("{path} is {what} with {count}, and {shown} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
     } else if let Some(version) = version_in(tree, old, path) {
         let words = [&source.name, &version.to_string(), value].map(shell_word).join(" ");
         format!("ymlio set {words} changes only its version")
-    } else if tree.is_toml() && tree.node(old).style == Style::Block {
+    } else if tree.is_settings() && tree.node(old).kind == Kind::List {
+        let (first, new) = (path.join(Step::Index(0)), path.join(Step::NewItem));
+        format!("{first} is the first one, and {new} a new one")
+    } else if (tree.is_toml() || tree.is_settings()) && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
     } else {
         example(format!("{} replaces it", call.with("--yaml")))

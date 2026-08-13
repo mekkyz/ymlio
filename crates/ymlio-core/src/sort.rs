@@ -40,7 +40,7 @@ impl Editor<'_> {
         for places in rounds.into_values() {
             if self.is_toml() {
                 let places: Vec<_> = places.into_iter().cloned().collect();
-                self.step_in_toml(&places, |text, _, path| toml::sort(text, path, options))?;
+                self.step_in_lines(&places, |text, _, path| toml::sort(text, path, options))?;
                 continue;
             }
             self.step_in_documents(|text| sort(text, &places, options))?;

@@ -62,17 +62,22 @@ impl Tree<'_> {
 
     /// A problem for each of the [`double_keys`](Tree::double_keys).
     pub fn double_key_problems(&self) -> Vec<Problem> {
-        let problem = |double: DoubleKey| {
-            let name = match self.resolve(double.second) {
-                Ok(key) => excerpt(&self.value(key)),
-                Err(_) => String::new(),
-            };
-            self.double_key_problem(&format!("the key {name}"), double.first, double.second)
+        let doubles = self.double_keys().into_iter();
+        doubles.map(|double| self.problem_of(double)).collect()
+    }
+
+    pub(crate) fn problem_of(&self, double: DoubleKey) -> Problem {
+        let name = match self.resolve(double.second) {
+            Ok(key) => excerpt(&self.value(key)),
+            Err(_) => String::new(),
         };
-        self.double_keys().into_iter().map(problem).collect()
+        self.double_key_problem(&format!("the key {name}"), double.first, double.second)
     }
 
     pub(crate) fn double_key_problem(&self, what: &str, first: NodeId, second: NodeId) -> Problem {
+        if let Some(problem) = self.key_and_section(first, second) {
+            return problem;
+        }
         let [first, second] = [first, second].map(|key| self.place_of(key));
         let message = format!(
             "{what} appears twice, on line {} and on line {}",

@@ -1,6 +1,6 @@
 //! Mistakes on the command line, in our own words.
 
-use super::call::corrected;
+use super::call::{corrected, without_values};
 use crate::commands::Entry;
 use crate::failure::Failure;
 use crate::places::file_as_path;
@@ -14,6 +14,14 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
         _ => String::new(),
     };
     let word = context(ContextKind::InvalidArg);
+    let hidden = without_values(entry.name, arguments);
+    let arguments = hidden.as_deref().unwrap_or(arguments);
+    let is_flag = error.kind() == ErrorKind::UnknownArgument && word.starts_with('-');
+    if hidden.is_some() && is_flag && closest(&word, flags_of(entry).iter().map(String::as_str)).is_none() {
+        // it can be a password
+        return Failure::wrong_use("one of the words is no known flag")
+            .tip("put -- in front of a value that starts with -");
+    }
     let failure = match error.kind() {
         ErrorKind::UnknownArgument if word.starts_with("--") => unknown_flag(&word, entry, arguments),
         ErrorKind::UnknownArgument if word.starts_with('-') && word.len() > 1 => {
@@ -56,13 +64,15 @@ fn files_of_shell(entry: &Entry, arguments: &[String]) -> Option<Failure> {
     takes_patterns.then(|| file_as_path(&command, file, others)).flatten()
 }
 
+fn flags_of(entry: &Entry) -> Vec<String> {
+    let command = (entry.define)(clap::Command::new(entry.name));
+    let names = command.get_arguments().filter_map(|argument| argument.get_long());
+    names.map(|name| format!("--{name}")).collect()
+}
+
 fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
     let failure = Failure::wrong_use(format!("unknown flag: {word}"));
-    let command = (entry.define)(clap::Command::new(entry.name));
-    let flags: Vec<String> = command
-        .get_arguments()
-        .filter_map(|argument| argument.get_long().map(|name| format!("--{name}")))
-        .collect();
+    let flags = flags_of(entry);
     let typed = arguments
         .iter()
         .find(|argument| argument.split('=').next() == Some(word));

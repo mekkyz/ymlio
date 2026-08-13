@@ -268,9 +268,9 @@ impl Server {
     fn remember_language(&mut self, uri: &str, language: Option<Field>) {
         let language = language.and_then(Field::text).unwrap_or_default();
         let language = match (Language::of_name(uri), json_of(uri, &language)) {
-            (Language::Toml, _) => Language::Toml,
-            (_, json) if language == "toml" && !json.is_named() => Language::Toml,
-            (_, json) => Language::Yaml(json),
+            (Language::Yaml(_), json) if language == "toml" && !json.is_named() => Language::Toml,
+            (Language::Yaml(_), json) => Language::Yaml(json),
+            (named, _) => named,
         };
         self.languages.insert(uri.to_string(), language);
     }
@@ -379,7 +379,7 @@ impl Server {
             .report
             .get_or_insert_with(|| (self.check)(text, language, &self.ignored));
         let fit = open.fit.get_or_insert_with(|| match language {
-            Language::Toml => Fit::default(),
+            Language::Toml | Language::Settings(_) => Fit::default(),
             Language::Yaml(json) => self.schemas.check(uri, &open.text, json),
         });
         let shown = Shown::new(uri, (&open.text, language), &places, self.abilities);
@@ -388,7 +388,7 @@ impl Server {
 
     fn hover(&self, message: Field) -> Option<String> {
         self.with_place(message, |shown, _, at| {
-            if shown.language == Language::Toml {
+            if !shown.language.is_yaml() {
                 return None;
             }
             let about = |tree: &Tree, value| self.schemas.about(shown.uri, tree, value);
@@ -432,7 +432,7 @@ impl Server {
         let language = self.language_of(&uri);
         let open = self.texts.get_mut(&uri)?.as_mut()?;
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
-        if language == Language::Toml || has_lone_return(&open.text) {
+        if !language.is_yaml() || has_lone_return(&open.text) {
             return None;
         }
         let text = &open.text;
@@ -440,7 +440,7 @@ impl Server {
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), language, &self.ignored));
         let fit = open.fit.get_or_insert_with(|| match language {
-            Language::Toml => Fit::default(),
+            Language::Toml | Language::Settings(_) => Fit::default(),
             Language::Yaml(json) => self.schemas.check(&uri, text, json),
         });
         let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);

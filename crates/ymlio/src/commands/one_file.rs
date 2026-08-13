@@ -29,6 +29,8 @@ pub(super) struct FileChange {
     pub(super) yaml_end: Option<usize>,
     pub(super) after: After,
     pub(super) values: Vec<ChangedValue>,
+    /// For a `.env` file, and for a value from `--stdin`.
+    pub(super) hides_values: bool,
 }
 
 impl FileChange {
@@ -475,6 +477,7 @@ impl Changing<'_> {
             yaml_end: self.source.yaml_end,
             after: After::new(self.source, self.tree, after)?,
             values,
+            hides_values: self.hides_values(),
         }))
     }
 
@@ -780,6 +783,7 @@ impl Changing<'_> {
             if !work.has_star() || now.find(*document, path).is_ok() {
                 check_value(self.call, self.source, now, (*document, path), wanted, value, options)?;
             }
+            self.check_secret(now, *document, path)?;
         }
         say_typed_break(self.source, now, &places, value, options);
         let values = self.values_with_signs(work, now, &places, value, options);

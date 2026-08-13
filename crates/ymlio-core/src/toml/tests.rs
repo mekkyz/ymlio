@@ -517,7 +517,7 @@ fn a_json_value_is_written_as_toml() {
     }
 }
 
-/// The new line and the notes of a value that is typed without a flag.
+/// The new line and the notes of a value that is typed without a flag. That a key is new is no surprise here.
 fn typed(text: &str, path: &str, value: &str) -> (String, Vec<String>) {
     let tree = parse_toml(text);
     let options = SetOptions {
@@ -531,8 +531,28 @@ fn typed(text: &str, path: &str, value: &str) -> (String, Vec<String>) {
     let new = changed.text.lines().filter(|line| !old.contains(line));
     (
         new.collect::<Vec<_>>().join("\n"),
-        changed.notes.into_iter().map(|note| note.message).collect(),
+        changed
+            .notes
+            .into_iter()
+            .filter(|note| !note.names_new_key())
+            .map(|note| note.message)
+            .collect(),
     )
+}
+
+#[test]
+fn a_new_key_gets_a_note_as_in_yaml() {
+    let notes = |path: &str| {
+        let tree = parse_toml("[a]\nb = 1\nl = [1]\n");
+        let mut editor = Editor::new(&tree).unwrap();
+        let options = SetOptions::default();
+        editor.set(0, &path.parse().unwrap(), "2", options).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        notes.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(notes("a.c"), ["a.c is a new key"]);
+    assert_eq!(notes("a.b"), Vec::<String>::new());
+    assert_eq!(notes("a.l[+]"), Vec::<String>::new());
 }
 
 #[test]

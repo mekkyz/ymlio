@@ -14,7 +14,7 @@ use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Json, Kind, Language, PartFormat, Problem, Tree, is_markdown_name, is_toml_name, is_yaml_name, parse_named,
+    Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_markdown_name, is_yaml_name, parse_named,
     parse_only_json, text,
 };
 
@@ -307,7 +307,7 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
-        refuse_toml(&self.name, &self.text)?;
+        refuse_other_languages(&self.name, &self.text)?;
         valid(self.shown_name(), self.yaml())
     }
 
@@ -330,7 +330,7 @@ impl Source {
         needs_whole(what, &self.name).in_file(self.shown_name())
     }
 
-    /// For commands that also know TOML.
+    /// For commands that also know TOML and `.env`.
     pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
         self.tree_named(&self.name)
     }
@@ -338,17 +338,16 @@ impl Source {
     /// In the language of a file with this name.
     fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
         let shown = self.shown_name();
-        let is_toml = Language::of_name(name) == Language::Toml;
-        let language = if is_toml {
-            Language::Toml
-        } else {
-            Language::of_name(shown)
+        let language = match Language::of_name(name) {
+            Language::Yaml(_) => Language::of_name(shown),
+            other => other,
         };
-        let tree = language.parse(self.yaml());
-        if tree.is_toml() {
-            valid_toml(shown, tree)
-        } else {
-            explained(shown, tree)
+        let text = self.yaml();
+        let tree = language.parse(text);
+        match tree.settings() {
+            Some(settings) => valid_settings(shown, tree, settings),
+            None if tree.is_toml() => valid_toml(shown, tree),
+            None => valid_yaml(shown, tree, text),
         }
     }
 
@@ -410,22 +409,38 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 }
 
 /// For commands that only know YAML.
-pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
+pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
     let language = Language::of_name(name);
-    if language != Language::Toml || !language.parse(text).is_toml() {
+    if matches!(language, Language::Yaml(_)) {
         return Ok(());
     }
-    let message = "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
+    let tree = language.parse(text);
+    let (language, sort) = match tree.settings() {
+        Some(settings) => (settings.language(), ""),
+        None if tree.is_toml() => ("TOML", " sort,"),
+        None => return Ok(()),
+    };
+    let message =
+        format!("this is {language}, and only get, paths, set, delete, rename,{sort} lint, diff and log can read it");
     Err(Failure::new(message).in_file(name))
 }
 
 /// The same before a file is opened by other parts. They explain a file that cannot be read.
-pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
-    let content = is_toml_name(name).then(|| read_content(Path::new(name)).ok()).flatten();
+pub(crate) fn refuse_other_file(name: &str) -> Result<()> {
+    let is_other = !Language::of_name(name).is_yaml();
+    let content = is_other.then(|| read_content(Path::new(name)).ok()).flatten();
     match content.as_deref().map(text::decode) {
-        Some(Ok(text)) => refuse_toml(name, text),
+        Some(Ok(text)) => refuse_other_languages(name, text),
         _ => Ok(()),
     }
+}
+
+/// True for a file that is there and is read as `.env` or INI.
+pub(crate) fn is_settings_file(name: &str) -> bool {
+    let has_name = matches!(Language::of_name(name), Language::Settings(_));
+    let content = has_name.then(|| read_content(Path::new(name)).ok()).flatten();
+    let text = content.as_deref().and_then(|content| text::decode(content).ok());
+    text.is_some_and(|text| Settings::of(name, text).is_some())
 }
 
 /// The tree of a TOML file, or the explanation of its mistake.
@@ -444,9 +459,31 @@ fn valid_toml<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
     })
 }
 
+/// The tree of a `.env` or INI file, or the explanation of its mistake. The message never shows a line of it.
+fn valid_settings<'text>(name: &str, tree: Tree<'text>, settings: Settings) -> Result<Tree<'text>> {
+    tree.valid().map_err(|problem| {
+        let cause = Cause {
+            code: if settings.is_env() { "broken-env" } else { "broken-ini" },
+            ..Cause::from(&problem)
+        };
+        Failure::new(problem.to_string())
+            .in_file(name)
+            .because(cause)
+            .tip(problem.hint)
+    })
+}
+
 /// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    explained(name, parse_named(name, text))
+    valid_yaml(name, parse_named(name, text), text)
+}
+
+/// The tree, or why a file such as `nginx.conf` is neither YAML nor INI, or the explanation of its first mistake.
+fn valid_yaml<'text>(name: &str, tree: Tree<'text>, text: &str) -> Result<Tree<'text>> {
+    explained(name, tree).map_err(|failure| match Settings::why_not(name, text) {
+        Some(reason) => Failure::new(reason).in_file(name),
+        None => failure,
+    })
 }
 
 /// The tree, or the explanation of its first mistake.

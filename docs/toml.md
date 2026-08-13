@@ -206,7 +206,7 @@ tracing = "0.1"
 ```console
 $ ymlio set cli/Cargo.toml 'dependencies.clap.features[+]' derive --create
 note: cli/Cargo.toml: dependencies.clap was a text and is a table with this version now
-changed cli/Cargo.toml (1 line added, 1 removed, 5 stay exactly as they are)
+changed cli/Cargo.toml (1 line changed, 5 stay exactly as they are)
 $ ymlio delete cli/Cargo.toml dependencies.tracing --dry-run
 note: cli/Cargo.toml: line 2: tracing is also at features.logs[0], nothing changes there
 --- cli/Cargo.toml

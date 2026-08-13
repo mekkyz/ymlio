@@ -494,6 +494,9 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
             "{path_around} was a text and is a table with this version now"
         )));
     }
+    if path.steps().last().is_some_and(|last| last.as_key().is_some()) {
+        notes.push(Note::new(format!("{path} is a new key")));
+    }
     notes.extend(note_about_word(path, typed).filter(|_| is_typed));
     if is_typed && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
         let message = format!("{path} is {} now, --text writes a text", value.kind.name());

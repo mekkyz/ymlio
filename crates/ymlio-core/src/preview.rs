@@ -298,12 +298,16 @@ fn partners(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     partners
 }
 
-/// The text before the colon, or the whole line.
+/// The text before the colon or the `=`, or the whole line.
 fn key(line: &str) -> &str {
     let text = line.trim().trim_start_matches("- ");
+    let is_name = |key: &&str| !key.is_empty() && !key.contains(['"', '\'', ' ', '<', '(']);
     match text.split_once(": ") {
         Some((key, _)) => key,
-        None => text.strip_suffix(':').unwrap_or(text),
+        None => match text.split_once('=').map(|(key, _)| key.trim_end()).filter(is_name) {
+            Some(key) => key,
+            None => text.strip_suffix(':').unwrap_or(text),
+        },
     }
 }
 
@@ -584,6 +588,10 @@ mod tests {
             ("  a: 1\n", "    other: 1\n", "1 line added, 1 removed"),
             ("a: 1\n", "other: 2\n", "1 line added, 1 removed"),
             ("a\n", "other\n", "1 line added, 1 removed"),
+            ("HOST=localhost\n", "HOST=db.internal\n", "1 line changed"),
+            ("\turl = https://a.example/x\n", "\turl = b\n", "1 line changed"),
+            ("  - PORT=80\n", "  - PORT=https\n", "1 line changed"),
+            ("HOST=localhost\n", "PORT=80\n", "1 line added, 1 removed"),
         ] {
             assert_eq!(Preview::new(old, new, 0).summary(), expected, "{old}");
         }

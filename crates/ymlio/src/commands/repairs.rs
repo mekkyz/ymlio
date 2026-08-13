@@ -1,9 +1,10 @@
 //! Where a finding is and what repairs it, as data for `--format json`.
 
+use super::json_changes::object_field;
 use crate::broken::safe_repair;
 use crate::command_line::shell_word;
 use crate::input::STANDARD_INPUT;
-use crate::places::document_names;
+use crate::places::{document_names, object_name};
 use std::collections::HashMap;
 use std::rc::Rc;
 use ymlio_core::lint::{AnyRule, Cure, Finding, MissingKey, Rule};
@@ -24,6 +25,9 @@ pub(super) fn details<R: AnyRule>(name: &str, tree: &Tree, findings: &[Finding<R
         return Vec::new();
     }
     let names = document_names(tree);
+    let objects: Vec<Option<String>> = (0..tree.documents().len())
+        .map(|document| object_name(tree, document))
+        .collect();
     let mut places = Places::default();
     let nodes = nodes_at(tree, findings);
     let is_readable = tree.problems().is_empty();
@@ -37,7 +41,10 @@ pub(super) fn details<R: AnyRule>(name: &str, tree: &Tree, findings: &[Finding<R
         let repair = place
             .as_ref()
             .filter(|place| is_known && place.is_clear)
-            .and_then(|place| repair(name, tree, finding, place, document));
+            .and_then(|place| {
+                let object = objects.get(place.document).and_then(Option::as_deref);
+                repair(name, tree, finding, place, (document, object))
+            });
         let path = place.map(|place| place.path.to_string());
         fields(
             (document, path.as_deref()),
@@ -96,7 +103,7 @@ fn repair<R: AnyRule>(
     tree: &Tree,
     finding: &Finding<R>,
     place: &Place,
-    document: Option<&String>,
+    (document, object): (Option<&String>, Option<&str>),
 ) -> Option<Repair> {
     let found = tree.find(place.document, &place.path).ok()?;
     let line = tree.line_number(&found);
@@ -109,21 +116,22 @@ fn repair<R: AnyRule>(
         Some(command.join(" "))
     };
     let path = place.path.to_string();
+    let object = object.map_or(String::new(), |name| format!(", {}", object_field(name)));
     let changed = |more: String| {
         let path = json::string(&path);
         // set writes a value from below its key beside it
         let new_line = found.key.map_or(line, |key| tree.line(tree.node(key).span.start));
         vec![format!(
-            r#"{{"path": {path}, "change": "changed", "old_line": {line}, {more}, "new_line": {new_line}}}"#
+            r#"{{"path": {path}, "change": "changed", "old_line": {line}, {more}, "new_line": {new_line}{object}}}"#
         )]
     };
     let removed = || {
         let path = json::string(&path);
-        format!(r#"{{"path": {path}, "change": "removed", "old_line": {line}}}"#)
+        format!(r#"{{"path": {path}, "change": "removed", "old_line": {line}{object}}}"#)
     };
     let added = |path: &Path, more: String| {
         let path = json::string(&path.to_string());
-        format!(r#"{{"path": {path}, "change": "added"{more}}}"#)
+        format!(r#"{{"path": {path}, "change": "added"{more}{object}}}"#)
     };
     match finding.cure.as_ref()? {
         // the rest of it is a value of the file

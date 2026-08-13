@@ -1,0 +1,572 @@
+//! Files with a `key = value` on each line, such as `.env` and `app.ini`.
+//!
+//! Programs read them in different ways. A line is changed only if the usual programs agree on the new one.
+
+mod change;
+mod git;
+mod names;
+mod tree;
+
+pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set};
+pub use names::{is_env_example, with_list_names};
+pub use tree::parse_settings;
+pub(crate) use tree::{meaning, show, value};
+
+use crate::change::Edit;
+use crate::lines::{blanks_before, line_end, next_line, skip_blanks, slice, text_start};
+use crate::problem::{Problem, Result};
+use crate::text::{Lines, Span};
+use std::ops::Range;
+
+/// How a file with a `key = value` on each line is read.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Settings {
+    form: Form,
+    has_passwords: bool,
+    /// Each name that is there more than once is a list.
+    has_all_lists: bool,
+    /// The name can also be one of another file, such as `nginx.conf`. Then the text has to look like INI.
+    needs_proof: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Form {
+    /// `PORT=80`, without sections.
+    Env,
+    /// `port = 80` below `[server]`, for a program that nobody knows.
+    Ini,
+    /// For `configparser`, where a value goes on in deeper lines and quotes are a part of it.
+    Python,
+    /// `.npmrc`, where a key such as `//registry.npmjs.org/:_authToken` has a `:` in it.
+    Npm,
+    /// `.gitconfig`, where `[remote "origin"]` is a section in a section.
+    Git,
+}
+
+const PASSWORDS: &str = "the message does not show the line, because it could be a password";
+const BY_HAND: &str = "change it by hand";
+const COMMENT: &str = "Python takes the comment behind the value as a part of it, most others do not";
+
+#[derive(Clone, Debug)]
+struct Entry<'text> {
+    section: Option<&'text str>,
+    key: &'text str,
+    key_span: Span,
+    /// Without the quotes. `None` for a key alone.
+    value: Option<Span>,
+    quote: Option<char>,
+    /// From the start of the line to its end, or to the end of the last line of the value.
+    span: Span,
+    /// Why programs do not agree on the value.
+    doubt: Option<&'static str>,
+}
+
+struct Section<'text> {
+    name: &'text str,
+    name_span: Span,
+    start: usize,
+    /// Behind the line of its header.
+    end: usize,
+}
+
+struct Reading<'text> {
+    text: &'text str,
+    entries: Vec<Entry<'text>>,
+    sections: Vec<Section<'text>>,
+    /// The lines with `!include` and `!includedir` of MySQL.
+    includes: Vec<Span>,
+    /// Lines in which no program finds a name.
+    useless: Vec<Span>,
+}
+
+impl Settings {
+    /// True for `.env`, which has only names and no sections.
+    pub fn is_env(self) -> bool {
+        self.form == Form::Env
+    }
+
+    /// True if no value is shown, unless somebody asks for it.
+    pub fn has_passwords(self) -> bool {
+        self.has_passwords
+    }
+
+    /// For a message, such as `an INI file`.
+    pub fn language(self) -> &'static str {
+        match self.form {
+            Form::Env => "a .env file",
+            Form::Git => "a config file of git",
+            _ => "an INI file",
+        }
+    }
+
+    /// For two versions of a file, which are compared line by line where a name is there twice.
+    pub fn with_all_lists(self) -> Settings {
+        Settings {
+            has_all_lists: true,
+            ..self
+        }
+    }
+
+    /// `extension[]` is a list for PHP and npm.
+    fn makes_list(self, key: &str, count: usize) -> bool {
+        matches!(self.form, Form::Ini | Form::Npm) && key.ends_with("[]")
+            || (self.has_all_lists || self.form == Form::Git) && count > 1
+    }
+
+    /// The names of a section in a path, each with its place in the header. Only git has two.
+    fn names_of(self, section: &str) -> Vec<(Range<usize>, String)> {
+        match self.form {
+            Form::Git => git::names(section),
+            _ => vec![(0..section.len(), section.to_string())],
+        }
+    }
+
+    /// Equal for two names of a section that are the same one, and for the start of a path that leads there.
+    fn id_of<'name>(self, names: impl IntoIterator<Item = &'name str>) -> Vec<String> {
+        let mut names: Vec<String> = names.into_iter().map(str::to_string).collect();
+        if let Some(first) = names.first_mut().filter(|_| self.form == Form::Git) {
+            first.make_ascii_lowercase();
+        }
+        names
+    }
+
+    fn id_of_section(self, section: Option<&str>) -> Vec<String> {
+        let names = section.map(|section| self.names_of(section)).unwrap_or_default();
+        self.id_of(names.iter().map(|(_, name)| name.as_str()))
+    }
+
+    /// Equal for two keys that are always the same one.
+    fn id_of_key(self, key: &str) -> String {
+        match self.form {
+            Form::Git => key.to_ascii_lowercase(),
+            _ => key.to_string(),
+        }
+    }
+
+    /// What a program reads.
+    fn plain(self, written: &str) -> String {
+        match self.form {
+            Form::Git => git::value(written),
+            _ => written.to_string(),
+        }
+    }
+
+    /// A name that every program can read.
+    fn is_usual_name(self, name: &str) -> bool {
+        let is_letter = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+        let is_number = |name: &str| name.starts_with(|first: char| first.is_ascii_digit());
+        let other: &[u8] = match self.form {
+            Form::Env => return !name.is_empty() && name.bytes().all(is_letter) && !is_number(name),
+            Form::Ini | Form::Python => b"-.",
+            Form::Npm => b"-.:/@[]",
+            Form::Git => return git::is_key(name),
+        };
+        let name = match self.form {
+            Form::Ini => name.strip_suffix("[]").unwrap_or(name),
+            _ => name,
+        };
+        !name.is_empty() && name.bytes().all(|byte| is_letter(byte) || other.contains(&byte)) && !name.starts_with('[')
+    }
+
+    /// `Port` and `port` are the same key for Python and git.
+    fn is_same_name(self, one: &str, two: &str) -> bool {
+        one == two || matches!(self.form, Form::Ini | Form::Python | Form::Git) && one.eq_ignore_ascii_case(two)
+    }
+
+    fn doubt_of(self, text: &str, entry: &Entry, value: &str) -> Option<&'static str> {
+        match (self.form, entry.quote) {
+            (Form::Env, None | Some('"')) if value.contains(['$', '\\']) => {
+                Some("programs read $ and \\ here in different ways, this is the text in the file")
+            }
+            (Form::Env, None) if value.starts_with('`') => Some("only Node takes ` as quotes"),
+            (Form::Env, None) if value.contains('#') => Some("some programs start a comment at this #"),
+            (Form::Ini | Form::Npm, None) if value.contains([';', '#']) => {
+                Some("some programs start a comment at this ; or #")
+            }
+            (Form::Ini, _) if has_comment(text, entry) => Some(COMMENT),
+            (Form::Git, _) if entry.value.is_none() => Some("git reads a name without = as true"),
+            _ => None,
+        }
+    }
+
+    fn read(self, text: &str) -> Result<Reading<'_>> {
+        let mut reading = Reading {
+            text,
+            entries: Vec::new(),
+            sections: Vec::new(),
+            includes: Vec::new(),
+            useless: Vec::new(),
+        };
+        let mut at = text_start(text);
+        while at < text.len() {
+            at = match self.form {
+                Form::Env => reading.env_line(at)?,
+                Form::Git => reading.git_line(at)?,
+                form => reading.ini_line(at, form)?,
+            };
+        }
+        Ok(reading)
+    }
+}
+
+impl Entry<'_> {
+    fn name(&self) -> String {
+        self.section
+            .map_or_else(|| self.key.to_string(), |section| format!("{section}.{}", self.key))
+    }
+
+    /// `[remote "origin"]` is `remote.origin` too.
+    fn is_named(&self, name: &str) -> bool {
+        self.name() == name
+            || self.section.is_some_and(|section| {
+                let parts = section.strip_suffix('"').and_then(|section| section.split_once(" \""));
+                parts.is_some_and(|(section, part)| format!("{section}.{part}.{}", self.key) == name)
+            })
+    }
+}
+
+impl<'text> Reading<'text> {
+    fn place(&self, span: Span) -> crate::text::Place {
+        Lines::new(self.text).place(self.text, span.start as usize)
+    }
+
+    fn broken<T>(&self, at: usize, message: &str) -> Result<T> {
+        let place = Lines::new(self.text).place(self.text, at);
+        Err(Problem::new("broken-line", message, PASSWORDS).at(place))
+    }
+
+    fn env_line(&mut self, start: usize) -> Result<usize> {
+        let (end, next) = (line_end(self.text, start), next_line(self.text, start));
+        let line = slice(self.text, start, end);
+        let content = line.trim_start();
+        if content.is_empty() || content.starts_with('#') {
+            return Ok(next);
+        }
+        let named = match content.strip_prefix("export") {
+            Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start(),
+            _ => content,
+        };
+        let is_key = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-' | '.');
+        let length = named.find(|letter| !is_key(letter)).unwrap_or(named.len());
+        let (key, rest) = named.split_at(length);
+        let key_end = end - rest.len();
+        let key_span = Span::new(key_end - key.len(), key_end);
+        let sign = rest.trim_start().chars().next();
+        if sign != Some('=') || key.is_empty() {
+            let doubt = match sign {
+                Some(':') => Some("only some programs know a : in place of ="),
+                _ => None,
+            };
+            if !key.is_empty() && matches!(sign, None | Some(':')) {
+                self.push(key_span, None, None, Span::new(start, next), doubt);
+            } else if content.starts_with('=') || !content.contains(['=', ':']) {
+                self.useless.push(Span::new(start, end));
+            }
+            return Ok(next);
+        }
+        let from = skip_blanks(self.text, skip_blanks(self.text, key_end) + 1);
+        let quote = self.text.get(from..end).and_then(|value| value.chars().next());
+        if let Some(quote @ ('"' | '\'')) = quote {
+            return self.quoted(key_span, start, from, quote);
+        }
+        let value = slice(self.text, from, end);
+        let comment = value.char_indices().find(|(at, letter)| {
+            *letter == '#' && (*at == 0 && from > key_end + 1 || slice(value, 0, *at).ends_with([' ', '\t']))
+        });
+        let stop = comment.map_or(end, |(at, _)| from + at);
+        let stop = blanks_before(self.text, stop).max(from);
+        let written = slice(self.text, from, stop);
+        let doubt = if written.ends_with('\\') {
+            Some("only some programs go on with the next line after \\")
+        } else if written.starts_with('`') && written.matches('`').count() == 1 {
+            Some("only Node goes on to the next `")
+        } else {
+            None
+        };
+        self.push(
+            key_span,
+            Some(Span::new(from, stop)),
+            None,
+            Span::new(start, next),
+            doubt,
+        );
+        Ok(next)
+    }
+
+    fn quoted(&mut self, key: Span, start: usize, from: usize, quote: char) -> Result<usize> {
+        let inside = from + 1;
+        let rest = slice(self.text, inside, self.text.len());
+        let mut letters = rest.char_indices();
+        let mut has_escape = false;
+        let stop = loop {
+            match letters.next() {
+                None => return self.broken(from, "a quote at the start of a value is never closed"),
+                Some((_, '\\')) => has_escape |= letters.next().is_some_and(|(_, letter)| letter == quote),
+                Some((at, letter)) if letter == quote => break inside + at,
+                Some(_) => {}
+            }
+        };
+        let (end, next) = (line_end(self.text, stop + 1), next_line(self.text, stop + 1));
+        let behind = slice(self.text, stop + 1, end).trim_start();
+        let doubt = if !behind.is_empty() && !behind.starts_with('#') {
+            Some("programs do not agree on text behind the closing quote")
+        } else if has_escape {
+            Some("programs do not agree on \\ before a quote")
+        } else {
+            None
+        };
+        self.push(
+            key,
+            Some(Span::new(inside, stop)),
+            Some(quote),
+            Span::new(start, next),
+            doubt,
+        );
+        Ok(next)
+    }
+
+    fn ini_line(&mut self, start: usize, form: Form) -> Result<usize> {
+        let (end, next) = (line_end(self.text, start), next_line(self.text, start));
+        let from = skip_blanks(self.text, start);
+        let content = slice(self.text, from, end).trim_end();
+        if content.is_empty() || content.starts_with(['#', ';']) {
+            return Ok(next);
+        }
+        let is_include = |mark: &str| {
+            content
+                .strip_prefix(mark)
+                .is_some_and(|rest| rest.starts_with([' ', '\t']))
+        };
+        if form == Form::Ini && (is_include("!include") || is_include("!includedir")) {
+            self.includes.push(Span::new(start, end));
+            return Ok(next);
+        }
+        let section = self.sections.last().map(|section| section.end);
+        let is_beside = |entry: &&mut Entry| section.is_none_or(|end| entry.span.start as usize >= end);
+        if let Some(last) = self
+            .entries
+            .last_mut()
+            .filter(|entry| form != Form::Npm && is_beside(entry))
+        {
+            let last_from = skip_blanks(self.text, last.span.start as usize);
+            // "a = 1" with an indented [s] below it, but not a list of [a] and [b] below "a ="
+            let is_full = last.value.is_none_or(|value| !value.is_empty());
+            let is_header = form == Form::Ini && content.starts_with('[') && last.doubt.is_none() && is_full;
+            // configparser goes on with the value before, others start a new key
+            if from - start > last_from - last.span.start as usize && !is_header {
+                last.span = Span::new(last.span.start as usize, next);
+                last.value = last
+                    .value
+                    .map(|value| Span::new(value.start as usize, from + content.len()));
+                last.quote = None;
+                last.doubt = (form == Form::Ini).then_some("it has more than one line");
+                return Ok(next);
+            }
+        }
+        if let Some(header) = content.strip_prefix('[') {
+            return self.header(header, Span::new(start, next), from);
+        }
+        if ["<<<<<<<", "=======", ">>>>>>>"]
+            .iter()
+            .any(|mark| content.starts_with(mark))
+            || content.starts_with('=')
+        {
+            self.useless.push(Span::new(start, end));
+            return Ok(next);
+        }
+        let is_after_backslash =
+            |last: &Entry| last.span.end as usize == start && slice_of(self.text, last.span).trim_end().ends_with('\\');
+        let goes_on = form == Form::Ini && self.entries.last().is_some_and(is_after_backslash);
+        let goes_on = goes_on.then_some("only some programs go on with the next line after \\");
+        let signs: &[char] = if form == Form::Npm { &['='] } else { &['=', ':'] };
+        let Some(length) = content.find(signs) else {
+            let key = Span::new(from, from + content.len());
+            self.push(key, None, None, Span::new(start, next), goes_on);
+            return Ok(next);
+        };
+        let key = Span::new(from, from + slice(content, 0, length).trim_end().len());
+        let value_from = skip_blanks(self.text, from + length + 1).min(from + content.len());
+        let value = slice(self.text, value_from, from + content.len());
+        let behind = slice(content, length, content.len());
+        // url:x = 1
+        let is_unclear =
+            form == Form::Ini && behind.starts_with(':') && !behind.starts_with(": ") && behind.contains('=');
+        let is_unclear = is_unclear.then_some("programs do not agree if the key ends at : or at =");
+        let (value, quote, doubt) = ini_value(value, value_from, form);
+        self.push(
+            key,
+            Some(value),
+            quote,
+            Span::new(start, next),
+            goes_on.or(is_unclear).or(doubt),
+        );
+        Ok(next)
+    }
+
+    fn header(&mut self, header: &'text str, span: Span, from: usize) -> Result<usize> {
+        let Some((name, behind)) = header.split_once(']') else {
+            return self.broken(from, "this section has no ]");
+        };
+        let behind = behind.trim_start();
+        if !behind.is_empty() && !behind.starts_with(['#', ';']) {
+            return self.broken(from, "something follows behind the ] of this section");
+        }
+        let start = from + 1 + name.len() - name.trim_start().len();
+        let name = name.trim();
+        self.sections.push(Section {
+            name,
+            name_span: Span::new(start, start + name.len()),
+            start: span.start as usize,
+            end: span.end as usize,
+        });
+        Ok(span.end as usize)
+    }
+
+    fn push(
+        &mut self,
+        key_span: Span,
+        value: Option<Span>,
+        quote: Option<char>,
+        span: Span,
+        doubt: Option<&'static str>,
+    ) {
+        let key = slice_of(self.text, key_span);
+        self.entries.push(Entry {
+            section: self.sections.last().map(|section| section.name),
+            key,
+            key_span,
+            value,
+            quote,
+            span,
+            doubt,
+        });
+    }
+}
+
+/// The value without quotes and without a comment behind it.
+fn ini_value(value: &str, from: usize, form: Form) -> (Span, Option<char>, Option<&'static str>) {
+    let whole = Span::new(from, from + value.len());
+    let is_start = |at: &usize| slice(value, 0, *at).ends_with([' ', '\t']);
+    let comment = value.match_indices([';', '#']).map(|(at, _)| at).find(is_start);
+    if form == Form::Python {
+        let doubt = "programs do not agree if the ; or # behind it starts a comment";
+        return (whole, None, comment.map(|_| doubt));
+    }
+    if let Some(quote) = value.chars().next().filter(|first| matches!(first, '"' | '\''))
+        && let Some(length) = slice(value, 1, value.len()).find(quote)
+    {
+        let behind = slice(value, length + 2, value.len()).trim_start();
+        if behind.is_empty() || behind.starts_with([';', '#']) {
+            let inside = Span::new(from + 1, from + 1 + length);
+            return (inside, Some(quote), None);
+        }
+        return (
+            whole,
+            None,
+            Some("programs do not agree on text behind the closing quote"),
+        );
+    }
+    if value.ends_with('\\') && form == Form::Ini {
+        return (
+            whole,
+            None,
+            Some("only some programs go on with the next line after \\"),
+        );
+    }
+    match comment {
+        Some(at) => (Span::new(from, from + slice(value, 0, at).trim_end().len()), None, None),
+        None => (whole, None, None),
+    }
+}
+
+/// True for `a = b ; c`.
+fn has_comment(text: &str, entry: &Entry) -> bool {
+    let end = entry.value.map_or(0, |value| value.end as usize) + usize::from(entry.quote.is_some());
+    let behind = slice(text, end, entry.span.end as usize).trim_start();
+    entry.value.is_some() && behind.starts_with([';', '#'])
+}
+
+/// What stands before the key and between the key and its value.
+fn around_key<'text>(text: &'text str, entry: &Entry) -> [&'text str; 2] {
+    let key = entry.key_span;
+    let value = entry.value.map_or(key.end, |value| value.start) as usize;
+    let between = slice(text, key.end as usize, value).trim_end_matches(['"', '\'']);
+    [slice(text, entry.span.start as usize, key.start as usize), between]
+}
+
+fn edit(span: Span, text: String) -> Edit {
+    Edit { span, text }
+}
+
+fn slice_of(text: &str, span: Span) -> &str {
+    slice(text, span.start as usize, span.end as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENV: Settings = Settings {
+        form: Form::Env,
+        has_passwords: true,
+        has_all_lists: false,
+        needs_proof: false,
+    };
+    const INI: Settings = Settings {
+        form: Form::Ini,
+        has_passwords: false,
+        has_all_lists: false,
+        needs_proof: false,
+    };
+
+    fn set(settings: Settings, text: &str, path: &str, value: &str) -> std::result::Result<String, &'static str> {
+        let done = super::set(settings, text, &path.parse().unwrap(), value, false);
+        done.map(|done| done.text).map_err(|problem| problem.code)
+    }
+
+    #[test]
+    fn a_value_keeps_its_quotes_and_its_comment() {
+        for (before, value, after) in [
+            ("A=1", "2", "A=2"),
+            ("A=1 # c\nC=3", "1\nB=2", "A='1\nB=2' # c\nC=3"),
+            ("A = 1 # c\r\n", "2", "A = 2 # c\r\n"),
+            ("A='1' # c", "b c", "A='b c' # c"),
+            ("A='1'", "it's", "A=\"it's\""),
+            ("A=\"1\nB=2\"\nC=3", "2", "A=\"2\"\nC=3"),
+            ("A=# c", "2", "A=2"),
+            ("A= # c", "2", "A= 2 # c"),
+        ] {
+            assert_eq!(set(ENV, before, "A", value).as_deref(), Ok(after), "{before:?}");
+        }
+        for (before, value, after) in [
+            ("[s]\na: 1 ; c", "2", "[s]\na: 2 ; c"),
+            ("[s]\na = \"1\"", "b ; c", "[s]\na = \"b ; c\""),
+            ("[s]\na =\nb = 1\n", "2", "[s]\na = 2\nb = 1\n"),
+            (
+                "[t]\na = 1\n[s]\nb = 1\n\n[u]\n",
+                "2",
+                "[t]\na = 1\n[s]\nb = 1\na = 2\n\n[u]\n",
+            ),
+        ] {
+            assert_eq!(set(INI, before, "s.a", value).as_deref(), Ok(after), "{before:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_programs_read_differently_is_refused() {
+        for (settings, before, path, value, code) in [
+            (ENV, "A=\"b\\\"c\"", "A", "2", "unsure-value"),
+            (ENV, "A=b\\\nc", "A", "2", "unsure-value"),
+            (ENV, "A=1", "A", "'\"", "no-form"),
+            (ENV, "A=1", "A", "1\rB=2", "no-form"),
+            (INI, "[s]\na = 1", "s.a", "1\nb = 2", "no-form"),
+            (ENV, "A='1\nB=2", "B", "2", "broken-line"),
+            (INI, "[s]\na = 1", "s.a", "b ; c", "no-form"),
+            (INI, "[s]\na = 1", "s.a", "b \"c\"", "no-form"),
+            (INI, "[s]\nb = 1\n  a = 2", "s.a", "3", "unsure-value"),
+            (INI, "[s]\na.b = 1\n[s.a]\nb = 2", "s.a.b", "3", "wrong-path"),
+        ] {
+            assert_eq!(set(settings, before, path, value), Err(code), "{before:?}");
+        }
+    }
+}

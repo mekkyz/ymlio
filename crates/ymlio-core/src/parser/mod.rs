@@ -68,7 +68,7 @@ pub fn parse(text: &str) -> Tree<'_> {
     parse_with(text, Options::default())
 }
 
-/// Parses the text of a file, whose name tells if it is JSON or TOML.
+/// Parses the text of a file, whose name tells if it is JSON, TOML, `.env` or INI.
 pub fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
     Language::of_name(name).parse(text)
 }

@@ -14,6 +14,8 @@ pub(super) struct Entries {
     lost_tags: usize,
     /// A map or a list with something in it has the number of its entries in place of its data.
     is_outline: bool,
+    /// Only names are asked for, so the values of a `.env` file are left out.
+    is_for_names: bool,
 }
 
 impl Entries {
@@ -22,6 +24,11 @@ impl Entries {
             is_outline,
             ..Entries::default()
         }
+    }
+
+    /// For `paths`, which only shows the names in a `.env` file.
+    pub(super) fn only_names(&mut self) {
+        self.is_for_names = true;
     }
 
     /// Adds these values of a file, or none if one of them cannot be written.
@@ -38,7 +45,9 @@ impl Entries {
                 Kind::List if self.is_outline => tree.children(value).count(),
                 _ => 0,
             };
+            let is_hidden = self.is_for_names && tree.hides_values();
             let last = match count {
+                _ if is_hidden => "\"data\": null".into(),
                 0 => format!("\"data\": {}", writer.write(value, path)?),
                 count => format!("\"entries\": {count}"),
             };
@@ -49,7 +58,7 @@ impl Entries {
                 json::string(&without_pointer(tree, *document, path).to_string()),
                 tree.line_number(found),
                 json::string(&tree.type_name(value)),
-                word(text_of(tree, value)),
+                word(text_of(tree, value).filter(|_| !is_hidden)),
             ));
         }
         self.lines.append(&mut lines);
@@ -108,7 +117,7 @@ pub(super) fn text_of<'tree>(tree: &'tree Tree, value: NodeId) -> Option<Cow<'tr
 pub(super) fn answer_as_json(
     question: &Question,
     is_outline: bool,
-    add: impl Fn(&mut Entries, &Answers) -> ymlio_core::Result<()>,
+    mut add: impl FnMut(&mut Entries, &Answers) -> ymlio_core::Result<()>,
 ) -> Result<Answer> {
     let mut entries = Entries::new(is_outline);
     let mut failures = Vec::new();
