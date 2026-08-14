@@ -17,6 +17,8 @@ pub(super) enum Name {
     Titled(Title),
     Key(Key),
     Item(String),
+    /// The lines from `---` to the first entry.
+    Start,
     EndOfFile,
 }
 
@@ -54,6 +56,9 @@ impl Names {
 
     /// Such as `containers[name=web].image`.
     pub(super) fn show(&self, place: Place) -> String {
+        if let (Some(document), Some(Name::Start)) = (self.parent(place), self.name(place)) {
+            return format!("the start of {}", self.show(document));
+        }
         let mut steps = Vec::new();
         let mut document = String::new();
         let mut next = Some(place);
@@ -67,7 +72,7 @@ impl Names {
                 Some(Name::Titled(title)) => document = title.show(),
                 Some(Name::Document(number)) if *number > 0 => document = format!("document {}", number + 1),
                 Some(Name::EndOfFile) => document = "the end of the file".into(),
-                Some(Name::Document(_)) | None => {}
+                Some(Name::Document(_) | Name::Start) | None => {}
             }
             next = self.parent(place);
         }
@@ -182,7 +187,13 @@ struct Writer<'a, 'names> {
 }
 
 impl<'a> Tables<'a> {
-    pub(super) fn of(text: &'a Text<'a>, by_title: bool, names: &mut Names) -> Result<Tables<'a>, Doubt> {
+    /// With `has_starts`, the start of a document has a place of its own. Otherwise it belongs to the first entry.
+    pub(super) fn of(
+        text: &'a Text<'a>,
+        by_title: bool,
+        has_starts: bool,
+        names: &mut Names,
+    ) -> Result<Tables<'a>, Doubt> {
         let titles = text.titles().filter(|_| by_title);
         let mut writer = Writer {
             text,
@@ -195,9 +206,18 @@ impl<'a> Tables<'a> {
             let name = title.map_or(Name::Document(number), |title| Name::Titled(title.clone()));
             let place = writer.names.place(None, name);
             writer.values(data, place);
+            let first = writer.starts.len();
             if !writer.entries(root.node, Some(data), place)? {
                 writer.start(place, root.line, false)?;
                 writer.set_piece(root.node, Some(data));
+            } else if has_starts && text.source.kind(root.line) == LineKind::Mark {
+                let start = Start {
+                    place: writer.names.place(Some(place), Name::Start),
+                    line: root.line,
+                    has_comments: true,
+                    piece: None,
+                };
+                writer.starts.insert(first, start);
             }
         }
         let end = writer.names.place(None, Name::EndOfFile);
@@ -386,8 +406,10 @@ impl<'a> Writer<'a, '_> {
         let mut at = 0;
         let mut before: Option<(Place, usize)> = None;
         for (start, next) in std::mem::take(&mut self.starts).into_iter().zip(nexts) {
+            let is_start = self.names.name(start.place) == Some(&Name::Start);
             // such as `---`
             let mark = (at..start.line).find(|line| !is_free(*line));
+            let mark = mark.or(is_start.then_some(start.line));
             let top = match mark {
                 Some(first) => first,
                 None if start.has_comments => self.top_of_comments(start.line, at),
@@ -404,7 +426,11 @@ impl<'a> Writer<'a, '_> {
                 .rev()
                 .find(|line| source.kind(*line) == LineKind::Content);
             let least = if start.line < next { start.line + 1 } else { start.line };
-            let end = last.map_or(least, |last| last + 1).max(least);
+            let end = if is_start {
+                next
+            } else {
+                last.map_or(least, |last| last + 1).max(least)
+            };
             let (above, lines) = (source.lines.get(at..top), source.lines.get(top..end));
             let (Some(above), Some(lines)) = (above, lines) else {
                 return Err(unclear(start.line));

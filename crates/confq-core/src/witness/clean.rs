@@ -102,7 +102,7 @@ fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) 
     let count = r.documents.len();
     let by_title = count > 1 && texts.iter().all(|text| text.titles().is_some());
     let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
-    let tables = each(texts.map(|text| Tables::of(text, by_title, &mut names)))?;
+    let tables = each(texts.map(|text| Tables::of(text, by_title, false, &mut names)))?;
     let tables = tables.each_ref();
     let moved = returned_block(tables, &names).or_else(|| moved_line(tables, &names, &r));
     if let Some(moved) = moved.filter(|_| has_same_documents) {

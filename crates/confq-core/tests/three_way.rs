@@ -855,6 +855,38 @@ fn sorted_json_gets_the_other_change_and_its_commas() {
 }
 
 #[test]
+fn another_key_can_come_first() {
+    let base = "{\n  \"r\": 1,\n  \"i\": 2\n}\n";
+    let sorted = "{\n  \"i\": 2,\n  \"r\": 1\n}\n";
+    for start in ["", "// head\n"] {
+        let [base, sorted] = [base, sorted].map(|text| format!("{start}{text}"));
+        let theirs = with(&base, &[("1,", "3,")]);
+        let merged = merge_as(&base, &sorted, &theirs, Json::Expected).unwrap();
+        assert_eq!(merged.text, with(&sorted, &[("1", "3")]));
+        let places: Vec<_> = merged.changes.iter().map(|change| &*change.place).collect();
+        assert_eq!(places, ["the order in the file", "r"]);
+    }
+    for start in ["---\n", "%YAML 1.2\n--- # all\n", "# head\n\n---\n# all\n\n"] {
+        let [base, sorted, theirs, result] = [
+            "r: 1 # r\ni: 2\n",
+            "i: 2\nr: 1 # r\n",
+            "r: 3 # r\ni: 2\n",
+            "i: 2\nr: 3 # r\n",
+        ]
+        .map(|text| format!("{start}{text}"));
+        assert_eq!(merged(&base, &sorted, &theirs), result);
+        assert_eq!(merged(&base, &theirs, &sorted), result);
+    }
+    // the start and the first entry are two places
+    assert_eq!(
+        merged("---\na: 1\n", "--- # c\na: 1\n", "---\na: 2\n"),
+        "--- # c\na: 2\n"
+    );
+    let found = merge("---\na: 1\n", "--- # c\na: 1\n", "---\na: 1\nb: 1\n").unwrap();
+    assert_eq!(found.changes[0].place, "the start of the file");
+}
+
+#[test]
 fn line_breaks_and_the_byte_order_mark_come_from_the_side_that_changed_them() {
     let base = "a: 1\nb: 1\n";
     let theirs = "a: 1\nb: 2\n";

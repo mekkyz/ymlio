@@ -36,7 +36,7 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str, is_json:
     let has_several = texts.iter().any(|text| text.documents.len() > 1);
     let by_title = has_several && texts.iter().all(|text| text.titles().is_some());
     let mut names = Names::default();
-    let tables = each(texts.map(|text| Tables::of(text, by_title, &mut names)))?;
+    let tables = each(texts.map(|text| Tables::of(text, by_title, true, &mut names)))?;
     let [b, o, t, r] = tables.each_ref();
     check_kinds([b, o, t], &names)?;
     one_rule([b, o, t, r].map(|tables| &tables.values), &names)?;
