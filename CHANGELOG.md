@@ -93,6 +93,8 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
   of 0.6.
+- If git joined the lines of a JSON file with comments, `confq merge` looks at every entry. Before, it called some right results wrong, and it
+  did not always see that a deleted entry came back.
 
 ## 1.4.0, 2026-12-25
 

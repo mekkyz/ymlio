@@ -18,12 +18,14 @@ use crate::address::Address;
 use crate::compare::{Data, compare};
 use crate::parser::{Json, parse, parse_as, template::has_marks};
 use crate::problem::{Problem, Result};
+use crate::tree::{Kind, NodeId, Tree};
 use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Finding, Side};
 use edits::{Version, join, refuse};
 use json::{Block, with_lines};
 use open::Open;
 pub use open::OpenPlace;
+use std::borrow::Cow;
 
 /// How messages call the three versions.
 const NAMES: [&str; 3] = ["the base", "ours", "theirs"];
@@ -219,8 +221,17 @@ pub fn judge_as(base: &str, ours: &str, theirs: &str, joined: &str, json: Json) 
         let mistake = format!("in line {line} there is a comma behind the last entry");
         return Ok(Some(Finding::Mistake(mistake)));
     }
-    let (Ok([base_block, ours_block, theirs_block]), Some(result)) = (blocks, json::read(joined)) else {
-        return judge(base, ours, theirs, joined);
+    let blocks = blocks.and_then(|blocks| Ok((blocks, block_of(joined, "the result", json)?)));
+    let ([base_block, ours_block, theirs_block], result) = match blocks {
+        Ok(blocks) => blocks,
+        Err(reason) => {
+            // YAML would take the comments for a part of the keys
+            let texts = [base, ours, theirs, joined].map(|text| without_comments(text, json));
+            let [base, ours, theirs, joined] = texts.each_ref().map(|text| &**text);
+            let has_comments = texts.iter().any(|text| matches!(text, Cow::Owned(_)));
+            let left_out = has_comments.then_some(Finding::NotAll(reason.message));
+            return Ok(judge(base, ours, theirs, joined)?.or(left_out));
+        }
     };
     let blocks = [&base_block, &ours_block, &theirs_block, &result];
     let [base, ours, theirs, joined] = blocks.map(|block| block.text.as_str());
@@ -244,21 +255,82 @@ fn are_json(texts: [&str; 3], json: Json) -> bool {
 
 fn blocks(texts: [&str; 3], json: Json) -> Result<[Block; 3]> {
     let [base, ours, theirs] = NAMES;
-    let block = |text: &str, name: &str| {
-        // the message of the problem can show a password
-        parse_as(text, json).valid().map_err(|problem| {
-            let line = problem.place.map(|place| format!(" in line {}", place.line));
-            refuse(format!("{name} has a mistake{}", line.unwrap_or_default()))
-        })?;
-        let reason = || refuse(format!("{name} does not have a line of its own for each entry"));
-        json::read(text).ok_or_else(reason)
-    };
+    let block = |text, name| block_of(text, name, json);
     let blocks = [block(texts[0], base)?, block(texts[1], ours)?, block(texts[2], theirs)?];
     let [base, sides @ ..] = &blocks;
     if sides.iter().any(|side| side.indentation != base.indentation) {
         return Err(refuse("one side changed the indentation"));
     }
     Ok(blocks)
+}
+
+fn block_of(text: &str, name: &str, json: Json) -> Result<Block> {
+    // the message of the problem can show a password
+    let tree = parse_as(text, json).valid().map_err(|problem| {
+        let line = problem.place.map(|place| format!(" in line {}", place.line));
+        refuse(format!("{name} has a mistake{}", line.unwrap_or_default()))
+    })?;
+    json::read(text).map_err(|line| {
+        refuse(match tree.first_root() {
+            Some(root) if tree.children(root).next().is_none() => format!("{name} has no entries"),
+            Some(root) if has_shared_line(&tree, root) => {
+                format!("{name} does not have a line of its own for each entry")
+            }
+            _ => format!(
+                "line {} of {name} has a comment, a blank or a line break at an unusual place",
+                line + 1
+            ),
+        })
+    })
+}
+
+/// True if two entries of a map or a list in several lines share a line, or an entry and a bracket.
+fn has_shared_line(tree: &Tree, root: NodeId) -> bool {
+    let mut open = vec![root];
+    while let Some(id) = open.pop() {
+        let node = tree.node(id);
+        let first = tree.line(node.span.start);
+        let last = tree.line(node.span.end.saturating_sub(1));
+        if !node.is_collection() || first == last && id != root || tree.children(id).next().is_none() {
+            continue;
+        }
+        let entries: Vec<_> = if node.kind == Kind::Map {
+            tree.entries(id).collect()
+        } else {
+            tree.children(id).map(|item| (item, item)).collect()
+        };
+        let mut above = first;
+        for (start, end) in entries {
+            if tree.line(tree.node(start).span.start) == above {
+                return true;
+            }
+            above = tree.line(tree.node(end).span.end.saturating_sub(1));
+            open.push(end);
+        }
+        if above == last {
+            return true;
+        }
+    }
+    false
+}
+
+/// The same text with blanks in the place of each comment, so that all lines have their numbers.
+fn without_comments(text: &str, json: Json) -> Cow<'_, str> {
+    let tree = parse_as(text, json);
+    let mut written = String::new();
+    let mut at = 0;
+    for comment in tree.comments() {
+        let range = comment.span.range();
+        written.push_str(text.get(at..range.start).unwrap_or_default());
+        let comment = text.get(range.clone()).unwrap_or_default().chars();
+        written.extend(comment.map(|letter| if matches!(letter, '\r' | '\n') { letter } else { ' ' }));
+        at = range.end;
+    }
+    if at == 0 {
+        return text.into();
+    }
+    written.push_str(text.get(at..).unwrap_or_default());
+    written.into()
 }
 
 /// Compares the two texts once more, by the block that the JSON gives and by the data in it.
@@ -268,7 +340,7 @@ fn is_same_as_block(text: &str, block: &str, json: Json) -> bool {
         return false;
     };
     tree.is_json()
-        && json::read(text).is_some_and(|read| read.text == block)
+        && json::read(text).is_ok_and(|read| read.text == block)
         && compare(&data, &block_data).differences.is_empty()
 }
 
