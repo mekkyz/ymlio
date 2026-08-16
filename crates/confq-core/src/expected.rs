@@ -16,6 +16,9 @@ use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+/// The end of a problem with an alias.
+pub(crate) const OTHER_ALIAS: &str = "would get another value";
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Source<'a> {
     pub(crate) tree: &'a Tree<'a>,
@@ -771,7 +774,7 @@ impl<'a> Comparison<'a, '_, '_> {
         if tree.node(node).kind == Kind::Alias {
             if !self.leads_to_same(source, new) {
                 let name = shown_name(tree.alias(node));
-                let problem = wrong(format!("the alias *{name} would get another value"));
+                let problem = wrong(format!("the alias *{name} {OTHER_ALIAS}"));
                 return match self.after.anchors().target(new) {
                     None => problem,
                     Some(_) => problem.map_err(|problem| Problem {

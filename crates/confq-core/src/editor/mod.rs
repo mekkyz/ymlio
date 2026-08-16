@@ -24,7 +24,7 @@ use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
 use crate::edit_text;
 use crate::entries::Places;
-use crate::expected::{Checked, Expected, Item};
+use crate::expected::{Checked, Expected, Item, OTHER_ALIAS};
 use crate::find::Found;
 use crate::json_comments;
 use crate::lines::{line_end, slice};
@@ -770,7 +770,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     let span = places.node(old).outer();
     let is_about = |id: NodeId| {
         let name = shown_name(places.tree.alias(id));
-        problem.message.contains(&format!("*{name} would get another value"))
+        problem.message.contains(&format!("*{name} {OTHER_ALIAS}"))
     };
     let users = places.tree.roots().flat_map(|root| places.tree.below(root));
     let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);

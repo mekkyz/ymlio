@@ -231,6 +231,13 @@ fn values_are_changed_and_nothing_else() {
             "&x 4",
             "the alias *x would get another value",
         ),
+        // only as a text in quotes, the comment below would stay one
+        (
+            "a:\n    b: &x 1\n  # c\nb: *x\n",
+            "a",
+            "|\n  t\n",
+            "line 4 uses the anchor &x, keep it in the new value",
+        ),
         ("a: 1\n", "a", "*x", "*x"),
         ("a: 1\n", "a", "1\n---\n2", "more than one document"),
         ("a: 1\n", "a", "x: y: z", "the new value: "),
