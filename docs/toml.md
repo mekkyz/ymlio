@@ -348,6 +348,7 @@ Before a file is written, the new text is read twice, by confq and by
 ## What does not work yet
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
+  Only `merge` with three files joins their lines as git does, and says that it could not check them.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.

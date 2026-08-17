@@ -124,7 +124,7 @@ fn other_commands_do_not_touch_toml() {
         vec!["edit", "one/Cargo.toml", "package"],
         vec!["patch", "one/Cargo.toml", "two/a.yml"],
         vec!["why", "one/Cargo.toml", "package.name"],
-        vec!["merge", "one/Cargo.toml", "one/Cargo.toml", "two/Cargo.toml"],
+        vec!["merge", "one/Cargo.toml"],
         vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
         vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
         vec!["split", "one/Cargo.toml", "--json"],
@@ -138,6 +138,26 @@ fn other_commands_do_not_touch_toml() {
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);
+}
+
+#[test]
+fn three_toml_files_are_merged_by_their_lines_as_before() {
+    let base = "[a]\nx = 1\ny = 1\nz = 1\n";
+    let [ours, theirs] = [base.replace("x = 1", "x = 2"), base.replace("z = 1", "z = 2")];
+    let other = base.replace("x = 1", "x = 3");
+    let files = [
+        ("base.toml", base),
+        ("ours.toml", ours.as_str()),
+        ("theirs.toml", theirs.as_str()),
+        ("other.toml", other.as_str()),
+    ];
+    let place = Workplace::new(&files);
+    let ran = place.run(&["merge", "base.toml", "ours.toml", "theirs.toml"]);
+    ran.says(0, &["git joined the lines, and confq could not check them"]);
+    assert_eq!(ran.output, "[a]\nx = 2\ny = 1\nz = 2\n");
+    let ran = place.run(&["merge", "base.toml", "ours.toml", "other.toml"]);
+    ran.says(1, &["a conflict is left"]);
+    assert!(ran.output.contains("<<<<<<<"), "{}", ran.output);
 }
 
 #[test]
