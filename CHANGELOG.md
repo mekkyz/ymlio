@@ -70,6 +70,8 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
 - `confq validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
   its file can have none, because programs such as Jenkins start one from a file.
+- From Neovim 0.12 on, two lines in `init.lua` are enough for `confq lsp`, because the settings are in this repository now
+  ([more](docs/editors.md#neovim)).
 
 ### Changed
 

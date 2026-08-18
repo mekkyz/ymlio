@@ -467,6 +467,19 @@ fn every_link_leads_to_a_place_that_is_there() {
     assert!(count > 20, "only {count} links were found");
 }
 
+/// Neovim takes the file from the repository, and older versions need what the page shows.
+#[test]
+fn the_page_has_the_settings_that_neovim_takes_from_here() {
+    let file = fs::read_to_string(project().join("lsp/confq.lua")).unwrap();
+    let (comment, settings) = file.split_once('\n').unwrap();
+    assert!(comment.starts_with("-- "), "{comment}");
+    let page = &pages()["docs/editors.md"];
+    let install = format!("vim.pack.add({{ '{}' }})", env!("CARGO_PKG_REPOSITORY"));
+    for block in [format!("{install}\nvim.lsp.enable('confq')\n"), settings.into()] {
+        assert!(page.contains(&format!("```lua\n{block}```\n")), "{block}");
+    }
+}
+
 /// A page of a command in three pieces. The one in the middle is written by hand.
 fn around_the_examples(page: &str) -> (&str, &str, &str) {
     let (rest, flags) = page.split_at(page.find("\n## Flags\n").unwrap_or(page.len()));

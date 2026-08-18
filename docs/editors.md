@@ -37,7 +37,17 @@ If no word is marked, see [Nothing is marked](#nothing-is-marked).
 
 ## Neovim
 
-This needs Neovim 0.11 or newer. Write this into the new file `~/.config/nvim/lsp/confq.lua`:
+From Neovim 0.12 on, write these two lines into `~/.config/nvim/init.lua`:
+
+```lua
+vim.pack.add({ 'https://github.com/mekkyz/confq' })
+vim.lsp.enable('confq')
+```
+
+At its next start, Neovim asks if it may install confq. That downloads the repository with Git, but Neovim only uses
+[the settings](https://github.com/mekkyz/confq/blob/main/lsp/confq.lua) in it. The program has to be on your computer too.
+
+Neovim 0.11 needs only the second line there. Write the settings into `~/.config/nvim/lsp/confq.lua` yourself:
 
 ```lua
 return {
@@ -48,12 +58,6 @@ return {
   -- Neovim can do this, but does not say so
   capabilities = { workspace = { workspaceEdit = { documentChanges = true } } },
 }
-```
-
-And this into `~/.config/nvim/init.lua`:
-
-```lua
-vim.lsp.enable('confq')
 ```
 
 A finding is underlined as soon as you leave the insert mode. With these lines in `init.lua` too, its text stands at the end of the line, and
