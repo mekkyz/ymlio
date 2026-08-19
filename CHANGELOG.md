@@ -9,8 +9,10 @@ The most important changes:
 - `confq merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
   puts the commas where they belong and keeps the comments. `confq merge --install --json` lets git do it in every merge
   ([more](docs/merge.md#json-files)).
-- In an editor, `confq lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
-  actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
+- `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` also work in [TOML files](docs/toml.md) such as `Cargo.toml`,
+  with the same paths. The other commands, such as `split` and `merge`, [do not know TOML yet](docs/toml.md#what-does-not-work-yet).
+- In an editor, `confq lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes and in the files of Compose, GitHub,
+  GitLab, Helm and Kustomize, also while the file has a mistake. If you ask about a key, it says what the key is for
   ([more](docs/editors.md#keys-and-values-while-you-type)). Names from the file itself are offered too, such as the other jobs behind
   `needs`.
 - `import confq` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
@@ -19,10 +21,9 @@ The most important changes:
   has types for TypeScript and needs Node 18 or newer. It is new too.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
   same calls. In a Markdown file, only the YAML at the top is read and changed.
-- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths.
 
-A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with the name
-`.toml` is read as TOML, and the exit code of `lint` if a comment allows a finding in a text over several lines.
+A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with a
+name that ends with `.toml` is read as TOML, and `lint` can end with 0 if a comment allows a finding in a text over several lines.
 
 ### Added
 
@@ -88,9 +89,6 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 
 - After many changes at once in a large file, such as a macro, your editor gets the findings sooner, because `confq lsp` only reads the
   newest text then. With 100 changes in a file of 5 MB, it takes 0.7 seconds in place of 2.6.
-- `confq validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
-- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `confq validate` calls nothing missing, and an expression such as
-  `(length(spec.containers))` is no unknown key.
 - If a file is empty, `get` and the other commands say so. Before, it was "there is no document 1", with a tip that did not help.
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
