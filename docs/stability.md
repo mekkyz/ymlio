@@ -49,21 +49,24 @@ A script that works with version 1.0, which was called ymlio, works with every 1
   could read as a whole is checked as in 1.0.
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
-**The new name in 1.4 breaks one thing**: a workflow for GitHub with `uses: mekkyz/ymlio@v1.3.0`, also with an older version, does not find
-the action any more, because GitHub does not lead an action to a new name. [Write `mekkyz/confq@`](coming-from-ymlio.md).
-
-**Version 1.5 makes two exceptions**
-- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
-  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
-  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
-- A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
-  before, no comment did. So `lint` can end with 0 and not 1.
-
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
 Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `confq get post.md title` and
 `confq get 'docs/*.md' title`. A call that worked gives the same output and writes the same file.
 [Markdown files](markdown.md) has the details.
+
+**The new name in 1.4 breaks one thing**: a workflow for GitHub with `uses: mekkyz/ymlio@v1.3.0`, also with an older version, does not find
+the action any more, because GitHub does not lead an action to a new name. [Write `mekkyz/confq@`](coming-from-ymlio.md).
+
+**Version 1.5 makes two exceptions**
+- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
+  Some files that were read as YAML before are TOML now:
+  - `[a]` alone, an empty file and one with only comments, because they are right in both. So `set` writes `a = 1` into an
+    empty one and not `a: 1`.
+  - a single text such as `hello`, and a file with a `=` in a key at the top, such as `a = b: 1`. This is a mistake in TOML, so `lint` ends
+    with 1 and most other commands with 2.
+- A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
+  before, no comment did. So `lint` can end with 0 and not 1.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
