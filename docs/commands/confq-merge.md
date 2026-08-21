@@ -67,7 +67,7 @@ confq merge compose.yml
 confq merge compose.yml --theirs services.web.image --ours services.db
 ```
 
-An example with its output, and when confq stops, is in [Solve a git conflict in a YAML file](../merge.md).
+An example with its output, and when confq stops, is in [Solve a git conflict in a YAML or JSON file](../merge.md).
 
 ## Flags
 

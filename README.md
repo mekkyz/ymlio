@@ -21,7 +21,7 @@ change, it writes nothing. It is made for people, scripts and AI agents.
   [values that programs read differently](https://confq.dev/docs/surprising-values/), and
   [keys that Kubernetes, Compose or GitHub do not know](https://confq.dev/docs/commands/validate/).
 - **Take a big YAML file apart** into small files, and [put it back](https://confq.dev/docs/way-back/).
-- **Merge in git** [entry by entry](https://confq.dev/docs/merge/), so two changes next to each other are no conflict.
+- **Merge YAML and JSON in git** [entry by entry](https://confq.dev/docs/merge/), so two changes next to each other are no conflict.
 - **Use it where you work**: in the terminal, [in an editor](https://confq.dev/docs/editors/), from [Python](https://confq.dev/docs/python/) or
   [JavaScript](https://confq.dev/docs/javascript/), and [in GitHub Actions](https://confq.dev/docs/github-actions/).
 
@@ -70,7 +70,8 @@ If somebody else changes `compose.yml` in between, `combine` brings the older te
 In one file, [at every service](https://confq.dev/docs/changing-values/#at-every-service), in
 [a whole folder](https://confq.dev/docs/image-versions/) or in [a Helm template](https://confq.dev/docs/templates/).
 `confq log` shows [who changed a value](https://confq.dev/docs/log/), and `confq merge` solves
-[git conflicts](https://confq.dev/docs/merge/) where both sides changed different entries. For calculations, use [yq](https://github.com/mikefarah/yq).
+[git conflicts](https://confq.dev/docs/merge/) in YAML and JSON files where both sides changed different entries.
+For calculations, use [yq](https://github.com/mikefarah/yq).
 After `pip install confq-cli` or `npm install @confq/cli`, a script in [Python](https://confq.dev/docs/python/) or
 [JavaScript](https://confq.dev/docs/javascript/) can do it too.
 
