@@ -167,6 +167,6 @@ folder `skills/confq` to the place where your agent looks for skills. Without it
 of the help has the rest:
 
 ```text
-Change YAML and JSON files with confq, not with sed or by writing the file again. Comments and all other lines stay.
+Change YAML, JSON and TOML files with confq, not with sed or by writing the file again. Comments and all other lines stay.
 `confq --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
 ```

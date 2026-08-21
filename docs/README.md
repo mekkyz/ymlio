@@ -1,7 +1,7 @@
 # Documentation
 
 confq changes YAML, JSON and TOML files without touching anything else in them. It also finds mistakes,
-takes big YAML files apart and merges in git.
+takes big YAML files apart and merges in git. In TOML files, [some commands do not work yet](toml.md#what-does-not-work-yet).
 
 New here? Start with [your first split](first-steps.md), or try it in the [playground](https://confq.dev/playground/).
 
@@ -37,7 +37,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
-- [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
+- [Solve a git conflict in a YAML or JSON file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
 - [Compare files with a schema](commands/confq-validate.md): Kubernetes, Compose, GitHub or GitLab refuses a key, or ignores it without a word
 - [confq, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what

@@ -62,7 +62,7 @@ const facts = {
     <h2 id="try">Try it right here</h2>
     <p>
       This is confq itself, in your browser. <span class="wide">Change the part on the right and look at the file on the left. </span>Nothing is sent.{" "}
-      <a href={`${base}playground/`}>Open it with your own file</a>
+      <a href={`${base}playground/`}>Open it with your own YAML file</a>
     </p>
     <div class="frame not-content"><iframe data-address={`${base}playground/`} title="confq in your browser"></iframe></div>
   </section>
@@ -111,10 +111,12 @@ const facts = {
       <li><a href={`${base}docs/way-back/`}>A Docker Compose file that has become too long</a></li>
       <li><a href={`${base}docs/documents/`}>A Kubernetes manifest with many objects</a></li>
       <li><a href={`${base}docs/templates/`}>A Helm or Jinja template</a></li>
+      <li><a href={`${base}docs/json/`}>A JSON file with comments, such as tsconfig.json</a></li>
+      <li><a href={`${base}docs/toml/`}>A TOML file such as Cargo.toml, where some commands do not work yet</a></li>
       <li><a href={`${base}docs/image-versions/`}>A script that has to update an image version</a></li>
       <li><a href={`${base}docs/scripts-and-agents/`}>A script or an AI agent that has to change YAML</a></li>
       <li><a href={`${base}docs/github-actions/`}>A repository that should not take broken YAML</a></li>
-      <li><a href={`${base}docs/merge/`}>A git conflict in a YAML file</a></li>
+      <li><a href={`${base}docs/merge/`}>A git conflict in a YAML or JSON file</a></li>
       <li><a href={`${base}docs/problems/`}>A message such as "mapping values are not allowed here"</a></li>
     </ul>
   </section>
