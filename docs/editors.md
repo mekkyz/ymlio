@@ -262,6 +262,8 @@ for, in the words of the project that made it.
 Names from the file itself are offered too: the other jobs behind `needs`, what is below `services`, `networks`, `volumes` and `secrets` in a
 Compose file, the stages and jobs of a pipeline, the volumes of a pod in `volumeMounts`, and its labels in a `selector`.
 
+An `action.yml` gets offers as soon as it has the key `runs`, because other programs have files with this name too.
+
 This also works while a line is only half written, and with a mistake in another line. If a mistake or a template makes it unsure what
 belongs at the cursor, you get no offers. There are none for a file that names a schema of its own either.
 
