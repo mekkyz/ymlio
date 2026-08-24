@@ -521,7 +521,7 @@ pub struct Shown {
 impl Tree<'_> {
     /// The value at a path, with aliases and merge keys resolved.
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
-        if self.is_toml() {
+        if self.dialect().is_some() {
             return toml::get(self, path);
         }
         if self.is_settings() {

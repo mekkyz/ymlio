@@ -76,6 +76,9 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
             "" => continue,
             "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
             "broken-toml" => format!("this is not valid TOML (line {})", line.unwrap_or(1)),
+            "broken-hcl" => format!("this is not valid HCL (line {})", line.unwrap_or(1)),
+            "broken-env" => format!("this is not a valid .env file (line {})", line.unwrap_or(1)),
+            "broken-ini" => format!("this is not a valid INI file (line {})", line.unwrap_or(1)),
             "deep-toml" => {
                 let limit = message.text.rsplit(": ").next().unwrap_or_default();
                 format!("{limit} (line {})", line.unwrap_or(1))
@@ -197,7 +200,7 @@ pub(super) fn code(cause: Cause, is_saving: bool) -> &'static str {
         "changed" => "file-changed",
         _ if is_saving => "not-written",
         _ if cause.is_missing => "missing",
-        "broken" | "broken-toml" => "not-valid",
+        "broken" | "broken-toml" | "broken-hcl" | "broken-env" | "broken-ini" => "not-valid",
         "broken-value" | "no-null" | "not-a-table" | "too-deep" | "wrong-value" => "wrong-value",
         "double-key" | "several-documents" | "several-items" | "several-places" => "several-places",
         "no-such-document" | "no-such-item" | "no-such-key" | "wrong-path" | "wrong-step" => "wrong-path",

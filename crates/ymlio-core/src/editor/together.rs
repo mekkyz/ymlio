@@ -110,10 +110,10 @@ impl Editor<'_> {
     }
 
     pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
-        if self.is_toml() {
+        if let Some(dialect) = self.original.dialect() {
             return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
-                toml::set(text, path, value.ok_or_else(empty_value)?, step.options)
+                toml::set(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
             });
         }
         if let Some(settings) = self.settings() {
@@ -139,12 +139,12 @@ impl Editor<'_> {
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
-        if self.is_toml() {
+        if let Some(dialect) = self.original.dialect() {
             // what is in a table goes with it
             let is_in = |inner: &Path, outer: &Path| inner != outer && inner.steps().starts_with(outer.steps());
             let is_outer = |place: &&(usize, Path)| !places.iter().any(|(_, other)| is_in(&place.1, other));
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
-            return self.step_in_lines(&places, |text, _, path| toml::delete(text, path));
+            return self.step_in_lines(&places, |text, _, path| toml::delete(dialect, text, path));
         }
         if let Some(settings) = self.settings() {
             return self.step_in_lines(places, |text, _, path| settings::delete(settings, text, path));

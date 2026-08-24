@@ -21,6 +21,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Change values in TOML](toml.md): the same for `Cargo.toml` or `pyproject.toml`
 - [Change a value in .env and show no password](env.md): `sed` breaks on a `/`, and the output of a command ends in a log
 - [Change a value in an INI file](ini.md): the same for `app.ini`, `setup.cfg`, `.npmrc` and `.gitmodules`
+- [Change Terraform files](terraform.md): raise a version, or change one block among several equal ones
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay

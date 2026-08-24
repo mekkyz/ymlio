@@ -379,8 +379,8 @@ impl Server {
             .report
             .get_or_insert_with(|| (self.check)(text, language, &self.ignored));
         let fit = open.fit.get_or_insert_with(|| match language {
-            Language::Toml | Language::Settings(_) => Fit::default(),
             Language::Yaml(json) => self.schemas.check(uri, &open.text, json),
+            _ => Fit::default(),
         });
         let shown = Shown::new(uri, (&open.text, language), &places, self.abilities);
         Some(published(uri, Some(open.version), &shown.all(report, fit)))
@@ -440,8 +440,8 @@ impl Server {
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), language, &self.ignored));
         let fit = open.fit.get_or_insert_with(|| match language {
-            Language::Toml | Language::Settings(_) => Fit::default(),
             Language::Yaml(json) => self.schemas.check(&uri, text, json),
+            _ => Fit::default(),
         });
         let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
         let of_lint: Vec<&Finding> = of_lint.collect();

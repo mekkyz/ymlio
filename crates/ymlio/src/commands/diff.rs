@@ -30,7 +30,9 @@ files, only the names are shown, because the values are often passwords.
 'git diff' can use it for YAML files. Put the line '*.yml diff=ymlio' into the
 file .gitattributes and run this once:
 
-  git config diff.ymlio.command 'ymlio diff --'",
+  git config diff.ymlio.command 'ymlio diff --'
+
+It also compares .tf, .tfvars and .hcl files, the language of Terraform.",
     usage: "OLD NEW [OPTIONS]",
     examples: "
   ymlio diff compose.yml compose.new.yml
@@ -153,10 +155,12 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
         old.tree_beside(new)?.with_all_lists(),
         new.tree_beside(old)?.with_all_lists(),
     );
-    let data =
-        |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
+    let data = |source: &Source, tree, other| {
+        let data = Data::read_beside(tree, other);
+        data.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))
+    };
     let has_passwords = trees.0.hides_values() || trees.1.hides_values();
-    let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
+    let (old, new) = (data(old, &trees.0, &trees.1)?, data(new, &trees.1, &trees.0)?);
     let mut report = compare(&old, &new);
     if has_passwords {
         let differences = report.differences.into_iter();

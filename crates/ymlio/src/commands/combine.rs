@@ -19,7 +19,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use ymlio_core::{
-    Changed, Comment, File, Kind, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
+    Changed, Comment, File, Hcl, Kind, Language, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
     combine_documents, extend, is_yaml_name, short_key,
 };
 
@@ -153,6 +153,12 @@ fn run(call: &Call) -> Result<Answer> {
     if is_also_input {
         say_note(format!(
             "{} is the output, so its old content is not added",
+            target.output
+        ));
+    }
+    if Hcl::of_name(&target.output).is_some() {
+        say_note(format!(
+            "{} becomes a YAML file, although its name stands for HCL",
             target.output
         ));
     }
@@ -499,6 +505,10 @@ fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, befo
             _ => "",
         },
     };
+    if Language::of_name(output).parse(existing).is_hcl() {
+        let message = format!("nothing was added to {output}: this is HCL, and files can only be added to YAML");
+        return Err(Failure::new(message));
+    }
     extend(existing, files).map_err(|problem| {
         let mut failure = explain_part(problem);
         for message in &mut failure.messages {

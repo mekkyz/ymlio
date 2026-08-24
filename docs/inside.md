@@ -44,6 +44,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
 | TOML: a reader and an editor of its own, for the same tree and paths | `toml` |
+| HCL, the language of Terraform: a reader for the same tree, and what is new when a name or a block is added | `hcl.rs`, `hcl_add.rs` and `hcl_replace.rs` in `toml` |
 | `.env` and INI: what the usual programs agree on | `settings` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |

@@ -5,7 +5,7 @@ use super::request::parse_json;
 use std::collections::HashSet;
 use ymlio_core::json::string;
 use ymlio_core::reader::{Meaning, read};
-use ymlio_core::{Kind, NodeId, Problem, Result, Style, Tree};
+use ymlio_core::{JsonWriter, Kind, NodeId, Path, Problem, Result, Style, Tree};
 
 /// JSON has no number for what stands behind it in a text, and `JSON.parse` would refuse or change it.
 const MARK: &str = "\\u0000";
@@ -16,7 +16,18 @@ const DEEPEST: usize = 100;
 /// Aliases and merge keys can make a small file endless.
 const MOST_VALUES: usize = 1_000_000;
 
-pub(super) fn value_as_json(tree: &Tree, value: NodeId, language: Language) -> Result<String> {
+pub(super) fn value_as_json(tree: &Tree, value: NodeId, path: &Path, language: Language) -> Result<String> {
+    if !tree.is_hcl() {
+        return write_json(tree, value, language);
+    }
+    // as Terraform writes it: `${ }` around an expression, and a list for each block
+    let json = JsonWriter::new(tree).write(value, path)?;
+    let tree = parse_json(&json);
+    let root = tree.documents().first().and_then(|document| document.root);
+    root.map_or_else(|| Ok(json.clone()), |root| write_json(&tree, root, language))
+}
+
+fn write_json(tree: &Tree, value: NodeId, language: Language) -> Result<String> {
     let mut writer = Writer {
         tree,
         language,
@@ -28,8 +39,8 @@ pub(super) fn value_as_json(tree: &Tree, value: NodeId, language: Language) -> R
 }
 
 /// True for a value that `get` gives now, with its keys in the same order.
-pub(super) fn is_same(tree: &Tree, old: NodeId, new: &str, language: Language) -> bool {
-    let Ok(old) = value_as_json(tree, old, Language::Python) else {
+pub(super) fn is_same(tree: &Tree, (old, path): (NodeId, &Path), new: &str, language: Language) -> bool {
+    let Ok(old) = value_as_json(tree, old, path, Language::Python) else {
         return false;
     };
     let trees = (&parse_json(&old), &parse_json(new));

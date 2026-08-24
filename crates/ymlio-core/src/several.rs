@@ -265,6 +265,10 @@ impl Tree<'_> {
         let collection = self.resolve(found.value)?;
         let alias = (collection != found.value).then_some(found.value).or(found.alias);
         let entries = match self.node(collection).kind {
+            _ if self.is_single_block(collection) && self.is_only_block(collection, &way.path()) => {
+                let (key, value) = (None, collection);
+                vec![(Step::Index(0), Found { key, value, alias })]
+            }
             Kind::Map => self.named_entries(collection, alias)?,
             Kind::List => {
                 let item = |(index, value)| {

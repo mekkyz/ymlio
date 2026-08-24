@@ -20,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. A .toml file is TOML, and in .env and .ini all is text.
+All changes are made or none. TOML and HCL work too. In .env and INI, all is text.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
@@ -62,7 +62,7 @@ fn define(command: Command) -> Command {
         )
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
-        .arg(switch("yaml", "Read every VALUE as YAML, or as TOML in .toml"))
+        .arg(switch("yaml", "Read every VALUE as YAML, or as it is in TOML and HCL"))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch("stdin", "Take the VALUE from standard input, as a text"))
         .arg(switch(

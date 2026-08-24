@@ -59,6 +59,8 @@ single quotes if it has a bracket, a star or a quote in it. [All about paths](pa
 - [`.env`](env.md) and [INI](ini.md) such as `app.ini`, `setup.cfg` and `.gitmodules`, with paths such as `server.port` and
   `submodule.lib/ui.url`: the same without `sort`. Of files that often have a password, such as `.env` and `.npmrc`, only `get` shows a
   value.
+- [HCL](terraform.md) such as `main.tf` and `terraform.tfvars`, with paths such as `module.vpc.version`: the same as in TOML without `rename`
+  and `sort`.
 
 ## Read the answer
 
@@ -94,6 +96,6 @@ There is no backup file: `git diff` shows a change, and `git restore` takes back
 folder `skills/ymlio` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough:
 
 ```text
-Change YAML, JSON, TOML, .env and INI files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
+Change YAML, JSON, TOML, HCL, .env and INI files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
 `ymlio --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
 ```

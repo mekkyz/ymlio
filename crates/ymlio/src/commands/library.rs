@@ -23,8 +23,8 @@ use value::{is_same, is_same_number, single_as_json, value_as_json, word_as_json
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
-    parse_only_json,
+    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_hcl_value, is_markdown_name,
+    is_toml_value, json, parse_only_json,
 };
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
@@ -153,7 +153,7 @@ impl Request {
         let Ok(old) = found else { return false };
         // a script often reads a whole map and gives all of it back
         if let Value::Several(json) = new {
-            return is_same(tree, old, json, self.language);
+            return is_same(tree, (old, &path), json, self.language);
         }
         if tree.node(old).kind != Kind::Scalar {
             return false;
@@ -164,6 +164,7 @@ impl Request {
                 // JavaScript cannot tell 1 from 1.0
                 new == old || self.language == Language::JavaScript && is_same_number(&new, &old)
             }),
+            Value::Text(_) if tree.is_hcl() => is_same(tree, (old, &path), &new.json(), self.language),
             Value::Text(text) => is_date(tree, old) && *text == tree.value(old),
             Value::Several(_) => false,
         }
@@ -200,13 +201,16 @@ impl Request {
         if way.creates_path {
             self.check_dots(call, source, &tree, &wanted)?;
         }
-        if let Some(Value::Text(text)) = value
-            && way.is_yaml
-            && tree.is_toml()
-            && !is_toml_value(text)
-        {
-            let message = format!("{}: the new value is not valid TOML", step.path);
-            return Err(because(message, "wrong-value"));
+        if let Some(Value::Text(text)) = value.filter(|_| way.is_yaml) {
+            let wrong = match () {
+                () if tree.is_toml() && !is_toml_value(text) => Some("TOML"),
+                () if tree.is_hcl() && !is_hcl_value(text) => Some("HCL"),
+                () => None,
+            };
+            if let Some(name) = wrong {
+                let message = format!("{}: the new value is not valid {name}", step.path);
+                return Err(because(message, "wrong-value"));
+            }
         }
         if let Some(settings) = tree.settings() {
             // PORT=8080 is a text in every program
@@ -226,8 +230,12 @@ impl Request {
                 (Work::Set { wanted, value }, ReadAs::Text)
             }
             None => (Work::Delete { wanted }, ReadAs::Text),
+            Some(Value::Text(text)) if way.is_yaml => {
+                let value = text.clone();
+                (Work::Set { wanted, value }, ReadAs::Yaml)
+            }
             Some(Value::Text(text)) => {
-                let (value, read_as) = (text.clone(), if way.is_yaml { ReadAs::Yaml } else { ReadAs::Text });
+                let (value, read_as) = as_written(&tree, text)?;
                 (Work::Set { wanted, value }, read_as)
             }
             Some(_) if way.is_yaml => {
@@ -290,7 +298,7 @@ impl Request {
                 let text = json::string(&shown.text);
                 return Ok(format!("{{\"source\": {text}}}"));
             }
-            let value = value_as_json(&tree, tree.find(document, &path)?.value, self.language)?;
+            let value = value_as_json(&tree, tree.find(document, &path)?.value, &path, self.language)?;
             Ok(format!("{{\"value\": {value}}}"))
         });
         answer.map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))
@@ -310,7 +318,7 @@ impl Request {
             let is_open = tree.is_template()
                 && tree.node(found.value).is_collection()
                 && tree.get(document, &path).is_err_and(|problem| is_template(&problem));
-            let value = match value_as_json(&tree, found.value, self.language) {
+            let value = match value_as_json(&tree, found.value, &path, self.language) {
                 // only get shows a value of a .env file
                 Ok(_) if tree.hides_values() => "null".into(),
                 Ok(value) if !is_open => value,
@@ -365,6 +373,15 @@ impl Request {
 
 fn because(message: String, code: &'static str) -> Failure {
     Failure::new(message).because(Cause::of(code))
+}
+
+/// A text for the file. In HCL, `${var.size}` in it is an expression, because `get` gives one in this form.
+fn as_written(tree: &Tree, text: &str) -> ymlio_core::Result<(String, ReadAs)> {
+    if tree.is_hcl() && (text.contains("${") || text.contains("%{")) {
+        let written = tree.write_json(&parse_json(&json::string(text)))?;
+        return Ok((written, ReadAs::Yaml));
+    }
+    Ok((text.to_string(), ReadAs::Text))
 }
 
 /// A text such as a password would get another meaning behind `!ENV`.

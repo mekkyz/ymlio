@@ -38,7 +38,7 @@ path, line and type, its text and its data. An alias has the value behind it.
 they choose entries: with the path 'services[*].image', --without
 'services[*].restart' leaves the services that have no restart.
 
-TOML and INI files work too, with the same paths. Of files that often have
+TOML, INI and HCL files work too, with the same paths. Of files that often have
 passwords, such as .env and .npmrc, only the names are listed.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "

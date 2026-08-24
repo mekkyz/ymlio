@@ -133,8 +133,9 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
 
 fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool) -> Result<After> {
     let tree = source.any_tree()?;
-    if tree.is_toml() || tree.is_settings() {
-        let language = tree.settings().map_or("a TOML file", Settings::language);
+    if tree.is_toml() || tree.is_hcl() || tree.is_settings() {
+        let other = if tree.is_hcl() { "an HCL file" } else { "a TOML file" };
+        let language = tree.settings().map_or(other, Settings::language);
         let message = format!("{language} has only one document, and that is the whole file");
         return Err(Failure::new(message).in_file(source.shown_name()));
     }

@@ -168,7 +168,7 @@ pub fn still_named<'path>(
     deleted: impl Iterator<Item = &'path (usize, Path)>,
 ) -> Vec<Note> {
     const MOST_SHOWN: usize = 3;
-    if before.is_toml() || before.is_settings() {
+    if before.dialect().is_some() || before.is_settings() {
         return Vec::new();
     }
     // others name a service or a volume, but not a single value such as an image

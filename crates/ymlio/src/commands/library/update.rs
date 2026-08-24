@@ -3,7 +3,7 @@
 use super::request::{Request, Value, Way, parse_json};
 use super::value::is_same;
 use super::words::is_key_with_dot;
-use super::{because, check_kind, note_about_tag};
+use super::{as_written, because, check_kind, note_about_tag};
 use crate::command_line::Call;
 use crate::commands::changes::{After, already_there, check_value};
 use crate::failure::{Failure, Result};
@@ -98,7 +98,7 @@ impl Request {
                 Ok(found) => {
                     let old = now.resolve(found.value).unwrap_or(found.value);
                     part.start = Some(now.node(found.value).span.start);
-                    if is_same(now, old, &part.value.json(), self.language) {
+                    if is_same(now, (old, path), &part.value.json(), self.language) {
                         same.push(part);
                     } else if found.alias.is_some() {
                         shared.push((found.value, part));
@@ -300,7 +300,7 @@ fn write_parts(editor: &mut Editor, tree: &Tree, parts: Vec<&Part>, way: Way) ->
     let mut written = Vec::new();
     for part in old.into_iter().chain(new) {
         let (text, read_as) = match part.value {
-            Value::Text(text) => (text.clone(), ReadAs::Text),
+            Value::Text(text) => as_written(tree, text)?,
             Value::Word(json) | Value::Several(json) => {
                 let text = tree.write_json(&parse_json(json)).map_err(|problem| {
                     let message = format!("{}: {}", part.place.1, problem.message);

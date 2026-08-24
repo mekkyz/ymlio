@@ -162,7 +162,7 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
-        if self.is_toml() || self.settings().is_some() {
+        if self.original.dialect().is_some() || self.settings().is_some() {
             let done = self.delete_in_documents(&[(document, path.clone())]);
             return done.map_err(|(_, problem)| problem);
         }
@@ -204,13 +204,13 @@ impl<'t> Editor<'t> {
 
     /// For all changes that only know YAML and JSON.
     pub(super) fn refuse_other_languages(&self) -> Result<()> {
-        let language = self.settings().map_or("TOML", Settings::language);
+        let language = match (self.original.dialect(), self.settings()) {
+            (Some(dialect), _) => dialect.name(),
+            (None, Some(settings)) => settings.language(),
+            (None, None) => return Ok(()),
+        };
         let message = format!("this change is only possible in YAML and JSON, and this is {language}");
-        if self.is_toml() || self.settings().is_some() {
-            Err(Problem::new("only-yaml", message, ""))
-        } else {
-            Ok(())
-        }
+        Err(Problem::new("only-yaml", message, ""))
     }
 
     /// The same if a problem comes with the number of its document.
@@ -313,8 +313,9 @@ impl<'t> Editor<'t> {
 
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
-        if self.is_toml() {
-            return toml::finish(self.original.text(), self.text, self.checked, self.changes, self.notes);
+        if let Some(dialect) = self.original.dialect() {
+            let before = self.original.text();
+            return toml::finish(dialect, before, self.text, self.checked, self.changes, self.notes);
         }
         if self.settings().is_some() {
             return Ok(Changed {
@@ -415,6 +416,7 @@ pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     match syntax {
         Syntax::Yaml | Syntax::Template => parse_with(text, options),
         Syntax::Toml => toml::parse_toml(text),
+        Syntax::Hcl(hcl) => toml::Dialect::Hcl(hcl).parse(text),
         Syntax::Settings(settings) => settings::parse_settings(text, settings),
         Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
     }

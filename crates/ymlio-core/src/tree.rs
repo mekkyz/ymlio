@@ -7,7 +7,7 @@ use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
 use crate::settings::{Settings, parse_settings};
 use crate::text::{Lines, Place, Span};
-use crate::toml::{Layout, parse_toml};
+use crate::toml::{Dialect, Hcl, Layout};
 use std::num::NonZeroU32;
 use std::ops::{Index, IndexMut};
 use std::sync::OnceLock;
@@ -214,6 +214,7 @@ pub(crate) enum Syntax {
     /// A value on each line, without comments.
     JsonLines,
     Toml,
+    Hcl(Hcl),
     /// `NAME=value` on each line.
     Settings(Settings),
 }
@@ -346,9 +347,12 @@ impl<'text> Tree<'text> {
     /// Reads another version of the same file.
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
         match self.syntax {
-            Syntax::Toml => parse_toml(text),
+            Syntax::Toml => Dialect::Toml.parse(text),
+            Syntax::Hcl(hcl) => Dialect::Hcl(hcl).parse(text),
             Syntax::Settings(settings) => parse_settings(text, settings),
-            _ => parse_as(text, self.json),
+            Syntax::Yaml | Syntax::Template | Syntax::Json | Syntax::Json5 | Syntax::JsonLines => {
+                parse_as(text, self.json)
+            }
         }
     }
 

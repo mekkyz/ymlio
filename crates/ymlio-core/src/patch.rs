@@ -85,12 +85,15 @@ impl Editor<'_> {
 }
 
 impl Tree<'_> {
-    /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML for a TOML text.
+    /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML or HCL for such a text.
     pub fn write_json(&self, json: &Tree) -> Result<String> {
         let nothing = || Problem::new("no-value", "there is no value", "");
         let value = json.first_root().ok_or_else(nothing)?;
         if self.is_toml() {
             return toml::from_json(json, value);
+        }
+        if self.is_hcl() {
+            return Ok(toml::json_as_hcl(json, value));
         }
         written(&Places::new(self), json, value).ok_or_else(nothing)
     }

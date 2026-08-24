@@ -6,9 +6,9 @@ use super::{Entry, Group, dry_run, option, repairs};
 use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, read, settle, shown_name};
+use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_hcl, read, settle, shown_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::is_markdown_pattern;
+use crate::search::{is_markdown_pattern, tip_for_hcl};
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
@@ -110,7 +110,9 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(ONLY_BY_PATTERN));
+        let hcl = words.iter().find_map(|word| tip_for_hcl(word));
+        let tip = hcl.unwrap_or_else(|| ONLY_BY_PATTERN.into());
+        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(tip));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();
@@ -145,7 +147,12 @@ fn run(call: &Call) -> Result<Answer> {
         let name = shown_name(name);
         let shown = on_one_line(name);
         let text = text::decode(yaml).ok();
-        let is_toml = language == Language::Toml && text.is_none_or(|text| language.parse(text).is_toml());
+        note_hcl(place, text.unwrap_or_default());
+        let is_other = |text| {
+            let tree = language.parse(text);
+            tree.is_toml() || tree.is_hcl()
+        };
+        let is_other = matches!(language, Language::Toml | Language::Hcl(_)) && text.is_none_or(is_other);
         let is_settings = |settings: Settings| text.is_none_or(|text| settings.can_read(text));
         let is_settings = matches!(language, Language::Settings(settings) if is_settings(settings));
         let report = match lint_in(yaml, language, &ignored) {
@@ -174,7 +181,7 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() && !is_toml && !is_settings {
+        if !lines.is_empty() && !is_other && !is_settings {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
@@ -194,7 +201,7 @@ fn run(call: &Call) -> Result<Answer> {
         let details = match text {
             Some(text) if format == Format::Json && !report.findings.is_empty() => {
                 let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
-                if is_toml || is_settings {
+                if is_other || is_settings {
                     repairs::details(place, &language.parse(text), &report.findings)
                 } else if is_looked_for {
                     repairs::details_of_lint(place, &as_lint_reads(text, json), json, &report.findings)
@@ -260,16 +267,20 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
         };
         source = only_top;
     }
+    let unknown = match language {
+        Language::Settings(settings) if settings.can_read(&source.text) => Some(settings.language()),
+        Language::Hcl(_) if language.parse(&source.text).is_hcl() => Some("HCL"),
+        _ => None,
+    };
+    if let Some(language) = unknown {
+        say_note(format!(
+            "{name}: no repair is known for {language}, nothing was written"
+        ));
+        return Ok(());
+    }
     let tree = match language {
         Language::Toml => language.parse(&source.text),
-        Language::Settings(settings) if settings.can_read(&source.text) => {
-            let language = settings.language();
-            say_note(format!(
-                "{name}: no repair is known for {language}, nothing was written"
-            ));
-            return Ok(());
-        }
-        Language::Settings(_) | Language::Yaml(_) => as_lint_reads(source.yaml(), json),
+        _ => as_lint_reads(source.yaml(), json),
     };
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));

@@ -8,14 +8,14 @@ use crate::output::{say_messages, say_note};
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use ymlio_core::lint::lint_in;
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_markdown_name, is_yaml_name, parse_named,
-    parse_only_json, text,
+    Hcl, Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_markdown_name, is_only_hcl, is_yaml_name,
+    parse_named, parse_only_json, text,
 };
 
 pub(crate) const STANDARD_INPUT: &str = "-";
@@ -109,7 +109,9 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
-            let is_wanted = |entry: &str| is_known_name(entry) || is_markdown_name(name) && is_markdown_name(entry);
+            let is_hcl = |entry: &str| Hcl::of_name(name).and(Hcl::of_name(entry)).is_some();
+            let is_page = |entry: &str| is_markdown_name(name) && is_markdown_name(entry);
+            let is_wanted = |entry: &str| is_known_name(entry) || is_page(entry) || is_hcl(entry);
             match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
@@ -307,6 +309,7 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
+        note_hcl(&self.name, &self.text);
         refuse_other_languages(&self.name, &self.text)?;
         valid(self.shown_name(), self.yaml())
     }
@@ -342,11 +345,15 @@ impl Source {
             Language::Yaml(_) => Language::of_name(shown),
             other => other,
         };
+        if language.is_yaml() {
+            note_hcl(&self.name, &self.text);
+        }
         let text = self.yaml();
         let tree = language.parse(text);
         match tree.settings() {
             Some(settings) => valid_settings(shown, tree, settings),
             None if tree.is_toml() => valid_toml(shown, tree),
+            None if tree.is_hcl() => valid_hcl(shown, tree),
             None => valid_yaml(shown, tree, text),
         }
     }
@@ -398,6 +405,16 @@ impl Source {
     }
 }
 
+/// Says once that a pipe with HCL is read as YAML, because it has no name.
+pub(crate) fn note_hcl(name: &str, text: &str) {
+    static SAID: Once = Once::new();
+    if name == STANDARD_INPUT && is_only_hcl(text) {
+        SAID.call_once(|| {
+            say_note("standard input is read as YAML, but this is HCL. Save it in a file such as main.tf, its name says what it is");
+        });
+    }
+}
+
 pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'content str> {
     text::decode(content).map_err(|problem| {
         let what = match problem.place {
@@ -415,13 +432,14 @@ pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
         return Ok(());
     }
     let tree = language.parse(text);
-    let (language, sort) = match tree.settings() {
-        Some(settings) => (settings.language(), ""),
-        None if tree.is_toml() => ("TOML", " sort,"),
+    let (language, only_there) = match tree.settings() {
+        Some(settings) => (settings.language(), " rename,"),
+        None if tree.is_toml() => ("TOML", " rename, sort,"),
+        None if tree.is_hcl() => ("HCL", ""),
         None => return Ok(()),
     };
     let message =
-        format!("this is {language}, and only get, paths, set, delete, rename,{sort} lint, diff and log can read it");
+        format!("this is {language}, and only get, paths, set, delete,{only_there} lint, diff and log can read it");
     Err(Failure::new(message).in_file(name))
 }
 
@@ -450,27 +468,33 @@ fn valid_toml<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
             "too-deep" => ("deep-toml", problem.to_string()),
             _ => ("broken-toml", format!("this is not valid TOML: {problem}")),
         };
-        let cause = Cause {
-            code,
-            ..Cause::from(&problem)
-        };
-        let failure = Failure::new(message).in_file(name);
-        failure.because(cause).tip(problem.hint)
+        broken_file(name, problem, code, message)
+    })
+}
+
+/// The same for HCL.
+fn valid_hcl<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
+    tree.valid().map_err(|problem| {
+        let message = format!("this is not valid HCL: {problem}");
+        broken_file(name, problem, "broken-hcl", message)
     })
 }
 
 /// The tree of a `.env` or INI file, or the explanation of its mistake. The message never shows a line of it.
 fn valid_settings<'text>(name: &str, tree: Tree<'text>, settings: Settings) -> Result<Tree<'text>> {
     tree.valid().map_err(|problem| {
-        let cause = Cause {
-            code: if settings.is_env() { "broken-env" } else { "broken-ini" },
-            ..Cause::from(&problem)
-        };
-        Failure::new(problem.to_string())
-            .in_file(name)
-            .because(cause)
-            .tip(problem.hint)
+        let code = if settings.is_env() { "broken-env" } else { "broken-ini" };
+        let message = problem.to_string();
+        broken_file(name, problem, code, message)
     })
+}
+
+fn broken_file(name: &str, problem: Problem, code: &'static str, message: String) -> Failure {
+    let cause = Cause {
+        code,
+        ..Cause::from(&problem)
+    };
+    Failure::new(message).in_file(name).because(cause).tip(problem.hint)
 }
 
 /// Reads a text as YAML or as a template, and explains a broken one.

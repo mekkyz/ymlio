@@ -10,7 +10,7 @@ use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Json, Settings, is_env_example, is_markdown_name, is_toml_name, is_yaml_name};
+use ymlio_core::{Hcl, Json, Settings, is_env_example, is_markdown_name, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -20,6 +20,9 @@ pub(crate) struct FoundFile {
     /// False for a file that comes from a folder or a pattern.
     pub(crate) is_named: bool,
 }
+
+/// How many folders deep a file is looked for that is only needed for a tip.
+const DEEPEST: usize = 3;
 
 /// Nobody wants to change the files of installed packages with `**/package.json`.
 const INSTALLED: &str = "node_modules";
@@ -170,6 +173,8 @@ struct Search<'call> {
     has_only_yaml: bool,
     /// The word ends with `.toml`.
     has_toml: bool,
+    /// The word has the name of an HCL file, such as `*.tf`.
+    has_hcl: bool,
     /// The word ends with `.md` or a similar name.
     has_markdown: bool,
     /// A pattern such as `**/.env*` or `*.ini` asks for these files too.
@@ -199,6 +204,7 @@ impl<'call> Search<'call> {
             has_excluded: false,
             has_only_yaml: false,
             has_toml: false,
+            has_hcl: false,
             has_markdown: false,
             settings: None,
             examples: Vec::new(),
@@ -285,6 +291,7 @@ impl<'call> Search<'call> {
             self.failures.push(failure.tip(other_pattern(word)));
         }
         self.has_toml = is_toml_name(word);
+        self.has_hcl = Hcl::of_name(word).is_some();
         self.settings = settings_for(word);
         let has_examples = is_env_example(&word.replace('*', ""));
         for place in places {
@@ -334,6 +341,7 @@ impl<'call> Search<'call> {
     fn is_wanted_by_pattern(&self, name: &str) -> bool {
         self.is_wanted(name)
             || self.has_toml && is_toml_name(name)
+            || self.has_hcl && Hcl::of_name(name).is_some()
             || self.has_markdown && is_markdown_name(name)
             || self.is_like_asked(name)
     }
@@ -559,23 +567,37 @@ fn is_rubbish(name: &str) -> bool {
 
 /// The failure for a folder without YAML. It names the JSON and the TOML in it.
 pub(crate) fn no_yaml_in(call: &Call, word: &str) -> Failure {
-    const DEEPEST: usize = 3;
     if let Some(settings) = settings_for(word) {
         let kind = if settings.is_env() { ".env" } else { "INI" };
         return Failure::new(format!("there are no {kind} files for {}", on_one_line(word)));
     }
     let json = json_left_out(call, word, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());
-    let toml = name_of_toml(Path::new(word), DEEPEST).map(|name| {
+    let toml = first_name(Path::new(word), DEEPEST, &is_toml_name).map(|name| {
         let pattern = shell_word(&everywhere_below(word, &name));
         format!("a folder means its YAML files, so name TOML with a pattern: {pattern}")
     });
     Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)))
         .tip(json)
         .tip(toml.unwrap_or_default())
+        .tip(tip_for_hcl(word).unwrap_or_default())
 }
 
-/// The name of the first TOML file, the ones closest to the folder first.
-fn name_of_toml(folder: &Path, deepest: usize) -> Option<String> {
+/// The pattern for a folder with HCL in it, such as `infra/**/*.tf`.
+pub(crate) fn tip_for_hcl(folder: &str) -> Option<String> {
+    let is_hcl = |name: &str| Hcl::of_name(name).is_some();
+    let name = first_name(Path::new(folder), DEEPEST, &is_hcl)?;
+    let files = match name.rsplit_once('.') {
+        Some((_, end)) if is_hcl(&format!(".{end}")) => format!("*.{end}"),
+        _ => name,
+    };
+    let pattern = shell_word(&everywhere_below(folder, &files));
+    Some(format!(
+        "a folder means its YAML files, so name HCL with a pattern: {pattern}"
+    ))
+}
+
+/// The name of the first wanted file, the ones closest to the folder first.
+fn first_name(folder: &Path, deepest: usize, is_wanted: &dyn Fn(&str) -> bool) -> Option<String> {
     let entries = fs::read_dir(folder).ok()?.filter_map(|entry| {
         let entry = entry.ok()?;
         let name = entry.file_name().to_str()?.to_string();
@@ -586,13 +608,13 @@ fn name_of_toml(folder: &Path, deepest: usize) -> Option<String> {
     entries.sort();
     let mut files = entries
         .iter()
-        .filter(|(name, _, is_folder)| !is_folder && is_toml_name(name));
+        .filter(|(name, _, is_folder)| !is_folder && is_wanted(name));
     if let Some((name, _, _)) = files.next() {
         return Some(name.clone());
     }
     let below = deepest.checked_sub(1)?;
     let mut folders = entries.iter().filter(|(_, _, is_folder)| *is_folder);
-    folders.find_map(|(_, path, _)| name_of_toml(path, below))
+    folders.find_map(|(_, path, _)| first_name(path, below, is_wanted))
 }
 
 /// The key in a combined file. It never leads out of the folder, because a split would refuse that.

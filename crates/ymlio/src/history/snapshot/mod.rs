@@ -132,9 +132,9 @@ impl Snapshot {
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
         let language = match Language::of_name(name) {
-            Language::Toml => Language::Toml,
             Language::Settings(settings) => Language::Settings(settings.with_all_lists()),
             Language::Yaml(_) => Language::Yaml(reading.json),
+            other => other,
         };
         let tree = language.parse(&text).valid()?;
         let (is_toml, settings) = (tree.is_toml(), tree.settings());

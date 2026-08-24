@@ -235,13 +235,24 @@ impl<'run, 'text> Flat<'run, 'text> {
                 continue;
             }
             let first = open.len();
+            if self.tree.is_list_of_blocks(next.node) {
+                self.names.add_repeated_block(next.path);
+            }
+            let is_first_block = self.tree.is_block(next.node) && self.names.add_single_block(next.path);
             match node.kind {
+                Kind::Map if is_first_block => self.read_list(next, &[next.node], &mut open),
                 Kind::Map => self.read_map(next, &mut open, care),
-                Kind::List => self.read_list(next, &mut open),
+                Kind::List => {
+                    let items: Vec<_> = self.tree.children(next.node).collect();
+                    self.read_list(next, &items, &mut open);
+                }
                 Kind::Scalar | Kind::Alias => {}
             }
             let is_value = open.len() == first && self.tree.children(next.node).next().is_none();
-            let content = self.content(next.node);
+            let mut content = self.content(next.node);
+            if is_first_block {
+                content.0.shape = Shape::List;
+            }
             self.entries.push(self.entry(next, content, is_value, 0));
             // the last one is read first
             if let Some(added) = open.get_mut(first..) {
@@ -302,7 +313,10 @@ impl<'run, 'text> Flat<'run, 'text> {
         let (form, text, written) = match shape {
             Shape::Single => {
                 let value = self.tree.value(node);
-                let (form, other) = if let Some(meaning) = self.tree.meaning_in_toml(node) {
+                let expression = self.tree.meaning_of_expression(node);
+                let (form, other) = if expression.is_some() {
+                    (Form::Text, expression)
+                } else if let Some(meaning) = self.tree.meaning_in_toml(node) {
                     (form_in_toml(meaning), self.tree.one_spelling_in_toml(node))
                 } else if self.tree.is_settings() {
                     (Form::Text, self.tree.one_spelling_in_settings(node))
@@ -495,18 +509,16 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
     }
 
-    fn read_list(&mut self, list: Open, open: &mut Vec<Open>) {
-        let tree = self.tree;
+    fn read_list(&mut self, list: Open, items: &[NodeId], open: &mut Vec<Open>) {
         let mut known = HashSet::new();
         let key = self.names.key_above(list.path).unwrap_or(self.no_text);
-        let may_have_variables = !tree.is_toml();
+        let may_have_variables = !self.tree.is_toml();
         let has_variables =
             may_have_variables && (self.variable_keys.contains(&key) || self.names.variable_keys().contains(&key));
-        if may_have_variables && !has_variables && tree.children(list.node).any(|item| self.lonely_name(item).is_some())
-        {
+        if may_have_variables && !has_variables && items.iter().any(|item| self.lonely_name(*item).is_some()) {
             self.names.add_numbered_key(key);
         }
-        for (number, item) in tree.children(list.node).enumerate() {
+        for (number, item) in items.iter().copied().enumerate() {
             let position = u32::try_from(number).unwrap_or(u32::MAX);
             let named = self.name_of(item, has_variables);
             let step = named

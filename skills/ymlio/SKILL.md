@@ -1,11 +1,11 @@
 ---
 name: ymlio
-description: Reads and changes YAML, JSON, TOML, .env and INI files with the command line program ymlio, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, tsconfig.json, Cargo.toml, pyproject.toml, .env, setup.cfg, .gitmodules or the YAML at the top of Markdown files, in one file or in a whole folder, to find out who changed a value, and to repair a file that does not load.
+description: Reads and changes YAML, JSON, TOML, HCL, .env and INI files with the command line program ymlio, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, tsconfig.json, Cargo.toml, pyproject.toml, main.tf, terraform.tfvars, .env, setup.cfg, .gitmodules or the YAML at the top of Markdown files, in one file or in a whole folder, to find out who changed a value, and to repair a file that does not load.
 ---
 
 # ymlio
 
-Change YAML, JSON, TOML, `.env` and INI files with `ymlio`, not with sed, with a script or by writing the file again. You do not have to
+Change YAML, JSON, TOML, HCL, `.env` and INI files with `ymlio`, not with sed, with a script or by writing the file again. You do not have to
 read a file before or after a change: `paths` shows where a value is, and each command says what it changed. If `ymlio version` finds no
 program, ask before you install it from <https://github.com/mekkyz/ymlio>.
 
@@ -37,7 +37,8 @@ ymlio delete k8s/shop.yml --document Service/web --whole                        
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A path
   that `paths` prints can be copied as it is. The value of a new key can be `'[a, b]'` or `'{a: 1}'`.
-- In `.toml`, `.env` and INI files, only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` work, in `.toml` also `sort`.
+- In `.toml`, `.tf`, `.tfvars`, `.hcl`, `.env` and INI files, only `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` work, in all but HCL
+  also `rename`, and in `.toml` also `sort`.
 - In `.env`, `.npmrc` and others that often have a password, only `get` shows a value.
 - `--dry-run` shows the change and writes nothing.
 - Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. The tip in the message often has the

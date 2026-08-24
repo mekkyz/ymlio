@@ -7,7 +7,7 @@ ymlio set FILE PATH VALUE [PATH VALUE]... [OPTIONS]
 ymlio set FILE:LINE VALUE [OPTIONS]
 ```
 
-All changes are made or none. A `.toml` file is TOML, and in `.env` and `.ini` all is text.
+All changes are made or none. TOML and HCL work too. In `.env` and INI, all is text.
 
 A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values.
 
@@ -142,7 +142,7 @@ Write every `VALUE` as a text, exactly as given.
 
 ### `--yaml`
 
-Read every `VALUE` as YAML, or as TOML in `.toml`.
+Read every `VALUE` as YAML, or as it is in TOML and HCL.
 
 ### `--tag`
 

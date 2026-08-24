@@ -11,7 +11,7 @@ Lists the commits that changed the value at `PATH`, or the values below it, the 
 
 Without `PATH`, each value of the file is listed with its last change. A value that was removed is not in this list. With `''` as `PATH`, every change of the whole file is listed.
 
-A `.toml` file is read as TOML. If it was a YAML file before, its older versions are read as YAML. For a `.env` file, no value is shown, only its name. INI works too.
+A `.toml` file is read as TOML. If it was a YAML file before, its older versions are read as YAML. For a `.env` file, no value is shown, only its name. INI and HCL work too.
 
 The history is read with the program git. Nothing is changed.
 

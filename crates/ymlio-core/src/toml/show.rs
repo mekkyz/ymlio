@@ -1,13 +1,17 @@
 //! Shows a value as TOML of its own.
 
 use super::data::Data;
-use super::{Origin, parse_toml};
+use super::edit::start_with_comments;
+use super::hcl::{comments_end, shown_block, without_margin};
+use super::{Origin, parse_hcl, parse_toml};
 use crate::cut::Shown;
 use crate::lines::{line_start_of_text, next_line, slice};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::proof::MISTAKE;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::suggest::path_of;
+use crate::text::Span;
+use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::BTreeMap;
 
 pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
@@ -19,6 +23,26 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
             single: (!node.is_collection()).then(|| tree.value(value).into_owned()),
             notes: Vec::new(),
         });
+    }
+    if tree.is_hcl() && !path.is_empty() {
+        let is_block = node.kind == Kind::Map && node.style == Style::Block;
+        if is_block && tree.origin(value) == Some(Origin::Header) {
+            let text = shown_block(tree.raw(node.span));
+            let is_right = |after: Tree| {
+                after
+                    .first_root()
+                    .is_some_and(|root| is_the_same((tree, value), (&after, root)))
+            };
+            if !parse_hcl(&text).valid().is_ok_and(is_right) {
+                return Err(cannot_show(path));
+            }
+            return Ok(Shown {
+                text,
+                single: None,
+                notes: Vec::new(),
+            });
+        }
+        return blocks(tree, value).ok_or_else(|| cannot_show(path));
     }
     if path.is_empty() {
         return Ok(Shown {
@@ -35,11 +59,66 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
     };
     let after = parse_toml(&text);
     if after.first_root().map(|root| Data::of(&after, root)) != Some(expected) || after.check().is_err() {
-        let message = format!("{path} cannot be shown as a text of its own");
-        return Err(Problem::new("other-data", message, MISTAKE));
+        return Err(cannot_show(path));
     }
     Ok(Shown {
         text,
+        single: None,
+        notes: Vec::new(),
+    })
+}
+
+fn cannot_show(path: &Path) -> Problem {
+    let message = format!("{path} cannot be shown as a text of its own");
+    Problem::new("other-data", message, MISTAKE)
+}
+
+/// True if both have the same values in the same order.
+fn is_the_same((old, one): (&Tree, NodeId), (new, two): (&Tree, NodeId)) -> bool {
+    let meaning = |tree: &Tree, id: NodeId| {
+        let node = tree.node(id);
+        let text = tree
+            .meaning_of_expression(id)
+            .unwrap_or_else(|| tree.value(id).into_owned());
+        (node.kind, tree.type_in_hcl(id), (!node.is_collection()).then_some(text))
+    };
+    let one = old.below(one).map(|id| meaning(old, id));
+    one.eq(new.below(two).map(|id| meaning(new, id)))
+}
+
+/// All blocks below a name, as they are in the file. `None` if the text would mean something else.
+fn blocks(tree: &Tree, value: NodeId) -> Option<Shown> {
+    let text = tree.text();
+    let is_block = |id: &NodeId| tree.origin(*id) == Some(Origin::Header);
+    let container = std::iter::successors(tree.parent(value), |id| tree.parent(*id)).find(is_block)?;
+    let is_outer = |block: NodeId| {
+        let around = std::iter::successors(tree.parent(block), |id| tree.parent(*id));
+        around.take_while(|id| *id != value).all(|id| !is_block(&id))
+    };
+    let headers = tree.statements().iter().filter(|statement| statement.is_header);
+    let headers = headers.filter(|header| tree.is_within(header.node, value) && is_outer(header.node));
+    let mut spans: Vec<Span> = headers.map(|header| header.span).collect();
+    spans.sort();
+    let mut shown = String::new();
+    let mut end = None;
+    for span in spans {
+        let start = start_with_comments(tree, span);
+        if let Some(end) = end.replace(comments_end(tree, span.end as usize)) {
+            let is_next = slice(text, end, start).trim_matches([' ', '\t', '\r']) == "\n";
+            shown.push_str(if is_next { "\n" } else { "\n\n" });
+        }
+        shown.push_str(slice(text, start, end.unwrap_or(start)));
+    }
+    let shown = without_margin(&(shown + "\n"));
+    let place = path_of(tree, value);
+    let below = path_of(tree, container).steps().len();
+    let after = parse_hcl(&shown).valid().ok()?;
+    let found = after
+        .find(0, &place.steps().iter().skip(below).cloned().collect())
+        .ok()?;
+    let is_right = is_the_same((tree, value), (&after, found.value));
+    is_right.then_some(Shown {
+        text: shown,
         single: None,
         notes: Vec::new(),
     })

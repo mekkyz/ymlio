@@ -22,6 +22,8 @@ TOML, `.env` and INI work too, and a pipe is read like the other file. For `.env
 git config diff.ymlio.command 'ymlio diff --'
 ```
 
+It also compares `.tf`, `.tfvars` and `.hcl` files, the language of Terraform.
+
 ## Examples
 
 <!-- file: compose.yml -->

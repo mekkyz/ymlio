@@ -167,7 +167,7 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `file` | the file, or `standard input` |
 | `document` | the name or the number for `--document`, null if the file has only one document |
 | `path`, `line` | the place of the value. An alias is where it stands, and not where its anchor is |
-| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, `timestamp` for a date in TOML, or another tag such as `!Ref`, or `binary` for `!!binary` |
+| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, `timestamp` for a date in TOML, `expression` in [Terraform](terraform.md), or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
 | `entries` | only with `paths --depth`, in place of `data`: the number of entries in a map or list that is not opened |
@@ -181,6 +181,8 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `.inf`, `.nan` | the text | the text, because JSON has no such number |
 | `!Ref web` | `"web"` | `"web"` |
 | `{{ name }}` | the text | the text |
+| `var.name` in a `.tf` file | `"var.name"` | `"${var.name}"` |
+| `backend "s3" { }` in a `.tf` file | null | `[{}]`, a list also for a single block |
 
 For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
 map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.

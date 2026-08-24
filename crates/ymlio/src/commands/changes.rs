@@ -18,9 +18,9 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Settings,
-    SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json, parse,
-    shown_action, still_named,
+    Action, Address, Change, Changed, Editor, Kind, Language, NodeId, Note, Path, Problem, ReadAs, SetOptions,
+    Settings, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json,
+    parse, shown_action, still_named,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -168,8 +168,13 @@ impl Request {
     /// Stops at TOML if a step only knows YAML and JSON.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
         let settings = Settings::of(&source.name, &source.text);
-        let is_for_yaml =
-            |work: &Work| matches!(work, Work::Move { .. }) || settings.is_some() && matches!(work, Work::Sort { .. });
+        let is_hcl = matches!(Language::of_name(&source.name), Language::Hcl(_));
+        let is_for_yaml = |work: &Work| match work {
+            Work::Move { .. } => true,
+            Work::Sort { .. } => is_hcl || settings.is_some(),
+            Work::Rename { .. } => is_hcl,
+            _ => false,
+        };
         if self.steps.iter().any(is_for_yaml) {
             refuse_other_languages(&source.name, &source.text)?;
         }
@@ -975,7 +980,7 @@ fn check_collection(
     } else if tree.is_settings() && tree.node(old).kind == Kind::List {
         let (first, new) = (path.join(Step::Index(0)), path.join(Step::NewItem));
         format!("{first} is the first one, and {new} a new one")
-    } else if (tree.is_toml() || tree.is_settings()) && tree.node(old).style == Style::Block {
+    } else if (tree.is_toml() || tree.is_hcl() || tree.is_settings()) && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
     } else {
         example(format!("{} replaces it", call.with("--yaml")))

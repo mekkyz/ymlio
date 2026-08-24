@@ -5,6 +5,7 @@ use crate::problem::{Problem, Result};
 use crate::reader::{Form, Meaning, read};
 use crate::settings;
 use crate::text::{excerpt, shown_name};
+use crate::toml::meaning_in_json;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -45,6 +46,8 @@ pub(super) enum Shape {
     Decimal(String),
     Date(String),
     Tagged(String, String),
+    /// Such as `var.x` in HCL.
+    Expression(String),
     Map(Option<String>, Vec<(usize, usize)>),
     List(Option<String>, Vec<usize>),
     /// The name of a section, because a key beside it can have the same name.
@@ -60,6 +63,8 @@ pub struct Data<'tree> {
     /// Each distinct meaning once, children first.
     pub(super) shapes: Vec<Rc<Shape>>,
     pub(super) meanings: HashMap<Rc<Shape>, usize>,
+    /// For any other language than HCL that is compared with it.
+    pub(super) is_beside_hcl: bool,
 }
 
 struct Open {
@@ -75,16 +80,21 @@ struct Open {
 impl<'tree> Data<'tree> {
     /// Reads the data of a text. Fails for mistakes, templates, duplicate keys and unknown or endless aliases.
     pub fn read(tree: &'tree Tree<'tree>) -> Result<Data<'tree>> {
-        Data::read_with(tree, tree.is_settings())
+        Data::read_beside(tree, tree)
+    }
+
+    /// The same to compare it with another text. Beside HCL, `"${var.x}"` is `var.x`, and there is only one kind of number.
+    pub fn read_beside(tree: &'tree Tree<'tree>, other: &Tree) -> Result<Data<'tree>> {
+        Data::read_with(tree, other.is_hcl() && !tree.is_hcl(), tree.is_settings())
     }
 
     /// The same for a comparison with YAML, where a section is a key like any other.
     pub(super) fn without_sections(&self) -> Option<Data<'tree>> {
         let has_sections = self.shapes.iter().any(|shape| matches!(**shape, Shape::Section(_)));
-        has_sections.then(|| Data::read_with(self.tree, false).ok())?
+        has_sections.then(|| Data::read_with(self.tree, false, false).ok())?
     }
 
-    fn read_with(tree: &'tree Tree<'tree>, has_sections: bool) -> Result<Data<'tree>> {
+    fn read_with(tree: &'tree Tree<'tree>, is_beside_hcl: bool, has_sections: bool) -> Result<Data<'tree>> {
         tree.check()?;
         if tree.is_template() {
             let message = "this is a template, so nobody knows what it means before it has run";
@@ -97,6 +107,7 @@ impl<'tree> Data<'tree> {
                 values: Vec::new(),
                 shapes: Vec::new(),
                 meanings: HashMap::new(),
+                is_beside_hcl,
             },
             anchored: HashMap::new(),
             merged_entries: 0,
@@ -312,17 +323,33 @@ impl<'tree> Collector<'tree> {
     fn add_scalar(&mut self, id: NodeId, is_key: bool) -> ValueId {
         let tree = self.data.tree;
         let text = tree.value(id);
-        let is_plain = tree.node(id).is_plain();
+        // a key means the same with and without quotes in HCL
+        let is_plain = tree.node(id).is_plain() && !(is_key && tree.is_hcl());
         let tag = tree.explicit_tag(id).filter(|tag| tag != "!");
+        let expression = if is_key {
+            tree.meaning_of_key(id)
+        } else {
+            tree.meaning_of_expression(id)
+        };
         let shape = match &tag {
+            _ if let Some(expression) = expression => Shape::Expression(expression),
             // a key is always a text in TOML
             _ if tree.is_toml() && is_key => Shape::Text(text.to_string()),
             _ if tree.is_toml() => in_toml(tree, id),
             _ if tree.is_settings() && is_key => Shape::Text(text.to_string()),
             _ if tree.is_settings() => Shape::Text(settings::meaning(tree, id)),
             Some(tag) => with_tag(tag, &text),
+            // HCL has only one kind of number
+            None if is_plain && tree.is_hcl() && text.contains(|letter: char| letter.is_ascii_digit()) => {
+                Shape::Decimal(decimal(&text, 0.0))
+            }
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),
+        };
+        let shape = if self.data.is_beside_hcl {
+            as_in_hcl(shape)
+        } else {
+            shape
         };
         let value = Value {
             node: Some(id),
@@ -346,6 +373,17 @@ fn in_toml(tree: &Tree, id: NodeId) -> Shape {
         Some(Meaning::Float(_)) => Shape::Decimal(text),
         Some(Meaning::Date) => Shape::Date(text),
         _ => Shape::Text(text),
+    }
+}
+
+/// What the JSON of Terraform means with a value.
+fn as_in_hcl(shape: Shape) -> Shape {
+    match shape {
+        Shape::Integer(number) if number.trim_start_matches('-').bytes().all(|byte| byte.is_ascii_digit()) => {
+            Shape::Decimal(decimal(&number, 0.0))
+        }
+        Shape::Text(text) => meaning_in_json(&text).map_or(Shape::Text(text), Shape::Expression),
+        other => other,
     }
 }
 
