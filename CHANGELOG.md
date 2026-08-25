@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.6, not released yet
+
+### Added
+
+- In a TOML file, `set` also takes a map or a list as JSON or YAML, such as `'{"version": "1.0", "features": ["derive"]}'`, and writes it in
+  the form that most files have.
+
 ## 1.5, not released yet
 
 The most important changes:

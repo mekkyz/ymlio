@@ -1264,3 +1264,110 @@ fn what_cannot_be_sorted_stays() {
         "{message}"
     );
 }
+
+#[test]
+fn json_and_yaml_get_the_form_that_most_files_have() {
+    let text =
+        "[package]\nname = \"p\"\n\n[dependencies]\nb = \"1\" # b\n\n[tool.x]\ninline = { a = 1 }\nlist = [\n  1,\n]\n";
+    for (path, value, lines) in [
+        // a package is on one line, a table and a list of tables have headers
+        (
+            "dependencies.c",
+            "{\"version\": \"1.0\", \"features\": [\"x\"]}",
+            "c = { version = \"1.0\", features = [\"x\"] }",
+        ),
+        (
+            "tool.black",
+            "{\"line-length\": 100, \"sub\": {\"a.b\": true}, \"none\": {}}",
+            "[tool.black]\nline-length = 100\nnone = {}\n\n[tool.black.sub]\n\"a.b\" = true",
+        ),
+        (
+            "profile",
+            "{\"dev\": {\"opt-level\": 1}}",
+            "[profile.dev]\nopt-level = 1",
+        ),
+        (
+            "bin",
+            "[{\"name\": \"a\"}, {\"name\": \"b\", \"sub\": {\"x\": 1}}]",
+            "[[bin]]\nname = \"a\"\n\n[[bin]]\nname = \"b\"\n\n[bin.sub]\nx = 1",
+        ),
+        ("bin[+]", "{\"name\": \"a\"}", "[[bin]]\nname = \"a\""),
+        ("package.authors", "[{\"name\": \"A\"}]", "authors = [{ name = \"A\" }]"),
+        ("package.license", "{\"file\": \"x\"}", "license = { file = \"x\" }"),
+        (
+            "tool.uv.sources.a",
+            "{\"path\": \"x\"}",
+            "[tool.uv.sources]\na = { path = \"x\" }",
+        ),
+        // as the one beside it
+        ("tool.x.other", "{\"b\": 2}", "other = { b = 2 }"),
+        // a long list has a line for each item
+        (
+            "package.long",
+            "[{\"a\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbb\"}, [1], \"ccccccccccccccccccccccccccccccccccccccccc\"]",
+            "long = [\n  { a = \"bbbbbbbbbbbbbbbbbbbbbbbbbbb\" },\n  [1],\n  \"ccccccccccccccccccccccccccccccccccccccccc\",\n]",
+        ),
+        // YAML has words without quotes, and a version is a text
+        (
+            "dependencies.c",
+            "{version: 1.10, optional: true, package: d}",
+            "c = { version = \"1.10\", optional = true, package = \"d\" }",
+        ),
+        ("dependencies.c", "{\"version\": 1.10}", "c = { version = 1.10 }"),
+        // what is TOML already stays as it is typed
+        (
+            "tool.black",
+            "{ line-length = 100 }",
+            "[tool]\nblack = { line-length = 100 }",
+        ),
+    ] {
+        let new = set(text, path, value);
+        assert!(new.contains(&format!("\n{lines}\n")), "{path} {value}\n{new}");
+        assert_eq!(typed(text, path, value).1, Vec::<String>::new(), "{path} {value}");
+    }
+}
+
+#[test]
+fn json_takes_the_place_of_a_version_but_not_of_another_text() {
+    let text = "a = 'x'\nj = \"{}\"\n\n[dependencies]\nb = \"1\" # b\n";
+    let json = "{\"version\": \"2\"}";
+    let table = "dependencies.b was a text and is a table now, --text writes a text";
+    assert_eq!(
+        typed(text, "dependencies.b", json),
+        ("b = { version = \"2\" } # b".into(), vec![table.into()])
+    );
+    let note = "the old value is a text, so {\"version\": \"2\"} is written as a text too";
+    assert_eq!(typed(text, "a", json), (format!("a = '{json}'"), vec![note.into()]));
+    // JSON in a text stays there
+    assert_eq!(typed(text, "j", json).1, Vec::<String>::new());
+    let options = SetOptions {
+        read_as: ReadAs::Yaml,
+        ..SetOptions::default()
+    };
+    assert_eq!(
+        set_with(text, "a", json, options),
+        Ok(text.replace("'x'", "{ version = \"2\" }"))
+    );
+}
+
+#[test]
+fn json_that_toml_cannot_hold_is_refused() {
+    for (value, code) in [
+        ("{\"a\": null}", "no-null"),
+        ("{a: ~}", "no-null"),
+        ("{\"a\": 1} // b", "several-values"),
+        ("{a: 1} # b", "several-values"),
+        ("{\"a\": 1, \"a\": 2}", "double-key"),
+        ("{\"a\": 12345678901234567890}", "wrong-value"),
+        ("{\"a\": 1", "unclosed-bracket"),
+        ("{\"a\": 1, b}}", "extra-bracket"),
+        // a mistake in TOML is explained as one
+        ("{a = 1, b}", "missing-equals"),
+        ("{{ a }}", "wrong-key"),
+        ("{a:1}", "missing-equals"),
+        ("{a: !b c}", "missing-equals"),
+    ] {
+        let result = set_with("x = 1\n", "y", value, SetOptions::default());
+        assert_eq!(result, Err(code.to_string()), "{value}");
+    }
+}

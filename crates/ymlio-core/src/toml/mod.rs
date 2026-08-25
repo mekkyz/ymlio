@@ -2,6 +2,7 @@
 
 mod data;
 mod edit;
+mod form;
 mod json;
 mod packages;
 mod reader;

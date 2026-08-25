@@ -1,6 +1,7 @@
 //! Changes of a TOML text. Each one is proven by reading the new text again.
 
 use super::data::Data;
+use super::form::{self, Headers, fitted, from_yaml};
 use super::packages::{is_for_dependencies, is_package, note_about_features, stands_beside_version};
 use super::packages::{place_in_order, place_of_requirement};
 use super::reader::DEEPEST;
@@ -12,13 +13,15 @@ use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
 use crate::find::{Found, plural};
 use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
+use crate::parser::parse_json_value;
 use crate::path::{Path, Position, Step};
-use crate::problem::{Note, Problem, Result};
+use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::{MISTAKE, Proof};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
+use crate::write::shortened;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -252,6 +255,8 @@ struct Value {
     is_collection: bool,
     /// A map as `key = value` lines, for an item of `[[name]]`.
     lines: Option<Vec<String>>,
+    /// True if it was JSON or YAML, so its form in TOML is not given.
+    has_free_form: bool,
 }
 
 impl Value {
@@ -262,6 +267,7 @@ impl Value {
             kind: Type::Text,
             is_collection: false,
             lines: None,
+            has_free_form: false,
         }
     }
 
@@ -300,8 +306,58 @@ impl Value {
             kind: type_of(tree.raw(tree.node(node).span)).unwrap_or(Type::Text),
             is_collection: tree.node(node).is_collection(),
             lines: is_map.then(lines).flatten(),
+            has_free_form: false,
         })
     }
+
+    /// Reads a map or a list as TOML, or as JSON or YAML if it is no TOML. The path is the one of the value.
+    fn read_collection(text: &str, path: &Path, newline: &str) -> Result<Value> {
+        let problem = match Value::read(text, newline) {
+            Ok(value) => return Ok(value),
+            Err(problem) => problem,
+        };
+        let is_text = |below: &Path, kind| {
+            let path = path.steps().iter().chain(below.steps()).cloned().collect();
+            is_version(&path, kind) || is_variable(&path, kind)
+        };
+        let text = from_yaml(text, is_text).unwrap_or(Err(problem))?;
+        Ok(Value {
+            has_free_form: true,
+            ..Value::read(&text, newline)?
+        })
+    }
+
+    /// The text, with a line for each item of a long list. `before` is the start of its line.
+    fn fitted(&self, tree: &Tree, before: &str) -> String {
+        if !self.has_free_form || !form::is_long(before, &self.text) {
+            return self.text.clone();
+        }
+        let whole = format!("v={}", self.text);
+        let new = parse_toml(&whole);
+        let node = new.first_root().and_then(|root| new.entries(root).next());
+        match node {
+            Some((_, node)) => {
+                let around = indent_of(before, before.len() - before.trim_start().len());
+                let below = indent_in_lists(tree);
+                fitted(&new, node, before, first_break(tree.text()), (around, below))
+            }
+            None => self.text.clone(),
+        }
+    }
+}
+
+/// The indentation of the items below their list, as in the first list of the file that has such lines.
+fn indent_in_lists<'text>(tree: &Tree<'text>) -> &'text str {
+    let text = tree.text();
+    let below = |list: NodeId| {
+        let node = tree.node(list);
+        let item = tree.children(list).next().filter(|_| node.kind == Kind::List)?;
+        let (start, item) = (node.span.start as usize, tree.node(item).span.start as usize);
+        let indent = indent_of(text, item).strip_prefix(indent_of(text, start))?;
+        (is_first_on_line(text, item) && !indent.is_empty()).then_some(indent)
+    };
+    let mut nodes = tree.first_root().into_iter().flat_map(|root| tree.below(root));
+    nodes.find_map(below).unwrap_or("    ")
 }
 
 /// Cargo and the tools of Python take a version only as a text, also `1` and `1.10`.
@@ -348,16 +404,21 @@ fn in_brackets_typed(value: &str, newline: &str) -> Option<Value> {
 }
 
 /// A word that is no TOML is a text, as in YAML.
-fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
+fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
     let newline = first_break(tree.text());
     let old = old.map(|old| tree.raw(tree.node(old).span));
     let quotes = old.filter(|old| old.starts_with(['"', '\''])).map(Quotes::of);
     let text = || Value::text(value, quotes.unwrap_or(NORMAL), newline);
+    let read = || Value::read_collection(value, path, newline);
     match read_as {
         ReadAs::Text => Ok(text()),
+        // the text of a package is its version, and no version starts with a bracket
+        ReadAs::LikeBefore if quotes.is_some() && is_package(path) => {
+            Ok(read().ok().filter(|value| value.is_collection).unwrap_or_else(text))
+        }
         ReadAs::LikeBefore if quotes.is_some() => Ok(in_brackets_typed(value, newline).unwrap_or_else(text)),
-        ReadAs::Yaml => Value::read(value, newline).map_err(|problem| problem.during("the new value")),
-        ReadAs::LikeBefore => match Value::read(value, newline) {
+        ReadAs::Yaml => read().map_err(|problem| problem.during("the new value")),
+        ReadAs::LikeBefore => match read() {
             Ok(value) => Ok(value),
             // a broken list is no text
             Err(problem) if value.trim_start().starts_with(['[', '{', '"', '\'']) => {
@@ -377,7 +438,7 @@ fn replace(
     expected: &mut Data,
 ) -> Result<Single> {
     let old = tree.node(found.value);
-    let new = new_value(tree, Some(found.value), value, read_as)?;
+    let mut new = new_value(tree, path, Some(found.value), value, read_as)?;
     if old.is_collection() && tree.origin(found.value) != Some(Origin::Inline) {
         let message = format!("{} is a table, and a table cannot be replaced as a whole", path.name());
         return Err(
@@ -397,12 +458,34 @@ fn replace(
         let what = if new.text.starts_with('{') { "a table" } else { "a list" };
         let message = format!("{path} was a text and is {what} now, --text writes a text");
         notes.push(Note::new(message));
+    } else if is_typed
+        && !new.is_collection
+        && new.kind == Type::Text
+        && !tree.value(found.value).starts_with('{')
+        && is_json_map(value)
+    {
+        let message = format!(
+            "the old value is a text, so {} is written as a text too",
+            shortened(value)
+        );
+        notes.push(
+            Note::new(message)
+                .advise(Advice::ReadAsYaml)
+                .at(tree.place_of(found.value)),
+        );
     }
     let lost = comments_in(tree, old.span).len();
     if lost > 0 {
         let verb = if lost == 1 { "is" } else { "are" };
         let message = format!("{} in the old value {verb} gone", plural(lost, "comment"));
         notes.push(Note::new(message));
+    }
+    let is_in_line = tree
+        .parent(found.value)
+        .is_some_and(|around| tree.origin(around) != Some(Origin::Inline));
+    if is_in_line {
+        let start = old.span.start as usize;
+        new.text = new.fitted(tree, slice(tree.text(), line_start_of_text(tree.text(), start), start));
     }
     let is_same = Data::of(tree, found.value) == new.data;
     let edits = if is_same {
@@ -519,6 +602,8 @@ struct Lines<'tree, 'text> {
     /// The last line `a.b = 1` that makes up the table `a`. A header such as `[a.b.c]` can add to it further down.
     last_dotted: HashMap<NodeId, &'tree Statement>,
     has_single_quotes: bool,
+    /// The one of the items in a list with a line for each.
+    list_indent: &'text str,
 }
 
 impl<'tree, 'text> Whole<'tree, 'text> {
@@ -545,6 +630,7 @@ impl<'tree, 'text> Lines<'tree, 'text> {
             last_table: HashMap::new(),
             last_dotted: HashMap::new(),
             has_single_quotes: tree.statements().iter().flat_map(|line| &line.keys).any(has_single),
+            list_indent: indent_in_lists(tree),
         };
         for (number, table) in lines.tables.iter().enumerate() {
             if let Some(header) = table.header {
@@ -650,9 +736,9 @@ fn add(
         });
     }
     let (typed, is_typed) = (value, options.read_as == ReadAs::LikeBefore);
-    let mut value = new_value(tree, None, typed, options.read_as)?;
+    let mut value = new_value(tree, path, None, typed, options.read_as)?;
     if is_typed && !value.is_collection && (is_version(path, value.kind) || is_variable(path, value.kind)) {
-        value = new_value(tree, None, typed, ReadAs::Text)?;
+        value = new_value(tree, path, None, typed, ReadAs::Text)?;
     }
     let last = tree.children(around).last().filter(|_| is_in_list);
     let beside = last.map(|last| tree.raw(tree.node(last).span));
@@ -724,6 +810,9 @@ impl Adding<'_, '_, '_> {
             let text = format!("{{ version = {}, {} }}", self.tree.raw(old.span), self.pair(" ")?);
             return Ok(vec![Edit { span: old.span, text }]);
         }
+        if let Some(edits) = self.with_headers()? {
+            return Ok(edits);
+        }
         let origin = self.tree.origin(self.around);
         let keys: Option<Vec<&str>> = self.missing.iter().map(Step::as_key).collect();
         match (origin, keys.as_deref()) {
@@ -735,6 +824,53 @@ impl Adding<'_, '_, '_> {
             (Some(Origin::Implied), _) => self.new_header(),
             _ => Ok(self.new_line()),
         }
+    }
+
+    /// A map or a list of maps from JSON or YAML as tables with headers. `None` if it belongs in brackets.
+    fn with_headers(&self) -> Result<Option<Vec<Edit>>> {
+        let tree = self.tree;
+        let origin = tree.origin(self.around);
+        if !self.value.has_free_form || matches!(origin, Some(Origin::Inline | Origin::Dotted)) {
+            return Ok(None);
+        }
+        let whole = format!("v={}", self.value.text);
+        let new = parse_toml(&whole);
+        let Some((_, node)) = new.entries(root(&new)?).next() else {
+            return Ok(None);
+        };
+        let is_map = new.node(node).kind == Kind::Map;
+        let (is_item, keys) = match self.missing.split_last() {
+            Some((Step::NewItem | Step::Index(0), keys)) if is_map => (true, keys),
+            _ if origin == Some(Origin::Tables) => return Ok(None),
+            _ => (false, self.missing),
+        };
+        let path: Path = self.path_around.steps().iter().chain(keys).cloned().collect();
+        let has_keys = keys.iter().all(|step| step.as_key().is_some());
+        let is_list = is_item || !is_map;
+        if !has_keys || !form::is_tables(&new, node) || form::is_in_brackets(&path, is_list) || self.are_others_inline()
+        {
+            return Ok(None);
+        }
+        let headers = Headers {
+            tree: &new,
+            newline: self.newline,
+            indent: self.whole.lines().list_indent,
+            name: &|path| self.header_name(path),
+        };
+        let lines = if is_item {
+            headers.table(&path, node, true)
+        } else {
+            headers.lines(&path, node)
+        };
+        Ok(lines.split_first().map(|(header, lines)| self.at_end(header, lines)))
+    }
+
+    /// True if the last table beside the new one is in brackets.
+    fn are_others_inline(&self) -> bool {
+        let tree = self.tree;
+        let values = tree.children(self.around).filter(|id| form::is_tables(tree, *id));
+        let is_single = self.missing.len() == 1;
+        is_single && values.last().and_then(|last| tree.origin(last)) == Some(Origin::Inline)
     }
 
     /// True if a new table belongs into the lines of this one, as `a = { b = 1 }` or as `a.b = 1`.
@@ -752,6 +888,17 @@ impl Adding<'_, '_, '_> {
             .filter(|origin| matches!(origin, Origin::Dotted | Origin::Inline))
             .last()
             == Some(Origin::Dotted)
+    }
+
+    /// The same for a line of its own, where a long list can have several lines.
+    fn line(&self, indent: &str, space: &str) -> Result<String> {
+        match self.missing {
+            [Step::Key(key)] => {
+                let before = format!("{indent}{}{space}={space}", written_key(key));
+                Ok(format!("{before}{}", self.value.fitted(self.tree, &before)))
+            }
+            _ => Ok(format!("{indent}{}", self.pair(space)?)),
+        }
     }
 
     /// `key = value`, with the rest of the missing steps in the value.
@@ -778,24 +925,24 @@ impl Adding<'_, '_, '_> {
         let space = last.map_or(" ", |last| space_of(tree, last));
         let keys: Option<Vec<_>> = self.missing.iter().map(|step| step.as_key().map(written_key)).collect();
         let dotted = keys.filter(|keys| keys.len() > 1 && self.has_dotted_tables());
-        let pair = match dotted {
-            Some(keys) => format!("{}{space}={space}{}", keys.join("."), self.value.text),
-            None => self.pair(space).unwrap_or_default(),
-        };
         let indent = last.map_or("", |last| indent_of(text, last.span.start as usize));
+        let line = match dotted {
+            Some(keys) => format!("{indent}{}{space}={space}{}", keys.join("."), self.value.text),
+            None => self.line(indent, space).unwrap_or_default(),
+        };
         match table.and_then(|table| self.neighbour(table)) {
-            Some(Neighbour::Above(line)) => {
-                let end = line_end(text, line.span.end as usize);
-                return Adding::insert(end, format!("{}{indent}{pair}", self.newline));
+            Some(Neighbour::Above(above)) => {
+                let end = line_end(text, above.span.end as usize);
+                return Adding::insert(end, format!("{}{line}", self.newline));
             }
-            Some(Neighbour::Below(line)) => {
-                let start = start_with_comments(tree, line.span);
-                return Adding::insert(start, format!("{indent}{pair}{}", self.newline));
+            Some(Neighbour::Below(below)) => {
+                let start = start_with_comments(tree, below.span);
+                return Adding::insert(start, format!("{line}{}", self.newline));
             }
             None => {}
         }
         if let Some(end) = table.and_then(Table::last_line) {
-            return Adding::insert(end, format!("{}{indent}{pair}", self.newline));
+            return Adding::insert(end, format!("{}{line}", self.newline));
         }
         // the first key of a file that has only tables or comments
         let end = table.map_or(text.len(), |table| table.end);
@@ -803,7 +950,7 @@ impl Adding<'_, '_, '_> {
         let needs_break = is_last && !text.is_empty() && !text.ends_with('\n');
         let before = if needs_break { self.newline } else { "" };
         let after = if is_last { "" } else { self.newline };
-        Adding::insert(end, format!("{before}{pair}{}{after}", self.newline))
+        Adding::insert(end, format!("{before}{line}{}{after}", self.newline))
     }
 
     /// The line beside which a new package belongs, if all packages of the table are in order. Cargo does the same.
@@ -848,7 +995,12 @@ impl Adding<'_, '_, '_> {
             .collect();
         let rest: Vec<Step> = inside.iter().chain([&last]).map(key).skip(1).collect();
         let first = inside.first().copied().unwrap_or(last);
-        let pair = format!("{} = {}", written_key(first), wrapped(&rest, &self.value.text)?);
+        let before = format!("{} = ", written_key(first));
+        let value = match rest.as_slice() {
+            [] => self.value.fitted(self.tree, &before),
+            rest => wrapped(rest, &self.value.text)?,
+        };
+        let pair = before + &value;
         Ok(self.at_end(&format!("[{}]", self.header_name(&path)), &[pair]))
     }
 
@@ -859,9 +1011,9 @@ impl Adding<'_, '_, '_> {
             return Err(cannot_add(&self.path_around));
         };
         let newline = self.newline;
-        let pair = self.pair(" ")?;
+        let line = self.line("", " ")?;
         let header = format!(
-            "[{}]{newline}{pair}{newline}{newline}",
+            "[{}]{newline}{line}{newline}{newline}",
             self.header_name(&self.path_around)
         );
         Ok(Adding::insert(start_with_comments(tree, first.span), header))
@@ -1014,6 +1166,12 @@ fn wrapped(steps: &[Step], value: &str) -> Result<String> {
         };
     }
     Ok(text)
+}
+
+/// True for a map in JSON, not in YAML.
+fn is_json_map(text: &str) -> bool {
+    let json = parse_json_value(text).and_then(|tree| tree.valid().ok());
+    json.is_some_and(|tree| tree.is_json() && tree.first_root().is_some_and(|root| tree.node(root).kind == Kind::Map))
 }
 
 fn indent_of(text: &str, at: usize) -> &str {

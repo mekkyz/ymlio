@@ -328,8 +328,9 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - With `--create`, a new table looks like the ones beside it: `serde.workspace = true` below another line of this form, and otherwise
   `serde = { workspace = true }` in a table such as `[dependencies]`. Everywhere else, it gets a header such as `[profile.dev]`.
 - If you type a table or a list for a text, as in `ymlio set Cargo.toml dependencies.serde '{ version = "1.0", features = ["derive"] }'`,
-  it takes the place of the text, and a note says so. In YAML, it would stay a text.
-- `--yaml` reads the value as TOML here, the language of the file.
+  it takes the place of the text, and a note says so. In YAML, it would stay a text. JSON with `{` does so only for a package, because
+  other texts can contain JSON, and a note names `--yaml` for them.
+- `--yaml` reads the value as TOML here, the language of the file, and a map or a list also as JSON or YAML.
 - TOML has no null and no empty place for a table. If the last entry goes and the table has no line `[name]` of its own, the table goes too,
   and a note says so if its name was not only a part of `[name.other]`.
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
