@@ -129,6 +129,64 @@ changed api/Cargo.toml (1 line changed, 8 stay exactly as they are)
 A key goes with the comments directly above it, but not past a blank line. So each part is sorted on its own, and a comment above a whole
 part stays there. `[tables]` with a header stay where they are too.
 
+## Give a table new contents
+
+For a table that is there, the new value is everything that should be in it. What stays the same keeps its lines and comments, and a note
+counts the comments that go with the rest:
+
+<!-- file: tools/Cargo.toml -->
+```toml
+[dependencies]
+anyhow = "1"
+# only for the tests
+rand = "0.9"
+serde = "1.0" # data
+```
+
+```console
+$ ymlio set tools/Cargo.toml dependencies '{"anyhow": "1", "serde": {"version": "1.0", "features": ["derive"]}}' --dry-run
+note: tools/Cargo.toml: 1 comment in the old value is gone
+--- tools/Cargo.toml
++++ tools/Cargo.toml (changed)
+@@ -1,5 +1,3 @@
+ [dependencies]
+ anyhow = "1"
+-# only for the tests
+-rand = "0.9"
+-serde = "1.0" # data
++serde = { version = "1.0", features = ["derive"] } # data
+dry run, nothing was written (1 line added, 3 removed, 2 stay exactly as they are)
+```
+
+The value can be TOML, JSON or YAML. So a script can read a table with `--format json`, change it and write it back, and only the
+difference changes in the file:
+
+```console
+$ ymlio get tools/Cargo.toml dependencies --format json > old.json
+$ python3 -c 'import json; new = json.load(open("old.json"))[0]["data"]; new["rand"] = "0.10"; print(json.dumps(new))' > new.json
+$ ymlio set tools/Cargo.toml dependencies "$(cat new.json)" --dry-run
+--- tools/Cargo.toml
++++ tools/Cargo.toml (changed)
+@@ -1,5 +1,5 @@
+ [dependencies]
+ anyhow = "1"
+ # only for the tests
+-rand = "0.9"
++rand = "0.10"
+ serde = "1.0" # data
+dry run, nothing was written (1 line changed, 4 stay exactly as they are)
+```
+
+JSON and YAML get the form that most files have:
+
+- A new table has a header such as `[tool.black]`, and each table of a list has one such as `[[bin]]`. Packages, authors and a few more stand
+  in brackets on one line. If the last table beside the new one is in brackets, the new one is too.
+- A list that is longer than 80 characters has a line for each item.
+- JSON has only texts for dates. A date that is there stays a date, and `1.0` stays a fraction if a program writes it as `1`.
+
+What you write as TOML stays as you write it. A list of numbers or of texts in `"` is JSON too, so in place of another list, the items that
+stay the same keep their lines.
+
 ## Packages of Rust and Python
 
 These are the everyday changes, with the path that each one needs:
@@ -354,7 +412,7 @@ Before a file is written, the new text is read twice, by ymlio and by
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
-- A whole table such as `[dependencies]` cannot be replaced, only the values in it.
+- In Python and JavaScript, a whole table such as `[dependencies]` cannot be replaced, only the values in it.
 - In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
 - A broken file is explained with its line, but no repair is shown.
 

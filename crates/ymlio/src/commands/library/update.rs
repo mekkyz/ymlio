@@ -3,7 +3,7 @@
 use super::request::{Request, Value, Way, parse_json};
 use super::value::is_same;
 use super::words::is_key_with_dot;
-use super::{because, check_kind, note_about_tag};
+use super::{because, check_kind, note_about_tag, refuse_whole_table};
 use crate::command_line::Call;
 use crate::commands::changes::{After, already_there, check_value};
 use crate::failure::{Failure, Result};
@@ -56,6 +56,8 @@ impl Request {
                 break;
             }
             if is_first {
+                new.iter()
+                    .try_for_each(|part| refuse_whole_table(&tree, &part.place.1))?;
                 check_keys(call, source, &tree, &new, &same, way)?;
             }
             write(&mut editor, &now, &new, &same, way).map_err(explain)?;

@@ -6,6 +6,7 @@ use super::packages::{is_for_dependencies, is_package, note_about_features, stan
 use super::packages::{place_in_order, place_of_requirement};
 use super::reader::DEEPEST;
 use super::rename::keys_of;
+use super::replace::replace as replace_steps;
 use super::scalar::{NORMAL, Quotes, Type, is_bare_key, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
@@ -58,6 +59,34 @@ struct Single {
     change: Change,
 }
 
+/// A new value as somebody typed it, or one that is TOML already and may bring what is missing on its way.
+#[derive(Clone, Copy)]
+enum New<'new> {
+    Typed(&'new str, SetOptions),
+    Ready(&'new Value),
+}
+
+impl New<'_> {
+    fn value(self, tree: &Tree, path: &Path, old: Option<NodeId>) -> Result<Value> {
+        match self {
+            New::Typed(text, options) => new_value(tree, path, old, text, options.read_as),
+            New::Ready(value) => Ok(value.clone()),
+        }
+    }
+
+    /// The text that somebody typed without `--text` and `--yaml`.
+    fn guessed(&self) -> Option<&str> {
+        match self {
+            New::Typed(text, options) if options.read_as == ReadAs::LikeBefore => Some(text),
+            _ => None,
+        }
+    }
+
+    fn creates_path(&self) -> bool {
+        matches!(self, New::Ready(_)) || matches!(self, New::Typed(_, options) if options.creates_path)
+    }
+}
+
 /// Sets as many values as possible at once, and proves the whole text only then. A problem comes with the number of its place.
 /// `None` if they have to be set one after the other.
 pub(crate) fn set(
@@ -82,9 +111,21 @@ pub(crate) fn set(
             rest.push(*number);
             continue;
         }
+        let new = New::Typed(value, options);
         let single = match found {
-            Ok(found) => replace(&tree, path, &found, value, options.read_as, &mut expected),
-            Err(problem) if problem.is_missing() => add(&whole, path, value, options, problem, &mut expected),
+            Ok(found) => match new.value(&tree, path, Some(found.value)) {
+                Ok(value) if needs_steps(&tree, found.value, &value) => {
+                    if !done.is_empty() || !rest.is_empty() {
+                        rest.push(*number);
+                        continue;
+                    }
+                    let done = replace_steps(&tree, path, found.value, &value).map_err(at_first)?;
+                    return Ok(Some(Round::alone(text, targets, done)));
+                }
+                Ok(value) => replace(&tree, path, &found, value, new.guessed(), &mut expected),
+                Err(problem) => Err(problem),
+            },
+            Err(problem) if problem.is_missing() => add(&whole, path, new, problem, &mut expected),
             Err(problem) => Err(problem),
         };
         let single = match single {
@@ -112,6 +153,111 @@ pub(crate) fn set(
         Err(problem) if done.len() == 1 => Err((first, problem)),
         Err(_) => Ok(None),
     }
+}
+
+/// True for a whole table, and for a map or a list from JSON or YAML in place of another one. What is typed as TOML has its form already.
+fn needs_steps(tree: &Tree, old: NodeId, new: &Value) -> bool {
+    let is_given = tree.origin(old) == Some(Origin::Inline) && !new.has_free_form;
+    tree.node(old).is_collection() && !is_given
+}
+
+impl Round {
+    /// A whole table changes in a round of its own.
+    fn alone(before: &str, targets: &[Target], done: Done) -> Round {
+        let mut numbers = targets.iter().map(|target| target.number);
+        let first = numbers.next().unwrap_or_default();
+        let change = done
+            .changes
+            .into_iter()
+            .map(|change| (first, change, done.notes.clone()));
+        Round {
+            done: change.collect(),
+            edits: between(before, &done.text).into_iter().collect(),
+            text: done.text,
+            checked: done.checked,
+            rest: numbers.collect(),
+        }
+    }
+}
+
+/// The lines that are different as one edit.
+fn between(before: &str, after: &str) -> Option<Edit> {
+    let (old, new) = (crate::lines::lines(before), crate::lines::lines(after));
+    let same = |(one, two): &(&str, &str)| one == two;
+    let start: usize = old.zip(new).take_while(same).map(|(line, _)| line.len()).sum();
+    let (old, new) = (slice(before, start, before.len()), slice(after, start, after.len()));
+    let (one, two): (Vec<&str>, Vec<&str>) = (crate::lines::lines(old).collect(), crate::lines::lines(new).collect());
+    let ends = one
+        .iter()
+        .rev()
+        .copied()
+        .zip(two.iter().rev().copied())
+        .take_while(same);
+    let end: usize = ends.map(|(line, _)| line.len()).sum();
+    (before != after).then(|| Edit {
+        span: Span::new(start, before.len() - end),
+        text: slice(new, 0, new.len() - end).to_string(),
+    })
+}
+
+/// Sets one value that is TOML already. This is one step of a larger change.
+pub(super) fn set_value(text: &str, path: &Path, value: &Value) -> Result<String> {
+    let tree = parse_toml(text).valid()?;
+    let mut expected = Data::of(&tree, root(&tree)?);
+    let new = New::Ready(value);
+    let single = match tree.find(0, path) {
+        Ok(found) => replace(&tree, path, &found, value.clone(), None, &mut expected)?,
+        Err(problem) if problem.is_missing() => add(&Whole::new(&tree), path, new, problem, &mut expected)?,
+        Err(problem) => return Err(problem),
+    };
+    step(&tree, single.edits, expected)
+}
+
+fn step(tree: &Tree, edits: Vec<Edit>, expected: Data) -> Result<String> {
+    let plan = Plan {
+        edits,
+        notes: Vec::new(),
+        changes: Vec::new(),
+        expected,
+    };
+    prove(tree, plan).map(|done| done.text)
+}
+
+/// Gives values that are there new ones, all in one step.
+pub(super) fn set_all(tree: &Tree, values: Vec<(NodeId, Value)>) -> Result<String> {
+    let mut expected = Data::of(tree, root(tree)?);
+    let mut edits = Vec::new();
+    for (old, value) in values {
+        edits.push(Edit {
+            span: tree.node(old).span,
+            text: value.in_place_of(tree, old),
+        });
+        expected.set(&path_of(tree, old), value.data);
+    }
+    step(tree, edits, expected)
+}
+
+/// Adds an item to a list, in front of the one that has this place now.
+pub(super) fn insert(text: &str, list: &Path, place: usize, value: Value) -> Result<String> {
+    let tree = parse_toml(text).valid()?;
+    let around = tree.find(0, list)?.value;
+    let count = tree.children(around).count();
+    let mut expected = Data::of(&tree, root(&tree)?);
+    if !expected.insert(list, place, value.data.clone()) {
+        let message = format!("{list} has only {}", plural(count, "item"));
+        return Err(Problem::new("no-such-item", message, ""));
+    }
+    let adding = Adding {
+        tree: &tree,
+        whole: &Whole::new(&tree),
+        around,
+        path_around: list.clone(),
+        missing: &[Step::NewItem],
+        value: value.with_quotes_beside(&tree, around),
+        place: Some(place).filter(|place| *place < count),
+        newline: first_break(text),
+    };
+    step(&tree, adding.edits()?, expected)
 }
 
 /// The values that change in one round. None of them is in another one.
@@ -248,15 +394,16 @@ pub(super) fn root(tree: &Tree) -> Result<NodeId> {
 }
 
 /// A new value as it is written, with its data.
-struct Value {
-    text: String,
+#[derive(Clone)]
+pub(super) struct Value {
+    pub(super) text: String,
     data: Data,
     kind: Type,
     is_collection: bool,
     /// A map as `key = value` lines, for an item of `[[name]]`.
     lines: Option<Vec<String>>,
     /// True if it was JSON or YAML, so its form in TOML is not given.
-    has_free_form: bool,
+    pub(super) has_free_form: bool,
 }
 
 impl Value {
@@ -272,7 +419,7 @@ impl Value {
     }
 
     /// Reads a value as TOML.
-    fn read(text: &str, newline: &str) -> Result<Value> {
+    pub(super) fn read(text: &str, newline: &str) -> Result<Value> {
         let text = text.trim_matches([' ', '\t', '\r', '\n']);
         let whole = format!("v={}", crate::lines::with_breaks(text, newline));
         let tree = parse_toml(&whole).valid().map_err(Problem::without_place)?;
@@ -325,6 +472,31 @@ impl Value {
             has_free_form: true,
             ..Value::read(&text, newline)?
         })
+    }
+
+    /// The quotes of the last item in the list, for a text that has none of its own.
+    fn with_quotes_beside(self, tree: &Tree, list: NodeId) -> Value {
+        let last = tree
+            .children(list)
+            .last()
+            .filter(|_| tree.node(list).kind == Kind::List);
+        let beside = last.map(|last| tree.raw(tree.node(last).span));
+        match (beside.filter(|beside| beside.starts_with('\'')), &self.data) {
+            (Some(beside), Data::Single(kind, text)) if self.has_free_form && *kind == Type::Text.name() => {
+                Value::text(text, Quotes::of(beside), first_break(tree.text()))
+            }
+            _ => self,
+        }
+    }
+
+    /// The text for the place of an old value. In brackets it stays on one line.
+    fn in_place_of(&self, tree: &Tree, old: NodeId) -> String {
+        let around = tree.parent(old).and_then(|around| tree.origin(around));
+        if around == Some(Origin::Inline) {
+            return self.text.clone();
+        }
+        let start = tree.node(old).span.start as usize;
+        self.fitted(tree, slice(tree.text(), line_start_of_text(tree.text(), start), start))
     }
 
     /// The text, with a line for each item of a long list. `before` is the start of its line.
@@ -406,7 +578,12 @@ fn in_brackets_typed(value: &str, newline: &str) -> Option<Value> {
 /// A word that is no TOML is a text, as in YAML.
 fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
     let newline = first_break(tree.text());
-    let old = old.map(|old| tree.raw(tree.node(old).span));
+    let old = old.map(|old| tree.node(old));
+    // an empty list has no items that could stay
+    let is_list = old.is_some_and(|old| old.kind == Kind::List && old.first.is_some());
+    // the text of a table can start with its name in quotes
+    let old = old.filter(|old| !old.is_collection());
+    let old = old.map(|old| tree.raw(old.span));
     let quotes = old.filter(|old| old.starts_with(['"', '\''])).map(Quotes::of);
     let text = || Value::text(value, quotes.unwrap_or(NORMAL), newline);
     let read = || Value::read_collection(value, path, newline);
@@ -419,7 +596,10 @@ fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as
         ReadAs::LikeBefore if quotes.is_some() => Ok(in_brackets_typed(value, newline).unwrap_or_else(text)),
         ReadAs::Yaml => read().map_err(|problem| problem.during("the new value")),
         ReadAs::LikeBefore => match read() {
-            Ok(value) => Ok(value),
+            Ok(new) => Ok(Value {
+                has_free_form: new.has_free_form || is_list && is_json(value, Kind::List),
+                ..new
+            }),
             // a broken list is no text
             Err(problem) if value.trim_start().starts_with(['[', '{', '"', '\'']) => {
                 Err(problem.during("the new value"))
@@ -429,44 +609,33 @@ fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as
     }
 }
 
+/// `typed` is the text that somebody typed without a flag that says how to read it.
 fn replace(
     tree: &Tree,
     path: &Path,
     found: &Found,
-    value: &str,
-    read_as: ReadAs,
+    mut new: Value,
+    typed: Option<&str>,
     expected: &mut Data,
 ) -> Result<Single> {
     let old = tree.node(found.value);
-    let mut new = new_value(tree, path, Some(found.value), value, read_as)?;
-    if old.is_collection() && tree.origin(found.value) != Some(Origin::Inline) {
-        let message = format!("{} is a table, and a table cannot be replaced as a whole", path.name());
-        return Err(
-            Problem::new("whole-table", message, "name a key in it, or delete it first").at(tree.place_of(found.value)),
-        );
-    }
     let mut notes = Vec::new();
     let was = type_of(tree.raw(old.span)).filter(|_| !old.is_collection());
-    let is_typed = read_as == ReadAs::LikeBefore;
-    let is_word = is_typed && new.kind == Type::Text && was != Some(Type::Text);
-    if let Some(note) = note_about_word(path, value).filter(|_| is_word) {
+    let is_word = new.kind == Type::Text && was != Some(Type::Text);
+    let is_map = |typed: &&str| !tree.value(found.value).starts_with('{') && is_json(typed, Kind::Map);
+    if let Some(note) = typed.filter(|_| is_word).and_then(|typed| note_about_word(path, typed)) {
         notes.push(note);
     } else if let Some(was) = was.filter(|was| *was != new.kind && !new.is_collection) {
         let message = format!("{path} was {} and is {} now", was.name(), new.kind.name());
         notes.push(Note::new(message));
-    } else if is_typed && was == Some(Type::Text) && new.is_collection {
+    } else if typed.is_some() && was == Some(Type::Text) && new.is_collection {
         let what = if new.text.starts_with('{') { "a table" } else { "a list" };
         let message = format!("{path} was a text and is {what} now, --text writes a text");
         notes.push(Note::new(message));
-    } else if is_typed
-        && !new.is_collection
-        && new.kind == Type::Text
-        && !tree.value(found.value).starts_with('{')
-        && is_json_map(value)
-    {
+    } else if let Some(typed) = typed.filter(is_map).filter(|_| !new.is_collection) {
         let message = format!(
             "the old value is a text, so {} is written as a text too",
-            shortened(value)
+            shortened(typed)
         );
         notes.push(
             Note::new(message)
@@ -480,13 +649,7 @@ fn replace(
         let message = format!("{} in the old value {verb} gone", plural(lost, "comment"));
         notes.push(Note::new(message));
     }
-    let is_in_line = tree
-        .parent(found.value)
-        .is_some_and(|around| tree.origin(around) != Some(Origin::Inline));
-    if is_in_line {
-        let start = old.span.start as usize;
-        new.text = new.fitted(tree, slice(tree.text(), line_start_of_text(tree.text(), start), start));
-    }
+    new.text = new.in_place_of(tree, found.value);
     let is_same = Data::of(tree, found.value) == new.data;
     let edits = if is_same {
         notes.clear();
@@ -691,14 +854,7 @@ fn closest(tree: &Tree, path: &Path) -> (NodeId, Path) {
     }
 }
 
-fn add(
-    whole: &Whole,
-    path: &Path,
-    value: &str,
-    options: SetOptions,
-    problem: Problem,
-    expected: &mut Data,
-) -> Result<Single> {
+fn add(whole: &Whole, path: &Path, new: New, problem: Problem, expected: &mut Data) -> Result<Single> {
     let tree = whole.tree;
     let (around, path_around) = closest(tree, path);
     let depth = path_around.steps().len();
@@ -727,7 +883,7 @@ fn add(
     if !fits && !becomes_table {
         return Err(problem);
     }
-    if missing.len() > 1 && !options.creates_path {
+    if missing.len() > 1 && !new.creates_path() {
         let message = format!("{}. The rest of the path is missing too", problem.message);
         return Err(Problem {
             code: "missing-steps",
@@ -735,17 +891,16 @@ fn add(
             ..problem
         });
     }
-    let (typed, is_typed) = (value, options.read_as == ReadAs::LikeBefore);
-    let mut value = new_value(tree, path, None, typed, options.read_as)?;
-    if is_typed && !value.is_collection && (is_version(path, value.kind) || is_variable(path, value.kind)) {
+    let mut value = new.value(tree, path, None)?;
+    let typed = new.guessed();
+    if let Some(typed) = typed.filter(|_| !value.is_collection)
+        && (is_version(path, value.kind) || is_variable(path, value.kind))
+    {
         value = new_value(tree, path, None, typed, ReadAs::Text)?;
     }
-    let last = tree.children(around).last().filter(|_| is_in_list);
-    let beside = last.map(|last| tree.raw(tree.node(last).span));
-    if let Some(beside) = beside.filter(|beside| beside.starts_with('\''))
-        && value.data == Data::Single(Type::Text.name(), typed.to_string())
-    {
-        value = Value::text(typed, Quotes::of(beside), first_break(tree.text()));
+    if matches!(new, New::Typed(typed, _) if value.data == Data::Single(Type::Text.name(), typed.to_string())) {
+        value.has_free_form = true;
+        value = value.with_quotes_beside(tree, around);
     }
     // the last step is the value
     if path.steps().len() > DEEPEST as usize + 1 {
@@ -775,8 +930,8 @@ fn add(
             "{path_around} was a text and is a table with this version now"
         )));
     }
-    notes.extend(note_about_word(path, typed).filter(|_| is_typed));
-    if is_typed && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
+    notes.extend(typed.and_then(|typed| note_about_word(path, typed)));
+    if typed.is_some() && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
         let message = format!("{path} is {} now, --text writes a text", value.kind.name());
         notes.push(Note::new(message));
     }
@@ -1053,6 +1208,13 @@ impl Adding<'_, '_, '_> {
 
     fn at_end(&self, header: &str, lines: &[String]) -> Vec<Edit> {
         let tree = self.tree;
+        let next = self.place.and_then(|place| tree.children(self.around).nth(place));
+        if let Some(next) = next.and_then(|next| self.whole.lines().first_header.get(&next)) {
+            let newline = self.newline;
+            let lines: String = lines.iter().map(|line| format!("{line}{newline}")).collect();
+            let new = format!("{header}{newline}{lines}{newline}");
+            return Adding::insert(start_with_comments(tree, next.span), new);
+        }
         let of_all = self.whole.lines();
         let last = if Some(self.around) == tree.first_root() {
             of_all.tables.last()
@@ -1168,10 +1330,11 @@ fn wrapped(steps: &[Step], value: &str) -> Result<String> {
     Ok(text)
 }
 
-/// True for a map in JSON, not in YAML.
-fn is_json_map(text: &str) -> bool {
+/// True for a map or a list in JSON. What only YAML can read is none.
+fn is_json(text: &str, kind: Kind) -> bool {
+    let is_right = |tree: &Tree| tree.first_root().is_some_and(|root| tree.node(root).kind == kind);
     let json = parse_json_value(text).and_then(|tree| tree.valid().ok());
-    json.is_some_and(|tree| tree.is_json() && tree.first_root().is_some_and(|root| tree.node(root).kind == Kind::Map))
+    json.is_some_and(|tree| tree.is_json() && is_right(&tree) && tree.comments().next().is_none())
 }
 
 fn indent_of(text: &str, at: usize) -> &str {

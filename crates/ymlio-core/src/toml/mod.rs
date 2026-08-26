@@ -7,6 +7,7 @@ mod json;
 mod packages;
 mod reader;
 mod rename;
+mod replace;
 mod scalar;
 #[cfg(feature = "second-opinion")]
 pub(crate) mod second_opinion;

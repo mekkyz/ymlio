@@ -501,3 +501,70 @@ fn very_many_levels_are_refused_also_with_a_small_stack() {
     );
     place.run(&["set", "a.toml", &path, "1", "--create"]).says(0, &[]);
 }
+
+#[test]
+fn json_from_get_goes_straight_back_in() {
+    let text = "# why\n[package]\nname = 'one' # it\nsince = 2026-01-02\n\n[dependencies]\nserde = \"1\"\n\n[[bin]]\nname = \"a\"\n";
+    let place = Workplace::new(&[("Cargo.toml", text)]);
+    for path in ["", "package", "bin", "bin[0]", "dependencies"] {
+        let ran = place.run(&["get", "Cargo.toml", path, "--format", "json"]);
+        let data = ran.output.split_once("\"data\": ").unwrap().1;
+        let json = data.trim_end().strip_suffix("}\n]").unwrap();
+        place.run(&["set", "Cargo.toml", path, json]).expect(0, "", &[]);
+        assert_eq!(place.read("Cargo.toml"), text, "{path:?}");
+    }
+    let json = "{\"serde\": {\"version\": \"1.0\", \"features\": [\"derive\"]}, \"log\": \"0.4\"}";
+    place
+        .run(&["set", "Cargo.toml", "dependencies", json])
+        .says(0, &["2 lines added, 1 removed"]);
+    let new = "log = \"0.4\"\nserde = { version = \"1.0\", features = [\"derive\"] }\n";
+    assert_eq!(place.read("Cargo.toml"), text.replace("serde = \"1\"\n", new));
+    place
+        .run(&["set", "Cargo.toml", "package", "{\"since\": \"2026-01-03\"}"])
+        .says(0, &["note: Cargo.toml: 1 comment in the old value is gone"]);
+    place.run(&["set", "Cargo.toml", "package", "[1]"]).says(
+        2,
+        &[
+            "Cargo.toml: package is a table, and the new value is a list (line 2)",
+            "tip: name a key in it, or write all of it as { key = \"value\" }",
+        ],
+    );
+    place
+        .run(&["set", "Cargo.toml", "package.x", "{\"a\": null}"])
+        .says(2, &["Cargo.toml: the new value: TOML has no null, so leave it out"]);
+}
+
+#[test]
+fn a_whole_table_is_listed_and_shown_as_json() {
+    let place = place();
+    let version = "{\"version\": \"2.0.0\"}";
+    let json = [
+        "set",
+        "two/Cargo.toml",
+        "package",
+        version,
+        "--format",
+        "json",
+        "--dry-run",
+    ];
+    let ran = place.run(&json);
+    let change = "{\"file\": \"two/Cargo.toml\", \"document\": null, \"path\": \"package\", \"change\": \"changed\", \
+                  \"old\": \"name = \\\"two\\\"\\nversion = '1.0.0'\", \"old_line\": 1, \
+                  \"new\": \"version = '2.0.0'\", \"new_line\": 1}";
+    assert!(ran.code == 0 && ran.output.contains(change), "{}", ran.output);
+    place
+        .run(&["set", "*/Cargo.toml", "package", version])
+        .says(0, &["2 values in 2 files changed"]);
+    let new = TWO.replace("name = \"two\"\nversion = '1", "version = '2");
+    assert_eq!(place.read("two/Cargo.toml"), new);
+    place
+        .run(&["set", "two/Cargo.toml", "bin[*]", "{\"name\": \"a\", \"test\": true}"])
+        .says(0, &[]);
+    assert_eq!(
+        place
+            .read("two/Cargo.toml")
+            .matches("name = \"a\"\ntest = true\n")
+            .count(),
+        2
+    );
+}

@@ -18,7 +18,7 @@ use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{
     Action, Address, Change, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, SortOptions,
-    Step, Tree, with_same_sign,
+    Step, Style, Tree, with_same_sign,
 };
 
 pub(super) struct FileChange {
@@ -1010,6 +1010,10 @@ pub(super) fn is_same((before, old): (&Tree, &Path), (after, new): (&Tree, &Path
     let written = |tree: &Tree, path: &Path| {
         let found = tree.find(document, path).ok()?;
         let value = tree.node(found.value);
+        if tree.is_toml() && value.is_collection() && value.style == Style::Block {
+            // the lines of a table can stand apart
+            return Some((text_of(tree, document, path), None));
+        }
         let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
         let end = value.span.end as usize;
         let text = tree.text().get(start as usize..end)?.to_string();

@@ -23,9 +23,26 @@ use value::{is_same, is_same_number, single_as_json, value_as_json, word_as_json
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
-    parse_only_json,
+    Action, Json, Kind, Node, NodeId, Note, Path, Problem, ReadAs, SetOptions, Style, Tree, is_markdown_name,
+    is_toml_value, json, parse_only_json,
 };
+
+/// So far only the command `set` gives a whole table of TOML new contents.
+fn refuse_whole_table(tree: &Tree, path: &Path) -> Result<()> {
+    let old = tree.find(0, path).map(|found| tree.node(found.value));
+    let is_table = |old: &&Node| tree.is_toml() && old.is_collection() && old.style == Style::Block;
+    let Some(old) = old.ok().filter(is_table) else {
+        return Ok(());
+    };
+    let name = if path.is_empty() {
+        "the document".into()
+    } else {
+        path.to_string()
+    };
+    let message = format!("{name} is a table, and a table cannot be replaced as a whole");
+    let problem = Problem::new("whole-table", message, "name a key in it, or delete it first");
+    Err(problem.at(tree.place(old.span.start)).into())
+}
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
 pub(crate) fn answer(words: &[String]) -> Result<Answer> {
@@ -199,6 +216,15 @@ impl Request {
         }
         if way.creates_path {
             self.check_dots(call, source, &tree, &wanted)?;
+        }
+        if value.is_some() && tree.is_toml() {
+            let places = wanted
+                .address()
+                .map(|address| self.choice().places(&tree, None, address));
+            let places = places.transpose()?.unwrap_or_default().found;
+            for (_, place) in places.iter().filter(|(_, place)| place.found.is_some()) {
+                refuse_whole_table(&tree, &place.path)?;
+            }
         }
         if let Some(Value::Text(text)) = value
             && way.is_yaml
