@@ -14,6 +14,9 @@ What changed for users of ymlio, the newest version first.
 
 - A list of JSON in place of a list in TOML keeps the lines of the items that stay. Before, all of it was written on one line, and its
   comments were gone.
+- For TOML files, `set` names a new key as in YAML, `lint` names the pattern that finds them in a folder, and `combine --extend` says that
+  files can only be added to YAML.
+- For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
 
 ## 1.5, not released yet
 

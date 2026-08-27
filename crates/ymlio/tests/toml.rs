@@ -568,3 +568,65 @@ fn a_whole_table_is_listed_and_shown_as_json() {
         2
     );
 }
+
+#[test]
+fn a_new_key_is_named_as_in_yaml() {
+    let text = "[package]\nname = \"one\"\nkeywords = [\"a\"]\n\n[dependencies]\nserde = \"1\"\n";
+    for (words, notes) in [
+        (&["package.license", "MIT"][..], &["package.license is a new key"][..]),
+        (&["tool.x.y", "1", "tool.x.z", "2", "--create"], &["tool is a new key"]),
+        (&["x[+]", "1", "--create"], &["x is a new key"]),
+        (&["package.keywords[+]", "b"], &[]),
+        (
+            &["dependencies.serde.features[+]", "b", "--create"],
+            &["dependencies.serde was a text and is a table with this version now"],
+        ),
+    ] {
+        let place = Workplace::new(&[("a.toml", text)]);
+        let ran = place.run(&[&["set", "a.toml"], words].concat());
+        ran.says(0, &[]);
+        let said: Vec<&str> = ran
+            .messages
+            .lines()
+            .filter_map(|line| line.strip_prefix("note: a.toml: "))
+            .collect();
+        assert_eq!(said, notes, "{words:?}");
+    }
+}
+
+#[test]
+fn a_mistyped_file_a_folder_and_combine_know_toml() {
+    let place = Workplace::new(&[
+        ("one/Cargo.toml", ONE),
+        ("one/tsconfig.json", "{\"a\": 1}\n"),
+        ("one/tsconfig.yml", "a: 1\n"),
+        ("two/Cargo.toml", TWO),
+        ("a.yml", "a: 1\n"),
+    ]);
+    for (typed, meant) in [
+        ("one/Crago.toml", "one/Cargo.toml"),
+        ("one/Cargo.tmol", "one/Cargo.toml"),
+        ("one/tscnofig.json", "one/tsconfig.json"),
+        ("one/tsconfig.jsn", "one/tsconfig.json"),
+        ("one/tsconfig.yaml", "one/tsconfig.yml"),
+    ] {
+        let tip = format!("tip: did you mean ymlio get {meant} a");
+        place
+            .run(&["get", typed, "a"])
+            .says(2, &[&format!("there is no file {typed}"), &tip]);
+    }
+    let pattern = "tip: a folder means its YAML files, so name TOML with a pattern: 'two/**/Cargo.toml'";
+    place
+        .run(&["lint", "two"])
+        .says(2, &["there are no .yml or .yaml files to look at", pattern]);
+    let extend = ["combine", "a.yml", "-o", "two/Cargo.toml", "--extend"];
+    let message = "error: nothing was added to two/Cargo.toml: this is TOML, and files can only be added to YAML\n";
+    place.run(&extend).expect(2, "", &[message]);
+    assert_eq!(place.read("two/Cargo.toml"), TWO);
+    // YAML with this name gets its files as before
+    place.write("b.toml", "b: 1\n");
+    place
+        .run(&["combine", "a.yml", "-o", "b.toml", "--extend"])
+        .says(0, &[]);
+    assert_eq!(place.read("b.toml"), "b: 1\na.yml:\n  a: 1\n");
+}

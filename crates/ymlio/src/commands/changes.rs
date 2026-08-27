@@ -422,6 +422,13 @@ impl Changing<'_> {
             .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
+        let mut new: Vec<Note> = changed
+            .changes
+            .iter()
+            .filter_map(|change| new_key(tree, change))
+            .collect();
+        new.dedup();
+        changed.notes.splice(0..0, new);
         changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
     }
@@ -707,6 +714,19 @@ impl Deleted {
         }
         rounds
     }
+}
+
+/// The first key on the way to a new value of TOML that was not there. YAML has this note from the change itself.
+fn new_key(tree: &Tree, change: &Change) -> Option<Note> {
+    let is_added = tree.is_toml() && matches!(change.action, Action::Add(_));
+    let steps = change.path.steps();
+    let part = |count: usize| steps.iter().take(count).cloned().collect::<Path>();
+    let found = |count: usize| tree.find(change.document, &part(count)).ok();
+    let count = (1..=steps.len()).find(|count| is_added && found(*count).is_none())?;
+    // a version that becomes a table has its own note
+    let is_in_map = found(count - 1).is_some_and(|around| tree.node(around.value).kind == Kind::Map);
+    let is_key = steps.get(count - 1).is_some_and(|step| step.as_key().is_some());
+    (is_in_map && is_key).then(|| Note::new(format!("{} is a new key", part(count))))
 }
 
 /// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it.

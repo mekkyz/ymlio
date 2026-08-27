@@ -109,7 +109,13 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
-            let is_wanted = |entry: &str| is_known_name(entry) || is_markdown_name(name) && is_markdown_name(entry);
+            // .toml or something like .tmol
+            let can_be_toml = is_toml_name(name) || !is_known_name(name) && !is_markdown_name(name);
+            let is_wanted = |entry: &str| {
+                is_known_name(entry)
+                    || is_markdown_name(name) && is_markdown_name(entry)
+                    || can_be_toml && is_toml_name(entry)
+            };
             match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
@@ -139,10 +145,12 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
         .filter(|name| !name.contains(['\n', '\r']))
         .collect();
-    let same_start =
-        |name: &&str| name.rsplit_once('.').map(|(start, _)| start) == wrong.rsplit_once('.').map(|(start, _)| start);
-    let known = || names.iter().map(String::as_str);
-    let similar = known().find(same_start).or_else(|| closest(wrong, known()))?;
+    let mut same_start: Vec<&str> = names.iter().map(String::as_str).collect();
+    let start_of = |name: &str| name.rsplit_once('.').map(|(start, _)| start.to_string());
+    same_start.retain(|name| start_of(name) == start_of(wrong));
+    same_start.sort_unstable();
+    let same_start = closest(wrong, same_start.iter().copied()).or(same_start.first().copied());
+    let similar = same_start.or_else(|| closest(wrong, names.iter().map(String::as_str)))?;
     Some(match folder {
         Some(folder) => joined(&folder.to_string_lossy(), similar),
         None => similar.to_string(),

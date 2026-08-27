@@ -501,15 +501,20 @@ fn is_rubbish(name: &str) -> bool {
 
 /// The failure for a folder without YAML. It names the JSON and the TOML in it.
 pub(crate) fn no_yaml_in(call: &Call, word: &str) -> Failure {
-    const DEEPEST: usize = 3;
     let json = json_left_out(call, word, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());
-    let toml = name_of_toml(Path::new(word), DEEPEST).map(|name| {
-        let pattern = shell_word(&everywhere_below(word, &name));
-        format!("a folder means its YAML files, so name TOML with a pattern: {pattern}")
-    });
     Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)))
         .tip(json)
-        .tip(toml.unwrap_or_default())
+        .tip(tip_for_toml(word).unwrap_or_default())
+}
+
+/// The pattern for the TOML files in a folder, `None` if it has none.
+pub(crate) fn tip_for_toml(folder: &str) -> Option<String> {
+    const DEEPEST: usize = 3;
+    let name = name_of_toml(Path::new(folder), DEEPEST)?;
+    let pattern = shell_word(&everywhere_below(folder, &name));
+    Some(format!(
+        "a folder means its YAML files, so name TOML with a pattern: {pattern}"
+    ))
 }
 
 /// The name of the first TOML file, the ones closest to the folder first.

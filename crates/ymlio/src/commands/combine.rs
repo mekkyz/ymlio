@@ -19,7 +19,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use ymlio_core::{
-    Changed, Comment, File, Kind, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
+    Changed, Comment, File, Kind, Language, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
     combine_documents, extend, is_yaml_name, short_key,
 };
 
@@ -500,6 +500,10 @@ fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, befo
         },
     };
     extend(existing, files).map_err(|problem| {
+        if Language::of_name(output).parse(existing).is_toml() {
+            let message = format!("nothing was added to {output}: this is TOML, and files can only be added to YAML");
+            return Failure::new(message);
+        }
         let mut failure = explain_part(problem);
         for message in &mut failure.messages {
             message.text = format!("nothing was added to {output}: {}", message.text);

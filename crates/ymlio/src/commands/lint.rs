@@ -8,7 +8,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, read, settle, shown_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::is_markdown_pattern;
+use crate::search::{is_markdown_pattern, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
@@ -104,7 +104,10 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(ONLY_BY_PATTERN));
+        let toml = words.iter().find_map(|word| tip_for_toml(word));
+        return Err(Failure::new("there are no .yml or .yaml files to look at")
+            .tip(ONLY_BY_PATTERN)
+            .tip(toml.unwrap_or_default()));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();
