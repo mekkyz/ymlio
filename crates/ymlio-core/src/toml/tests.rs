@@ -653,6 +653,20 @@ fn a_new_table_looks_like_the_ones_beside_it() {
     );
 }
 
+#[test]
+fn a_new_table_goes_below_a_comment_that_ends_with_a_space() {
+    for (text, end) in [
+        ("a = 1\n# b = \n", "\n"),
+        ("a = 1\r\n# b = ", ""),
+        ("# a \t\n\n  \n", "\n\n  \n"),
+    ] {
+        let newline = if text.contains('\r') { "\r\n" } else { "\n" };
+        let new = set(text, "c.d", "1");
+        let start = text.strip_suffix(end).unwrap();
+        assert_eq!(new, format!("{start}{newline}{newline}[c]{newline}d = 1{end}"));
+    }
+}
+
 const PYTHON: &str = "[project]
 dependencies = [
     \"blinker>=1.9\",

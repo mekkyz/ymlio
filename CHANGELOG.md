@@ -18,6 +18,11 @@ What changed for users of ymlio, the newest version first.
   files can only be added to YAML.
 - For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
 
+### Fixed
+
+- `set` adds a new `[table]` also to a TOML file whose last comment ends with a space. Before, it said that this is a mistake in ymlio, and
+  wrote nothing.
+
 ## 1.5, not released yet
 
 The most important changes:
