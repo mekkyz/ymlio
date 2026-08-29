@@ -350,6 +350,8 @@ here too, and `parse=True` reads a `str` as TOML. [The page about TOML](toml.md)
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for entry in reversed(doc.paths("env")): ... doc.delete(entry.path)`.
 - [`.env` files](env.md) and [INI files](ini.md) work too. `doc.get` gives every value as a `str`, and in `doc.paths()` the values are `None`.
+- [Terraform files](terraform.md) work too. `doc.get` gives an expression such as `var.size` as the `str` `"${var.size}"`, and a block always
+  in a list, as in the JSON of Terraform. `doc.set` takes the same, and `parse=True` reads a `str` as HCL.
 - No message shows a value from the file, because it could be a password in a log.
 - The module is new and [can change with every update](stability.md), so name a fixed version in your requirements.
 

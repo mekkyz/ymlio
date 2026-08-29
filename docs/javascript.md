@@ -356,6 +356,8 @@ string here too, and `{ parse: true }` reads a string as TOML. [The page about T
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
 - [`.env` files](env.md) and [INI files](ini.md) work too. `doc.get` gives every value as a string, and in `doc.paths()` the values are `null`.
+- [Terraform files](terraform.md) work too. `doc.get` gives an expression such as `var.size` as the string `"${var.size}"`, and a block always
+  in an array, as in the JSON of Terraform. `doc.set` takes the same, and `{ parse: true }` reads a string as HCL.
 - No message shows a value from the file, because it could be a password in a log.
 - For a bundler such as esbuild, `@ymlio/cli` has to be external, because the program comes with it.
 - The module is new and [can change with every update](stability.md), so name a fixed version in your `package.json`.

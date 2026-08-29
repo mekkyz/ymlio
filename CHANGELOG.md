@@ -17,7 +17,7 @@ What changed for users of ymlio, the newest version first.
   and others that often have a token in them, only `get` shows a value.
 - They work in `.gitconfig`, `.git/config` and [`.gitmodules`](docs/ini.md#files-of-git) too, with the names that `git config` has, such as
   `remote.origin.url`.
-- The modules for Python and JavaScript read and change `.env` and INI files too.
+- The modules for Python and JavaScript read and change `.env`, INI and Terraform files too.
 - `ymlio lint FILE --repair=2` writes the second possible repair, and the message has the command for each one.
 - If you delete a service that is still in the `depends_on` of another one, a note says where. It is the same for each map and each key without
   a value.

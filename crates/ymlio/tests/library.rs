@@ -1811,3 +1811,54 @@ fn an_env_file_gives_a_value_only_to_get() {
     assert_eq!(change(&delete("SECRET")).at("text"), "export PORT=80 # x\n");
     change(&set("PORT", "[1]")).fails(".env: PORT: a .env file holds only single texts", "null", false);
 }
+
+/// An expression and a block have the form of the JSON of Terraform, so a script can write back what it has read.
+#[test]
+fn a_file_of_terraform_goes_through_a_script_and_back() {
+    const MAIN: &str = r#"module "vpc" {
+  cidr = var.cidr # keep
+  name = "p-${var.x}-$${y}"
+  size = 2
+  rule { port = 80 }
+}
+"#;
+    let ask_hcl = |text: &str, fields: &str| {
+        let text = string(text);
+        let fields = format!("\"file\": \"main.tf\", \"text\": {text}, \"document\": null, {fields}");
+        ask(&Workplace::new(&[]), &fields)
+    };
+    let change = |step: &str, parses: bool| {
+        let more = "\"create\": false, \"change_type\": false";
+        let fields = format!("\"do\": \"change\", \"steps\": [{step}], {more}, \"parse\": {parses}");
+        ask_hcl(MAIN, &fields)
+    };
+    let data = r#"{"cidr": "${var.cidr}", "name": "p-${var.x}-$${y}", "size": 2, "rule": [{"port": 80}]}"#;
+    for (path, value) in [
+        ("module.vpc[0]", data),
+        ("module.vpc", &format!("[{data}]")),
+        ("module.vpc.cidr", r#""${var.cidr}""#),
+        ("module.vpc.name", r#""p-${var.x}-$${y}""#),
+        ("module.vpc.size", "2"),
+        ("module.vpc.rule[0].port", "80"),
+    ] {
+        let answer = ask_hcl(MAIN, &format!("\"do\": \"get\", \"path\": \"{path}\""));
+        assert_eq!(answer.0.trim(), format!("{{\"value\": {value}}}"), "{path}");
+        assert_eq!(change(&set(path, value), false).at("text"), MAIN, "{path}");
+    }
+    let new = |text: &str| text.replace("80", "443").replace("var.cidr", "local.cidr");
+    let whole = format!("[{}]", new(data));
+    assert_eq!(change(&set("module.vpc", &whole), false).at("text"), new(MAIN));
+    let update = r#"{"update": "module.vpc[0]", "values": {"cidr": "${local.cidr}", "size": 3}}"#;
+    let expected = MAIN.replace("var.cidr", "local.cidr").replace("= 2", "= 3");
+    assert_eq!(change(update, false).at("text"), expected);
+    let answer = change(&set_text("module.vpc.cidr", "10.0.0.0/8"), false);
+    assert_eq!(answer.at("text"), MAIN.replace("var.cidr", "\"10.0.0.0/8\""));
+    let note = "module.vpc.cidr was an expression and is a text now";
+    assert!(answer.0.contains(note), "{}", answer.0);
+    let answer = change(&set_text("module.vpc.cidr", "f(var.a)"), true);
+    assert_eq!(answer.at("text"), MAIN.replace("var.cidr", "f(var.a)"));
+    let message = "main.tf: module.vpc.size: the new value is not valid HCL";
+    change(&set_text("module.vpc.size", "1 +"), true).fails(message, "null", false);
+    let broken = ask_hcl("a = {\n", "\"do\": \"get\", \"path\": \"a\"");
+    broken.fails("main.tf: this is not valid HCL (line 1)", "1", false);
+}
