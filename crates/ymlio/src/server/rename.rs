@@ -44,7 +44,7 @@ pub(super) fn rename(shown: &Shown, version: i64, at: usize, name: &str) -> Resu
 /// The cursor can also be right behind the key.
 fn key_at(tree: &Tree, at: usize) -> Option<(NodeId, Range<usize>)> {
     let is_broken_json = tree.json().is_named() && !tree.is_json();
-    if !tree.problems().is_empty() || is_broken_json {
+    if !tree.problems().is_empty() || is_broken_json || tree.is_hcl() {
         return None;
     }
     if tree.is_toml() {

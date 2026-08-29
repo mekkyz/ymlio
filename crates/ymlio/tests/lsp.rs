@@ -2207,13 +2207,16 @@ fn toml_has_its_findings_and_new_names_but_no_offers() {
 }
 
 #[test]
-fn env_and_ini_have_their_findings_and_no_answer_shows_a_value() {
+fn other_languages_have_their_findings_and_no_answer_shows_a_value() {
     let place = Workplace::new(&[]);
     let mut editor = start(&[]);
     for (name, text) in [
         (".env", "PORT=80\nKEY=hunter2\nKEY=hunter3\nhunter4 hunter5\n"),
         ("app.ini", "[server]\nport = 80\nport = 81\n"),
         (".npmrc", "//registry.npmjs.org/:_authToken=hunter2\n"),
+        ("main.tf", "a = \"hunter2\"\na = 1.10\nb = 1 +\n"),
+        ("x.tfvars", "version = 1.10\nkey = \"hunter2\n"),
+        ("one.tf", "a {\n  version = 1.10\n}\n"),
         // as in 1.0
         ("web.env", "port:\n  - no\n"),
     ] {
@@ -2246,6 +2249,10 @@ fn env_and_ini_have_their_findings_and_no_answer_shows_a_value() {
             }
         }
     }
+    // no command gives a name of HCL another one
+    let params = json!({"textDocument": {"uri": "file:///one.tf"}, "position": {"line": 1, "character": 3}});
+    let key = editor.request("textDocument/prepareRename", params);
+    assert!(key.get("result").is_null());
     let params = json!({"textDocument": {"uri": "file:///app.ini"}, "position": {"line": 1, "character": 2}, "newName": "ports"});
     let answer = editor.request("textDocument/rename", params);
     assert_eq!(editor.renamed(&answer), "[server]\nports = 80\nport = 81\n");
