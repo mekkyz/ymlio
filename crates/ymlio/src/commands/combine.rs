@@ -6,7 +6,8 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, read_content};
 use crate::input::{
-    STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
+    STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, is_yaml_text, note_stopped, settle,
+    without_old_header,
 };
 use crate::output::{print_text, say, say_note, say_notes, some_of};
 use crate::places::{Named, document_name};
@@ -19,7 +20,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 use ymlio_core::{
-    Changed, Comment, File, Hcl, Kind, Language, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
+    Changed, Comment, File, Kind, Language, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
     combine_documents, extend, is_yaml_name, short_key,
 };
 
@@ -156,10 +157,12 @@ fn run(call: &Call) -> Result<Answer> {
             target.output
         ));
     }
-    if Hcl::of_name(&target.output).is_some() {
+    let language = Language::of_name(&target.output);
+    if has_output && language.word() != "YAML" {
         say_note(format!(
-            "{} becomes a YAML file, although its name stands for HCL",
-            target.output
+            "{} becomes a YAML file, although its name stands for {}",
+            target.output,
+            language.word()
         ));
     }
     say_notes("combine", &changed.notes);
@@ -505,8 +508,10 @@ fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, befo
             _ => "",
         },
     };
-    if Language::of_name(output).parse(existing).is_hcl() {
-        let message = format!("nothing was added to {output}: this is HCL, and files can only be added to YAML");
+    let language = Language::of_name(output);
+    if !is_yaml_text(language, existing) {
+        let language = language.word();
+        let message = format!("nothing was added to {output}: this is {language}, and files can only be added to YAML");
         return Err(Failure::new(message));
     }
     extend(existing, files).map_err(|problem| {

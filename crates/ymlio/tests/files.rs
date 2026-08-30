@@ -1279,3 +1279,32 @@ fn a_tip_names_a_line_that_is_there() {
     place.run(&["get", "a.yml"]).says(2, &["such as a.yml:2\n"]);
     place.run(&["get", "long.yml"]).says(2, &["such as long.yml:14\n"]);
 }
+
+#[test]
+fn a_mistyped_name_gets_the_file_of_the_same_language() {
+    let files = [
+        ("Cargo.toml", "a = 1\n"),
+        ("app.ini", "a = 1\n"),
+        ("prod.env", "A=1\n"),
+        ("main.tf", "a = 1\n"),
+        ("notes.txt", "a\n"),
+    ];
+    let place = Workplace::new(&files);
+    let names = [
+        ("Crago.toml", "Cargo.toml"),
+        ("ap.ini", "app.ini"),
+        ("prd.env", "prod.env"),
+        ("mian.tf", "main.tf"),
+    ];
+    for (wrong, right) in names {
+        let tip = format!("did you mean ymlio get {right} a\n");
+        place
+            .run(&["get", wrong, "a"])
+            .says(2, &[&format!("there is no file {wrong}"), &tip]);
+    }
+    for wrong in [".npmrc", "note.toml", ".envrc.toml"] {
+        place
+            .run(&["get", wrong, "a"])
+            .says(2, &["tip: check the name and the folder you are in"]);
+    }
+}

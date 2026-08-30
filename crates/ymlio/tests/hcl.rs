@@ -339,16 +339,40 @@ fn a_sentence_says_how_to_reach_hcl() {
 }
 
 #[test]
-fn combine_never_mixes_yaml_and_hcl_without_a_word() {
-    let place = Workplace::new(&[("main.tf", MAIN), ("a.yml", "a: 1\n")]);
-    place
-        .run(&["combine", "a.yml", "-o", "main.tf", "--extend"])
-        .says(2, &["nothing was added to main.tf: this is HCL"]);
-    place.run(&["combine", "a.yml", "-o", "main.tf"]).says(2, &["--force"]);
-    assert_eq!(place.read("main.tf"), MAIN);
-    let new = ["combine", "a.yml", "-o", "new.tf"];
-    place
-        .run(&new)
-        .says(0, &["new.tf becomes a YAML file", "created new.tf"]);
-    assert_eq!(place.read("new.tf"), "a.yml:\n  a: 1\n");
+fn combine_never_mixes_yaml_and_another_language_without_a_word() {
+    let files = [
+        ("main.tf", MAIN, "HCL"),
+        ("a.toml", "a = 1\n", "TOML"),
+        (".env", "A=1\n", "a .env file"),
+        ("a.ini", "[a]\nb = 1\n", "an INI file"),
+    ];
+    for (name, text, language) in files {
+        let place = Workplace::new(&[(name, text), ("a.yml", "a: 1\n"), ("b.yml", "b: 2\n")]);
+        let ran = place.run(&["combine", "a.yml", "-o", name, "--extend"]);
+        let message = format!("nothing was added to {name}: this is {language}, and files can only be added to YAML");
+        ran.says(2, &[&message]);
+        assert!(!ran.messages.contains("tip"), "{}", ran.messages);
+        place.run(&["combine", "a.yml", "-o", name]).says(2, &["--force"]);
+        assert_eq!(place.read(name), text);
+        let note = format!("{name} becomes a YAML file, although its name stands for {language}");
+        place
+            .run(&["combine", "a.yml", "-o", name, "--force"])
+            .says(0, &[&note]);
+        assert_eq!(place.read(name), "a.yml:\n  a: 1\n");
+        place
+            .run(&["combine", "b.yml", "-o", name, "--extend"])
+            .says(0, &[&note]);
+        assert_eq!(place.read(name), "a.yml:\n  a: 1\nb.yml:\n  b: 2\n");
+    }
+    let place = Workplace::new(&[("a.yml", "a: 1\n")]);
+    for (name, is_said) in [
+        ("all.json", true),
+        ("all.yml", false),
+        ("all", false),
+        ("all.txt", false),
+    ] {
+        let ran = place.run(&["combine", "a.yml", "-o", name]);
+        let note = "becomes a YAML file, although its name stands for JSON";
+        assert_eq!(ran.messages.contains(note), is_said, "{name}: {}", ran.messages);
+    }
 }

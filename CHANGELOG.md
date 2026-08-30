@@ -31,6 +31,9 @@ What changed for users of ymlio, the newest version first.
 - A line such as `PORT=80` that gets another value is counted as changed and no longer as one line added and one removed.
 - An empty `.env` file, or one with only comments, gets `PORT=80` from `set`. Before, it was `PORT: 80`, as in YAML
   ([more](docs/stability.md)).
+- `combine -o settings.toml` has a note that the file becomes YAML, and so for each name that stands for another language. `--extend` says
+  what the file is if nothing can be added to it.
+- If you mistype the name of a TOML file, the message has the right one, as for YAML.
 
 ## 1.5, not released yet
 

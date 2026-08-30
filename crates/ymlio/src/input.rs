@@ -14,7 +14,7 @@ use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Hcl, Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_markdown_name, is_only_hcl, is_yaml_name,
+    Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_markdown_name, is_only_hcl, is_yaml_name,
     parse_named, parse_only_json, text,
 };
 
@@ -109,9 +109,10 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
-            let is_hcl = |entry: &str| Hcl::of_name(name).and(Hcl::of_name(entry)).is_some();
+            let language = Language::of_name(name);
+            let is_other = |entry: &str| !language.is_yaml() && language.word() == Language::of_name(entry).word();
             let is_page = |entry: &str| is_markdown_name(name) && is_markdown_name(entry);
-            let is_wanted = |entry: &str| is_known_name(entry) || is_page(entry) || is_hcl(entry);
+            let is_wanted = |entry: &str| is_known_name(entry) || is_page(entry) || is_other(entry);
             match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
@@ -141,8 +142,8 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
         .filter(|name| !name.contains(['\n', '\r']))
         .collect();
-    let same_start =
-        |name: &&str| name.rsplit_once('.').map(|(start, _)| start) == wrong.rsplit_once('.').map(|(start, _)| start);
+    let start = |name: &str| Some(name.rsplit_once('.')?.0.to_string()).filter(|start| !start.is_empty());
+    let same_start = |name: &&str| start(name).is_some_and(|same| start(wrong) == Some(same));
     let known = || names.iter().map(String::as_str);
     let similar = known().find(same_start).or_else(|| closest(wrong, known()))?;
     Some(match folder {
@@ -425,19 +426,27 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
     })
 }
 
+/// True for YAML and JSON, also in a file whose name stands for another language.
+pub(crate) fn is_yaml_text(language: Language, text: &str) -> bool {
+    let tree = language.parse(text);
+    !tree.is_toml() && !tree.is_hcl() && !tree.is_settings()
+}
+
 /// For commands that only know YAML.
 pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
     let language = Language::of_name(name);
     if matches!(language, Language::Yaml(_)) {
         return Ok(());
     }
-    let tree = language.parse(text);
-    let (language, only_there) = match tree.settings() {
-        Some(settings) => (settings.language(), " rename,"),
-        None if tree.is_toml() => ("TOML", " rename, sort,"),
-        None if tree.is_hcl() => ("HCL", ""),
-        None => return Ok(()),
+    if is_yaml_text(language, text) {
+        return Ok(());
+    }
+    let only_there = match language {
+        Language::Toml => " rename, sort,",
+        Language::Settings(_) => " rename,",
+        _ => "",
     };
+    let language = language.word();
     let message =
         format!("this is {language}, and only get, paths, set, delete,{only_there} lint, diff and log can read it");
     Err(Failure::new(message).in_file(name))

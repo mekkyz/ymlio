@@ -43,6 +43,17 @@ impl Language {
         matches!(self, Language::Yaml(_))
     }
 
+    /// For a message, such as `TOML` or `an INI file`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Language::Yaml(json) if json.is_named() => "JSON",
+            Language::Yaml(_) => "YAML",
+            Language::Toml => "TOML",
+            Language::Hcl(_) => "HCL",
+            Language::Settings(settings) => settings.language(),
+        }
+    }
+
     /// When a text is JSON. Never in a file of another language.
     pub fn json(self) -> Json {
         match self {
