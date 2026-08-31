@@ -803,6 +803,7 @@ pub(super) fn check_value(
     match tree.find(document, path) {
         Ok(found) => {
             check_action(call, source, tree, (document, path), found.value, options.read_as)?;
+            check_package(call, source, tree, path, found.value, (wanted, value, options.read_as))?;
             if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
                 check_collection(call, source, tree, (document, path), found.value, (wanted, value))?;
             }
@@ -878,6 +879,43 @@ fn check_action(
     Err(failure
         .tip(other)
         .tip(example(format!("{} replaces it", call.with("--yaml")))))
+}
+
+/// Whoever finds an item by the name of its package means the same package.
+fn check_package(
+    call: &Call,
+    source: &Source,
+    tree: &Tree,
+    path: &Path,
+    old: NodeId,
+    (wanted, value, read_as): (&Wanted, &str, ReadAs),
+) -> Result<()> {
+    let Wanted::Path { typed, address } = wanted else {
+        return Ok(());
+    };
+    let Some(lost) = tree.lost_package(address, old, value, read_as) else {
+        return Ok(());
+    };
+    let is_for_several = address.count_stars() > 0 || call.file().is_some_and(|file| is_several(&file));
+    let tip = match &lost.meant {
+        // another place can have other extras
+        Some(whole) if is_for_several => example(call.did_you_mean(value, whole)),
+        Some(whole) => call.did_you_mean(value, whole),
+        None if lost.is_other => {
+            let number = call.corrected(typed, &path.to_string());
+            example(format!("{number} puts another package in its place"))
+        }
+        None => format!(
+            "write the whole text, such as {}",
+            shell_word(&format!("{}>=2.0", lost.name))
+        ),
+    };
+    let message = format!(
+        "{path} is about {}, and the new text does not start with this name",
+        lost.name
+    );
+    let problem = Problem::new("other-package", message, "").at(tree.place(tree.node(old).span.start));
+    Err(Failure::from(problem).in_file(source.shown_name()).tip(tip))
 }
 
 fn check_collection(

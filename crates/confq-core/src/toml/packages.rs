@@ -1,7 +1,12 @@
 //! What Cargo and the tools of Python mean by the entries for other packages.
 
+use super::edit::new_text;
 use super::rename::means;
-use crate::path::{Path, Step};
+use super::scalar::{NORMAL, written};
+use crate::address::Address;
+use crate::editor::ReadAs;
+use crate::lines::first_break;
+use crate::path::{Path, Step, Typed};
 use crate::problem::Note;
 use crate::rename::note_about;
 use crate::suggest::path_of;
@@ -79,12 +84,17 @@ pub(crate) fn has_requirements(path: &Path) -> bool {
     }
 }
 
-/// The name in a requirement of Python, such as `click` in `click[all]>=8.1 ; python_version > "3.9"`.
-pub(crate) fn name_in(requirement: &str) -> Option<&str> {
+/// The name at the start of a requirement and the rest of it.
+fn split_name(requirement: &str) -> (&str, &str) {
     let text = requirement.trim();
     let is_part = |sign: char| sign.is_ascii_alphanumeric() || matches!(sign, '-' | '_' | '.');
     let (name, rest) = text.split_at(text.find(|sign| !is_part(sign)).unwrap_or(text.len()));
-    let rest = rest.trim_start();
+    (name, rest.trim_start())
+}
+
+/// The name in a requirement of Python, such as `click` in `click[all]>=8.1 ; python_version > "3.9"`.
+pub(crate) fn name_in(requirement: &str) -> Option<&str> {
+    let (name, rest) = split_name(requirement);
     let is_requirement = rest.is_empty() || rest.starts_with(['[', '(', '<', '>', '=', '!', '~', ';', '@']);
     (is_requirement && !name.is_empty()).then_some(name)
 }
@@ -96,6 +106,102 @@ pub(crate) fn is_about(requirement: &str, package: &str) -> bool {
         parts.map(str::to_ascii_lowercase).collect()
     };
     name_in(requirement).is_some_and(|name| letters(name) == letters(package))
+}
+
+/// The parts of a requirement, each one empty if it is not there.
+struct Requirement<'text> {
+    name: &'text str,
+    /// Such as `[all]`.
+    extras: &'text str,
+    /// Such as `>=8.1`, or an address behind an `@`.
+    version: &'text str,
+    /// Such as ` ; python_version > "3.9"`.
+    marker: &'text str,
+}
+
+impl Requirement<'_> {
+    fn of(text: &str) -> Requirement<'_> {
+        let (name, rest) = split_name(text);
+        let end = rest.find(']').filter(|_| rest.starts_with('['));
+        let (extras, rest) = rest.split_at(end.map_or(0, |end| end + 1));
+        let rest = rest.trim_start();
+        // an address can have a ; of its own
+        let start_of_marker = if rest.starts_with('@') { " ;" } else { ";" };
+        let end = rest.find(start_of_marker).unwrap_or(rest.len());
+        let version = rest.get(..end).unwrap_or_default().trim_end();
+        Requirement {
+            name,
+            extras,
+            version,
+            marker: rest.get(version.len()..).unwrap_or_default(),
+        }
+    }
+}
+
+/// The whole requirement for a new text without the name, with the extras and the marker of the old one. `None` if it is not clear.
+fn whole_requirement(old: &str, new: &str) -> Option<String> {
+    let (old, new) = (Requirement::of(old), Requirement::of(new));
+    let version = if is_version_alone(new.name) && new.extras.is_empty() && new.version.is_empty() {
+        let is_sign = |sign: &&str| old.version.strip_prefix(*sign).is_some_and(is_version_alone);
+        let sign = [">=", "==", "~="].into_iter().find(is_sign)?;
+        format!("{sign}{}", new.name)
+    } else {
+        let signs = ["<", ">", "==", "!=", "~=", "("];
+        let has_sign = signs.iter().any(|sign| new.version.starts_with(sign));
+        match new.version.strip_prefix('@') {
+            _ if !new.name.is_empty() => return None,
+            Some(address) => format!(" @ {}", address.trim_start()),
+            None if has_sign => new.version.to_string(),
+            None => return None,
+        }
+    };
+    let or_old = |new, old| if str::is_empty(new) { old } else { new };
+    let (extras, marker) = (or_old(new.extras, old.extras), or_old(new.marker, old.marker));
+    Some(format!("{}{extras}{version}{marker}", old.name))
+}
+
+/// True for `8.1`, and false for a name such as `3to2`.
+fn is_version_alone(text: &str) -> bool {
+    let mut parts = text.trim().split('.');
+    let first = parts.next().unwrap_or_default();
+    let is_number = !first.is_empty() && first.bytes().all(|digit| digit.is_ascii_digit());
+    is_number && parts.all(|part| part.bytes().all(|sign| sign.is_ascii_alphanumeric()))
+}
+
+/// A new text for the item of a package that does not start with the name of the package.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LostPackage {
+    /// The name as the file has it.
+    pub name: String,
+    /// The value that was probably meant, written as the new one.
+    pub meant: Option<String>,
+    /// True if the new text is about another package.
+    pub is_other: bool,
+}
+
+impl Tree<'_> {
+    /// Looks at a new value for an item that was found by its package, as with `project.dependencies[name=click]`.
+    /// `None` if it can be written.
+    pub fn lost_package(&self, address: &Address, item: NodeId, value: &str, read_as: ReadAs) -> Option<LostPackage> {
+        let wanted = match address.0.last()? {
+            Typed::Item { key, value } if self.is_toml() && key == "name" => value,
+            _ => return None,
+        };
+        let old = self.value(item);
+        if self.node(item).is_collection() || !is_about(&old, wanted) {
+            return None;
+        }
+        let new = new_text(self, item, value, read_as).filter(|new| !is_about(new, wanted))?;
+        let meant = whole_requirement(&old, &new).map(|whole| match read_as {
+            ReadAs::Yaml => written(&whole, NORMAL, first_break(self.text())),
+            _ => whole,
+        });
+        Some(LostPackage {
+            name: name_in(&old)?.to_string(),
+            is_other: name_in(&new).is_some_and(|name| !is_version_alone(name)),
+            meant,
+        })
+    }
 }
 
 /// Where a new name belongs if all names are in order, such as in a sorted `[dependencies]`.
@@ -161,6 +267,41 @@ mod tests {
         ] {
             let path: Path = path.parse().unwrap();
             assert_eq!(with_same_sign(&path, old, new).as_deref(), expected, "{path} {old}");
+        }
+    }
+
+    #[test]
+    fn a_new_version_alone_becomes_a_whole_requirement() {
+        for (old, new, expected) in [
+            ("click>=8.1", ">=9", Some("click>=9")),
+            ("httpx[http2] >=0.27, <1", ">= 0.28", Some("httpx[http2]>= 0.28")),
+            (
+                "a[x]>=1 ; python_version < '3.9'",
+                "==2",
+                Some("a[x]==2 ; python_version < '3.9'"),
+            ),
+            (
+                "a>=1; sys_platform == 'linux'",
+                "[y]~=2.0;extra == 'z'",
+                Some("a[y]~=2.0;extra == 'z'"),
+            ),
+            (
+                "a @ https://b.c/d;e.zip ; os_name == 'nt'",
+                ">2",
+                Some("a>2 ; os_name == 'nt'"),
+            ),
+            ("a>=1", "@https://b.c/d.zip", Some("a @ https://b.c/d.zip")),
+            ("a>=1.0", "2.1rc1", Some("a>=2.1rc1")),
+            ("a~=1.0 ; x", "2", Some("a~=2 ; x")),
+            ("a", "2", None),
+            ("a>=1, <2", "2", None),
+            ("a!=1", "2", None),
+            ("a>=1", "=2", None),
+            ("a>=1", "b>=2", None),
+            ("a>=1", "3to2", None),
+            ("a>=1", "", None),
+        ] {
+            assert_eq!(whole_requirement(old, new).as_deref(), expected, "{old} {new}");
         }
     }
 

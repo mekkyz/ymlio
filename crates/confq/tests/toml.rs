@@ -327,6 +327,47 @@ fn a_package_has_the_same_path_in_every_form() {
 }
 
 #[test]
+fn a_new_text_keeps_the_name_of_its_package() {
+    let python = "[project]\ndependencies = [\n  \"rich\",\n  \"click[x]>=8 ; python_version < '3.9'\",\n]\n";
+    let place = Workplace::new(&[("pyproject.toml", python), ("b/pyproject.toml", python)]);
+    let path = "project.dependencies[name=click]";
+    let stops = |words: &[&str], tip: &str| {
+        let ran = place.run(&[&["set"], words].concat());
+        let message = "project.dependencies[1] is about click, and the new text does not start with this name (line 4)";
+        ran.expect(2, "", &[message, &format!("tip: {tip}")]);
+        assert_eq!(place.read("pyproject.toml"), python);
+        assert_eq!(place.read("b/pyproject.toml"), python);
+    };
+    let file = "pyproject.toml";
+    let whole = "\"click[x]>=9 ; python_version < '3.9'\"";
+    let meant = format!("did you mean confq set pyproject.toml '{path}' {whole}");
+    stops(&[file, path, ">=9"], &meant);
+    stops(&[file, path, "9"], &meant);
+    stops(&[file, path, ">=9", "--text"], &format!("{meant} --text"));
+    stops(
+        &[file, path, "\">=9\"", "--yaml"],
+        "did you mean confq set pyproject.toml",
+    );
+    stops(&["**/pyproject.toml", path, ">=9"], "did you mean confq set");
+    stops(&[file, "project[*][name=click]", ">=9"], "did you mean confq set");
+    stops(
+        &[file, path, "flask>=3"],
+        "confq set pyproject.toml 'project.dependencies[1]' 'flask>=3' puts another package in its place",
+    );
+    stops(&[file, path, "=9"], "write the whole text, such as 'click>=2.0'");
+    // the tip works as it is
+    let fixed = "click[x]>=9 ; python_version < '3.9'";
+    place.run(&["set", file, path, fixed]).says(0, &["1 line changed"]);
+    assert_eq!(place.read(file), python.replace("=8", "=9"));
+    // a number means the item, whatever is there
+    place.run(&["set", file, "project.dependencies[1]", ">=9"]).says(0, &[]);
+    assert_eq!(
+        place.read(file),
+        "[project]\ndependencies = [\n  \"rich\",\n  \">=9\",\n]\n"
+    );
+}
+
+#[test]
 fn one_version_for_many_packages_leaves_their_signs() {
     let cargo = "[workspace.dependencies]\na = { version = \"=1.1.0\", path = \"a\" }\nb = { version = \"1.1.0\", path = \"b\" }\n\
                  log = { version = \"0.4\" }\n\n[workspace.dependencies.c]\nversion = '~1.1.0'\npath = \"c\"\n";

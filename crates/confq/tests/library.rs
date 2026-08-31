@@ -1432,6 +1432,21 @@ fn what_toml_cannot_hold_is_an_error_with_a_code() {
 }
 
 #[test]
+fn a_new_text_for_a_package_has_its_name() {
+    let text = "[project]\ndependencies = [\"click>=8 ; os_name == 'hunter2'\"]\n";
+    let path = "project.dependencies[name=click]";
+    let message =
+        "a.toml: project.dependencies[0] is about click, and the new text does not start with this name (line 2)";
+    for (new, arguments) in [(">=9", ""), ("\">=9\"", "parse=True"), ("flask>=9", "change_type=True")] {
+        let answer = change_toml(text, &set_text(path, new), arguments);
+        answer.fails(message, "2", false);
+        assert_eq!(answer.at("error.code"), "wrong-value");
+    }
+    let done = change_toml(text, &set_text(path, "Click>=9"), "");
+    assert_eq!(done.at("text"), "[project]\ndependencies = [\"Click>=9\"]\n");
+}
+
+#[test]
 fn no_message_about_toml_has_a_value() {
     let mut count = 0;
     for text in [

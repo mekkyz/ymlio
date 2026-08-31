@@ -368,6 +368,14 @@ fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> 
     }
 }
 
+/// What a new value is as a text. `None` for a list or a table, and for a broken one.
+pub(super) fn new_text(tree: &Tree, old: NodeId, value: &str, read_as: ReadAs) -> Option<String> {
+    match new_value(tree, Some(old), value, read_as).ok()?.data {
+        Data::Single(_, text) => Some(text),
+        _ => None,
+    }
+}
+
 fn replace(
     tree: &Tree,
     path: &Path,

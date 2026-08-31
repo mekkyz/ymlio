@@ -174,6 +174,9 @@ $ confq set pyproject.toml 'project.dependencies[name=httpx]' 'httpx[http2]>=0.2
 dry run, nothing was written (2 lines added, 1 removed, 9 stay exactly as they are)
 ```
 
+`[name=httpx]` only takes a text about the same package. With `'>=0.28'` alone it stops, and the tip shows the whole text.
+A number such as `[1]` takes any text.
+
 ```console
 $ confq delete pyproject.toml 'project.dependencies[name=rich]' tool.black --dry-run
 --- pyproject.toml
