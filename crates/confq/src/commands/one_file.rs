@@ -474,6 +474,7 @@ impl Changing<'_> {
             }
         }
         notes.extend(deleted.still_there(self.tree, &after.text));
+        notes.extend(self.packages_twice(&written, &after.changes));
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),

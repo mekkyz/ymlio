@@ -368,6 +368,59 @@ fn a_new_text_keeps_the_name_of_its_package() {
 }
 
 #[test]
+fn a_second_item_for_a_package_gets_a_note() {
+    let python = "[project]\ndependencies = [\n  \"rich\",\n  \"Click[x]>=8\",\n]\nkeywords = [\"click\"]\n";
+    let place = Workplace::new(&[("pyproject.toml", python)]);
+    let (file, new) = ("pyproject.toml", "project.dependencies[+]");
+    let note = "note: pyproject.toml: line 4: project.dependencies has Click already, \
+                confq set pyproject.toml 'project.dependencies[1]' 'click[x]>=9' changes that one";
+    let trial = place.run(&["set", file, new, "click>=9", "-n"]);
+    trial.says(0, &[note]);
+    assert!(!trial.messages.contains("confq delete"), "{}", trial.messages);
+    let undo = "confq delete pyproject.toml 'project.dependencies[2]' removes the new one";
+    let written = python.replace("x]>=8\",\n", "x]>=8\",\n  \"click>=9\",\n");
+    for more in [&[][..], &["--format", "json"]] {
+        place.write(file, python);
+        let ran = place.run(&[&["set", file, new, "click>=9"], more].concat());
+        ran.says(0, &[&format!("{note}, and {undo}")]);
+        assert_eq!(place.read(file), written);
+    }
+    place.write(file, python);
+    // keywords is no list of packages
+    let ran = place.run(&["set", file, "project[*][+]", "click>=9"]);
+    assert_eq!(
+        (ran.code, ran.messages.matches("already").count()),
+        (0, 1),
+        "{}",
+        ran.messages
+    );
+    // both commands work as they are
+    place.write(file, &written);
+    place
+        .run(&["set", file, "project.dependencies[1]", "click[x]>=9"])
+        .says(0, &[]);
+    place.run(&["delete", file, "project.dependencies[2]"]).says(0, &[]);
+    assert_eq!(place.read(file), python.replace("Click[x]>=8", "click[x]>=9"));
+    // a later step moves the numbers, and two new ones are meant
+    place.write(file, "[project]\ndependencies = [\"click>=8\", \"rich\"]\n");
+    let moved = "confq set pyproject.toml 'project.dependencies[1]' 'click>=9' changes that one, \
+                 and confq delete pyproject.toml 'project.dependencies[2]' removes";
+    place
+        .run(&["set", file, new, "click>=9", new, "attrs"])
+        .says(0, &[moved]);
+    let both = [
+        "set",
+        file,
+        new,
+        "httpx>=1 ; os_name == 'nt'",
+        new,
+        "httpx>=2 ; os_name != 'nt'",
+    ];
+    let ran = place.run(&both);
+    assert!(ran.code == 0 && !ran.messages.contains("already"), "{}", ran.messages);
+}
+
+#[test]
 fn one_version_for_many_packages_leaves_their_signs() {
     let cargo = "[workspace.dependencies]\na = { version = \"=1.1.0\", path = \"a\" }\nb = { version = \"1.1.0\", path = \"b\" }\n\
                  log = { version = \"0.4\" }\n\n[workspace.dependencies.c]\nversion = '~1.1.0'\npath = \"c\"\n";

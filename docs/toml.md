@@ -175,7 +175,8 @@ dry run, nothing was written (2 lines added, 1 removed, 9 stay exactly as they a
 ```
 
 `[name=httpx]` only takes a text about the same package. With `'>=0.28'` alone it stops, and the tip shows the whole text.
-A number such as `[1]` takes any text.
+A number such as `[1]` takes any text. `[+]` with a package that is there already adds a second line, because two lines with different
+markers are allowed, and a note names the first one with the command that changes it.
 
 ```console
 $ confq delete pyproject.toml 'project.dependencies[name=rich]' tool.black --dry-run

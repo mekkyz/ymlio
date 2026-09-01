@@ -2,6 +2,7 @@
 
 use super::language::Language;
 use crate::failure::{Cause, Failure, Message};
+use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::{Advice, Note, json};
 
@@ -167,8 +168,9 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
 pub(super) fn note_text(note: &Note, language: Language) -> String {
     let parse = language.switch("parse");
     // a comment comes last, and so does a tip for the shell
-    let ends = [": #", ": //", ": /*", ", and in bash"]
-        .iter()
+    let command = format!(", {PROGRAM} set ");
+    let ends = [": #", ": //", ": /*", ", and in bash", &command]
+        .into_iter()
         .filter_map(|end| note.message.find(end));
     let text = ends.min().and_then(|end| note.message.get(..end));
     let text = text.unwrap_or(&note.message);

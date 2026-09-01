@@ -4,13 +4,15 @@ use super::edit::new_text;
 use super::rename::means;
 use super::scalar::{NORMAL, written};
 use crate::address::Address;
+use crate::change::{Action, Change};
 use crate::editor::ReadAs;
 use crate::lines::first_break;
 use crate::path::{Path, Step, Typed};
 use crate::problem::Note;
 use crate::rename::note_about;
 use crate::suggest::path_of;
-use crate::tree::{NodeId, Tree};
+use crate::text::Place;
+use crate::tree::{Kind, NodeId, Tree};
 
 /// The keys that can stand beside a `version`, in Cargo or in Poetry. `workspace` is not one of them.
 const BESIDE_VERSION: [&str; 20] = [
@@ -136,9 +138,17 @@ impl Requirement<'_> {
             marker: rest.get(version.len()..).unwrap_or_default(),
         }
     }
+
+    /// With the extras and the marker of the old one if this one has none.
+    fn after(&self, old: &Requirement, name: &str, version: &str) -> String {
+        let or_old = |new, old| if str::is_empty(new) { old } else { new };
+        let (extras, marker) = (or_old(self.extras, old.extras), or_old(self.marker, old.marker));
+        let space = if version.starts_with('@') { " " } else { "" };
+        format!("{name}{extras}{space}{version}{marker}")
+    }
 }
 
-/// The whole requirement for a new text without the name, with the extras and the marker of the old one. `None` if it is not clear.
+/// The whole requirement for a new text without the name. `None` if it is not clear.
 fn whole_requirement(old: &str, new: &str) -> Option<String> {
     let (old, new) = (Requirement::of(old), Requirement::of(new));
     let version = if is_version_alone(new.name) && new.extras.is_empty() && new.version.is_empty() {
@@ -146,18 +156,14 @@ fn whole_requirement(old: &str, new: &str) -> Option<String> {
         let sign = [">=", "==", "~="].into_iter().find(is_sign)?;
         format!("{sign}{}", new.name)
     } else {
-        let signs = ["<", ">", "==", "!=", "~=", "("];
+        let signs = ["<", ">", "==", "!=", "~=", "(", "@"];
         let has_sign = signs.iter().any(|sign| new.version.starts_with(sign));
-        match new.version.strip_prefix('@') {
-            _ if !new.name.is_empty() => return None,
-            Some(address) => format!(" @ {}", address.trim_start()),
-            None if has_sign => new.version.to_string(),
-            None => return None,
+        if !has_sign || !new.name.is_empty() {
+            return None;
         }
+        new.version.to_string()
     };
-    let or_old = |new, old| if str::is_empty(new) { old } else { new };
-    let (extras, marker) = (or_old(new.extras, old.extras), or_old(new.marker, old.marker));
-    Some(format!("{}{extras}{version}{marker}", old.name))
+    Some(new.after(&old, old.name, &version))
 }
 
 /// True for `8.1`, and false for a name such as `3to2`.
@@ -179,7 +185,55 @@ pub struct LostPackage {
     pub is_other: bool,
 }
 
+/// An item about a package that is there already, for a new one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SamePackage {
+    /// The name as the old item has it.
+    pub name: String,
+    /// The place of the old item in the text before the change.
+    pub place: Place,
+    /// The path of the old item in the new text.
+    pub old: Path,
+    /// The path of the new item.
+    pub new: Path,
+    /// The new text for the old item, with its extras and its marker.
+    pub text: String,
+}
+
 impl Tree<'_> {
+    /// The first item about the package of a new one in the same list, such as `project.dependencies`.
+    pub fn same_package(&self, after: &Tree, change: &Change) -> Option<SamePackage> {
+        let Action::Add(added) = &change.action else {
+            return None;
+        };
+        let (list, _) = change.path.split_last()?;
+        if !self.is_toml() || !has_requirements(&list) {
+            return None;
+        }
+        let items = |tree: &Tree| -> Option<Vec<NodeId>> {
+            let list = tree.find(change.document, &list).ok()?.value;
+            (tree.node(list).kind == Kind::List).then(|| tree.children(list).collect())
+        };
+        let (before, now) = (items(self)?, items(after)?);
+        // a later step can have moved it
+        let is_new = |item: &NodeId| after.raw(after.node(*item).span) == added;
+        let new = now.iter().rposition(is_new)?;
+        let new_text = after.value(*now.get(new)?);
+        let package = name_in(&new_text)?;
+        let item = *before.iter().find(|item| is_about(&self.value(**item), package))?;
+        let text = self.value(item);
+        let mut others = now.iter().enumerate().filter(|(number, _)| *number != new);
+        let (old, _) = others.find(|(_, item)| after.value(**item) == text)?;
+        let (requirement, old_one) = (Requirement::of(&new_text), Requirement::of(&text));
+        Some(SamePackage {
+            name: old_one.name.to_string(),
+            place: self.place_of(item),
+            old: list.join(Step::Index(old)),
+            new: list.join(Step::Index(new)),
+            text: requirement.after(&old_one, requirement.name, requirement.version),
+        })
+    }
+
     /// Looks at a new value for an item that was found by its package, as with `project.dependencies[name=click]`.
     /// `None` if it can be written.
     pub fn lost_package(&self, address: &Address, item: NodeId, value: &str, read_as: ReadAs) -> Option<LostPackage> {
@@ -290,7 +344,7 @@ mod tests {
                 ">2",
                 Some("a>2 ; os_name == 'nt'"),
             ),
-            ("a>=1", "@https://b.c/d.zip", Some("a @ https://b.c/d.zip")),
+            ("a>=1", "@ https://b.c/d.zip", Some("a @ https://b.c/d.zip")),
             ("a>=1.0", "2.1rc1", Some("a>=2.1rc1")),
             ("a~=1.0 ; x", "2", Some("a~=2 ; x")),
             ("a", "2", None),

@@ -1442,6 +1442,9 @@ fn a_new_text_for_a_package_has_its_name() {
         answer.fails(message, "2", false);
         assert_eq!(answer.at("error.code"), "wrong-value");
     }
+    let twice = change_toml(text, &set_text("project.dependencies[+]", "click>=9"), "");
+    assert_eq!(twice.messages(), ["a.toml: project.dependencies has click already"]);
+    assert_eq!(twice.at("notes[0].line"), "2");
     let done = change_toml(text, &set_text(path, "Click>=9"), "");
     assert_eq!(done.at("text"), "[project]\ndependencies = [\"Click>=9\"]\n");
 }

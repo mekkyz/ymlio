@@ -424,8 +424,33 @@ impl Changing<'_> {
             .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
+        if tree.is_toml() {
+            changed
+                .notes
+                .extend(self.packages_twice(&tree.read_again(&changed.text), &changed.changes));
+        }
         changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
+    }
+
+    /// Two items about one package are allowed, with different markers, but often only one is meant.
+    pub(super) fn packages_twice(&self, after: &Tree, changes: &[Change]) -> Vec<Note> {
+        let command = |name: &str, path: &Path| {
+            let words = [&self.source.name, &path.to_string()].map(|word| shell_word(word));
+            format!("{PROGRAM} {name} {}", words.join(" "))
+        };
+        let note = |change: &Change| {
+            let same = self.tree.same_package(after, change)?;
+            let (list, _) = same.old.split_last()?;
+            let set = format!("{} {}", command("set", &same.old), shell_word(&same.text));
+            let undo = match self.request.is_trial {
+                true => String::new(),
+                false => format!(", and {} removes the new one", command("delete", &same.new)),
+            };
+            let message = format!("{list} has {} already, {set} changes that one{undo}", same.name);
+            Some(Note::new(message).at(same.place))
+        };
+        changes.iter().filter_map(note).collect()
     }
 
     /// The paths of all steps belong to the text before the call, so all of them are sorted together.

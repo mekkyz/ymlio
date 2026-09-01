@@ -17,7 +17,7 @@ mod tests;
 pub(crate) use edit::{Target, delete, finish, set};
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
-pub use packages::{LostPackage, is_package as is_package_in_toml, with_same_sign};
+pub use packages::{LostPackage, SamePackage, is_package as is_package_in_toml, with_same_sign};
 pub(crate) use packages::{has_requirements, is_about, name_in};
 pub(crate) use reader::parse_toml;
 pub(crate) use rename::rename;
