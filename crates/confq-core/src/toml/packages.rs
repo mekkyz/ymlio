@@ -1,7 +1,8 @@
 //! What Cargo and the tools of Python mean by the entries for other packages.
 
 use super::edit::new_text;
-use super::rename::means;
+use super::parse_toml;
+use super::rename::package_of;
 use super::scalar::{NORMAL, written};
 use crate::address::Address;
 use crate::change::{Action, Change};
@@ -10,9 +11,9 @@ use crate::lines::first_break;
 use crate::path::{Path, Step, Typed};
 use crate::problem::Note;
 use crate::rename::note_about;
-use crate::suggest::path_of;
 use crate::text::Place;
 use crate::tree::{Kind, NodeId, Tree};
+use std::collections::{HashMap, HashSet};
 
 /// The keys that can stand beside a `version`, in Cargo or in Poetry. `workspace` is not one of them.
 const BESIDE_VERSION: [&str; 20] = [
@@ -277,28 +278,50 @@ pub(super) fn place_of_requirement(tree: &Tree, list: NodeId, path: &Path, new: 
     (has_requirements(path) && names.len() > 1 && place < names.len()).then_some(place)
 }
 
-/// Cargo refuses a file if `[features]` names a package that is gone.
-pub(super) fn note_about_features(tree: &Tree, path: &Path, after: &Tree) -> Option<Note> {
-    let (_, last) = path.split_last().filter(|_| is_package(path))?;
-    let name = last.as_key()?;
-    let is_there = |id: NodeId| {
-        let is_name = after.parent(id).is_some_and(|map| {
-            after
-                .entry(map, name)
-                .is_ok_and(|entry| entry.is_some_and(|(_, value)| value == id))
-        });
-        is_name && is_package(&path_of(after, id))
-    };
-    // it can be in [dev-dependencies] too
-    let mut others = after.roots().flat_map(|root| after.below(root));
-    if others.any(is_there) {
-        return None;
+/// The name in the path of a package.
+pub(super) fn package_in(path: &Path) -> Option<&str> {
+    path.steps().last().filter(|_| is_package(path)).and_then(Step::as_key)
+}
+
+/// What `[features]` of a `Cargo.toml` names, for packages that are gone.
+pub(super) struct Features<'tree, 'text> {
+    tree: &'tree Tree<'text>,
+    /// The places of each name, also of the package in `name/std`.
+    names: HashMap<String, Vec<NodeId>>,
+    /// The packages that are still there, in any table.
+    packages: HashSet<String>,
+}
+
+impl<'tree, 'text> Features<'tree, 'text> {
+    /// `None` if there are none.
+    pub(super) fn new(tree: &'tree Tree<'text>, after: &str, is_left: impl Fn(NodeId) -> bool) -> Option<Self> {
+        let (_, features) = tree.entry(tree.first_root()?, "features").ok()??;
+        let after = parse_toml(after);
+        let mut packages = HashSet::new();
+        for id in after.roots().flat_map(|root| after.below(root)) {
+            let tables = after
+                .entries(id)
+                .filter(|(key, _)| is_for_dependencies(&after.value(*key)));
+            for (_, table) in tables {
+                packages.extend(after.entries(table).map(|(name, _)| after.value(name).into_owned()));
+            }
+        }
+        let mut names: HashMap<String, Vec<NodeId>> = HashMap::new();
+        let is_name = |id: &NodeId| tree.node(*id).kind == Kind::Scalar && is_left(*id);
+        for id in tree.below(features).filter(is_name) {
+            let text = tree.value(id);
+            for name in HashSet::from([&*text, package_of(&text)]) {
+                names.entry(name.to_string()).or_default().push(id);
+            }
+        }
+        Some(Features { tree, names, packages })
     }
-    let is_in_features = |id: NodeId| {
-        let path = path_of(tree, id);
-        path.steps().first().and_then(Step::as_key) == Some("features")
-    };
-    note_about((tree, tree), name, |id| is_in_features(id) && means(tree, id, name))
+
+    /// Cargo refuses a file if a feature names a package that is gone.
+    pub(super) fn note(&self, name: &str) -> Option<Note> {
+        let places = self.names.get(name).filter(|_| !self.packages.contains(name))?;
+        note_about((self.tree, self.tree), name, places.iter().copied())
+    }
 }
 
 #[cfg(test)]

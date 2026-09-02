@@ -342,13 +342,17 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
     let left_out: HashSet<NodeId> = keys.iter().flat_map(twice).collect();
     let name = tree.value(keys.first()?.id);
     let is_name = |id: NodeId| tree.node(id).kind == Kind::Scalar && tree.value(id) == name && !left_out.contains(&id);
-    note_about((tree, after), &name, is_name)
+    let names = tree.roots().flat_map(|root| tree.below(root));
+    note_about((tree, after), &name, names.filter(|id| is_name(*id)))
 }
 
 /// The places that `is_name` finds.
-pub(crate) fn note_about((tree, after): (&Tree, &Tree), name: &str, is_name: impl Fn(NodeId) -> bool) -> Option<Note> {
+pub(crate) fn note_about(
+    (tree, after): (&Tree, &Tree),
+    name: &str,
+    mut found: impl Iterator<Item = NodeId>,
+) -> Option<Note> {
     const MOST_SHOWN: usize = 5;
-    let mut found = tree.roots().flat_map(|root| tree.below(root)).filter(|id| is_name(*id));
     let places: Vec<NodeId> = found.by_ref().take(MOST_SHOWN).collect();
     let first = *places.first()?;
     let names: Vec<String> = places.iter().map(|id| path_of(after, *id).to_string()).collect();

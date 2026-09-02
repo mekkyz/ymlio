@@ -360,8 +360,8 @@ Before a file is written, the new text is read twice, by confq and by
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
-- `delete` of many places of one file in one call is slow, because each one is checked on its own: twice the places take four times as long.
-  The same goes for `set` with hundreds of paths. `set` with `[*]` or `[**]` is quick.
+- `set` with hundreds of paths in one call is slow, because each one is checked on its own: twice the paths take four times as long.
+  `set` with `[*]` or `[**]` is quick, and so is `delete`.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
 - A whole table such as `[dependencies]` cannot be replaced, only the values in it.
 - In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.

@@ -415,7 +415,9 @@ impl Changing<'_> {
             }
         }
         self.sort(&sorted, &mut editor)?;
-        deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
+        deleted
+            .delete(&mut editor, request.has_star() || tree.is_toml())
+            .map_err(in_file)?;
         editor.keep_aliases();
         let mut changed = editor.finish().map_err(in_file)?;
         let elsewhere = changed
@@ -682,7 +684,7 @@ impl Deleted {
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
-    pub(super) fn delete(&self, editor: &mut Editor, has_star: bool) -> confq_core::Result<()> {
+    pub(super) fn delete(&self, editor: &mut Editor, is_at_once: bool) -> confq_core::Result<()> {
         if let Some((line, column)) = self.double {
             // no number of a list item changes, because this is an entry of a map
             editor.delete_on_line(line, column)?;
@@ -695,7 +697,7 @@ impl Deleted {
             Ok(editor)
         };
         let (from_end, rounds) = (vec![self.in_one_round()], self.in_rounds());
-        let (first, second) = if has_star {
+        let (first, second) = if is_at_once {
             // thousands of entries in rounds of their own would take minutes
             (from_end, vec![rounds.concat()])
         } else {

@@ -17,7 +17,7 @@ use crate::toml;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use crate::write::is_json;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A problem comes with the number of its document.
@@ -126,10 +126,7 @@ impl Editor<'_> {
         Ok(self)
     }
 
-    /// Up to `most` places change at once, and the ones that touch them in the next round. After a problem, nothing is changed.
-    fn set_in_toml(&mut self, step: &SetStep, mut most: usize) -> Result<&mut Self> {
-        let before = self.clone();
-        let document = |number: usize| step.places.get(number).map_or(0, |(document, _)| *document);
+    fn set_in_toml(&mut self, step: &SetStep, most: usize) -> Result<&mut Self> {
         let target = |number: &usize| {
             let (_, path) = step.places.get(*number)?;
             let value = step.values.get(*number).or(step.values.first())?;
@@ -139,33 +136,55 @@ impl Editor<'_> {
                 value,
             })
         };
-        let mut remarks = BTreeMap::new();
-        let mut open: Vec<usize> = (0..step.places.len()).collect();
-        while !open.is_empty() {
-            let now = open.get(..most.min(open.len())).unwrap_or_default();
+        self.in_toml(&step.places, most, |text, now| {
             let targets: Vec<_> = now.iter().filter_map(target).collect();
             if targets.len() < now.len() {
-                *self = before;
                 return Err((0, empty_value()));
             }
-            match toml::set(&self.text, &targets, step.options) {
+            toml::set(text, &targets, step.options)
+        })
+    }
+
+    fn delete_in_toml(&mut self, places: &[(usize, Path)], most: usize) -> Result<&mut Self> {
+        self.in_toml(places, most, |text, now| {
+            let paths = now.iter().filter_map(|number| Some((*number, &places.get(*number)?.1)));
+            toml::delete(text, &paths.collect::<Vec<_>>())
+        })
+    }
+
+    /// Up to `most` places change at once, and the ones that need the new text in the next round. After a problem, nothing is
+    /// changed.
+    fn in_toml(
+        &mut self,
+        places: &[(usize, Path)],
+        mut most: usize,
+        change: impl Fn(&str, &[usize]) -> Result<Option<toml::Round>>,
+    ) -> Result<&mut Self> {
+        let before = self.clone();
+        let mut remarks = BTreeMap::new();
+        let mut open: Vec<usize> = (0..places.len()).collect();
+        while !open.is_empty() {
+            let count = most.min(open.len());
+            match change(&self.text, open.get(..count).unwrap_or_default()) {
                 Ok(Some(round)) => {
+                    for (number, change, mut notes) in round.done {
+                        for note in &mut notes {
+                            note.place = note.place.map(|place| self.moves.true_place(place));
+                        }
+                        remarks.insert(number, (change, notes));
+                    }
                     self.moves.add(&self.text, &round.edits);
                     self.text = round.text;
                     self.checked += round.checked;
-                    let done = round.done.into_iter();
-                    remarks.extend(done.map(|(number, change, notes)| (number, (change, notes))));
-                    open = round
-                        .rest
-                        .into_iter()
-                        .chain(open.into_iter().skip(targets.len()))
-                        .collect();
+                    open = round.rest.into_iter().chain(open.into_iter().skip(count)).collect();
                 }
-                Ok(None) => most = 1,
+                // the one with the problem is found with half of them
+                Ok(None) => most = (count / 2).max(1),
                 Err((number, problem)) => {
                     let problem = self.moves.true_problem(problem);
                     *self = before;
-                    return Err((document(number), problem));
+                    let document = places.get(number).map_or(0, |(document, _)| *document);
+                    return Err((document, problem));
                 }
             }
         }
@@ -180,10 +199,13 @@ impl Editor<'_> {
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
         if self.is_toml() {
             // what is in a table goes with it
-            let is_in = |inner: &Path, outer: &Path| inner != outer && inner.steps().starts_with(outer.steps());
-            let is_outer = |place: &&(usize, Path)| !places.iter().any(|(_, other)| is_in(&place.1, other));
+            let all: HashSet<&[Step]> = places.iter().map(|(_, path)| path.steps()).collect();
+            let is_outer = |(_, path): &&(usize, Path)| {
+                let mut around = (0..path.steps().len()).filter_map(|depth| path.steps().get(..depth));
+                !around.any(|around| all.contains(around))
+            };
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
-            return self.step_in_toml(&places, |text, _, path| toml::delete(text, path));
+            return self.delete_in_toml(&places, usize::MAX);
         }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
@@ -1322,6 +1344,52 @@ mod tests {
     }
 
     #[test]
+    fn many_deletes_in_toml_give_the_same_text_as_one_after_the_other() {
+        const MORE: [&str; 6] = [
+            "# mine\na = 1\nb = 2\n\n# c\nc = 3\n\n\nd = 4 # d\n\n# e\n\ne = 5\nf = 6\n\n# end\n",
+            "[t]\n\na = 1\n\nb = 2\nc = 3\n\n\n# d\nd = 4\n\n[u]\na = 1\n# below\n[v]\n# w\n\n# x\n[w.a]\nb = 1\n\n\n",
+            "l = [1, 2, # two\n  3, 4,\n  # five\n  5,\n  6, 7 # seven\n]\nm = [ 1 , 2 , 3 ]\nn = [\n  1,\n\n  2\n]\n",
+            "a = { b.c = 1, b.d = 2, e = 3, f.g.h = 4, f.g.i = 5 }\nb.a.c = 1\nb.a.d = 2\n\nb.b = 1\n",
+            "[[i]]\nx = 1\n\n[[i]]\nx = 2\n[i.y]\nz = 1\n# z\n\n[[i]]\n# only\n\n[k.i]\nx = 1\n\n[k]\nx = 2\n",
+            "\r\n[a]\r\nx = 1\r\n\r\n\r\n[b]\r\ny = [1, 2]\r\nz = { a = 1, b = 2 }\r\n",
+        ];
+        let paths = [
+            "[*]",
+            "[*][*]",
+            "[*][*][*]",
+            "[*][*][*][*]",
+            "[**].a",
+            "[**].x",
+            "[**].name",
+            "[**].c",
+        ];
+        let mut count = 0;
+        for text in MORE.iter().chain(&TOML) {
+            let tree = crate::toml::parse_toml(text).valid().unwrap();
+            for path in paths {
+                let from_start = every(&tree, path);
+                let from_end: Vec<_> = from_start.iter().rev().cloned().collect();
+                let half = |start: usize| from_end.iter().skip(start).step_by(2).cloned().collect::<Vec<_>>();
+                let mixed = [half(1), half(0)].concat();
+                for places in [half(0), half(1), from_end, mixed, from_start] {
+                    let [one, some, many] = [1, 3, usize::MAX].map(|most| {
+                        let mut editor = Editor::new(&tree).unwrap();
+                        let done = editor.delete_in_toml(&places, most).map(drop);
+                        done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
+                        let done = editor.finish().unwrap();
+                        let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
+                        count += done.changes.len();
+                        Ok::<_, (usize, String, &str)>((done.text, done.changes, notes))
+                    });
+                    assert_eq!(one, many, "{places:?} in {text:?}");
+                    assert_eq!(one, some, "{places:?} in {text:?}");
+                }
+            }
+        }
+        assert!(count > 1000, "{count} places");
+    }
+
+    #[test]
     fn many_places_in_toml_are_proven_once() {
         let package = |number: usize| format!("p{number} = {{ version = \"1.0\" }} # {number}\n");
         let text = format!("[dependencies]\n{}", (0..100).map(package).collect::<String>());
@@ -1341,6 +1409,12 @@ mod tests {
             let targets: Vec<_> = targets.collect();
             let round = crate::toml::set(&text, &targets, OPTIONS).unwrap().unwrap();
             assert_eq!((round.done.len(), round.rest), (100, vec![100]), "{path}");
+        }
+        for path in ["dependencies[**].version", "dependencies[*]"] {
+            let places = every(&tree, path);
+            let places: Vec<_> = places.iter().rev().map(|(_, path)| path).enumerate().collect();
+            let round = crate::toml::delete(&text, &places).unwrap().unwrap();
+            assert_eq!((round.done.len(), round.rest.len()), (100, 0), "{path}");
         }
     }
 

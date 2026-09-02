@@ -1,6 +1,7 @@
 //! TOML in the same tree as YAML, so paths, conditions and answers are the same.
 
 mod data;
+mod delete;
 mod edit;
 mod json;
 mod packages;
@@ -14,7 +15,8 @@ mod sort;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use edit::{Target, delete, finish, set};
+pub(crate) use delete::delete;
+pub(crate) use edit::{Round, Target, finish, set};
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
 pub use packages::{LostPackage, SamePackage, is_package as is_package_in_toml, with_same_sign};
