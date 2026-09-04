@@ -25,6 +25,7 @@ What changed for users of ymlio, the newest version first.
   `Deployment/mail`.
 - `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
   [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
+- [One table](docs/formats.md) shows which command works in which format.
 
 ### Changed
 
