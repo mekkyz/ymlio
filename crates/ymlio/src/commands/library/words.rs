@@ -150,8 +150,18 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
             text.push_str(&format!(", {tip}"));
         } else if tip.starts_with("--create adds") {
             text.push_str(&format!(", {create} adds it as a new key"));
+        } else if let Some(example) = tip.strip_prefix("name a key in it, or write all of it as ") {
+            let what = match (example.starts_with('['), language) {
+                (true, Language::Python) => "a list of dicts",
+                (true, Language::JavaScript) => "a list of objects",
+                (false, Language::Python) => "a dict",
+                (false, Language::JavaScript) => "an object",
+            };
+            text.push_str(&format!(", so name a key in it, or pass {what}"));
         } else if tip.starts_with("name a key in it") {
             text.push_str(", so name a key in it");
+        } else if tip == "delete it instead" {
+            text.push_str(", so delete it instead");
         } else if tip.starts_with("every entry is [*]") {
             text.push_str(", every entry is [*]");
         } else if tip.starts_with("did you mean ") && !names_the_right_one {

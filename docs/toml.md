@@ -177,6 +177,8 @@ $ ymlio set tools/Cargo.toml dependencies "$(cat new.json)" --dry-run
 dry run, nothing was written (1 line changed, 4 stay exactly as they are)
 ```
 
+From [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file), `set` does the same with a dict or an object.
+
 JSON and YAML get the form that most files have:
 
 - A new table has a header such as `[tool.black]`, and each table of a list has one such as `[[bin]]`. Packages, authors and a few more stand
@@ -412,7 +414,6 @@ Before a file is written, the new text is read twice, by ymlio and by
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
-- In Python and JavaScript, a whole table such as `[dependencies]` cannot be replaced, only the values in it.
 - In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
 - A broken file is explained with its line, but no repair is shown.
 

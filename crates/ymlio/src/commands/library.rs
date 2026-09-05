@@ -23,26 +23,9 @@ use value::{is_same, is_same_number, single_as_json, value_as_json, word_as_json
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Json, Kind, Node, NodeId, Note, Path, Problem, ReadAs, SetOptions, Style, Tree, is_markdown_name,
-    is_toml_value, json, parse_only_json,
+    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Style, Tree, is_markdown_name, is_toml_value,
+    json, parse_only_json,
 };
-
-/// So far only the command `set` gives a whole table of TOML new contents.
-fn refuse_whole_table(tree: &Tree, path: &Path) -> Result<()> {
-    let old = tree.find(0, path).map(|found| tree.node(found.value));
-    let is_table = |old: &&Node| tree.is_toml() && old.is_collection() && old.style == Style::Block;
-    let Some(old) = old.ok().filter(is_table) else {
-        return Ok(());
-    };
-    let name = if path.is_empty() {
-        "the document".into()
-    } else {
-        path.to_string()
-    };
-    let message = format!("{name} is a table, and a table cannot be replaced as a whole");
-    let problem = Problem::new("whole-table", message, "name a key in it, or delete it first");
-    Err(problem.at(tree.place(old.span.start)).into())
-}
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
 pub(crate) fn answer(words: &[String]) -> Result<Answer> {
@@ -201,6 +184,14 @@ impl Request {
         }
     }
 
+    fn means_whole_table(&self, tree: &Tree, wanted: &Wanted) -> bool {
+        let address = wanted.address().filter(|_| tree.is_toml());
+        // what is wrong with the path is found later
+        let places = address.and_then(|address| self.choice().places(tree, None, address).ok());
+        let mut found = places.iter().flat_map(|places| &places.found);
+        found.any(|(_, place)| place.found.is_some_and(|found| is_whole_table(tree, found.value)))
+    }
+
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<After>> {
         let value = match &step.what {
@@ -216,15 +207,6 @@ impl Request {
         }
         if way.creates_path {
             self.check_dots(call, source, &tree, &wanted)?;
-        }
-        if value.is_some() && tree.is_toml() {
-            let places = wanted
-                .address()
-                .map(|address| self.choice().places(&tree, None, address));
-            let places = places.transpose()?.unwrap_or_default().found;
-            for (_, place) in places.iter().filter(|(_, place)| place.found.is_some()) {
-                refuse_whole_table(&tree, &place.path)?;
-            }
         }
         if let Some(Value::Text(text)) = value
             && way.is_yaml
@@ -246,11 +228,7 @@ impl Request {
                 return Err(because(message, "wrong-value"));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
-                let written = tree.write_json(&parse_json(json));
-                let value = written.map_err(|problem| {
-                    let message = format!("{}: {}", step.path, problem.message);
-                    Problem { message, ..problem }
-                })?;
+                let value = written(&tree, &step.path, json, self.means_whole_table(&tree, &wanted))?;
                 (Work::Set { wanted, value }, ReadAs::Yaml)
             }
         };
@@ -368,6 +346,22 @@ impl Request {
         let code = code(cause, matches!(self.task, Task::Save(_)));
         error(&texts.collect::<Vec<_>>().join("\n"), cause.line, code)
     }
+}
+
+/// True for a table of TOML that is not in brackets.
+fn is_whole_table(tree: &Tree, value: NodeId) -> bool {
+    let node = tree.node(value);
+    tree.is_toml() && node.is_collection() && node.style == Style::Block
+}
+
+/// The text of a list or a map for the editor. For a whole table it stays JSON, because only then a date that comes back as a text
+/// stays a date.
+fn written(tree: &Tree, path: &str, json: &str, is_for_table: bool) -> ymlio_core::Result<String> {
+    let text = tree.write_json(&parse_json(json)).map_err(|problem| {
+        let message = format!("{path}: {}", problem.message);
+        Problem { message, ..problem }
+    })?;
+    Ok(if is_for_table { json.to_string() } else { text })
 }
 
 fn because(message: String, code: &'static str) -> Failure {

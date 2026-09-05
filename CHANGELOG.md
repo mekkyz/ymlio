@@ -7,8 +7,9 @@ What changed for users of ymlio, the newest version first.
 ### Added
 
 - In a TOML file, `set` also takes a map or a list as JSON or YAML, such as `'{"version": "1.0", "features": ["derive"]}'`, and writes it in
-  the form that most files have. It gives a [whole table new contents](docs/toml.md#give-a-table-new-contents) too. What stays the same keeps
-  its lines and comments, so the `data` from `get --format json` can go straight back in.
+  the form that most files have. It gives a [whole table new contents](docs/toml.md#give-a-table-new-contents) too. What stays the same
+  keeps its lines and comments, so the `data` from `get --format json` can go straight back in. A dict from
+  [Python](docs/python.md#a-toml-file) and an object from [JavaScript](docs/javascript.md#a-toml-file) do the same for a whole table.
 
 ### Changed
 

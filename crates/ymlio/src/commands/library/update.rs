@@ -1,9 +1,9 @@
 //! Gives keys of a map their values, as `update` of a dict does. All of them are one change with one proof.
 
-use super::request::{Request, Value, Way, parse_json};
+use super::request::{Request, Value, Way};
 use super::value::is_same;
 use super::words::is_key_with_dot;
-use super::{because, check_kind, note_about_tag, refuse_whole_table};
+use super::{because, check_kind, is_whole_table, note_about_tag, written};
 use crate::command_line::Call;
 use crate::commands::changes::{After, already_there, check_value};
 use crate::failure::{Failure, Result};
@@ -56,8 +56,6 @@ impl Request {
                 break;
             }
             if is_first {
-                new.iter()
-                    .try_for_each(|part| refuse_whole_table(&tree, &part.place.1))?;
                 check_keys(call, source, &tree, &new, &same, way)?;
             }
             write(&mut editor, &now, &new, &same, way).map_err(explain)?;
@@ -299,21 +297,20 @@ fn write_parts(editor: &mut Editor, tree: &Tree, parts: Vec<&Part>, way: Way) ->
         // values of one kind are written at once
         old.sort_by_key(|part| matches!(part.value, Value::Text(_)));
     }
-    let mut written = Vec::new();
+    let mut texts = Vec::new();
     for part in old.into_iter().chain(new) {
         let (text, read_as) = match part.value {
             Value::Text(text) => (text.clone(), ReadAs::Text),
             Value::Word(json) | Value::Several(json) => {
-                let text = tree.write_json(&parse_json(json)).map_err(|problem| {
-                    let message = format!("{}: {}", part.place.1, problem.message);
-                    Problem { message, ..problem }
-                })?;
-                (text, ReadAs::Yaml)
+                let (document, path) = &part.place;
+                let old = tree.find(*document, path);
+                let is_for_table = old.is_ok_and(|old| is_whole_table(tree, old.value));
+                (written(tree, &path.to_string(), json, is_for_table)?, ReadAs::Yaml)
             }
         };
-        written.push((read_as, (part.place.clone(), text)));
+        texts.push((read_as, (part.place.clone(), text)));
     }
-    for alike in written.chunk_by(|one, other| one.0 == other.0) {
+    for alike in texts.chunk_by(|one, other| one.0 == other.0) {
         let options = SetOptions {
             read_as: alike.first().map(|(read_as, _)| *read_as).unwrap_or_default(),
             creates_path: way.creates_path,

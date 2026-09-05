@@ -336,8 +336,9 @@ dependencies = ["requests", "rich"]
 strict = true
 ```
 
-TOML has no null, so `None` is an error there. A whole table such as `[project]` cannot be replaced, only the values in it. A date is a `str`
-here too, and `parse=True` reads a `str` as TOML. [The page about TOML](toml.md) has more.
+TOML has no null, so `None` is an error there. A date is a `str` here too, and `parse=True` reads a `str` as TOML. If you give a dict to a
+whole table such as `[project]`, what stays the same keeps its lines and comments, and a date stays a date.
+[The page about TOML](toml.md) has more.
 
 ## Good to know
 
