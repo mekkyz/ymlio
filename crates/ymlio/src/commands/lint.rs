@@ -6,7 +6,10 @@ use super::{Entry, Group, dry_run, option, repairs};
 use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_hcl, read, settle, shown_name};
+use crate::input::{
+    NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
+};
+use crate::language::{is_markdown_name, parse_named};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::{is_markdown_pattern, tip_for_hcl};
 use crate::writing::save;
@@ -17,7 +20,7 @@ use ymlio_core::lint::{
 };
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{Json, Language, Note, Settings, is_markdown_name, parse_as, parse_named, parse_only_json};
+use ymlio_core::{Json, Language, Note, Settings, parse_as, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -29,11 +32,10 @@ If a file cannot be read, the line, the reason and a possible repair are shown.
 The repair is a guess, so only --repair writes it, for one file and before it is
 checked. 'ymlio FILE' opens the file at the mistake, and the key r repairs it.
 
-In all other files it finds values that programs read differently than people:
-words such as no and on without quotes, versions such as 1.10 that become 1.1,
-numbers with a zero at the start, times that become numbers, keys that appear
-twice, aliases without an anchor and invisible characters. Each finding says
-what happens and how to fix it.
+It also finds values that programs read differently than people: words such as
+no and on without quotes, versions such as 1.10 that become 1.1, numbers with a
+zero at the start, times that become numbers, keys that appear twice, aliases
+without an anchor and invisible characters. Each finding says how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
 A pattern such as '**/*.json' or '**/*.toml' finds JSON or TOML files.
@@ -147,7 +149,9 @@ fn run(call: &Call) -> Result<Answer> {
         let name = shown_name(name);
         let shown = on_one_line(name);
         let text = text::decode(yaml).ok();
-        note_hcl(place, text.unwrap_or_default());
+        if language.is_yaml() {
+            note_language(place, text.unwrap_or_default());
+        }
         let is_other = |text| {
             let tree = language.parse(text);
             tree.is_toml() || tree.is_hcl()

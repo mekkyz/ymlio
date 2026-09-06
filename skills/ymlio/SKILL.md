@@ -39,6 +39,7 @@ ymlio delete k8s/shop.yml --document Service/web --whole                        
   that `paths` prints can be copied as it is. The value of a new key can be `'[a, b]'` or `'{a: 1}'`.
 - In `.toml`, `.tf`, `.tfvars`, `.hcl`, `.env` and INI files, only `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` work, in all but HCL
   also `rename`, and in `.toml` also `sort`.
+- `-` as the file is standard input. If it is not YAML or JSON, say what it is: `ymlio get - package.version --language toml < Cargo.toml`.
 - In `.env`, `.npmrc` and others that often have a password, only `get` shows a value.
 - `--dry-run` shows the change and writes nothing.
 - Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. The tip in the message often has the

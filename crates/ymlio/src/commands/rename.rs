@@ -3,13 +3,14 @@
 use super::changes::{Request, Work, change};
 use super::json_changes::wants_json_of_changes;
 use super::many::is_several;
-use super::{Entry, Group, dry_run, json_format, yaml_file};
+use super::{Entry, Group, dry_run, json_format, language, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
+use crate::language::is_toml_name;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use ymlio_core::suggest::from_other_tools;
-use ymlio_core::{Address, SetOptions, is_toml_name};
+use ymlio_core::{Address, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "rename",
@@ -61,7 +62,7 @@ fn define(command: Command) -> Command {
                 .help("The key to rename, and its new name"),
         )
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

@@ -89,7 +89,7 @@ pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
-pub use language::{Language, is_only_hcl};
+pub use language::{Language, other_languages};
 pub use layout::shown_comment;
 pub use names::{PartFormat, file_name, is_markdown_name, is_yaml_name, short_key};
 pub use parser::{Json, Options, Templates, parse, parse_as, parse_named, parse_only_json, parse_with};

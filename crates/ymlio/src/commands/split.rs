@@ -1,7 +1,7 @@
 //! `ymlio split`: one file for each key or document.
 
 use super::parts::{PartOptions, say_old_parts};
-use super::{Entry, Group, dry_run, force, json_format, option, switch, wants_json, yaml_file};
+use super::{Entry, Group, dry_run, force, json_format, language, option, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Action, Options, Outcome, Planned, Written};
@@ -22,8 +22,7 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 One document gives one file for each key, and '--at services' gives one for each
 key below services. The file gets the name of the key, with .yml added if it is
-not there yet. A key with / at its end is a folder, with the keys below it as
-files.
+not there yet. A key with / at its end is a folder for the keys below it.
 
 With --at, only what is below that path goes into the new files. A note names a
 comment that has no place in them. So keep FILE in both cases.
@@ -75,6 +74,7 @@ fn define(command: Command) -> Command {
         .arg(force("Overwrite files that have other content"))
         .arg(switch("stdout", "Print the parts, write nothing"))
         .arg(json_format("How --dry-run shows its answer"))
+        .arg(language())
 }
 
 fn run(call: &Call) -> Result<Answer> {

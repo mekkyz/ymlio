@@ -7,11 +7,12 @@ use super::{get, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::STANDARD_INPUT;
+use crate::language::parse_named;
 use crate::output::print_bytes;
 use crate::places::{document_names, object_name};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use ymlio_core::{Changed, NodeId, Path, Tree, json, parse_named};
+use ymlio_core::{Changed, NodeId, Path, Tree, json};
 
 /// The changes in the order of the files, and what was left out.
 #[derive(Default)]

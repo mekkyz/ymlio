@@ -39,6 +39,12 @@ services.web.ports[0]: "80:80"
 
 ## Flags
 
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
+
 ### `--document`
 
 `--document <NUMBER|NAME>`

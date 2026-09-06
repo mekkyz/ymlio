@@ -57,7 +57,7 @@ Every command with its flags, the same text as in `--help`.
 - [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
-- [What works in which format](formats.md): a table of all commands
+- [What works in which format](formats.md): a table of all commands, and how to read TOML or `.env` from a pipe
 - [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of ymlio
 - [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot

@@ -67,6 +67,7 @@ fn command_with_file() -> clap::Command {
         )
         .arg(flag("plain", "Questions and answers line by line").action(ArgAction::SetTrue))
         .arg(flag("no-mouse", "Leave the mouse to the terminal").action(ArgAction::SetTrue))
+        .arg(flag("language", "What standard input is").add(language_completer()))
         .arg(flag("theme", "The colours").value_parser(["dark", "light", "terminal"]))
 }
 
@@ -118,6 +119,14 @@ pub(crate) fn document_completer() -> ArgValueCompleter {
     ArgValueCompleter::new(|word: &OsStr| {
         let word = word.to_string_lossy().to_lowercase();
         on_named_file(|tree| documents_for(tree, &word)).unwrap_or_default()
+    })
+}
+
+pub(crate) fn language_completer() -> ArgValueCompleter {
+    ArgValueCompleter::new(|word: &OsStr| {
+        let word = word.to_string_lossy().to_lowercase();
+        let fitting = crate::language::words().filter(|known| known.starts_with(&word));
+        fitting.map(CompletionCandidate::new).collect()
     })
 }
 

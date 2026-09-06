@@ -137,8 +137,8 @@ If a change lands in the text of such a page, a note says so. `lint` leaves a pa
   so. Make two calls.
 - `git diff` [with ymlio](commands/ymlio-diff.md) shows the lines of a page, unless all of it can be read as YAML. So you see a change in
   the text too.
-- ymlio cannot tell that standard input is Markdown. Only `diff` takes the kind from the other file:
-  `git show main:content/first.md | ymlio diff - content/first.md`.
+- ymlio cannot tell that standard input is Markdown, so [`--language markdown`](formats.md#standard-input) says it. `diff` takes the kind
+  from the other file: `git show main:content/first.md | ymlio diff - content/first.md`.
 - A page without YAML at the top does not get one, and TOML between two lines of `+++` is not read.
 
 ---

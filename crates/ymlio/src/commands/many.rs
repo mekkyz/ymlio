@@ -10,6 +10,7 @@ use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, yaml_of};
+use crate::language::{is_toml_name, parse_named};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, settings_for, stored_name};
@@ -18,7 +19,7 @@ use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::{on_one_line, visible};
-use ymlio_core::{Advice, Note, Path, Settings, Step, Tree, is_toml_name, json, parse_named};
+use ymlio_core::{Advice, Note, Path, Settings, Step, Tree, json};
 
 /// How many notes of the same kind there are at most.
 const MOST_SHOWN: usize = 5;

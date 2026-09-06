@@ -11,6 +11,7 @@ pub(crate) use call::{Call, HIDDEN_VALUE, command_in, corrected, example, shell_
 
 use crate::commands::{self, ALL, Entry, library, look};
 use crate::failure::{Answer, Failure, Result};
+use crate::language;
 use crate::output::{has_printed, print_bytes};
 use crate::view::Options;
 use clap::{ArgAction, Command};
@@ -51,6 +52,7 @@ fn show(failure: &Failure, command: &str, is_json: bool) -> ExitCode {
 }
 
 fn start(arguments: Vec<String>) -> Result<Answer> {
+    language::remember(&arguments);
     let Some(first) = arguments.first().cloned() else {
         return look::without_file(&Options::with_history());
     };
@@ -79,7 +81,9 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
     let Some((_, matches)) = matches.subcommand() else {
         return Err(Failure::wrong_use("the command is missing"));
     };
-    (entry.run)(&Call::new(entry.name, arguments, matches.clone()))
+    let call = Call::new(entry.name, arguments, matches.clone());
+    language::check(&call, call.language().as_deref(), &call.files())?;
+    (entry.run)(&call)
 }
 
 /// A call without any words, for functions that need one for their tips.

@@ -11,6 +11,7 @@ mod failure;
 pub mod files;
 pub mod history;
 mod input;
+mod language;
 mod merging;
 mod output;
 mod places;

@@ -67,11 +67,11 @@ pub(crate) fn front_page(ink: Ink) -> String {
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
          get, paths, set, delete, rename, lint, diff and log also read TOML, .env and INI.\n  \
          All of them but rename read HCL too, as in main.tf.\n  \
-         The file name - is standard input. Data and messages never mix.\n  \
+         The file name - is standard input, and --language toml says what comes in.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
          Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.\n  \
-         ymlio COMMAND --help says more about a command.\n",
+         ymlio COMMAND --help says more about a command. Data and messages never mix.\n",
         ink.paint(Colour::Grey, "Paths, input and exit codes")
     ));
     page

@@ -5,16 +5,16 @@ use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, check_input, explain, is_settings_file, refuse_other_file};
+use crate::language::{self, is_markdown_name};
 use crate::output::{is_person_reading, say};
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, open};
 use clap::ArgMatches;
 use std::path::Path;
-use ymlio_core::is_markdown_name;
 use ymlio_core::suggest::closest;
 
 /// The flags of `ymlio FILE`.
-const FLAGS: [&str; 3] = ["--plain", "--no-mouse", "--theme"];
+const FLAGS: [&str; 4] = ["--plain", "--no-mouse", "--theme", "--language"];
 
 /// `ymlio` alone: a person chooses a file, a script gets the help and the exit code 2.
 pub(crate) fn without_file(options: &Options) -> Result<Answer> {
@@ -43,7 +43,9 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     if arguments.iter().skip(1).any(|word| word == "--help" || word == "-h") {
         return help::show(&[]);
     }
-    let (mut options, names) = read_words(&arguments)?;
+    let (mut options, names, language) = read_words(&arguments)?;
+    let call = Call::new("", arguments.clone(), ArgMatches::default());
+    language::check(&call, language.as_deref(), &names)?;
     let Some(name) = names.first() else {
         return without_file(&options);
     };
@@ -67,7 +69,6 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
         return Err(unknown_command(name, &arguments));
     }
     let named = Named::read(name);
-    let call = Call::new("", arguments.clone(), ArgMatches::default());
     // the view would show the values
     if is_person_reading() && !is_settings_file(&named.file) {
         refuse_other_file(&named.file)?;
@@ -91,8 +92,8 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
 }
 
 /// Takes the flags of the view out of the words.
-fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>)> {
-    let (mut options, mut names) = (Options::with_history(), Vec::new());
+fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>, Option<String>)> {
+    let (mut options, mut names, mut language) = (Options::with_history(), Vec::new(), None);
     let mut words = arguments.iter();
     while let Some(word) = words.next() {
         let (flag, value) = match word.split_once('=') {
@@ -105,6 +106,7 @@ fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>)> {
             }
             "--plain" => options.is_plain = true,
             "--no-mouse" => options.without_mouse = true,
+            "--language" => language = value.or_else(|| words.next().cloned()),
             "--theme" => {
                 let value = value.or_else(|| words.next().cloned()).unwrap_or_default();
                 options.colours = match value.as_str() {
@@ -131,7 +133,7 @@ fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>)> {
             _ => names.push(word.clone()),
         }
     }
-    Ok((options, names))
+    Ok((options, names, language))
 }
 
 #[cfg(unix)]

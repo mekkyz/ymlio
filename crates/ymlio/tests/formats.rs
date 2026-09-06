@@ -1,4 +1,4 @@
-//! Each command in each format.
+//! Each command in each format, and `--language` for a pipe.
 
 #[cfg(test)]
 mod workplace;
@@ -118,5 +118,226 @@ fn the_table_is_true() {
             seen.iter().any(|one| one == command),
             "{command} is missing on the page"
         );
+    }
+}
+
+#[test]
+fn a_pipe_has_the_language_that_is_given() {
+    let place = Workplace::new(&[]);
+    for (text, words, path, changed) in [
+        (YAML, "yaml yml .yml YAML", "server.port", "  port: 81 # main\n"),
+        (JSON, "json jsonc json5", "server.port", "    \"port\": 81\n"),
+        (TOML, "toml", "server.port", "[server]\nport = 81 # main\n"),
+        (
+            HCL,
+            "hcl tf terraform tofu nomad",
+            "server.port",
+            "  port = 81 # main\n",
+        ),
+        ("port = 80\n", "tfvars", "port", "port = 81\n"),
+        (ENV, "env dotenv .env", "PORT", "PORT=81\n"),
+        (INI, "ini", "server.port", "[server]\nport = 81\n"),
+        (
+            "[http]\n\tport = 80\n",
+            "gitconfig gitmodules",
+            "http.port",
+            "\tport = 81\n",
+        ),
+        ("//a/:_authToken=geheim1\nport=80\n", "npmrc", "port", "port=81\n"),
+        ("{\"port\": 80}\n", "jsonl ndjson", "port", "{\"port\": 81}\n"),
+        (
+            "---\nport: 80\n---\n# Page\n",
+            "md markdown",
+            "port",
+            "port: 81\n---\n# Page\n",
+        ),
+    ] {
+        for word in words.split(' ') {
+            place
+                .run_with(text, &["get", "-", path, "--language", word])
+                .expect(0, "80\n", &[]);
+            let ran = place.run_with(text, &["set", "-", path, "81", &format!("--language={word}")]);
+            ran.says(0, &[]);
+            assert!(ran.output.contains(changed), "{word}: {}", ran.output);
+            place
+                .run_with(text, &["lint", "-", "--language", word])
+                .says(0, &["no findings in 1 file"]);
+        }
+    }
+}
+
+#[test]
+fn every_command_that_reads_a_pipe_takes_the_language() {
+    let other = TOML.replace("80", "81");
+    let place = Workplace::new(&[("a.toml", TOML), ("b.toml", &other), ("patch.json", PATCH)]);
+    let toml = |words: &[&str]| place.run_with(TOML, &[words, &["--language", "toml"]].concat());
+    toml(&["-"]).expect(0, "name\tshop\nserver.port\t80\n", &[]);
+    toml(&["get", "-:4"]).expect(0, "80\n", &[]);
+    toml(&["paths", "-", "server"]).expect(0, "server.port\t80\n", &[]);
+    toml(&["delete", "-", "server"]).expect(0, "name = \"shop\"\n", &[]);
+    toml(&["rename", "-", "server", "web"]).expect(0, &TOML.replace("server", "web"), &[]);
+    toml(&["sort", "-", ""]).expect(0, TOML, &[]);
+    toml(&["diff", "-", "a.toml"]).says(0, &["no difference"]);
+    toml(&["diff", "b.toml", "-"]).expect(1, "~ server.port: 81 -> 80\n", &[]);
+    for words in [
+        vec!["move", "-", "server.port", "port"],
+        vec!["patch", "-", "patch.json"],
+        vec!["why", "-", "name"],
+        vec!["split", "-", "--stdout"],
+        vec!["check", "-"],
+        vec!["validate", "-"],
+        vec!["merge", "-", "a.yml", "a.yml"],
+    ] {
+        let ran = toml(&words);
+        ran.expect(2, "", &["standard input: this is TOML, and only get, paths, set"]);
+    }
+}
+
+/// `<(command)` of a shell is a file such as `/dev/fd/63`.
+#[cfg(unix)]
+#[test]
+fn a_pipe_of_the_shell_has_the_language_too() {
+    let place = Workplace::new(&[]);
+    for name in ["/dev/stdin", "/dev/fd/0"] {
+        place
+            .run_with(TOML, &["get", name, "server.port", "--language", "toml"])
+            .expect(0, "80\n", &[]);
+    }
+    let words = ["diff", "/dev/stdin", "/dev/stdin", "--language", "env"];
+    assert!(!place.run_with(ENV, &words).output.contains("geheim"));
+}
+
+#[test]
+fn no_message_shows_a_value_of_a_pipe_with_passwords() {
+    let place = Workplace::new(&[("new.env", "PORT=80\nPASSWORD=geheim2\n")]);
+    for words in [
+        vec!["-"],
+        vec!["paths", "-"],
+        vec!["get", "-", "PASSWRD"],
+        vec!["get", "-", "PASSWORD", "--where", "PASSWORD=geheim2"],
+        vec!["set", "-", "PASSWORD", "geheim2", "--dry-run"],
+        vec!["set", "-", "PASSWORD", "geheim2", "--dry-run", "--format", "json"],
+        vec!["set", "-", "PASSWRD", "geheim2"],
+        vec!["set", "-", "PASSWORD", "--geheim2"],
+        vec!["set", "-", "PASSWORD", "geheim2", "geheim2"],
+        vec!["delete", "-", "PASSWRD"],
+        vec!["rename", "-", "PASSWRD", "SECRET"],
+        vec!["diff", "-", "new.env"],
+        vec!["diff", "new.env", "-", "--format", "json"],
+        vec!["lint", "-", "--format", "json"],
+    ] {
+        let ran = place.run_with(ENV, &[&words[..], &["--language", "env"]].concat());
+        let (output, messages) = (ran.output, ran.messages);
+        assert!(
+            !output.contains("geheim") && !messages.contains("geheim"),
+            "{words:?}: {output}{messages}"
+        );
+        let first = place.run_with(ENV, &[&words[..1], &["--language=env"], &words[1..]].concat());
+        assert!(!first.messages.contains("geheim"), "{words:?}: {}", first.messages);
+    }
+}
+
+#[test]
+fn a_mistyped_language_shows_no_value_either() {
+    let place = Workplace::new(&[]);
+    for flag in ["--language=evn", "--language=.enw", "--languge=env", "--lang=env"] {
+        let ran = place.run_with(ENV, &["set", "-", "PASSWORD", "geheim2", flag]);
+        ran.says(2, &["--lang"]);
+        assert!(!ran.messages.contains("geheim"), "{flag}: {}", ran.messages);
+    }
+}
+
+#[test]
+fn a_tip_repeats_the_language() {
+    let place = Workplace::new(&[]);
+    place
+        .run_with(
+            "[a]\nb = 'x\\ny'\nc = \"x\\ny\"\n",
+            &["get", "-", "a[*]", "--language", "toml"],
+        )
+        .says(2, &["ymlio paths - 'a[*]' --language toml"]);
+}
+
+#[test]
+fn a_language_that_says_nothing_is_wrong_use() {
+    let place = Workplace::new(&[("a.toml", TOML), ("patch.json", PATCH)]);
+    let only = "--language is only for standard input, the name of a file says what it is";
+    let known = "--language is one of yaml, json, jsonc, json5, jsonl, toml, hcl, tf, tfvars, env, ini, gitconfig, markdown, not ";
+    for (words, message) in [
+        (vec!["get", "a.toml", "name", "--language", "toml"], only),
+        (vec!["a.toml", "--language", "toml"], only),
+        (vec!["set", "a.toml", "name", "-", "--language", "toml"], only),
+        (vec!["lint", ".", "--language", "toml"], only),
+        (vec!["patch", "a.toml", "-", "--language", "json"], only),
+        (vec!["get", "-", "name", "--language", "docker"], known),
+        (vec!["-", "--language", "docker"], known),
+        (vec!["get", "-", "name", "--language", ""], known),
+        (vec!["edit", "-", "--language", "toml"], "unknown flag: --language"),
+        (
+            vec!["get", "-", "name", "--language"],
+            "flag needs an argument: --language",
+        ),
+    ] {
+        place.run_with(TOML, &words).expect(2, "", &[message]);
+    }
+    place
+        .run_with(TOML, &["get", "-", "name", "--language", "tml"])
+        .says(2, &["did you mean ymlio get - name --language toml\n"]);
+}
+
+#[test]
+fn a_note_names_the_languages_that_fit_a_pipe() {
+    let place = Workplace::new(&[]);
+    let note = |words: &str, word: &str| {
+        format!(
+            "note: standard input is read as YAML, but this looks like {words}. Say what it is, as in --language {word}\n"
+        )
+    };
+    for (text, words, word) in [
+        (TOML, "TOML or an INI file", "toml"),
+        (HCL, "HCL", "hcl"),
+        (ENV, "a .env file or an INI file", "env"),
+        ("[server]\nport = 80 81\n", "an INI file", "ini"),
+        ("A=1\nB=2\n", "TOML, a .env file or an INI file", "toml"),
+    ] {
+        for command in [vec!["paths", "-"], vec!["get", "-", "x"], vec!["lint", "-"]] {
+            let ran = place.run_with(text, &command);
+            let found = ran.messages.matches(&note(words, word)).count();
+            assert_eq!(found, 1, "{command:?}: {}", ran.messages);
+            let ran = place.run_with(text, &[&command[..], &["--language", "yaml"]].concat());
+            assert!(!ran.messages.contains("this looks like"), "{}", ran.messages);
+        }
+    }
+    for text in [
+        YAML,
+        JSON,
+        "[1, 2]\n",
+        "- a=b\n- c\n",
+        "a: b=c\n",
+        "text\n",
+        "[INFO] started a=1\n[INFO] port 80\n",
+        "<svg width=\"1\">\n</svg>\n",
+        "a = b\nthis is a sentence\n",
+        "",
+        "{{ x }}\n",
+    ] {
+        for command in ["paths", "lint"] {
+            let ran = place.run_with(text, &[command, "-"]);
+            assert!(!ran.messages.contains("this looks like"), "{text}: {}", ran.messages);
+        }
+    }
+}
+
+#[test]
+fn the_tab_key_knows_the_languages() {
+    let place = Workplace::new(&[]);
+    for words in [
+        ["__complete", "get", "-", "--language", "t"],
+        ["__complete", "", "", "", ""],
+    ] {
+        let ran = place.run(&words);
+        if words[1] == "get" {
+            assert_eq!(ran.output, "toml\t\ntf\t\ntfvars\t\n:0\n");
+        }
     }
 }

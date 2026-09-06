@@ -4,6 +4,7 @@ use crate::command_line::{Call, completion, example, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
+use crate::language::{is_toml_name, telling_name};
 use crate::spelling::{
     Word, as_condition, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start,
 };
@@ -13,7 +14,7 @@ use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_lang
 use ymlio_core::text::visible;
 use ymlio_core::{
     Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Settings, Step, Style, Tree,
-    is_package_in_toml, is_toml_name, is_yaml_name, with_double_quotes, with_list_names,
+    is_package_in_toml, is_yaml_name, with_double_quotes, with_list_names,
 };
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
@@ -117,7 +118,9 @@ fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
 pub(crate) fn with_quotes_for(file: &str, typed: &str) -> String {
     if is_toml_name(file) {
         with_double_quotes(typed)
-    } else if Settings::of_name(file).is_some_and(|settings| !settings.is_env()) && !typed.starts_with('/') {
+    } else if Settings::of_name(telling_name(file)).is_some_and(|settings| !settings.is_env())
+        && !typed.starts_with('/')
+    {
         with_list_names(typed)
     } else {
         typed.to_string()

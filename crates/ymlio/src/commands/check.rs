@@ -1,7 +1,7 @@
 //! `ymlio check`: do a file and its parts still match?
 
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, read_part};
-use super::{Entry, Group, NO_VALUES, json_format, no_values, wants_json, yaml_file};
+use super::{Entry, Group, NO_VALUES, json_format, language, no_values, wants_json, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, joined, without_old_header};
@@ -54,6 +54,7 @@ fn define(command: Command) -> Command {
     PartOptions::flags(command)
         .arg(no_values())
         .arg(json_format("How to show the answer"))
+        .arg(language())
 }
 
 enum Misfit {

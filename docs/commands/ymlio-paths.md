@@ -111,6 +111,12 @@ Only so many steps deep, with the number of entries of each map and list there.
 
 How to show the values.
 
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
+
 ### `--document`
 
 `--document <NUMBER|NAME>`

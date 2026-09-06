@@ -7,7 +7,7 @@ ymlio get FILE PATH [OPTIONS]
 ymlio get FILE:LINE[:COLUMN] [OPTIONS]
 ```
 
-A single value is printed without its quotes, a map or a list as it is in the file, but with the values of its aliases. `''` is the whole file without the comments around it. Values from aliases and merge keys (`<<`) are found too. TOML, `.env` and INI work too.
+A single value is printed without its quotes, a map or a list as it is in the file, but with the values of its aliases. `''` is the whole file without the comments around it. Merge keys (`<<`) are followed. TOML, `.env` and INI work too.
 
 Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0]` or `ports.0`, or `containers[name=web]` for the item with this name. Keys with dots need double quotes. A path that starts with `/` is a JSON Pointer.
 
@@ -182,6 +182,12 @@ Print the path and not the value.
 `--format <text|json>`
 
 How to show the values.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
 
 ### `--document`
 

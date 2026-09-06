@@ -8,6 +8,7 @@ use super::one_file::Count;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, language_of, refuse_other_languages, settle};
+use crate::language::telling_name;
 use crate::output::{one_line, plural, print_bytes, print_text, say, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
@@ -167,8 +168,8 @@ impl Request {
 
     /// Stops at TOML if a step only knows YAML and JSON.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
-        let settings = Settings::of(&source.name, &source.text);
-        let is_hcl = matches!(Language::of_name(&source.name), Language::Hcl(_));
+        let settings = Settings::of(telling_name(&source.name), &source.text);
+        let is_hcl = matches!(Language::of_name(telling_name(&source.name)), Language::Hcl(_));
         let is_for_yaml = |work: &Work| match work {
             Work::Move { .. } => true,
             Work::Sort { .. } => is_hcl || settings.is_some(),

@@ -154,13 +154,19 @@ Take the `VALUE` from standard input, as a text.
 
 ### `--create`
 
-Add all maps and lists that are missing, and keys that look like a typo.
+Add all that is missing, also a key like a typo.
 
 ### `--format`
 
 `--format <text|json>`
 
 How to show what changed.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
 
 ### `--document`
 

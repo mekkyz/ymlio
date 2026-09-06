@@ -1,6 +1,6 @@
 //! `ymlio why`: how programs read a value, and where it comes from.
 
-use super::{Entry, Group, path_word, yaml_file};
+use super::{Entry, Group, language, path_word, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Result};
 use crate::input::Source;
@@ -28,7 +28,7 @@ some programs do not find it, such as js-yaml 5. Nothing is changed.",
 };
 
 fn define(command: Command) -> Command {
-    Choice::flag(command.arg(yaml_file()).arg(path_word()))
+    Choice::flag(command.arg(yaml_file()).arg(path_word()).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

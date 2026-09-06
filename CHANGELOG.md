@@ -25,6 +25,8 @@ What changed for users of ymlio, the newest version first.
   `Deployment/mail`.
 - `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
   [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
+- `--language toml` says what comes through a pipe, as in `ymlio get - package.version --language toml < Cargo.toml`. It knows all formats, also
+  for `<(command)` in a shell. Without it, a note names the ones that fit ([more](docs/formats.md#standard-input)).
 - [One table](docs/formats.md) shows which command works in which format.
 
 ### Changed

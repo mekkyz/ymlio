@@ -1,15 +1,16 @@
 //! `ymlio diff`: what is different in meaning.
 
-use super::{Entry, Group, NO_VALUES, file_word, json_format, no_values, wants_json};
+use super::{Entry, Group, NO_VALUES, file_word, json_format, language, no_values, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, decode, read};
+use crate::language::{is_given_for, is_markdown_name};
 use crate::output::{Colour, Ink, print_bytes, say, say_note};
 use crate::preview::Changes;
 use clap::{Arg, Command};
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
 use ymlio_core::text::visible;
-use ymlio_core::{Settings, is_markdown_name, json};
+use ymlio_core::{Settings, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "diff",
@@ -50,6 +51,7 @@ fn define(command: Command) -> Command {
         .arg(Arg::new("from-git").num_args(0..).allow_hyphen_values(true).hide(true))
         .arg(no_values())
         .arg(json_format("How to show the differences"))
+        .arg(language())
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -135,7 +137,10 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
 /// Compares the whole files, as 1.0 did. If that fails, only the YAML at the top of a Markdown file is read.
 fn compare_any(old: Source, new: Source) -> Result<Report> {
     // standard input is the same kind of file as the other one
-    let is_markdown = |name: &str, other: &str| is_markdown_name(if name == STANDARD_INPUT { other } else { name });
+    let is_markdown = |name: &str, other: &str| {
+        let is_unknown = name == STANDARD_INPUT && !is_given_for(name);
+        is_markdown_name(if is_unknown { other } else { name })
+    };
     let (old_is, new_is) = (is_markdown(&old.name, &new.name), is_markdown(&new.name, &old.name));
     let compared = compare_files(&old, &new);
     if compared.is_ok() || !old_is && !new_is {

@@ -105,3 +105,9 @@ Show only the paths and no value.
 `--format <text|json>`
 
 How to show the differences.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.

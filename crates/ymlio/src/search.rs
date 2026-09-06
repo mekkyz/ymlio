@@ -4,6 +4,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
 use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
+use crate::language::telling_name;
 use crate::output::{say_note, some_of};
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
@@ -50,6 +51,7 @@ pub(crate) fn settings_for(word: &str) -> Option<Settings> {
     while let Some((before, _)) = name.rsplit_once(':').filter(|(_, number)| is_number(number)) {
         name = before;
     }
+    let name = telling_name(name);
     let last = name.rsplit(BETWEEN_FOLDERS).next().unwrap_or(name);
     if is_pattern(last) && last.to_ascii_lowercase().contains(".env") {
         return Settings::of_name(".env");

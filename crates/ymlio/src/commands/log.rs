@@ -5,13 +5,14 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain, needs_whole};
+use crate::language::is_markdown_name;
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
 use crate::places::{Choice, Named, Wanted, document_names, has_value, with_quotes_for};
 use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Settings, Tree, is_markdown_name};
+use ymlio_core::{Problem, Settings, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",

@@ -320,7 +320,7 @@ fn a_sentence_says_how_to_reach_hcl() {
     place
         .run(&["get", "tf/mian.tf", name])
         .says(2, &["there is no file tf/mian.tf", "ymlio get tf/main.tf"]);
-    let note = "standard input is read as YAML, but this is HCL";
+    let note = "standard input is read as YAML, but this looks like HCL. Say what it is, as in --language hcl";
     for (command, code) in [
         (vec!["get", "-", name], 2),
         (vec!["paths", "-"], 0),

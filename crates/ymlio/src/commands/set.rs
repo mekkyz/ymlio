@@ -3,7 +3,7 @@
 use super::changes::{Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
+use super::{Entry, Group, dry_run, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, HIDDEN_VALUE, completion, example};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read};
@@ -65,11 +65,8 @@ fn define(command: Command) -> Command {
         .arg(switch("yaml", "Read every VALUE as YAML, or as it is in TOML and HCL"))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch("stdin", "Take the VALUE from standard input, as a text"))
-        .arg(switch(
-            "create",
-            "Add all maps and lists that are missing, and keys\nthat look like a typo",
-        ));
-    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
+        .arg(switch("create", "Add all that is missing, also a key like a typo"));
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

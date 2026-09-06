@@ -4,7 +4,7 @@ use super::changes::{After, ChangedValue, Request, Work, change, finish};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::many::is_several;
 use super::one_file::FileChange;
-use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
+use super::{Entry, Group, dry_run, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
@@ -26,8 +26,7 @@ the ones below. If the next entry follows them without a blank line, the ones in
 its column belong to it and stay. Comments after a blank line stay, but a
 blank line at the end of a text behind |+ or >+ is a part of the text.
 
-If a merge key (<<) brings the same key from another map, that value counts
-afterwards, and a note says so.
+A merge key (<<) can bring the same key from another map, then a note says so.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
 items, and 'a[*]' is every item. FILE can be a folder or a pattern in quotes,
@@ -64,7 +63,7 @@ fn define(command: Command) -> Command {
         )
         .arg(switch("whole", "Remove the whole document of --document"))
         .arg(dry_run("Show the changed lines, write nothing"));
-    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")));
+    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()));
     command.mut_args(|flag| match flag.get_id().as_str() {
         "document" => flag.action(ArgAction::Append),
         _ => flag,

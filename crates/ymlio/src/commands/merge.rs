@@ -1,7 +1,7 @@
 //! `ymlio merge`: two changed versions of a file into one, by hand or for git.
 
 use super::merge_open::{Listing, choices, run_unmerged};
-use super::{Entry, Group, dry_run, file_word, json_format, option, switch, wants_json};
+use super::{Entry, Group, dry_run, file_word, json_format, language, option, switch, wants_json};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
@@ -85,6 +85,7 @@ fn define(command: Command) -> Command {
                 .action(ArgAction::Append),
         )
         .arg(json_format("How to show the open places"))
+        .arg(language())
         .arg(switch("install", "Let git merge YAML files with ymlio"))
         .arg(switch("uninstall", "Let git merge them alone again"))
         .arg(switch("json", "With --install, JSON files too"))

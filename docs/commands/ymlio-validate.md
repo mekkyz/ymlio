@@ -183,6 +183,12 @@ A JSON Schema, or CustomResourceDefinitions.
 
 How to show it: text, json, github, gitlab or sarif.
 
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
+
 ### `--ignore`
 
 `--ignore <RULE,...>`

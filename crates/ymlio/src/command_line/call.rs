@@ -69,6 +69,21 @@ impl Call {
         values.map(|value| super::numbers::restore(value)).collect()
     }
 
+    /// The files that the command reads.
+    pub(crate) fn files(&self) -> Vec<String> {
+        const FILES: [&str; 7] = ["file", "files", "old", "new", "base", "ours", "theirs"];
+        let known = FILES
+            .into_iter()
+            .filter(|name| self.matches.try_contains_id(name).is_ok());
+        known.flat_map(|name| self.values(name)).collect()
+    }
+
+    /// The word of `--language`, also for a command without this flag.
+    pub(crate) fn language(&self) -> Option<String> {
+        let is_known = self.matches.try_contains_id("language").is_ok();
+        is_known.then(|| self.value("language")).flatten()
+    }
+
     pub(crate) fn needed(&self, name: &str, shown: &str) -> Result<String> {
         self.value(name)
             .ok_or_else(|| Failure::wrong_use(format!("{shown} is missing")))
@@ -249,7 +264,7 @@ impl Call {
 
 /// The words without the values of `set` and of conditions, `None` for a file that shows its values.
 pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
-    const FLAGS_WITH_WORD: [&str; 4] = ["--where", "--without", "--document", "--format"];
+    const FLAGS_WITH_WORD: [&str; 5] = ["--where", "--without", "--document", "--format", "--language"];
     let is_condition = |flag: &str| matches!(flag, "--where" | "--without");
     let condition = |typed: &str| {
         let path = typed.split_once('=').map(|(path, _)| path);

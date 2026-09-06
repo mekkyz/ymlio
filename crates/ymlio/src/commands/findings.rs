@@ -1,6 +1,6 @@
 //! What `lint` and `validate` have in common: their words, and how they show findings.
 
-use super::option;
+use super::{language, option};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::STANDARD_INPUT;
@@ -26,6 +26,7 @@ pub(super) fn findings_arguments(command: Command) -> Command {
             "FORMAT",
             "How to show it: text, json, github, gitlab or sarif",
         ))
+        .arg(language())
         .arg(ignore())
         .arg(
             option(

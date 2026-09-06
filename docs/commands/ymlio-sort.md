@@ -9,7 +9,7 @@ ymlio sort FILE:LINE [OPTIONS]
 
 Each entry moves with its lines and its comments, and not one character in them changes. Only the map or the list at `PATH` is sorted, not the ones inside of it. `''` is the whole file, and `services[*]` is every service. `FILE` can be a folder or a pattern in quotes, then all files change or none.
 
-The order is the one of the characters, as yamllint checks it: capital letters come first, and web10 comes before web2. Values that are numbers have the order of numbers.
+The order is the one of the characters, as in yamllint: capital letters come first, and web10 comes before web2. Numbers have the order of numbers.
 
 A list of maps needs `--by`, the key that decides, such as name. A list of single values is only sorted with `--values`, because its order can have a meaning, as in `command: [serve, --port, "80"]`. `[**].labels` leaves out lists without a flag.
 
@@ -171,6 +171,12 @@ Show the changed lines, write nothing.
 `--format <text|json>`
 
 How to show what changed.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
 
 ### `--document`
 

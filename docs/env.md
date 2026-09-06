@@ -183,7 +183,8 @@ it is, `get` returns every value as a text, and `paths` has no values.
 - Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing.
   `ymlio .env` lists the names and does not open the view, because it would show the values.
 - `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.
-- Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
+- Standard input (`-`) has no name, so say what it is with [`--language env`](formats.md#standard-input). Without it, it is read as YAML,
+  and only `diff` reads it like the other file.
 - A file such as `web.env` that has `PORT: 80` in it, and nothing else, is YAML and is read as YAML.
 - A name with a dot needs quotes in a path, as in `'"spring.port"'`.
 

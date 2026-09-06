@@ -2,7 +2,7 @@
 
 use super::json_values::{Entries, answer_as_json, without_pointer};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, option, path_word, wants_json, yaml_files};
+use super::{Entry, Group, json_format, language, option, path_word, wants_json, yaml_files};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
@@ -62,7 +62,7 @@ fn define(command: Command) -> Command {
         "Only so many steps deep, with the number of entries\nof each map and list there",
     );
     let command = command.arg(yaml_files()).arg(path).arg(depth);
-    Choice::flags_for_questions(command.arg(json_format("How to show the values")))
+    Choice::flags_for_questions(command.arg(json_format("How to show the values")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

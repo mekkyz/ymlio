@@ -2,7 +2,7 @@
 
 use super::json_values::{Entries, answer_as_json};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files};
+use super::{Entry, Group, json_format, language, path_word, switch, wants_json, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
@@ -19,8 +19,7 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
 file, but with the values of its aliases. '' is the whole file without the
-comments around it. Values from aliases and merge keys (<<) are found too.
-TOML, .env and INI work too.
+comments around it. Merge keys (<<) are followed. TOML, .env and INI work too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
@@ -59,7 +58,8 @@ fn define(command: Command) -> Command {
         .arg(yaml_files())
         .arg(path_word())
         .arg(switch("path", "Print the path and not the value").id("path-only"))
-        .arg(json_format("How to show the values"));
+        .arg(json_format("How to show the values"))
+        .arg(language());
     Choice::flags_for_questions(command)
 }
 

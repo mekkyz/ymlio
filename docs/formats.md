@@ -26,3 +26,36 @@ A command that cannot work in a file says so and changes nothing. The exit code 
 
 In [Markdown files](markdown.md), the YAML at the top is read. The modules for [Python](python.md) and [JavaScript](javascript.md) read and
 change all of these formats.
+
+## Standard input
+
+With `-` as `FILE`, ymlio reads what comes through a pipe. It knows YAML and JSON by itself, and `--language` names the others:
+
+<!-- file: Cargo.toml -->
+```toml
+[package]
+name = "shop"
+version = "1.4.0"   # the same as in the image
+```
+
+```console
+$ ymlio get - package.version --language toml < Cargo.toml
+1.4.0
+$ ymlio set - package.version 1.5.0 --language toml < Cargo.toml
+[package]
+name = "shop"
+version = "1.5.0"   # the same as in the image
+```
+
+The name is `yaml`, `json`, `jsonc`, `json5`, `jsonl`, `toml`, `hcl`, `tf`, `tfvars`, `env`, `ini`, `gitconfig` or `markdown`. With
+`env`, only `get` shows a value, as for a file. Use `npmrc` for an `.npmrc` file, because there can be a token in it.
+
+In bash and zsh, it also works for two commands:
+
+<!-- not run: needs a repository with two versions -->
+```sh
+ymlio diff <(git show v1.4.0:Cargo.toml) <(git show main:Cargo.toml) --language toml
+```
+
+For a file, the option is wrong use, because its name says what it is. If you leave the option out for `diff`, a pipe is read like the
+other file.

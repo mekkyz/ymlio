@@ -291,7 +291,8 @@ people. Both have to find every value at the same place.
 - ymlio does not format. A new line gets the layout of the line above it, but if its name is longer, the lines above stay as they are.
   `terraform fmt` puts all `=` below each other.
 - All other commands, such as `rename` and `sort`, and the interactive view say that they cannot read these files, and change nothing.
-- Standard input (`-`) is read as YAML, because it has no name, and a note says so. Only `diff` takes the language of its other file.
+- Standard input (`-`) has no name, so say what it is with [`--language tf`](formats.md#standard-input). Without it, it is read as YAML,
+  and only `diff` reads it like the other file.
 - The old form from before Terraform 0.12 with names in quotes, such as `"a" = 1` in a block, cannot be read.
 - `.tf.json` files are JSON and no HCL. ymlio reads them like YAML, because JSON is a part of YAML.
 

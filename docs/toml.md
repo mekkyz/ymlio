@@ -348,7 +348,8 @@ Before a file is written, the new text is read twice, by ymlio and by
 ## What does not work yet
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
-- Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
+- Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,
+  and only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but ymlio reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
