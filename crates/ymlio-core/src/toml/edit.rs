@@ -6,7 +6,7 @@ use super::packages::{is_for_dependencies, is_package, note_about_features, stan
 use super::packages::{place_in_order, place_of_requirement};
 use super::reader::DEEPEST;
 use super::rename::keys_of;
-use super::replace::replace as replace_steps;
+use super::replace::{in_brackets as with_contents, replace as replace_steps};
 use super::scalar::{NORMAL, Quotes, Type, is_bare_key, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
@@ -115,12 +115,15 @@ pub(crate) fn set(
         let single = match found {
             Ok(found) => match new.value(&tree, path, Some(found.value)) {
                 Ok(value) if needs_steps(&tree, found.value, &value) => {
-                    if !done.is_empty() || !rest.is_empty() {
+                    if let Some(single) = change_in_brackets(&tree, path, found.value, &value, &mut expected) {
+                        Ok(single)
+                    } else if !done.is_empty() || !rest.is_empty() {
                         rest.push(*number);
                         continue;
+                    } else {
+                        let done = replace_steps(&tree, path, found.value, &value).map_err(at_first)?;
+                        return Ok(Some(Round::alone(text, targets, done)));
                     }
-                    let done = replace_steps(&tree, path, found.value, &value).map_err(at_first)?;
-                    return Ok(Some(Round::alone(text, targets, done)));
                 }
                 Ok(value) => replace(&tree, path, &found, value, new.guessed(), &mut expected),
                 Err(problem) => Err(problem),
@@ -159,6 +162,23 @@ pub(crate) fn set(
 fn needs_steps(tree: &Tree, old: NodeId, new: &Value) -> bool {
     let is_given = tree.origin(old) == Some(Origin::Inline) && !new.has_free_form;
     tree.node(old).is_collection() && !is_given
+}
+
+/// Only the lines of a value in brackets that are different. `None` if it changes in a round of its own.
+fn change_in_brackets(tree: &Tree, path: &Path, old: NodeId, new: &Value, expected: &mut Data) -> Option<Single> {
+    let (text, data, notes) = with_contents(tree, old, new)?;
+    let span = tree.node(old).span;
+    let start = span.start as usize;
+    let edit = between(tree.raw(span), &text).map(|edit| Edit {
+        span: Span::new(start + edit.span.start as usize, start + edit.span.end as usize),
+        ..edit
+    });
+    expected.set(path, data);
+    Some(Single {
+        edits: edit.into_iter().collect(),
+        notes,
+        change: change(path, Action::Replace(new.text.clone())),
+    })
 }
 
 impl Round {
@@ -397,7 +417,7 @@ pub(super) fn root(tree: &Tree) -> Result<NodeId> {
 #[derive(Clone)]
 pub(super) struct Value {
     pub(super) text: String,
-    data: Data,
+    pub(super) data: Data,
     kind: Type,
     is_collection: bool,
     /// A map as `key = value` lines, for an item of `[[name]]`.
@@ -1342,7 +1362,7 @@ fn is_json(text: &str, kind: Kind) -> bool {
     json.is_some_and(|tree| tree.is_json() && is_right(&tree) && tree.comments().next().is_none())
 }
 
-fn indent_of(text: &str, at: usize) -> &str {
+pub(super) fn indent_of(text: &str, at: usize) -> &str {
     let start = line_start_of_text(text, at);
     let before = slice(text, start, at);
     before

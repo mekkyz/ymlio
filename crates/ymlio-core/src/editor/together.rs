@@ -149,7 +149,10 @@ impl Editor<'_> {
                 return Err((0, empty_value()));
             }
             match toml::set(&self.text, &targets, step.options) {
-                Ok(Some(round)) => {
+                Ok(Some(mut round)) => {
+                    for note in round.done.iter_mut().flat_map(|(_, _, notes)| notes) {
+                        note.place = note.place.map(|place| self.moves.true_place(place));
+                    }
                     self.moves.add(&self.text, &round.edits);
                     self.text = round.text;
                     self.checked += round.checked;
@@ -1293,7 +1296,16 @@ mod tests {
             for path in paths {
                 let mut places = every(&tree, path);
                 places.reverse();
-                for value in ["2", "1.5", "abc", "'q'", "[1, 2]", "{ k = 1 }", "[broken"] {
+                for value in [
+                    "2",
+                    "1.5",
+                    "abc",
+                    "'q'",
+                    "[1, 2]",
+                    "{ k = 1 }",
+                    "{\"k\": [1]}",
+                    "[broken",
+                ] {
                     for read_as in [crate::ReadAs::LikeBefore, crate::ReadAs::Text, crate::ReadAs::Yaml] {
                         let options = SetOptions {
                             read_as,
@@ -1323,21 +1335,22 @@ mod tests {
 
     #[test]
     fn many_places_in_toml_are_proven_once() {
-        let package = |number: usize| format!("p{number} = {{ version = \"1.0\" }} # {number}\n");
+        let package = |number| format!("p{number} = {{ version = \"1.0\", features = [\"a\", \"b\"] }} # {number}\n");
         let text = format!("[dependencies]\n{}", (0..100).map(package).collect::<String>());
         let tree = crate::toml::parse_toml(&text).valid().unwrap();
-        for path in ["dependencies[**].version", "dependencies[*].path"] {
+        for (path, value) in [
+            ("dependencies[**].version", "2.0"),
+            ("dependencies[*].path", "2.0"),
+            ("dependencies[*].features", "[\"a\", \"c\"]"),
+            ("dependencies[*]", "{\"version\": \"2.0\"}"),
+        ] {
             let mut places = every(&tree, path);
             // the table around all the others has to wait for them
             places.push((0, "dependencies.new".parse().unwrap()));
             let targets = places
                 .iter()
                 .enumerate()
-                .map(|(number, (_, path))| crate::toml::Target {
-                    number,
-                    path,
-                    value: "2.0",
-                });
+                .map(|(number, (_, path))| crate::toml::Target { number, path, value });
             let targets: Vec<_> = targets.collect();
             let round = crate::toml::set(&text, &targets, OPTIONS).unwrap().unwrap();
             assert_eq!((round.done.len(), round.rest), (100, vec![100]), "{path}");

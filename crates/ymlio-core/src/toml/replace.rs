@@ -1,7 +1,7 @@
 //! Gives a table or a list new contents. What stays the same keeps its lines and its comments.
 
 use super::data::Data;
-use super::edit::{self, Value, change, root};
+use super::edit::{self, Value, change, indent_of, root};
 use super::form::is_tables;
 use super::packages::{has_requirements, name_in};
 use super::scalar::{Quotes, Type, type_of, written};
@@ -29,6 +29,8 @@ const MOST_STEPS: usize = 200;
 struct Replacing<'new, 'text> {
     new: &'new Tree<'text>,
     text: String,
+    /// The place in this text, and the one in the whole file.
+    places: (Path, Path),
     /// JSON has only texts for dates, and some programs write 1.0 as 1.
     is_from_json: bool,
     newline: &'text str,
@@ -42,6 +44,31 @@ enum ListStep {
 }
 
 pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &Value) -> Result<Done> {
+    replace_at(tree, path, (old, path_of(tree, old)), value)
+}
+
+/// The text, the data and the notes for a value in brackets. It changes in a small text of its own, so that many places can change in
+/// one step. `None` if it needs the whole file.
+pub(super) fn in_brackets(tree: &Tree, old: NodeId, value: &Value) -> Option<(String, Data, Vec<Note>)> {
+    let (text, span) = (tree.text(), tree.node(old).span);
+    let is_same_kind = matches!(value.data, Data::Map(_)) == (tree.node(old).kind == Kind::Map);
+    let is_long = tree.below(old).count() + value.data.count() > MOST_STEPS;
+    if tree.origin(old) != Some(Origin::Inline) || !is_same_kind || is_long {
+        return None;
+    }
+    let before = format!("{}{}v = ", first_break(text), indent_of(text, span.start as usize));
+    let small = format!("{before}{}", tree.raw(span));
+    let small = parse_toml(&small).valid().ok()?;
+    let (_, inside) = small.entries(small.first_root()?).next()?;
+    let done = replace_at(&small, &Path::default(), (inside, path_of(tree, old)), value).ok()?;
+    let after = parse_toml(&done.text);
+    let (_, inside) = after.entries(after.first_root()?).next()?;
+    let data = Data::of(&after, inside);
+    Some((done.text.strip_prefix(&before)?.to_string(), data, done.notes))
+}
+
+/// `true_path` is the place of the old value in the whole file.
+fn replace_at(tree: &Tree, path: &Path, (old, true_path): (NodeId, Path), value: &Value) -> Result<Done> {
     let whole = format!("v={}", value.text);
     let new_tree = parse_toml(&whole).valid()?;
     let new = new_tree.entries(root(&new_tree)?).next().map(|(_, node)| node);
@@ -51,6 +78,7 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &Value) -> R
     let mut replacing = Replacing {
         new: &new_tree,
         text: tree.text().to_string(),
+        places: (place.clone(), true_path),
         is_from_json: value.has_free_form,
         newline: first_break(tree.text()),
     };
@@ -329,7 +357,8 @@ impl<'new> Replacing<'new, '_> {
     fn steps(&self, tree: &Tree, path: &Path, old: NodeId, new: NodeId) -> Vec<ListStep> {
         let old: Vec<NodeId> = tree.children(old).collect();
         let new: Vec<NodeId> = self.new.children(new).collect();
-        let is_requirement = has_requirements(path);
+        let below = path.steps().iter().skip(self.places.0.steps().len());
+        let is_requirement = has_requirements(&self.places.1.steps().iter().chain(below).cloned().collect());
         let spellings = |tree: &Tree, items: &[NodeId]| -> Vec<String> {
             let one = |item: &NodeId| spelling(tree, *item, self.is_from_json);
             items.iter().map(one).collect()
@@ -340,7 +369,8 @@ impl<'new> Replacing<'new, '_> {
         };
         let (old_names, new_names) = (names(tree, &old), names(self.new, &new));
         let name = |names: &[Option<String>], number: usize| names.get(number).cloned().flatten();
-        let same = common(&spellings(tree, &old), &spellings(self.new, &new));
+        let (old_spellings, new_spellings) = (spellings(tree, &old), spellings(self.new, &new));
+        let same = common(&old_spellings, &new_spellings);
         let pairs = with_more_pairs(same, (old.len(), new.len()), |old, new| {
             // an item without a name is like no other one
             let one = |number| name(&old_names, number).ok_or((0, number));
@@ -368,6 +398,7 @@ impl<'new> Replacing<'new, '_> {
             let items = new.get(others).unwrap_or_default();
             steps.extend(items.iter().map(|item| ListStep::Insert(next, *item)));
             if next < old.len()
+                && old_spellings.get(next) != new_spellings.get(last)
                 && let Some(item) = new.get(last)
             {
                 steps.push(ListStep::Change(next, *item));

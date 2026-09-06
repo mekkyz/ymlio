@@ -1669,3 +1669,12 @@ fn a_very_long_list_is_written_at_once() {
     let new = set_with(text, "a", &json, SetOptions::default()).unwrap();
     assert!(new.starts_with("[a]\nb = [\n    0,\n    3,\n"), "{new}");
 }
+
+#[test]
+fn a_new_item_in_a_very_long_list_changes_one_line() {
+    let line = |number: usize| format!("  {number}, # {number}\n");
+    let items = |count| (0..count).map(|number| number.to_string()).collect::<Vec<_>>();
+    let text = format!("a = [\n{}]\n", (0..500).map(line).collect::<String>());
+    let new = set(&text, "a", &format!("[{}]", items(501).join(", ")));
+    assert_eq!(new, text.replace("\n]", "\n  500,\n]"));
+}
