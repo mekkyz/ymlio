@@ -177,7 +177,7 @@ $ ymlio set tools/Cargo.toml dependencies "$(cat new.json)" --dry-run
 dry run, nothing was written (1 line changed, 4 stay exactly as they are)
 ```
 
-From [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file), `set` does the same with a dict or an object.
+From [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file), `set` does the same with a list, a dict or an object.
 
 JSON and YAML get the form that most files have:
 

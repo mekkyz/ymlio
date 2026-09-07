@@ -606,7 +606,13 @@ fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as
     let old = old.map(|old| tree.raw(old.span));
     let quotes = old.filter(|old| old.starts_with(['"', '\''])).map(Quotes::of);
     let text = || Value::text(value, quotes.unwrap_or(NORMAL), newline);
-    let read = || Value::read_collection(value, path, newline);
+    let read = || {
+        let new = Value::read_collection(value, path, newline)?;
+        Ok(Value {
+            has_free_form: new.has_free_form || is_list && is_json(value, Kind::List),
+            ..new
+        })
+    };
     match read_as {
         ReadAs::Text => Ok(text()),
         // the text of a package is its version, and no version starts with a bracket
@@ -614,12 +620,9 @@ fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &str, read_as
             Ok(read().ok().filter(|value| value.is_collection).unwrap_or_else(text))
         }
         ReadAs::LikeBefore if quotes.is_some() => Ok(in_brackets_typed(value, newline).unwrap_or_else(text)),
-        ReadAs::Yaml => read().map_err(|problem| problem.during("the new value")),
+        ReadAs::Yaml => read().map_err(|problem: Problem| problem.during("the new value")),
         ReadAs::LikeBefore => match read() {
-            Ok(new) => Ok(Value {
-                has_free_form: new.has_free_form || is_list && is_json(value, Kind::List),
-                ..new
-            }),
+            Ok(new) => Ok(new),
             // a broken list is no text
             Err(problem) if value.trim_start().starts_with(['[', '{', '"', '\'']) => {
                 Err(problem.during("the new value"))

@@ -1620,11 +1620,11 @@ fn a_table_can_lose_or_change_everything_in_it() {
             "[a]\r\nb = 2\r\n\r\n[a.c]\r\nd = \"\"\"\r\ne\r\nf\"\"\"\r\n",
         ),
     ] {
-        assert_eq!(
-            set_with(text, at, value, options),
-            Ok(expected.into()),
-            "{text:?} {value}"
-        );
+        for read_as in [ReadAs::LikeBefore, ReadAs::Yaml] {
+            let options = SetOptions { read_as, ..options };
+            let after = set_with(text, at, value, options);
+            assert_eq!(after, Ok(expected.into()), "{text:?} {value}");
+        }
     }
 }
 

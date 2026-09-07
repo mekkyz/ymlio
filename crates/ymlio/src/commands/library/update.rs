@@ -3,7 +3,7 @@
 use super::request::{Request, Value, Way};
 use super::value::is_same;
 use super::words::is_key_with_dot;
-use super::{because, check_kind, is_whole_table, note_about_tag, written};
+use super::{because, check_kind, note_about_tag, written};
 use crate::command_line::Call;
 use crate::commands::changes::{After, already_there, check_value};
 use crate::failure::{Failure, Result};
@@ -301,12 +301,7 @@ fn write_parts(editor: &mut Editor, tree: &Tree, parts: Vec<&Part>, way: Way) ->
     for part in old.into_iter().chain(new) {
         let (text, read_as) = match part.value {
             Value::Text(text) => (text.clone(), ReadAs::Text),
-            Value::Word(json) | Value::Several(json) => {
-                let (document, path) = &part.place;
-                let old = tree.find(*document, path);
-                let is_for_table = old.is_ok_and(|old| is_whole_table(tree, old.value));
-                (written(tree, &path.to_string(), json, is_for_table)?, ReadAs::Yaml)
-            }
+            Value::Word(json) | Value::Several(json) => (written(tree, &part.place.1.to_string(), json)?, ReadAs::Yaml),
         };
         texts.push((read_as, (part.place.clone(), text)));
     }

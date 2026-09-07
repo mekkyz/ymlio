@@ -23,8 +23,8 @@ use value::{is_same, is_same_number, single_as_json, value_as_json, word_as_json
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Style, Tree, is_markdown_name, is_toml_value,
-    json, parse_only_json,
+    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
+    parse_only_json,
 };
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
@@ -184,14 +184,6 @@ impl Request {
         }
     }
 
-    fn means_whole_table(&self, tree: &Tree, wanted: &Wanted) -> bool {
-        let address = wanted.address().filter(|_| tree.is_toml());
-        // what is wrong with the path is found later
-        let places = address.and_then(|address| self.choice().places(tree, None, address).ok());
-        let mut found = places.iter().flat_map(|places| &places.found);
-        found.any(|(_, place)| place.found.is_some_and(|found| is_whole_table(tree, found.value)))
-    }
-
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<After>> {
         let value = match &step.what {
@@ -228,7 +220,7 @@ impl Request {
                 return Err(because(message, "wrong-value"));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
-                let value = written(&tree, &step.path, json, self.means_whole_table(&tree, &wanted))?;
+                let value = written(&tree, &step.path, json)?;
                 (Work::Set { wanted, value }, ReadAs::Yaml)
             }
         };
@@ -348,20 +340,14 @@ impl Request {
     }
 }
 
-/// True for a table of TOML that is not in brackets.
-fn is_whole_table(tree: &Tree, value: NodeId) -> bool {
-    let node = tree.node(value);
-    tree.is_toml() && node.is_collection() && node.style == Style::Block
-}
-
-/// The text of a list or a map for the editor. For a whole table it stays JSON, because only then a date that comes back as a text
-/// stays a date.
-fn written(tree: &Tree, path: &str, json: &str, is_for_table: bool) -> ymlio_core::Result<String> {
+/// The text of a new value for the editor. In TOML it stays JSON, because then ymlio chooses its form, and a date that comes back as a
+/// text stays a date.
+fn written(tree: &Tree, path: &str, json: &str) -> ymlio_core::Result<String> {
     let text = tree.write_json(&parse_json(json)).map_err(|problem| {
         let message = format!("{path}: {}", problem.message);
         Problem { message, ..problem }
     })?;
-    Ok(if is_for_table { json.to_string() } else { text })
+    Ok(if tree.is_toml() { json.to_string() } else { text })
 }
 
 fn because(message: String, code: &'static str) -> Failure {

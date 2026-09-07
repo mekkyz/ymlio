@@ -891,7 +891,7 @@ fn a_note_shows_no_comment() {
     for (file, text) in [
         ("a.json", "{\"a\": {\n  // geheim\n  \"b\": 1 /* geheim */\n}}\n"),
         ("a.yml", "a:\n  # geheim\n\n  b: 1 # geheim\n  c: 2 # geheim\n"),
-        ("a.toml", "a = [\n  1, # geheim\n]\n"),
+        ("a.toml", "a = [\n  1, # geheim\n  2,\n]\n"),
     ] {
         let fields = format!(
             "\"do\": \"change\", \"file\": \"{file}\", \"text\": {}, \"document\": null, \"steps\": [{}], \"create\": false, \
@@ -1473,6 +1473,44 @@ fn a_whole_table_of_toml_keeps_what_stays_the_same() {
     let answer = change_toml(TOML, &set("bin", "[{\"name\": \"worker\"}, {\"name\": \"x\"}]"), "");
     let after = TOML.replace("[[bin]]\nname = \"server\"\n\n", "") + "\n[[bin]]\nname = \"x\"\n";
     assert_eq!(answer.at("text"), after);
+}
+
+#[test]
+fn a_list_and_a_map_are_written_in_toml_as_the_command_writes_json() {
+    let list = "features = [\n  2026-01-02, # first\n  'one',\n]\n";
+    let text = format!("{list}{TOML}");
+    let written = |step: &str| change_toml(&text, step, "create=True").at("text");
+    let longer = list.replace("]", "  'two',\n]");
+    assert_eq!(
+        written(&set("features", r#"["2026-01-02", "one", "two"]"#)),
+        text.replace(list, &longer)
+    );
+    let black = r#"{"line-length": 100, "deep": {"a": 1}}"#;
+    let new = format!("{text}\n[tool.black]\nline-length = 100\n\n[tool.black.deep]\na = 1\n");
+    assert_eq!(written(&set("tool.black", black)), new);
+    for (path, json) in [
+        ("features", r#"["2026-01-02"]"#),
+        ("features", r#"[{"a": 1}]"#),
+        ("tool.black", black),
+        ("bin", r#"[{"name": "worker", "test": false}]"#),
+        ("bin[+]", r#"{"name": "x"}"#),
+        (
+            "dependencies.serde",
+            r#"{"version": "2", "features": ["derive", "rc"]}"#,
+        ),
+        ("dependencies.log", r#"{"version": "0.4"}"#),
+        ("package.metadata", r#"{"docs": {"all": true}}"#),
+        ("package.authors", r#"[{"name": "x"}]"#),
+    ] {
+        let place = Workplace::new(&[("a.toml", &text)]);
+        let ran = place.run(&["set", "a.toml", path, json, "--create"]);
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert_eq!(written(&set(path, json)), place.read("a.toml"), "{path}");
+        if let Some((around, key)) = path.rsplit_once('.') {
+            let step = format!("{{\"update\": \"{around}\", \"values\": {{\"{key}\": {json}}}}}");
+            assert_eq!(written(&step), place.read("a.toml"), "update {path}");
+        }
+    }
 }
 
 #[test]

@@ -340,8 +340,9 @@ dependencies = ["requests", "rich"]
 strict = true
 ```
 
-TOML has no null, so `null` is an error there. A date is a string here too, and `{ parse: true }` reads a string as TOML. If you give an
-object to a whole table such as `[project]`, what stays the same keeps its lines and comments, and a date stays a date.
+TOML has no null, so `null` is an error there. A date is a string here too, and `{ parse: true }` reads a string as TOML. If you give a list
+or an object, only what is different changes here, also for a whole table such as `[project]`. The rest keeps its lines and comments, and a
+date stays a date.
 [The page about TOML](toml.md) has more.
 
 ## Good to know

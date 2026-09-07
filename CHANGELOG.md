@@ -15,6 +15,9 @@ What changed for users of ymlio, the newest version first.
 
 - A list of JSON in place of a list in TOML keeps the lines of the items that stay. Before, all of it was written on one line, and its
   comments were gone.
+- [Python](docs/python.md#a-toml-file) and [JavaScript](docs/javascript.md#a-toml-file) write a list, a dict or an object into a TOML file
+  as `set` writes JSON: the items that stay keep their lines, and a new table is `[tool.black]`. Before, a list lost its lines and comments,
+  and the table was `black = { ... }` below `[tool]`.
 - For TOML files, `set` names a new key as in YAML, `lint` names the pattern that finds them in a folder, and `combine --extend` says that
   files can only be added to YAML.
 - For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
