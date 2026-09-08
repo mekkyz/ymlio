@@ -673,6 +673,20 @@ fn a_new_table_looks_like_the_ones_beside_it() {
     );
 }
 
+#[test]
+fn a_new_table_goes_below_a_comment_that_ends_with_a_space() {
+    for (text, end) in [
+        ("a = 1\n# b = \n", "\n"),
+        ("a = 1\r\n# b = ", ""),
+        ("# a \t\n\n  \n", "\n\n  \n"),
+    ] {
+        let newline = if text.contains('\r') { "\r\n" } else { "\n" };
+        let new = set(text, "c.d", "1");
+        let start = text.strip_suffix(end).unwrap();
+        assert_eq!(new, format!("{start}{newline}{newline}[c]{newline}d = 1{end}"));
+    }
+}
+
 const PYTHON: &str = "[project]
 dependencies = [
     \"blinker>=1.9\",
@@ -1283,4 +1297,404 @@ fn what_cannot_be_sorted_stays() {
         message.contains("d cannot be sorted: it has a comment, and some items share a line"),
         "{message}"
     );
+}
+
+#[test]
+fn json_and_yaml_get_the_form_that_most_files_have() {
+    let text =
+        "[package]\nname = \"p\"\n\n[dependencies]\nb = \"1\" # b\n\n[tool.x]\ninline = { a = 1 }\nlist = [\n  1,\n]\n";
+    for (path, value, lines) in [
+        // a package is on one line, a table and a list of tables have headers
+        (
+            "dependencies.c",
+            "{\"version\": \"1.0\", \"features\": [\"x\"]}",
+            "c = { version = \"1.0\", features = [\"x\"] }",
+        ),
+        (
+            "tool.black",
+            "{\"line-length\": 100, \"sub\": {\"a.b\": true}, \"none\": {}}",
+            "[tool.black]\nline-length = 100\nnone = {}\n\n[tool.black.sub]\n\"a.b\" = true",
+        ),
+        (
+            "profile",
+            "{\"dev\": {\"opt-level\": 1}}",
+            "[profile.dev]\nopt-level = 1",
+        ),
+        (
+            "bin",
+            "[{\"name\": \"a\"}, {\"name\": \"b\", \"sub\": {\"x\": 1}}]",
+            "[[bin]]\nname = \"a\"\n\n[[bin]]\nname = \"b\"\n\n[bin.sub]\nx = 1",
+        ),
+        ("bin[+]", "{\"name\": \"a\"}", "[[bin]]\nname = \"a\""),
+        ("package.authors", "[{\"name\": \"A\"}]", "authors = [{ name = \"A\" }]"),
+        ("package.license", "{\"file\": \"x\"}", "license = { file = \"x\" }"),
+        (
+            "tool.uv.sources.a",
+            "{\"path\": \"x\"}",
+            "[tool.uv.sources]\na = { path = \"x\" }",
+        ),
+        // as the one beside it
+        ("tool.x.other", "{\"b\": 2}", "other = { b = 2 }"),
+        // a long list has a line for each item
+        (
+            "package.long",
+            "[{\"a\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbb\"}, [1], \"ccccccccccccccccccccccccccccccccccccccccc\"]",
+            "long = [\n  { a = \"bbbbbbbbbbbbbbbbbbbbbbbbbbb\" },\n  [1],\n  \"ccccccccccccccccccccccccccccccccccccccccc\",\n]",
+        ),
+        // YAML has words without quotes, and a version is a text
+        (
+            "dependencies.c",
+            "{version: 1.10, optional: true, package: d}",
+            "c = { version = \"1.10\", optional = true, package = \"d\" }",
+        ),
+        ("dependencies.c", "{\"version\": 1.10}", "c = { version = 1.10 }"),
+        // what is TOML already stays as it is typed
+        (
+            "tool.black",
+            "{ line-length = 100 }",
+            "[tool]\nblack = { line-length = 100 }",
+        ),
+    ] {
+        let new = set(text, path, value);
+        assert!(new.contains(&format!("\n{lines}\n")), "{path} {value}\n{new}");
+        assert_eq!(typed(text, path, value).1, Vec::<String>::new(), "{path} {value}");
+    }
+}
+
+#[test]
+fn json_takes_the_place_of_a_version_but_not_of_another_text() {
+    let text = "a = 'x'\nj = \"{}\"\n\n[dependencies]\nb = \"1\" # b\n";
+    let json = "{\"version\": \"2\"}";
+    let table = "dependencies.b was a text and is a table now, --text writes a text";
+    assert_eq!(
+        typed(text, "dependencies.b", json),
+        ("b = { version = \"2\" } # b".into(), vec![table.into()])
+    );
+    let note = "the old value is a text, so {\"version\": \"2\"} is written as a text too";
+    assert_eq!(typed(text, "a", json), (format!("a = '{json}'"), vec![note.into()]));
+    // JSON in a text stays there
+    assert_eq!(typed(text, "j", json).1, Vec::<String>::new());
+    let options = SetOptions {
+        read_as: ReadAs::Yaml,
+        ..SetOptions::default()
+    };
+    assert_eq!(
+        set_with(text, "a", json, options),
+        Ok(text.replace("'x'", "{ version = \"2\" }"))
+    );
+}
+
+#[test]
+fn json_that_toml_cannot_hold_is_refused() {
+    for (value, code) in [
+        ("{\"a\": null}", "no-null"),
+        ("{a: ~}", "no-null"),
+        ("{\"a\": 1} // b", "several-values"),
+        ("{a: 1} # b", "several-values"),
+        ("{\"a\": 1, \"a\": 2}", "double-key"),
+        ("{\"a\": 12345678901234567890}", "wrong-value"),
+        ("{\"a\": 1", "unclosed-bracket"),
+        ("{\"a\": 1, b}}", "extra-bracket"),
+        // a mistake in TOML is explained as one
+        ("{a = 1, b}", "missing-equals"),
+        ("{{ a }}", "wrong-key"),
+        ("{a:1}", "missing-equals"),
+        ("{a: !b c}", "missing-equals"),
+    ] {
+        let result = set_with("x = 1\n", "y", value, SetOptions::default());
+        assert_eq!(result, Err(code.to_string()), "{value}");
+    }
+}
+
+/// Everything that can be written in different ways, with comments everywhere.
+const MANY_FORMS: &str = "\
+# file
+[project]
+name = 'shop' # the name
+when = 2026-01-02
+rate = 1.0
+mask = 0xFF
+odd = [inf, 1_000, 'b']
+dependencies = [
+    # web
+    'click>=8.1', # keep
+    \"httpx[http2]>=0.27\",
+    \"rich\",
+]
+a.b = 1 # b
+a.c = { d = 2, e = [1, 2] } # c
+
+# urls
+[project.urls]
+Home = \"x\"
+
+# first
+[[bin]]
+name = \"a\"
+path = \"a.rs\" # path
+
+# second
+[[bin]]
+name = \"b\"
+
+[bin.sub]
+x = 1
+
+[tool.end] # end
+z = 1
+";
+
+fn json_of(text: &str, at: &str) -> String {
+    let tree = parse_toml(text);
+    let found = tree.find(0, &path(at)).unwrap().value;
+    crate::JsonWriter::new(&tree).write(found, &path(at)).unwrap()
+}
+
+/// The new text for JSON with these changes, and the notes.
+fn with_json(at: &str, changes: &[(&str, &str)]) -> (String, Vec<String>) {
+    let mut json = json_of(MANY_FORMS, at);
+    for (old, new) in changes {
+        assert_eq!(json.matches(old).count(), 1, "{old} in {json}");
+        json = json.replace(old, new);
+    }
+    let tree = parse_toml(MANY_FORMS);
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.set(0, &path(at), &json, SetOptions::default()).unwrap();
+    let changed = editor.finish().unwrap();
+    let notes = changed.notes.into_iter().map(|note| note.message);
+    (changed.text, notes.collect())
+}
+
+fn many_forms_with(changes: &[(&str, &str)]) -> String {
+    changes.iter().fold(MANY_FORMS.to_string(), |text, (old, new)| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replace(old, new)
+    })
+}
+
+#[test]
+fn a_table_that_gets_its_own_json_stays_as_it_is() {
+    for at in [
+        "",
+        "project",
+        "project.odd",
+        "project.dependencies",
+        "project.a",
+        "project.a.c",
+        "project.urls",
+        "bin",
+        "bin[1]",
+        "bin[1].sub",
+        "tool",
+        "tool.end",
+    ] {
+        assert_eq!(with_json(at, &[]), (MANY_FORMS.into(), vec![]), "{at}");
+    }
+    // the form of TOML is the same data too
+    let options = SetOptions::default();
+    assert_eq!(
+        set_with(MANY_FORMS, "tool.end", "{z = 0x1}", options),
+        Ok(MANY_FORMS.into())
+    );
+}
+
+#[test]
+fn only_what_is_new_in_a_table_changes() {
+    for (at, json, lines) in [
+        // a date stays a date, a fraction a fraction and a text keeps its quotes
+        ("project", ("2026-01-02", "2026-01-03"), ("2026-01-02", "2026-01-03")),
+        (
+            "project",
+            ("\"rate\": 1.0", "\"rate\": 2"),
+            ("rate = 1.0", "rate = 2.0"),
+        ),
+        (
+            "project",
+            ("click>=8.1", "click>=8.3"),
+            ("'click>=8.1'", "'click>=8.3'"),
+        ),
+        ("project", ("\"shop\"", "\"it's\""), ("'shop'", "\"it's\"")),
+        ("project", ("\"shop\"", "5"), ("'shop'", "5")),
+        ("project", ("\"mask\": 255, ", ""), ("mask = 0xFF\n", "")),
+        (
+            "project",
+            ("\"b\": 1", "\"b\": 1, \"n\": 3"),
+            ("[1, 2] } # c\n", "[1, 2] } # c\na.n = 3\n"),
+        ),
+        ("project", ("[1, 2]", "[1, 9, 2]"), ("[1, 2]", "[1, 9, 2]")),
+        (
+            "project",
+            ("\"rich\"", "\"idna\", \"rich\""),
+            ("    \"rich\"", "    \"idna\",\n    \"rich\""),
+        ),
+        (
+            "project",
+            ("\"httpx[http2]>=0.27\", ", ""),
+            ("    \"httpx[http2]>=0.27\",\n", ""),
+        ),
+        (
+            "project",
+            ("{\"Home\": \"x\"}", "{\"Home\": \"y\"}"),
+            ("Home = \"x\"", "Home = \"y\""),
+        ),
+        ("tool", ("\"z\": 1", "\"z\": {\"y\": 1}"), ("z = 1", "z = { y = 1 }")),
+        (
+            "tool",
+            ("{\"end\"", "{\"new\": {\"x\": 1}, \"end\""),
+            ("z = 1\n", "z = 1\n\n[tool.new]\nx = 1\n"),
+        ),
+        // an item is known by its name
+        (
+            "bin",
+            ("\"path\": \"a.rs\"", "\"path\": \"b.rs\""),
+            ("\"a.rs\"", "\"b.rs\""),
+        ),
+        (
+            "bin",
+            (", {\"name\": \"b\"", ", {\"name\": \"n\"}, {\"name\": \"b\""),
+            ("# second\n", "[[bin]]\nname = \"n\"\n\n# second\n"),
+        ),
+        (
+            "bin",
+            ("{\"x\": 1}}", "{\"x\": 1}}, {\"name\": \"c\"}"),
+            ("x = 1\n", "x = 1\n\n[[bin]]\nname = \"c\"\n"),
+        ),
+    ] {
+        let expected = many_forms_with(&[lines]);
+        assert_eq!(with_json(at, &[json]), (expected, vec![]), "{at} {json:?}");
+    }
+}
+
+#[test]
+fn the_comments_that_go_with_the_rest_are_counted() {
+    let gone = |count: &str| {
+        vec![format!(
+            "{count} in the old value {} gone",
+            if count.starts_with("1 ") { "is" } else { "are" }
+        )]
+    };
+    for (at, json, lines, note) in [
+        (
+            "bin",
+            ("{\"name\": \"a\", \"path\": \"a.rs\"}, ", ""),
+            ("# first\n[[bin]]\nname = \"a\"\npath = \"a.rs\" # path\n\n", ""),
+            "2 comments",
+        ),
+        (
+            "project",
+            ("\"click>=8.1\", ", ""),
+            ("    # web\n    'click>=8.1', # keep\n", ""),
+            "2 comments",
+        ),
+        ("project", ("\"b\": 1, ", ""), ("a.b = 1 # b\n", ""), "1 comment"),
+        (
+            "project.a.c",
+            ("{\"d\": 2, \"e\": [1, 2]}", "{}"),
+            ("{ d = 2, e = [1, 2] }", "{}"),
+            "",
+        ),
+    ] {
+        let expected = many_forms_with(&[lines]);
+        let note = if note.is_empty() { Vec::new() } else { gone(note) };
+        assert_eq!(with_json(at, &[json]), (expected, note), "{at} {json:?}");
+    }
+}
+
+#[test]
+fn a_table_can_lose_or_change_everything_in_it() {
+    let options = SetOptions::default();
+    for (text, at, value, expected) in [
+        ("[a] # x\nb = 1\n", "a", "{}", "[a] # x\n"),
+        ("[a.b]\nc = 1\n", "a", "{}", "[a]\n"),
+        ("a.b = 1\n", "a", "{}", "[a]\n"),
+        ("[a]\nb = 1\n", "a", "{ c = { d = 1 } }", "[a]\nc = { d = 1 }\n"),
+        ("[a]\nb = 1\n", "a", "{\"c\": {\"d\": 1}}", "[a]\n\n[a.c]\nd = 1\n"),
+        ("[a.b]\nc = 1\n\n[d]\n", "a", "{\"b\": 1}", "[d]\n\n[a]\nb = 1\n"),
+        ("[[a.b]]\nc = 1\n", "a", "{\"b\": []}", "[a]\nb = []\n"),
+        ("[a.b]\r\nc = 1\r\n", "a", "{\"b\": 2}", "[a]\r\nb = 2\r\n"),
+        (
+            "[[a]]\nb = 1\n",
+            "a",
+            "[{\"c\": 2}, {\"d\": 3}]",
+            "[[a]]\nc = 2\n\n[[a]]\nd = 3\n",
+        ),
+        (
+            "[[a]]\nname = 'x'\n",
+            "a",
+            "[{\"name\": \"y\"}]",
+            "[[a]]\nname = \"y\"\n",
+        ),
+        ("# x\n[a]\nb = 1\n", "", "{\"c\": 2}", "# x\nc = 2\n"),
+        (
+            "a = [\n  1, # x\n  2,\n]\n",
+            "a",
+            "[1, 3]",
+            "a = [\n  1, # x\n  3,\n]\n",
+        ),
+        // typed as TOML it has its form already
+        ("a = [\n  1, # x\n  2,\n]\n", "a", "[0x1, 3]", "a = [0x1, 3]\n"),
+        (
+            "[a]\r\nb = 1\r\n",
+            "a",
+            "{\"b\": 2, \"c\": {\"d\": \"e\\nf\"}}",
+            "[a]\r\nb = 2\r\n\r\n[a.c]\r\nd = \"\"\"\r\ne\r\nf\"\"\"\r\n",
+        ),
+    ] {
+        for read_as in [ReadAs::LikeBefore, ReadAs::Yaml] {
+            let options = SetOptions { read_as, ..options };
+            let after = set_with(text, at, value, options);
+            assert_eq!(after, Ok(expected.into()), "{text:?} {value}");
+        }
+    }
+}
+
+#[test]
+fn a_table_stays_a_table() {
+    let tree = parse_toml(MANY_FORMS);
+    for (at, value, expected) in [
+        ("project", "[1]", "project is a table, and the new value is a list"),
+        (
+            "bin",
+            "{\"name\": \"a\"}",
+            "bin is a list of tables, and the new value is a table",
+        ),
+        ("bin", "[1]", "bin is a list of tables, and the new value is a list"),
+        (
+            "bin",
+            "[]",
+            "bin is a list of tables, and the new value is an empty list",
+        ),
+        ("", "\"x\"", "the document is a table, and the new value is a text"),
+    ] {
+        let mut editor = Editor::new(&tree).unwrap();
+        let problem = editor.set(0, &path(at), value, SetOptions::default()).unwrap_err();
+        assert_eq!(
+            (problem.code, problem.message.as_str()),
+            ("whole-table", expected),
+            "{at} {value}"
+        );
+    }
+}
+
+#[test]
+fn a_very_long_list_is_written_at_once() {
+    let numbers = |step: usize| {
+        (0..500)
+            .map(|number| (number * step).to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = "[a]\nb = [1]\n";
+    let json = format!("{{\"b\": [{}]}}", numbers(3));
+    let new = set_with(text, "a", &json, SetOptions::default()).unwrap();
+    assert!(new.starts_with("[a]\nb = [\n    0,\n    3,\n"), "{new}");
+}
+
+#[test]
+fn a_new_item_in_a_very_long_list_changes_one_line() {
+    let line = |number: usize| format!("  {number}, # {number}\n");
+    let items = |count| (0..count).map(|number| number.to_string()).collect::<Vec<_>>();
+    let text = format!("a = [\n{}]\n", (0..500).map(line).collect::<String>());
+    let new = set(&text, "a", &format!("[{}]", items(501).join(", ")));
+    assert_eq!(new, text.replace("\n]", "\n  500,\n]"));
 }

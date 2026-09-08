@@ -1295,6 +1295,8 @@ fn a_mistyped_name_gets_the_file_of_the_same_language() {
         ("ap.ini", "app.ini"),
         ("prd.env", "prod.env"),
         ("mian.tf", "main.tf"),
+        ("prod.evn", "prod.env"),
+        ("app.nii", "app.ini"),
     ];
     for (wrong, right) in names {
         let tip = format!("did you mean ymlio get {right} a\n");

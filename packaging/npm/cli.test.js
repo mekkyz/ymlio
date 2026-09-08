@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const { createRequire } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const { after, beforeEach, test } = require("node:test");
@@ -226,6 +227,9 @@ test("wrong arguments, which JavaScript would ignore", () => {
     assert.match(stops(TypeError, () => new ymlio.Config(text)).message, /ymlio\.open/);
   }
   write("a.yml", "a: 1\n");
+  for (const wrong of [() => ymlio.open("a.yml", "utf8"), () => ["a.yml"].map(ymlio.open)]) {
+    assert.match(stops(TypeError, wrong).message, /only a file/);
+  }
   const doc = ymlio.open("a.yml");
   for (const wrong of [
     () => doc.set("a", 2, { craete: true }),
@@ -493,6 +497,26 @@ assert.throws(() => doc.get("a"), MissingError);
   const ran = spawnSync(process.execPath, ["script.mjs"], { encoding: "utf8" });
   assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, "", ""]);
   assert.equal(read("a.yml"), "b: 2\n");
+});
+
+test("require, import and npx work with the packed file", () => {
+  const run = (command) => {
+    const ran = spawnSync(command, { encoding: "utf8", shell: true });
+    assert.equal(ran.status, 0, `${command}\n${ran.stdout}\n${ran.stderr}`);
+    return ran.stdout.trim();
+  };
+  write("package.json", "{}");
+  write("a.yml", "a: 1\n");
+  const packed = run(`npm pack --silent "${path.join(MODULES, "@ymlio/cli")}"`);
+  run(`npm install --offline --no-audit --no-fund "./${packed}" "${path.join(MODULES, "@ymlio", SYSTEM)}"`);
+  write("script.cjs", 'console.log(require("@ymlio/cli").open("a.yml").get("a"));\n');
+  write("script.mjs", 'import { open } from "@ymlio/cli";\nconsole.log(open("a.yml").get("a"));\n');
+  for (const script of ["script.cjs", "script.mjs"]) assert.equal(run(`"${process.execPath}" ${script}`), "1");
+  assert.equal(run("npx --no-install ymlio get a.yml a"), "1");
+  const there = createRequire(path.join(folder, "script.cjs"));
+  assert.equal(there("@ymlio/cli/package.json").version, VERSION);
+  assert.ok(there.resolve("@ymlio/cli/bin/ymlio.js"));
+  assert.throws(() => there("@ymlio/cli/program.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 });
 
 test("a package without a program", () => {

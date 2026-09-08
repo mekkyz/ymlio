@@ -164,7 +164,7 @@ pub(super) fn add_with_blocks(tree: &Tree, path: &Path, value: &str, options: Se
         ..options
     };
     let start = format!("{{\n{}}}", lines.collect::<String>());
-    let first = edit::set(dialect, tree.text(), path, &start, options_for_steps)?;
+    let first = edit::set_in_hcl(dialect, tree.text(), path, &start, options_for_steps)?;
     let Some(place) = first.changes.first().map(|change| change.path.clone()) else {
         return Ok(None);
     };
@@ -248,7 +248,7 @@ impl Replacing<'_, '_> {
             creates_path: true,
         };
         let value = self.new.raw(self.new.node(new).span);
-        self.text = edit::set(self.dialect, &self.text, path, value, options)?.text;
+        self.text = edit::set_in_hcl(self.dialect, &self.text, path, value, options)?.text;
         Ok(())
     }
 

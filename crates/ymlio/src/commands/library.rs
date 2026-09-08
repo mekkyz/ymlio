@@ -244,11 +244,7 @@ impl Request {
                 return Err(because(message, "wrong-value"));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
-                let written = tree.write_json(&parse_json(json));
-                let value = written.map_err(|problem| {
-                    let message = format!("{}: {}", step.path, problem.message);
-                    Problem { message, ..problem }
-                })?;
+                let value = written(&tree, &step.path, json)?;
                 (Work::Set { wanted, value }, ReadAs::Yaml)
             }
         };
@@ -369,6 +365,16 @@ impl Request {
         let code = code(cause, matches!(self.task, Task::Save(_)));
         error(&texts.collect::<Vec<_>>().join("\n"), cause.line, code)
     }
+}
+
+/// The text of a new value for the editor. In TOML it stays JSON, because then ymlio chooses its form, and a date that comes back as a
+/// text stays a date.
+fn written(tree: &Tree, path: &str, json: &str) -> ymlio_core::Result<String> {
+    let text = tree.write_json(&parse_json(json)).map_err(|problem| {
+        let message = format!("{path}: {}", problem.message);
+        Problem { message, ..problem }
+    })?;
+    Ok(if tree.is_toml() { json.to_string() } else { text })
 }
 
 fn because(message: String, code: &'static str) -> Failure {

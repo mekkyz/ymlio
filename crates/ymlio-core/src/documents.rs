@@ -138,6 +138,7 @@ impl Tree<'_> {
         if let Ok(number) = wanted.parse::<usize>() {
             return match number.checked_sub(1).filter(|number| *number < count.max(1)) {
                 Some(number) => Ok(number),
+                None if count == 0 => Err(self.nothing_there()),
                 None => wrong(format!(
                     "there is no document {number}, the documents are:\n{}",
                     self.list_documents(&all, |_| None)
@@ -159,6 +160,7 @@ impl Tree<'_> {
         let found: Vec<usize> = all.iter().copied().filter(is_wanted).collect();
         match found.as_slice() {
             [number] => Ok(*number),
+            [] if count == 0 => Err(self.nothing_there()),
             [] => wrong(format!(
                 "there is no document {wanted}, the documents are:\n{}",
                 self.list_documents(&all, |_| None)

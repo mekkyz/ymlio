@@ -515,6 +515,10 @@ fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, befo
         return Err(Failure::new(message));
     }
     extend(existing, files).map_err(|problem| {
+        if Language::of_name(output).parse(existing).is_toml() {
+            let message = format!("nothing was added to {output}: this is TOML, and files can only be added to YAML");
+            return Failure::new(message);
+        }
         let mut failure = explain_part(problem);
         for message in &mut failure.messages {
             message.text = format!("nothing was added to {output}: {}", message.text);

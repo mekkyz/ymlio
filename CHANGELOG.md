@@ -18,6 +18,10 @@ What changed for users of ymlio, the newest version first.
 - They work in `.gitconfig`, `.git/config` and [`.gitmodules`](docs/ini.md#files-of-git) too, with the names that `git config` has, such as
   `remote.origin.url`.
 - The modules for Python and JavaScript read and change `.env`, INI and Terraform files too.
+- In a TOML file, `set` also takes a map or a list as JSON or YAML, such as `'{"version": "1.0", "features": ["derive"]}'`, and writes it in
+  the form that most files have. It gives a [whole table new contents](docs/toml.md#give-a-table-new-contents) too. What stays the same
+  keeps its lines and comments, so the `data` from `get --format json` can go straight back in. A dict from
+  [Python](docs/python.md#a-toml-file) and an object from [JavaScript](docs/javascript.md#a-toml-file) do the same for a whole table.
 - `ymlio lint FILE --repair=2` writes the second possible repair, and the message has the command for each one.
 - If you delete a service that is still in the `depends_on` of another one, a note says where. It is the same for each map and each key without
   a value.
@@ -34,9 +38,20 @@ What changed for users of ymlio, the newest version first.
 - A line such as `PORT=80` that gets another value is counted as changed and no longer as one line added and one removed.
 - An empty `.env` file, or one with only comments, gets `PORT=80` from `set`. Before, it was `PORT: 80`, as in YAML
   ([more](docs/stability.md)).
+- A list of JSON in place of a list in TOML keeps the lines of the items that stay. Before, all of it was written on one line, and its
+  comments were gone.
+- [Python](docs/python.md#a-toml-file) and [JavaScript](docs/javascript.md#a-toml-file) write a list, a dict or an object into a TOML file
+  as `set` writes JSON: the items that stay keep their lines, and a new table is `[tool.black]`. Before, a list lost its lines and comments,
+  and the table was `black = { ... }` below `[tool]`.
 - `combine -o settings.toml` has a note that the file becomes YAML, and so for each name that stands for another language. `--extend` says
   what the file is if nothing can be added to it.
-- If you mistype the name of a TOML file, the message has the right one, as for YAML.
+- For TOML files, `set` names a new key as in YAML, and `lint` names the pattern that finds them in a folder.
+- For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
+
+### Fixed
+
+- `set` adds a new `[table]` also to a TOML file whose last comment ends with a space. Before, it said that this is a mistake in ymlio, and
+  wrote nothing.
 
 ## 1.5, not released yet
 
@@ -125,6 +140,7 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
 - In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
   `(length(spec.containers))` is no unknown key.
+- If a file is empty, `get` and the other commands say so. Before, it was "there is no document 1", with a tip that did not help.
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
   of 0.6.

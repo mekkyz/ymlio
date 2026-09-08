@@ -11,7 +11,7 @@ use crate::input::{
 };
 use crate::language::{is_markdown_name, parse_named};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::{is_markdown_pattern, tip_for_hcl};
+use crate::search::{is_markdown_pattern, tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
@@ -112,9 +112,11 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        let hcl = words.iter().find_map(|word| tip_for_hcl(word));
-        let tip = hcl.unwrap_or_else(|| ONLY_BY_PATTERN.into());
-        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(tip));
+        let of_folder = |tip: fn(&str) -> Option<String>| words.iter().find_map(|word| tip(word)).unwrap_or_default();
+        return Err(Failure::new("there are no .yml or .yaml files to look at")
+            .tip(ONLY_BY_PATTERN)
+            .tip(of_folder(tip_for_toml))
+            .tip(of_folder(tip_for_hcl)));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();

@@ -90,6 +90,12 @@ def npm(version, programs, output):
         files,
         main="index.js",
         types="index.d.ts",
+        # only these can be loaded, so that a later version can move the other files and add more names
+        exports={
+            ".": {"types": "./index.d.ts", "default": "./index.js"},
+            f"./bin/{NAME}.js": f"./bin/{NAME}.js",
+            "./package.json": "./package.json",
+        },
         bin={NAME: f"bin/{NAME}.js"},
         engines={"node": ">=18"},
         keywords=["yaml", "split", "combine", "lint", "cli"],

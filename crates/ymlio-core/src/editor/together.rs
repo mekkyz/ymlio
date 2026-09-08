@@ -110,10 +110,13 @@ impl Editor<'_> {
     }
 
     pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
+        if self.is_toml() {
+            return self.set_in_toml(&step, usize::MAX);
+        }
         if let Some(dialect) = self.original.dialect() {
             return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
-                toml::set(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
+                toml::set_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
             });
         }
         if let Some(settings) = self.settings() {
@@ -133,6 +136,59 @@ impl Editor<'_> {
         self.step_in_places(&step.places, &change, FEW, &order)?;
         if let Some(sets) = &mut self.sets {
             sets.push(step);
+        }
+        Ok(self)
+    }
+
+    /// Up to `most` places change at once, and the ones that touch them in the next round. After a problem, nothing is changed.
+    fn set_in_toml(&mut self, step: &SetStep, mut most: usize) -> Result<&mut Self> {
+        let before = self.clone();
+        let document = |number: usize| step.places.get(number).map_or(0, |(document, _)| *document);
+        let target = |number: &usize| {
+            let (_, path) = step.places.get(*number)?;
+            let value = step.values.get(*number).or(step.values.first())?;
+            Some(toml::Target {
+                number: *number,
+                path,
+                value,
+            })
+        };
+        let mut remarks = BTreeMap::new();
+        let mut open: Vec<usize> = (0..step.places.len()).collect();
+        while !open.is_empty() {
+            let now = open.get(..most.min(open.len())).unwrap_or_default();
+            let targets: Vec<_> = now.iter().filter_map(target).collect();
+            if targets.len() < now.len() {
+                *self = before;
+                return Err((0, empty_value()));
+            }
+            match toml::set(&self.text, &targets, step.options) {
+                Ok(Some(mut round)) => {
+                    for note in round.done.iter_mut().flat_map(|(_, _, notes)| notes) {
+                        note.place = note.place.map(|place| self.moves.true_place(place));
+                    }
+                    self.moves.add(&self.text, &round.edits);
+                    self.text = round.text;
+                    self.checked += round.checked;
+                    let done = round.done.into_iter();
+                    remarks.extend(done.map(|(number, change, notes)| (number, (change, notes))));
+                    open = round
+                        .rest
+                        .into_iter()
+                        .chain(open.into_iter().skip(targets.len()))
+                        .collect();
+                }
+                Ok(None) => most = 1,
+                Err((number, problem)) => {
+                    let problem = self.moves.true_problem(problem);
+                    *self = before;
+                    return Err((document(number), problem));
+                }
+            }
+        }
+        for (change, notes) in remarks.into_values() {
+            self.changes.push(change);
+            self.notes.extend(notes);
         }
         Ok(self)
     }
@@ -1216,6 +1272,106 @@ mod tests {
             }
         }
         assert!(count > 400, "{count} places");
+    }
+
+    const TOML: [&str; 8] = [
+        "# top\nx = 1\n[package]\nname = 'a' # n\nversion = \"1.0\"\n\n# deps\n[dependencies]\na = \"1\"\nb = { version = \"=1.2\", features = [\"x\"] } # b\n\
+         c.version = \"2\"\nc.path = \"c\"\n\n[dependencies.d]\nversion = \"3\"\n# below\n\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
+        "[[item]]\nname = \"a\"\nl = [1, 2]\n[item.sub]\nname = 1\n\n[[item]]\n# only this\n\n[[item]]\nname = \"c\"\nl = [\n  1, # one\n  2 # two\n]\n\n\
+         [[item.sub.deep]]\nname = 2",
+        "l = [{ a = 1 }, { a = 2, b.c = 1, b.d = 2 }, {}, { # c\n  a = 3,\n  b = [1]\n}]\nm = [[1, 2], [3], []]\nn = { a = { a = 1 }, b = { a = 2 } }\n",
+        "a.b.c = 1\r\na.b.d = 2\r\na.e.c = 3\r\n\r\n[z]\r\ny.c = 1\r\n  y.d = 2\r\n[z.w.v]\r\nc = 1\r\n",
+        "[a.b.c]\nx = 1\n[a.b.d]\nx = 2\n[q.r]\nx = 3\n[a.z]\n[a]\nx = 4\n",
+        "[dependency-groups]\ndev = [\"b>=1\", \"d\"]\ntest = ['x', 'y']\nnone = []\n[tool.a]\nk=1\n[tool.b]\n\tk = 1979-05-27 # day\n",
+        "",
+        "a = 1",
+    ];
+
+    #[test]
+    fn many_places_in_toml_give_the_same_text_as_one_after_the_other() {
+        let mut count = 0;
+        let paths = [
+            "[*]",
+            "[**].name",
+            "[**].a",
+            "[**].version",
+            "[*].new",
+            "[*][*]",
+            "[*][*].new",
+            "[*][*].optional",
+            "[*][*].a.b",
+            "[*][*][*]",
+            "[*][*][*].new",
+            "[*][+]",
+            "[*][*][+]",
+            "item[*].l[+]",
+            "[**].c",
+            "a.new",
+        ];
+        for text in TOML {
+            let tree = crate::toml::parse_toml(text).valid().unwrap();
+            for path in paths {
+                let mut places = every(&tree, path);
+                places.reverse();
+                for value in [
+                    "2",
+                    "1.5",
+                    "abc",
+                    "'q'",
+                    "[1, 2]",
+                    "{ k = 1 }",
+                    "{\"k\": [1]}",
+                    "[broken",
+                ] {
+                    for read_as in [crate::ReadAs::LikeBefore, crate::ReadAs::Text, crate::ReadAs::Yaml] {
+                        let options = SetOptions {
+                            read_as,
+                            creates_path: !path.ends_with("optional"),
+                        };
+                        let step = SetStep {
+                            places: places.clone(),
+                            values: vec![value.into()],
+                            options,
+                        };
+                        let [one, many] = [1, usize::MAX].map(|most| {
+                            let mut editor = Editor::new(&tree).unwrap();
+                            let done = editor.set_in_toml(&step, most).map(drop);
+                            done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
+                            let done = editor.finish().unwrap();
+                            let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
+                            count += done.changes.len();
+                            Ok::<_, (usize, String, &str)>((done.text, done.changes, notes))
+                        });
+                        assert_eq!(one, many, "{path} {value} {read_as:?} in {text:?}");
+                    }
+                }
+            }
+        }
+        assert!(count > 1000, "{count} places");
+    }
+
+    #[test]
+    fn many_places_in_toml_are_proven_once() {
+        let package = |number| format!("p{number} = {{ version = \"1.0\", features = [\"a\", \"b\"] }} # {number}\n");
+        let text = format!("[dependencies]\n{}", (0..100).map(package).collect::<String>());
+        let tree = crate::toml::parse_toml(&text).valid().unwrap();
+        for (path, value) in [
+            ("dependencies[**].version", "2.0"),
+            ("dependencies[*].path", "2.0"),
+            ("dependencies[*].features", "[\"a\", \"c\"]"),
+            ("dependencies[*]", "{\"version\": \"2.0\"}"),
+        ] {
+            let mut places = every(&tree, path);
+            // the table around all the others has to wait for them
+            places.push((0, "dependencies.new".parse().unwrap()));
+            let targets = places
+                .iter()
+                .enumerate()
+                .map(|(number, (_, path))| crate::toml::Target { number, path, value });
+            let targets: Vec<_> = targets.collect();
+            let round = crate::toml::set(&text, &targets, OPTIONS).unwrap().unwrap();
+            assert_eq!((round.done.len(), round.rest), (100, vec![100]), "{path}");
+        }
     }
 
     #[test]

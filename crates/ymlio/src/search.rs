@@ -574,14 +574,19 @@ pub(crate) fn no_yaml_in(call: &Call, word: &str) -> Failure {
         return Failure::new(format!("there are no {kind} files for {}", on_one_line(word)));
     }
     let json = json_left_out(call, word, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());
-    let toml = first_name(Path::new(word), DEEPEST, &is_toml_name).map(|name| {
-        let pattern = shell_word(&everywhere_below(word, &name));
-        format!("a folder means its YAML files, so name TOML with a pattern: {pattern}")
-    });
     Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)))
         .tip(json)
-        .tip(toml.unwrap_or_default())
+        .tip(tip_for_toml(word).unwrap_or_default())
         .tip(tip_for_hcl(word).unwrap_or_default())
+}
+
+/// The pattern for the TOML files in a folder, `None` if it has none.
+pub(crate) fn tip_for_toml(folder: &str) -> Option<String> {
+    let name = first_name(Path::new(folder), DEEPEST, &is_toml_name)?;
+    let pattern = shell_word(&everywhere_below(folder, &name));
+    Some(format!(
+        "a folder means its YAML files, so name TOML with a pattern: {pattern}"
+    ))
 }
 
 /// The pattern for a folder with HCL in it, such as `infra/**/*.tf`.

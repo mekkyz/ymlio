@@ -111,7 +111,12 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
             let language = Language::of_name(name);
-            let is_other = |entry: &str| !language.is_yaml() && language.word() == Language::of_name(entry).word();
+            // a mistyped ending such as .tmol can be the one of each language
+            let is_unknown = !is_known_name(name) && !is_markdown_name(name) && language.is_yaml();
+            let is_other = |entry: &str| {
+                let other = Language::of_name(entry);
+                !other.is_yaml() && (is_unknown || other.word() == language.word())
+            };
             let is_page = |entry: &str| is_markdown_name(name) && is_markdown_name(entry);
             let is_wanted = |entry: &str| is_known_name(entry) || is_page(entry) || is_other(entry);
             match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
@@ -143,10 +148,12 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
         .filter(|name| !name.contains(['\n', '\r']))
         .collect();
-    let start = |name: &str| Some(name.rsplit_once('.')?.0.to_string()).filter(|start| !start.is_empty());
-    let same_start = |name: &&str| start(name).is_some_and(|same| start(wrong) == Some(same));
-    let known = || names.iter().map(String::as_str);
-    let similar = known().find(same_start).or_else(|| closest(wrong, known()))?;
+    let start_of = |name: &str| Some(name.rsplit_once('.')?.0.to_string()).filter(|start| !start.is_empty());
+    let mut same_start: Vec<&str> = names.iter().map(String::as_str).collect();
+    same_start.retain(|name| start_of(name).is_some_and(|same| start_of(wrong) == Some(same)));
+    same_start.sort_unstable();
+    let same_start = closest(wrong, same_start.iter().copied()).or(same_start.first().copied());
+    let similar = same_start.or_else(|| closest(wrong, names.iter().map(String::as_str)))?;
     Some(match folder {
         Some(folder) => joined(&folder.to_string_lossy(), similar),
         None => similar.to_string(),

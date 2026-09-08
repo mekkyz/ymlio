@@ -2,6 +2,7 @@
 
 mod data;
 mod edit;
+mod form;
 mod hcl;
 mod hcl_add;
 mod hcl_replace;
@@ -13,6 +14,7 @@ mod json;
 mod packages;
 mod reader;
 mod rename;
+mod replace;
 mod scalar;
 #[cfg(feature = "second-opinion")]
 pub(crate) mod second_opinion;
@@ -21,7 +23,7 @@ mod sort;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use edit::{delete, finish, set};
+pub(crate) use edit::{Target, delete, finish, set, set_in_hcl};
 pub use hcl::Hcl;
 pub(crate) use hcl::parse_hcl;
 pub use hcl_replace::is_hcl_value;

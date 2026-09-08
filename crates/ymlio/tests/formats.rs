@@ -22,6 +22,9 @@ const FORMATS: [(&str, &str, &str, &str); 6] = [
     ("INI", "a.ini", INI, "server.port"),
 ];
 
+/// The row about more than the exit code.
+const WITH_MAP: &str = "`set` with a whole map as JSON";
+
 const SCHEMA: &str = "{\"type\": \"object\"}\n";
 const PATCH: &str = "[{\"op\": \"test\", \"path\": \"/server/port\", \"value\": 80}]\n";
 
@@ -72,7 +75,7 @@ fn the_table_is_true() {
     let heads: Vec<&str> = FORMATS.iter().map(|format| format.0).collect();
     assert_eq!(table[0][1..], heads);
     let mut seen = Vec::new();
-    for row in &table[1..] {
+    for row in table[1..].iter().filter(|row| row[0] != WITH_MAP) {
         for command in row[0].split(", ").map(|command| command.trim_matches('`')) {
             seen.push(command.to_string());
             for (format, cell) in FORMATS.into_iter().zip(&row[1..]) {
@@ -118,6 +121,20 @@ fn the_table_is_true() {
             seen.iter().any(|one| one == command),
             "{command} is missing on the page"
         );
+    }
+}
+
+#[test]
+fn the_row_about_maps_is_true() {
+    let table = table();
+    let row = table.iter().find(|row| row[0] == WITH_MAP).unwrap();
+    for ((_, name, text, path), cell) in FORMATS.into_iter().zip(&row[1..]) {
+        let place = Workplace::new(&[(name, text)]);
+        let map = path.split('.').next().unwrap();
+        let ran = place.run(&["set", name, map, "{\"port\": 81, \"new\": {\"a\": [1, 2]}}"]);
+        let found = place.run(&["get", name, &format!("{map}.new.a[1]")]);
+        let is_there = ran.code == 0 && found.output == "2\n";
+        assert_eq!(is_there, cell == "yes", "{name}: {}{}", ran.messages, found.messages);
     }
 }
 

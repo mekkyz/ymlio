@@ -29,7 +29,10 @@ YmlioError.prototype.name = "YmlioError";
 class MissingError extends YmlioError {}
 MissingError.prototype.name = "MissingError";
 
-function open(file) {
+function open(file, ...others) {
+  if (others.length > 0) {
+    throw new TypeError("open takes only a file and no options, in map write (file) => ymlio.open(file)");
+  }
   const name = typeof file === "string" ? file : fileURLToPath(file);
   let content;
   try {
