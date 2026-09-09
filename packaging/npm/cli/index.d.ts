@@ -1,8 +1,8 @@
 /**
  * Changes values in YAML, TOML and JSON files and leaves every other byte as it is.
  *
- *     import * as ymlio from "@ymlio/cli";
- *     const doc = ymlio.open("compose.yml");
+ *     import * as confq from "@confq/cli";
+ *     const doc = confq.open("compose.yml");
  *     doc.set("services.web.image", "nginx:1.29");
  *     doc.save();
  */
@@ -67,14 +67,14 @@ export type Code =
   | "wrong-value";
 
 /** Something is wrong, and nothing was changed. */
-export class YmlioError extends Error {
+export class ConfqError extends Error {
   /** The place in the text. */
   readonly line: number | null;
   readonly code: Code;
 }
 
 /** The path leads to nothing. */
-export class MissingError extends YmlioError {}
+export class MissingError extends ConfqError {}
 
 /** Reads a YAML file, or a TOML file such as Cargo.toml, by its name or a `file:` URL. It stays as it is until `save`. */
 export function open(file: string | { readonly href: string }): Config;
@@ -112,6 +112,6 @@ export class Config {
   /** Removes a key or an item, with its comments. */
   delete(path: Path, options?: InDocument): void;
 
-  /** Writes the file. It is a `YmlioError` if somebody else has written another text there since `open`. */
+  /** Writes the file. It is a `ConfqError` if somebody else has written another text there since `open`. */
   save(): void;
 }

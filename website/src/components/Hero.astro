@@ -49,7 +49,7 @@ const parts = file.split("\n\n").map((text, number) => ({ name: names[number], l
   <div class="inner">
     <div class="words">
       <h1 id="_top" data-page-title>Take big YAML files apart. Put them back. Nothing else changes.</h1>
-      <p>ymlio splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.</p>
+      <p>confq splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.</p>
       <div class="install not-content">
         <Tabs>
           {ways.map(([label, command]) => <TabItem label={label}><Code code={command} lang="sh" /></TabItem>)}

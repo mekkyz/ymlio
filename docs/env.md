@@ -1,6 +1,6 @@
 # Change a value in .env and show no password
 
-ymlio reads and changes `.env` files with the same commands as YAML. Only the value that you name changes, and only `get` shows a value.
+confq reads and changes `.env` files with the same commands as YAML. Only the value that you name changes, and only `get` shows a value.
 
 <!-- file: .env -->
 ```ini
@@ -14,13 +14,13 @@ DB_URL=postgres://${DB_USER}@db/shop
 ```
 
 ```console
-$ ymlio set .env PORT 9090
+$ confq set .env PORT 9090
 .env:4  PORT  changed
 changed .env (1 line changed, 6 stay exactly as they are)
-$ ymlio get .env PORT
+$ confq get .env PORT
 9090
-$ ymlio paths .env
-note: only names are listed, because the values can be passwords, 'ymlio get FILE NAME' shows one
+$ confq paths .env
+note: only names are listed, because the values can be passwords, 'confq get FILE NAME' shows one
 PORT
 DB_USER
 DB_PASSWORD
@@ -30,10 +30,10 @@ DB_URL
 The export, the quotes and the comments stay. `set` puts a new name at the end of the file. A name that looks like a typo needs `--create`:
 
 ```console
-$ ymlio set .env DB_USR ada
+$ confq set .env DB_USR ada
 error: .env: there is no key DB_USR, and it looks like a typo of DB_USER
 
-  tip: did you mean ymlio set .env DB_USER <value>
+  tip: did you mean confq set .env DB_USER <value>
   tip: --create adds it as a new key
 ```
 
@@ -46,7 +46,7 @@ a value of it: `paths` lists the names, and `set --dry-run`, `diff` and `log` sa
 `data` are `null` in `paths`, and `old` and `new` are missing.
 
 ```console
-$ ymlio set .env DB_PASSWORD 'other pass' --dry-run
+$ confq set .env DB_PASSWORD 'other pass' --dry-run
 .env:6  DB_PASSWORD  changed
 dry run, nothing was written
 ```
@@ -62,21 +62,21 @@ other pass
 ```
 
 ```console
-$ ymlio set .env DB_PASSWORD --stdin < password.txt
+$ confq set .env DB_PASSWORD --stdin < password.txt
 .env:6  DB_PASSWORD  changed
 changed .env (1 line changed, 6 stay exactly as they are)
 ```
 
 <!-- not run: needs the program pass with a password in it -->
 ```sh
-pass show shop/db | ymlio set .env DB_PASSWORD --stdin
+pass show shop/db | confq set .env DB_PASSWORD --stdin
 ```
 
 - This works in every file that `set` knows, also in YAML, JSON and TOML, and there too no message and no `--dry-run` shows the old or the new
   value.
 - The value is always a text, exactly as it comes in. So `0123`, `"x"` and `a # b` stay what they are.
 - One line break at the end is not a part of it, because `echo` and most editors add one. All other line breaks and blanks stay. For a key
-  file that needs its last line break, add an empty line: `(cat key.pem; echo) | ymlio set k8s/secret.yml 'stringData."tls.key"' --stdin`.
+  file that needs its last line break, add an empty line: `(cat key.pem; echo) | confq set k8s/secret.yml 'stringData."tls.key"' --stdin`.
 - If nothing comes in, nothing is written, because then mostly the command in front of the pipe has failed.
 - `--stdin` is for one path in one call, and for `FILE:LINE`. A pattern gives all its files the same value.
 - `-` as VALUE is the text `-` and no standard input.
@@ -98,7 +98,7 @@ TOKEN=
 ```
 
 ```console
-$ ymlio set '**/.env*' PORT 80 --dry-run
+$ confq set '**/.env*' PORT 80 --dry-run
 note: api/.env.example is left out as an example, name a file or '.env.example' in the pattern to add it
 .env:4            PORT  changed
 api/.env.local:1  PORT  changed
@@ -114,7 +114,7 @@ only its YAML files.
 ## Delete, rename and check
 
 ```console
-$ ymlio rename .env DB_USER DB_NAME --dry-run
+$ confq rename .env DB_USER DB_NAME --dry-run
 note: .env: line 7: DB_USER is DB_NAME now, but this value still uses the old name, nothing changes there
 .env:5  DB_USER  renamed to DB_NAME
 dry run, nothing was written
@@ -136,7 +136,7 @@ DEBUG=1
 ```
 
 ```console
-$ ymlio diff old.env .env
+$ confq diff old.env .env
 ~ PORT
 - DEBUG
 + DB_PASSWORD
@@ -168,7 +168,7 @@ other languages are in between:
 "Packages" are `dotenv` and `--env-file` for Node, `python-dotenv`, `dotenv` for Ruby, `godotenv`, and the reader of Docker Compose, all in
 their versions of December 2026.
 
-So ymlio writes a value in a form that bash and all these packages read in the same way: without quotes if possible, else in `'` or `"`.
+So confq writes a value in a form that bash and all these packages read in the same way: without quotes if possible, else in `'` or `"`.
 Quotes that are there stay. For new quotes, a note says that `docker run --env-file` takes them as a part of the value. If there is no such
 form, as for a value with `'` and `"` in it, nothing is written. A line that programs read in different ways, such as `A="b"c`, is not
 changed either. `get` shows the text in the file, and one note if programs make something else of it.
@@ -181,7 +181,7 @@ it is, `get` returns every value as a text, and `paths` has no values.
 ## What does not work
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing.
-  `ymlio .env` lists the names and does not open the view, because it would show the values.
+  `confq .env` lists the names and does not open the view, because it would show the values.
 - `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.
 - Standard input (`-`) has no name, so say what it is with [`--language env`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.

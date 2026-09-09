@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the session for README.md. Usage: python3 packaging/record-view.py YMLIO SESSION.cast"""
+"""Records the session for README.md. Usage: python3 packaging/record-view.py CONFQ SESSION.cast"""
 
 import codecs
 import fcntl
@@ -34,7 +34,7 @@ volumes:
 """
 DOWN, ENTER, BACKSPACE = "\x1b[B", "\r", "\x7f"
 # seconds to wait, and what is typed then
-KEYS = [(0.6, "y"), *((0.06, letter) for letter in "mlio compose.yml"), (0.6, ENTER)]
+KEYS = [(0.6, "c"), *((0.06, letter) for letter in "onfq compose.yml"), (0.6, ENTER)]
 KEYS += [(2, DOWN), (0.7, DOWN), (1.3, ENTER), (1.2, BACKSPACE), (0.4, "9"), (1, ENTER)]
 KEYS += [(2.2, "s"), (3.2, ENTER), (2, "q"), (1.2, "")]
 
@@ -62,7 +62,7 @@ def record(program, folder):
             piece = os.read(terminal, 65536)
             events.append([round(time.monotonic() - start, 3), "o", decode(piece)])
             if b"\x1b]11;?" in piece:
-                # ymlio asks each terminal for its colours
+                # confq asks each terminal for its colours
                 answers = [f"\x1b]{number};rgb:{colour[:2]}/{colour[2:4]}/{colour[4:]}\x07" for number, colour in ((10, LETTERS), (11, BACKGROUND))]
                 os.write(terminal, "".join([*answers, "\x1b[?62c"]).encode())
         os.write(terminal, keys.encode())

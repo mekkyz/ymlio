@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the schemas that are built into ymlio into crates/ymlio/schemas, and beside each what an editor says about its keys. Needs
+"""Writes the schemas that are built into confq into crates/confq/schemas, and beside each what an editor says about its keys. Needs
 the internet.
 
 schemas.py            all of them
@@ -13,7 +13,7 @@ import re
 import sys
 import urllib.request
 
-FOLDER = pathlib.Path(__file__).resolve().parent.parent / "crates/ymlio/schemas"
+FOLDER = pathlib.Path(__file__).resolve().parent.parent / "crates/confq/schemas"
 KUBERNETES = ["v1.31.0", "v1.32.0", "v1.33.0", "v1.34.0", "v1.35.0", "v1.36.0", "v1.37.0", "v1.38.0"]
 COMPOSE = (
     "https://raw.githubusercontent.com/compose-spec/compose-spec/2109aa20513b6aa60c40c994b7b1496911734187/schema/compose-spec.json"
@@ -42,7 +42,7 @@ SPECIAL = {
     "io.k8s.apimachinery.pkg.util.intstr.IntOrString": {"type": ["string", "integer"]},
     "io.k8s.apimachinery.pkg.api.resource.Quantity": {"type": ["string", "number"]},
 }
-# what only ymlio reads
+# what only confq reads
 OWN = ("x-for-go", "x-grows", "x-null-is-nothing", "x-other-names", "x-words")
 KEPT = ("type", "required", "properties", "additionalProperties", "items", "$ref")
 

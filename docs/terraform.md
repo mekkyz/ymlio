@@ -1,6 +1,6 @@
 # Change Terraform files and keep everything else
 
-ymlio also reads and changes the files of Terraform and OpenTofu, with the same paths as in YAML. Only the value that you name changes. Every
+confq also reads and changes the files of Terraform and OpenTofu, with the same paths as in YAML. Only the value that you name changes. Every
 comment, every blank and the order of the lines stay. The examples use these two files:
 
 <!-- file: main.tf -->
@@ -55,7 +55,7 @@ sizes = {
 ## Raise a version
 
 ```console
-$ ymlio set main.tf terraform.required_providers.aws.version '~> 6.2' --dry-run
+$ confq set main.tf terraform.required_providers.aws.version '~> 6.2' --dry-run
 --- main.tf
 +++ main.tf (changed)
 @@ -3,7 +3,7 @@
@@ -68,14 +68,14 @@ $ ymlio set main.tf terraform.required_providers.aws.version '~> 6.2' --dry-run
    }
  }
 dry run, nothing was written (1 line changed, 34 stay exactly as they are)
-$ ymlio set main.tf module.vpc.version 6.5.0
+$ confq set main.tf module.vpc.version 6.5.0
 changed main.tf (1 line changed, 34 stay exactly as they are)
 ```
 
 A pattern in quotes changes all files below this folder that have the value, or none of them:
 
 ```console
-$ ymlio set '**/*.tf' terraform.required_providers.aws.version '~> 6.2'
+$ confq set '**/*.tf' terraform.required_providers.aws.version '~> 6.2'
 main.tf:6  terraform.required_providers.aws.version  changed
 1 value in 1 file changed
 ```
@@ -86,9 +86,9 @@ writes the new version into `.terraform.lock.hcl`.
 ## Change a value in terraform.tfvars
 
 ```console
-$ ymlio set terraform.tfvars sizes.web t3.medium
+$ confq set terraform.tfvars sizes.web t3.medium
 changed terraform.tfvars (1 line changed, 5 stay exactly as they are)
-$ ymlio get terraform.tfvars sizes.web
+$ confq get terraform.tfvars sizes.web
 t3.medium
 ```
 
@@ -101,14 +101,14 @@ Choose the block by a value in it, or by its number. The first one is `[0]`, and
 one block, so a script does not break when a second one comes.
 
 ```console
-$ ymlio set main.tf 'resource.aws_security_group.web.ingress[from_port=443].cidr_blocks[0]' 10.0.0.0/8
+$ confq set main.tf 'resource.aws_security_group.web.ingress[from_port=443].cidr_blocks[0]' 10.0.0.0/8
 changed main.tf (1 line changed, 34 stay exactly as they are)
-$ ymlio get main.tf 'resource.aws_security_group.web.ingress[1]'
+$ confq get main.tf 'resource.aws_security_group.web.ingress[1]'
 from_port   = 443
 to_port     = 443
 protocol    = "tcp"
 cidr_blocks = ["10.0.0.0/8"] # everybody
-$ ymlio get main.tf 'resource.aws_security_group.web.ingress[*].from_port'
+$ confq get main.tf 'resource.aws_security_group.web.ingress[*].from_port'
 80
 443
 ```
@@ -125,17 +125,17 @@ The type and the names of a block are the first steps of the path:
 | the second `ingress { from_port = … }` in it | `resource.aws_instance.web.ingress[1].from_port` |
 | `tags = { "app/part" = … }` in it | `resource.aws_instance.web.tags."app/part"` |
 
-`ymlio paths main.tf` lists all paths, and `main.tf:14` means the value on line 14.
+`confq paths main.tf` lists all paths, and `main.tf:14` means the value on line 14.
 
 ## Add something
 
 A new name goes behind the last one in its block, a new key to the end of its map, and `[+]` adds an item to a list or one more block:
 
 ```console
-$ ymlio set main.tf resource.aws_security_group.web.tags.Env prod
+$ confq set main.tf resource.aws_security_group.web.tags.Env prod
 note: main.tf: resource.aws_security_group.web.tags.Env is a new key
 changed main.tf (1 line changed, 34 stay exactly as they are)
-$ ymlio set main.tf 'resource.aws_security_group.web.ingress[+]' '{ from_port = 22, to_port = 22, protocol = "tcp" }' --dry-run
+$ confq set main.tf 'resource.aws_security_group.web.ingress[+]' '{ from_port = 22, to_port = 22, protocol = "tcp" }' --dry-run
 note: main.tf: resource.aws_security_group.web.ingress[2] is a new block
 --- main.tf
 +++ main.tf (changed)
@@ -157,31 +157,31 @@ dry run, nothing was written (6 lines added, 35 stay exactly as they are)
 `--create` adds a block that is not there yet, behind the last one of its type or at the end of the file:
 
 ```console
-$ ymlio set main.tf resource.aws_s3_bucket.logs.bucket my-logs --create
+$ confq set main.tf resource.aws_s3_bucket.logs.bucket my-logs --create
 note: main.tf: resource.aws_s3_bucket.logs is a new block
 changed main.tf (4 lines added, 35 stay exactly as they are)
-$ ymlio get main.tf resource.aws_s3_bucket.logs
+$ confq get main.tf resource.aws_s3_bucket.logs
 bucket = "my-logs"
 ```
 
 `get` shows what is in this block. A shorter name shows all blocks below it:
 
 ```console
-$ ymlio get main.tf resource.aws_s3_bucket
+$ confq get main.tf resource.aws_s3_bucket
 resource "aws_s3_bucket" "logs" {
   bucket = "my-logs"
 }
 ```
 
-Inside of a resource, only its provider knows if a name such as `versioning` is a block or a map. ymlio takes it from the rest of the file. If
+Inside of a resource, only its provider knows if a name such as `versioning` is a block or a map. confq takes it from the rest of the file. If
 the name is new there, it stops and names both ways:
 
 ```console
-$ ymlio set main.tf resource.aws_s3_bucket.logs.versioning.enabled true --create
+$ confq set main.tf resource.aws_s3_bucket.logs.versioning.enabled true --create
 error: main.tf: resource.aws_s3_bucket.logs.versioning is not there, and it is not clear if it is a block or a map
 
   tip: write resource.aws_s3_bucket.logs.versioning[+] for a block, or set resource.aws_s3_bucket.logs.versioning to a whole map such as '{ enabled = ... }'
-$ ymlio set main.tf 'resource.aws_s3_bucket.logs.versioning[+].enabled' true --create
+$ confq set main.tf 'resource.aws_s3_bucket.logs.versioning[+].enabled' true --create
 note: main.tf: resource.aws_s3_bucket.logs.versioning is a new block
 changed main.tf (4 lines added, 39 stay exactly as they are)
 ```
@@ -192,7 +192,7 @@ For a block that is there, the new value is everything that should be in it. Wha
 counts the comments that go with the rest:
 
 ```console
-$ ymlio set main.tf 'resource.aws_security_group.web.ingress[0]' '{ from_port = 80, to_port = 80, protocol = "tcp", self = true }' --dry-run
+$ confq set main.tf 'resource.aws_security_group.web.ingress[0]' '{ from_port = 80, to_port = 80, protocol = "tcp", self = true }' --dry-run
 --- main.tf
 +++ main.tf (changed)
 @@ -23,7 +23,7 @@
@@ -214,7 +214,7 @@ For all blocks with one name, the value is a list: `ingress '[{ … }, { … }]'
 `--format json` works for `get` and `paths`. An expression looks as in the JSON files of Terraform itself:
 
 ```console
-$ ymlio get main.tf module.vpc --format json
+$ confq get main.tf module.vpc --format json
 [
   {"file": "main.tf", "document": null, "path": "module.vpc", "line": 11, "type": "seq", "value": null, "data": [{"source": "terraform-aws-modules/vpc/aws", "version": "6.5.0", "cidr": "${var.cidr}"}]}
 ]
@@ -227,9 +227,9 @@ the path leads to the block itself. The type of a value such as `var.cidr` alone
 block can be a list or a map there:
 
 ```console
-$ ymlio get main.tf 'module.vpc[0]' --format json > vpc.json
+$ confq get main.tf 'module.vpc[0]' --format json > vpc.json
 $ python3 -c 'import json; vpc = json.load(open("vpc.json"))[0]["data"]; vpc["cidr"] = "${var.new_cidr}"; print(json.dumps(vpc))' > new.json
-$ ymlio set main.tf module.vpc "$(cat new.json)" --dry-run
+$ confq set main.tf module.vpc "$(cat new.json)" --dry-run
 --- main.tf
 +++ main.tf (changed)
 @@ -11,7 +11,7 @@
@@ -253,7 +253,7 @@ dry run, nothing was written (1 line changed, 42 stay exactly as they are)
 - A `.tfvars` file can only have values, so `var.size` is a text there.
 - `--text` always writes a text, also with `${` in it. `--yaml` always writes the value as it is, as in the language of the file.
 - JSON with a map in it is written in the language of the file: `{"Env": "${var.env}"}` becomes `{ Env = var.env }`.
-- An expression is one value for ymlio. It is not calculated, and `${ }` in a text stays as it is written.
+- An expression is one value for confq. It is not calculated, and `${ }` in a text stays as it is written.
 - A value that is no valid expression, such as `var.size +`, is refused.
 
 ## What was changed, and by whom
@@ -262,39 +262,39 @@ dry run, nothing was written (1 line changed, 42 stay exactly as they are)
 
 ```console
 $ sed 's/ = /   =   /; s/6\.5\.0/6.6.0/' main.tf > new.tf
-$ ymlio diff main.tf new.tf
+$ confq diff main.tf new.tf
 ~ module.vpc.version: "6.5.0" -> "6.6.0"
 ```
 
-A file has no difference to its own JSON either, as hcl2json writes it: `ymlio diff main.tf main.tf.json`.
+A file has no difference to its own JSON either, as hcl2json writes it: `confq diff main.tf main.tf.json`.
 
-`ymlio log main.tf module.vpc.version` lists every commit that changed this version ([more](log.md)). `ymlio lint '**/*.tf'` finds mistakes and
+`confq log main.tf module.vpc.version` lists every commit that changed this version ([more](log.md)). `confq lint '**/*.tf'` finds mistakes and
 keys that are in a map twice.
 
 ## Other files with this language
 
-ymlio reads files that end with `.tf`, `.tofu`, `.tfvars`, `.hcl` or `.nomad`, also with `.example` behind it. So it can also change
+confq reads files that end with `.tf`, `.tofu`, `.tfvars`, `.hcl` or `.nomad`, also with `.example` behind it. So it can also change
 `terragrunt.hcl`, `docker-bake.hcl` and the files of Packer, Nomad and TFLint. A folder still means only its YAML files.
 
 <!-- not run: needs files of other programs -->
 ```sh
-ymlio set docker-bake.hcl target.app.platforms '["linux/amd64", "linux/arm64"]'
-ymlio set web.nomad job.web.group.app.count 3
-ymlio set '**/terragrunt.hcl' terraform.source 'git::https://example.com/modules.git//vpc?ref=v1.2.0'
+confq set docker-bake.hcl target.app.platforms '["linux/amd64", "linux/arm64"]'
+confq set web.nomad job.web.group.app.count 3
+confq set '**/terragrunt.hcl' terraform.source 'git::https://example.com/modules.git//vpc?ref=v1.2.0'
 ```
 
-Before a file is written, the new text is read twice, by ymlio and by [hcl-edit](https://crates.io/crates/hcl-edit), which was written by other
+Before a file is written, the new text is read twice, by confq and by [hcl-edit](https://crates.io/crates/hcl-edit), which was written by other
 people. Both have to find every value at the same place.
 
 ## What does not work
 
-- ymlio does not format. A new line gets the layout of the line above it, but if its name is longer, the lines above stay as they are.
+- confq does not format. A new line gets the layout of the line above it, but if its name is longer, the lines above stay as they are.
   `terraform fmt` puts all `=` below each other.
 - All other commands, such as `rename` and `sort`, and the interactive view say that they cannot read these files, and change nothing.
 - Standard input (`-`) has no name, so say what it is with [`--language tf`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - The old form from before Terraform 0.12 with names in quotes, such as `"a" = 1` in a block, cannot be read.
-- `.tf.json` files are JSON and no HCL. ymlio reads them like YAML, because JSON is a part of YAML.
+- `.tf.json` files are JSON and no HCL. confq reads them like YAML, because JSON is a part of YAML.
 
 ---
 

@@ -1,0 +1,109 @@
+[package]
+name = "confq-core-fuzz"
+description = "Random texts for every promise, with two other parsers as judges"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# The library stays without the crates that are only needed here.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+unsafe-libyaml = "=0.2.11"
+confq-core = { path = ".." }
+
+[[bin]]
+name = "places"
+path = "fuzz_targets/places.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "templates"
+path = "fuzz_targets/templates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "granit"
+path = "fuzz_targets/granit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "libyaml"
+path = "fuzz_targets/libyaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "repairs"
+path = "fuzz_targets/repairs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "data"
+path = "fuzz_targets/data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "circle"
+path = "fuzz_targets/circle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "set"
+path = "fuzz_targets/set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "delete"
+path = "fuzz_targets/delete.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "changed_templates"
+path = "fuzz_targets/changed_templates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "long_texts"
+path = "fuzz_targets/long_texts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "several"
+path = "fuzz_targets/several.rs"
+test = false
+doc = false
+bench = false

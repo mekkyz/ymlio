@@ -1,6 +1,6 @@
 # What stays stable
 
-A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [semantic versioning](https://semver.org) from 1.0.0 on.
+A script that works with confq 1.0 works with every 1.x, because confq follows [semantic versioning](https://semver.org) from 1.0.0 on.
 
 **Version 1.1 makes five exceptions**
 - `FILE:LINE:COLUMN` with exactly the column of a dash means the whole list item, also in `set` and `delete`. In 1.0, it meant the first
@@ -26,7 +26,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - `paths` shows an entry with an alias as its key, such as `*x : 1`, with the name behind it. In 1.0, it was the name of the alias.
 - After an error, `get` and `paths` with `--format json` print an object with `errors`. In 1.2, they printed nothing.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
-  comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. In `.yml` files and in templates such as
+  comments that has a mistake, and JSON5 that confq cannot read for certain, are refused. In `.yml` files and in templates such as
   `a.json.j2`, they are still a part of a text, but a change that would damage them stops.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML
   that JSON does not know, such as `x: hello`.
@@ -46,19 +46,19 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - If `lint` finds a mistake in a file with the name `.md`, `.markdown` or `.mdx`, because the text of the page is no YAML, it checks only the
   YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
   could read as a whole is checked as in 1.0.
-- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
+- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
 **Version 1.5 makes two exceptions**
 - A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
   A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
   text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
-- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
+- A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
   before, no comment did. So `lint` can end with 0 and not 1.
 
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
-Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `ymlio get post.md title` and
-`ymlio get 'docs/*.md' title`. A call that worked gives the same output and writes the same file.
+Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `confq get post.md title` and
+`confq get 'docs/*.md' title`. A call that worked gives the same output and writes the same file.
 [Markdown files](markdown.md) has the details.
 
 **Version 1.6 makes one exception**, for `.env`, INI and HCL
@@ -75,17 +75,17 @@ Most other calls with a Markdown file ended with an error in 1.0 and work now, f
 - the meaning of the exit codes 0, 1 and 2
 - the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
-- `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
-- the names of the rules of `lint` and `validate`, also as the codes that `ymlio lsp` sends to an editor
+- `__RAW` and `__IMPORT`, and the comment `# confq: ignore`
+- the names of the rules of `lint` and `validate`, also as the codes that `confq lsp` sends to an editor
 - the fields in the output of `--format json`: new ones can come, but none is removed or gets another meaning
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.1, 1.2) may add**
-- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, write `ymlio ./validate` for the file
+- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, write `confq ./validate` for the file
 - lint rules and newer schemas for `validate`, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
-- support for files that ymlio refused before
-- conflicts that `ymlio merge` can join, and checks that make it stop with exit code 1
+- support for files that confq refused before
+- conflicts that `confq merge` can join, and checks that make it stop with exit code 1
 
 It may also write a changed value in another form, such as `|`, `>` or quotes. What the value says stays the same.
 
@@ -93,8 +93,8 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
 - which repair is shown for a broken file, and which findings have a `command` in JSON
-- what `ymlio lsp` offers at a finding or while you type, and what it says about a value
-- the library `ymlio-core`
+- what `confq lsp` offers at a finding or while you type, and what it says about a value
+- the library `confq-core`
 - the modules for [Python](python.md) and [JavaScript](javascript.md), because they are new. Only the codes of their errors stay
 - the oldest Rust version that can compile it
 
@@ -108,8 +108,8 @@ under "Deprecated". It keeps working until the next major version.
 | What | Standard |
 |---|---|
 | YAML | [1.2.2](https://yaml.org/spec/1.2.2/). `lint` and `why` also know what programs with 1.1 read |
-| `ymlio validate --schema` | [JSON Schema](https://json-schema.org), the drafts 4 to 2020-12 |
-| `ymlio patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
+| `confq validate --schema` | [JSON Schema](https://json-schema.org), the drafts 4 to 2020-12 |
+| `confq patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
 | Paths that start with `/` | JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) |
 | `--format gitlab` of `lint` and `validate` | the [Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/) of GitLab. A finding keeps its fingerprint with every 1.x |
 | `--format sarif` of `lint` and `validate` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |

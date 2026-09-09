@@ -47,7 +47,7 @@ const docs = {
         const data = {
           title,
           description,
-          editUrl: isGenerated ? false : `https://github.com/mekkyz/ymlio/edit/main/${file}`,
+          editUrl: isGenerated ? false : `https://github.com/mekkyz/confq/edit/main/${file}`,
           head: [{ tag: "link", attrs: { rel: "alternate", type: "text/markdown", href: `${site}${id}.md` } }],
         };
         const rendered = withWideTables(withBreaks(await renderMarkdown(body, { fileURL: new URL(file, root) })));

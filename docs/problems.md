@@ -4,7 +4,7 @@ Look for the message of Docker Compose, kubectl, Helm, PyYAML or VS Code. Below 
 
 ## Check a file from the command line
 
-Many programs name a line, but often the mistake is further up. `ymlio lint` looks for the real place, says what is wrong and shows a
+Many programs name a line, but often the mistake is further up. `confq lint` looks for the real place, says what is wrong and shows a
 possible repair:
 
 <!-- file: compose.yml -->
@@ -16,22 +16,22 @@ services:
 ```
 
 ```console
-$ ymlio lint compose.yml
+$ confq lint compose.yml
 compose.yml:3:12: This is not valid YAML: the quote opened here ends only 1 line below, and what follows makes no sense. Add the missing quote at the end of this line. (syntax)
 compose.yml:3: possible repair: write " at the end of the value
   - 3 |     image: "...
   + 3 |     image: "..."
 
-  With this change the file can be read. Nothing was written, ymlio lint compose.yml --repair writes it.
+  With this change the file can be read. Nothing was written, confq lint compose.yml --repair writes it.
 
 1 finding in 1 file
 ```
 
-Docker Compose names line 4 here. You can also type `ymlio compose.yml`, which opens the file at the mistake. There `r` makes the repair,
-and `s` and enter save it. `ymlio lint compose.yml --repair` does the same without a screen. The repair is a guess, so read it. With broken
+Docker Compose names line 4 here. You can also type `confq compose.yml`, which opens the file at the mistake. There `r` makes the repair,
+and `s` and enter save it. `confq lint compose.yml --repair` does the same without a screen. The repair is a guess, so read it. With broken
 files from questions on the web, it was exactly what the person had meant in about 6 of 10 cases.
 
-Without ymlio, `yamllint compose.yml` or `yq . compose.yml` also tell you if a file can be read, with the messages below.
+Without confq, `yamllint compose.yml` or `yq . compose.yml` also tell you if a file can be read, with the messages below.
 
 ## What Docker Compose, kubectl and PyYAML say
 
@@ -61,14 +61,14 @@ web:
 ```
 
 ```console
-$ ymlio lint colon.yml
+$ confq lint colon.yml
 colon.yml:3:14: This is not valid YAML: this value has a colon with a space, so it looks like a second key. Put the whole value in double quotes. (syntax)
 colon.yml:3: possible repair: put quotes around the whole value
   - 3 |   title: ...: ...
   + 3 |   title: "...: ..."
 
-  With this change the file can be read. Nothing was written, ymlio lint colon.yml --repair writes it.
-  Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line, ymlio lint colon.yml --repair=2 writes it
+  With this change the file can be read. Nothing was written, confq lint colon.yml --repair writes it.
+  Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line, confq lint colon.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -83,14 +83,14 @@ web:
 ```
 
 ```console
-$ ymlio lint too-far.yml
+$ confq lint too-far.yml
 too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value on line 2. Use 2 spaces, like the keys before it. (syntax)
 too-far.yml:3: possible repair: write 2 spaces before it
   - 3 |    ports: ["..."]
   + 3 |   ports: ["..."]
 
-  With this change the file can be read. Nothing was written, ymlio lint too-far.yml --repair writes it.
-  Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it, ymlio lint too-far.yml --repair=2 writes it
+  With this change the file can be read. Nothing was written, confq lint too-far.yml --repair writes it.
+  Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it, confq lint too-far.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -105,14 +105,14 @@ web:
 ```
 
 ```console
-$ ymlio lint missing.yml
+$ confq lint missing.yml
 missing.yml:2:3: This is not valid YAML: "environment" has no colon, so it and the next line are read as one key. Add a colon after it, or put the whole text in quotes. (syntax)
 missing.yml:2: possible repair: write a colon at the end of this line
   - 2 |   ...
   + 2 |   environment:
 
-  With this change the file can be read. Nothing was written, ymlio lint missing.yml --repair writes it.
-  Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it, ymlio lint missing.yml --repair=2 writes it
+  With this change the file can be read. Nothing was written, confq lint missing.yml --repair writes it.
+  Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it, confq lint missing.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -133,15 +133,15 @@ services:
 ```
 
 ```console
-$ ymlio lint too-short.yml
+$ confq lint too-short.yml
 too-short.yml:4:4: This is not valid YAML: this line has 3 spaces, but the keys before it have 4. Use 4 spaces, like the keys before it. (syntax)
 too-short.yml:4: possible repair: write 4 spaces before it
   - 4 |    ports: ["..."]
   + 4 |     ports: ["..."]
 
-  With this change the file can be read. Nothing was written, ymlio lint too-short.yml --repair writes it.
-  Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it, ymlio lint too-short.yml --repair=2 writes it
-  Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it, ymlio lint too-short.yml --repair=3 writes it
+  With this change the file can be read. Nothing was written, confq lint too-short.yml --repair writes it.
+  Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it, confq lint too-short.yml --repair=2 writes it
+  Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it, confq lint too-short.yml --repair=3 writes it
 
 1 finding in 1 file
 ```
@@ -163,13 +163,13 @@ web:
 ```
 
 ```console
-$ ymlio lint open-quote.yml
+$ confq lint open-quote.yml
 open-quote.yml:2:10: This is not valid YAML: the quote " is never closed. Add the missing quote at the end of this line. (syntax)
 open-quote.yml:2: possible repair: write " at the end of the value
   - 2 |   image: "...
   + 2 |   image: "..."
 
-  With this change the file can be read. Nothing was written, ymlio lint open-quote.yml --repair writes it.
+  With this change the file can be read. Nothing was written, confq lint open-quote.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -187,15 +187,15 @@ steps:
 ```
 
 ```console
-$ ymlio lint no-dash.yml
+$ confq lint no-dash.yml
 no-dash.yml:3:3: This is not valid YAML: this line is among the items of a list, but it has no dash. Write "- " before it, or use more spaces if it belongs to the item above. (syntax)
 no-dash.yml:3: possible repair: start it below the first letter after the dash
   - 3 |   run: ...
   + 3 |     run: ...
 
-  With this change the file can be read. Nothing was written, ymlio lint no-dash.yml --repair writes it.
-  Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it, ymlio lint no-dash.yml --repair=2 writes it
-  Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it, ymlio lint no-dash.yml --repair=3 writes it
+  With this change the file can be read. Nothing was written, confq lint no-dash.yml --repair writes it.
+  Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it, confq lint no-dash.yml --repair=2 writes it
+  Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it, confq lint no-dash.yml --repair=3 writes it
 
 1 finding in 1 file
 ```
@@ -212,13 +212,13 @@ web:
 ```
 
 ```console
-$ ymlio lint tab.yml
+$ confq lint tab.yml
 tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)
 tab.yml:2: possible repair: write 2 spaces and no tab
   - 2 | 	image: ...
   + 2 |   image: ...
 
-  With this change the file can be read. Nothing was written, ymlio lint tab.yml --repair writes it.
+  With this change the file can be read. Nothing was written, confq lint tab.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -240,14 +240,14 @@ web:
 ```
 
 ```console
-$ ymlio lint no-colon.yml
+$ confq lint no-colon.yml
 no-colon.yml:3:8: This is not valid YAML: a colon is missing after "ports". Add a colon and a space after the key, or indent the line if it belongs to the value above. (syntax)
 no-colon.yml:3: possible repair: write a colon at the end of this line
   - 3 |   ...
   + 3 |   ports:
 
-  With this change the file can be read. Nothing was written, ymlio lint no-colon.yml --repair writes it.
-  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it, ymlio lint no-colon.yml --repair=2 writes it
+  With this change the file can be read. Nothing was written, confq lint no-colon.yml --repair writes it.
+  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it, confq lint no-colon.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -270,14 +270,14 @@ web:
 ```
 
 ```console
-$ ymlio lint bracket.yml
+$ confq lint bracket.yml
 bracket.yml:2:10: This is not valid YAML: the [ is not closed before the next line that starts with a key. Add a ], or put the text in quotes if the [ belongs to it. (syntax)
 bracket.yml:2: possible repair: write ] at the end of this line
   - 2 |   ports: ["..."
   + 2 |   ports: ["..."]
 
-  With this change the file can be read. Nothing was written, ymlio lint bracket.yml --repair writes it.
-  Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value, ymlio lint bracket.yml --repair=2 writes it
+  With this change the file can be read. Nothing was written, confq lint bracket.yml --repair writes it.
+  Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value, confq lint bracket.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -292,12 +292,12 @@ volumes: ["C:\Users\anna:/data"]
 ```
 
 ```console
-$ ymlio lint backslash.yml
+$ confq lint backslash.yml
 backslash.yml:1:14: This is not valid YAML: "\U" is not an escape that YAML knows. Write \\ for a backslash, or use single quotes. (syntax)
 backslash.yml:1: possible repair: write two backslashes
   line 1 changes
 
-  With this change the file can be read. Nothing was written, ymlio lint backslash.yml --repair writes it.
+  With this change the file can be read. Nothing was written, confq lint backslash.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -320,7 +320,7 @@ hosts: [*.example.org]
 ```
 
 ```console
-$ ymlio lint star.yml
+$ confq lint star.yml
 star.yml:1:9: There is no anchor with this name above this alias with a star in this document, so the file cannot be read. Put the anchor in front of the value to repeat, or write it in quotes if it is a text. (unknown-alias)
 1 finding in 1 file
 ```
@@ -337,7 +337,7 @@ web:
 ```
 
 ```console
-$ ymlio lint twice.yml
+$ confq lint twice.yml
 twice.yml:3:3: The key image is already on line 2, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
 1 finding in 1 file
 ```
@@ -348,7 +348,7 @@ and the npm package `yaml` `Map keys must be unique`. `lint` shows how to [write
 If both values are meant, give the key on one of the lines another name:
 
 ```console
-$ ymlio rename twice.yml:3 image_proxy --dry-run
+$ confq rename twice.yml:3 image_proxy --dry-run
 --- twice.yml
 +++ twice.yml (changed)
 @@ -1,3 +1,3 @@
@@ -362,7 +362,7 @@ dry run, nothing was written (1 line changed, 2 stay exactly as they are)
 If one of them is a mistake, delete it by its line. Without the first one, nothing changes for programs that take the last one:
 
 ```console
-$ ymlio delete twice.yml:2
+$ confq delete twice.yml:2
 twice.yml:2  web.image  removed
 changed twice.yml (1 line removed, 2 stay exactly as they are)
 ```
@@ -370,13 +370,13 @@ changed twice.yml (1 line removed, 2 stay exactly as they are)
 ### invalid leading UTF-8 octet
 
 The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. PyYAML says
-`'utf-8' codec can't decode byte 0xfc`. ymlio names the place:
+`'utf-8' codec can't decode byte 0xfc`. confq names the place:
 
 <!-- run
 printf 'name: B\374cher\n' > shop.yml
 -->
 ```console
-$ ymlio lint shop.yml
+$ confq lint shop.yml
 shop.yml:1:8: The file is not UTF-8 text, so it cannot be read. Save the file as UTF-8. (syntax)
 1 finding in 1 file
 ```
@@ -405,28 +405,28 @@ mistakes:
 | `duplicated mapping key` | [mapping key already defined](#mapping-key-image-already-defined) |
 | `Map keys must be unique` | [mapping key already defined](#mapping-key-image-already-defined) |
 
-## What ymlio does not check
+## What confq does not check
 
 If the message is `cannot unmarshal number into Go struct field`, the YAML is fine and
 [a value needs quotes](surprising-values.md#cannot-unmarshal-number-into-go-struct-field).
 
-If `ymlio lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
-of `ports:`. ymlio does not know which keys a program wants. These tools do:
+If `confq lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
+of `ports:`. confq does not know which keys a program wants. These tools do:
 
 - Docker Compose: `docker compose config --quiet`
 - GitHub workflows: [actionlint](https://github.com/rhysd/actionlint)
 - Kubernetes: [kubeconform](https://github.com/yannh/kubeconform)
 
-For the style of a file, such as long lines, there are [yamllint and ryl](yamllint-and-ryl.md). ymlio has no extension for VS Code. The
+For the style of a file, such as long lines, there are [yamllint and ryl](yamllint-and-ryl.md). confq has no extension for VS Code. The
 [YAML extension by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) shows broken lines and unknown keys
 while you type.
 
-## What ymlio says
+## What confq says
 
 ### exists already with other content
 
 `split` found a part that differs from `compose.yml` and does not overwrite it, because it could be your last change. Look with
-`ymlio check` at what differs. `combine` keeps the text of the parts and `split --force` the one of `compose.yml`, see
+`confq check` at what differs. `combine` keeps the text of the parts and `split --force` the one of `compose.yml`, see
 [the parts win](way-back.md#the-parts-win).
 
 ### the part db.yml is missing, or the file has no entry in compose.yml
@@ -436,41 +436,41 @@ read [new, renamed and deleted parts](way-back.md#new-renamed-and-deleted-parts)
 
 ### there is nothing at services.wbe
 
-The path has a mistake. ymlio lists the keys that are there:
+The path has a mistake. confq lists the keys that are there:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n' > compose.yml
 -->
 ```console
-$ ymlio get compose.yml services.wbe.image
+$ confq get compose.yml services.wbe.image
 error: compose.yml: there is nothing at services.wbe: the keys are web (line 2)
 
-  tip: did you mean ymlio get compose.yml services.web.image
+  tip: did you mean confq get compose.yml services.web.image
 ```
 
-`ymlio set` says "it looks like a typo of image" for the same reason. If you do want a new key with that name, add `--create`.
+`confq set` says "it looks like a typo of image" for the same reason. If you do want a new key with that name, add `--create`.
 
 A key with a dot in it, such as `database.yml`, needs [double quotes in the path](path-syntax.md#keys-with-dots-and-slashes). If you type a
-path as for yq, such as `.services.web`, the tip has the [form for ymlio](path-syntax.md#if-you-know-yq).
+path as for yq, such as `.services.web`, the tip has the [form for confq](path-syntax.md#if-you-know-yq).
 
 ### 2 documents have this path
 
 The file holds several objects with `---` between them. Say which one you mean with [`--document` or
 `--where`](documents.md#change-one-document).
 
-### exists and is not from ymlio
+### exists and is not from confq
 
-`combine -o compose.yml` wants to write a new file over one that ymlio did not make. If you want to put parts back, you need `--into` in
+`combine -o compose.yml` wants to write a new file over one that confq did not make. If you want to put parts back, you need `--into` in
 place of `-o`. If the parts look like they are from this file, a tip has the whole command. `--force` would remove everything else in it.
 
 ### services.yml: the file is missing
 
-You probably typed `ymlio check docker-compose.yml` to look for mistakes. That is `ymlio lint docker-compose.yml`, because `check` compares
+You probably typed `confq check docker-compose.yml` to look for mistakes. That is `confq lint docker-compose.yml`, because `check` compares
 a file with its parts.
 
-### a run of ymlio was stopped in the middle of writing
+### a run of confq was stopped in the middle of writing
 
-ymlio was killed, or the computer went off, while it wrote several files. The next change with ymlio in this folder
+confq was killed, or the computer went off, while it wrote several files. The next change with confq in this folder
 [puts everything back first](files.md#if-a-run-is-stopped).
 
 ---

@@ -6,13 +6,13 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
+   `CONFQ_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
    `pyproject.toml`, from which pre-commit takes it. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
-   [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
+   [release a version](https://github.com/mekkyz/confq/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
    the tag and starts the release. Pushing a tag such as `v1.2.3` yourself does the same.
-4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new ymlio into
+4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new confq into
    [tools.json](../comparison/tools.json): the version, the address, the checksum and the path in `program`. Start the workflow
    [comparison](../.github/workflows/comparison.yml), and then put the numbers of its `results.json` into the page:
 
@@ -31,7 +31,7 @@ A release always appears on GitHub. The repository variable `PUBLISH_TO` names t
 |---|---|---|
 | `crates` | crates.io | "trusted publishing" for both crates, done |
 | `npm` | npm | the permission [below](#npm) |
-| `pypi` | PyPI | a "pending publisher" with `mekkyz/ymlio`, `release.yml` and the environment `release`, done |
+| `pypi` | PyPI | a "pending publisher" with `mekkyz/confq`, `release.yml` and the environment `release`, done |
 | `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
 | `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
 | `image` | the [container images](#container-images) on GitHub | make it public once, under "Packages". This cannot be undone |
@@ -40,11 +40,11 @@ Make the signing key for apt on your own computer and keep a copy offline. If it
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
 
 For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
-`manifests/m/mekkyz/ymlio/VERSION`, for each version.
+`manifests/m/mekkyz/confq/VERSION`, for each version.
 
 ## npm
 
-The organisation `ymlio` on npm has seven packages: `@ymlio/cli` and one for each system. The main package is not called `ymlio`, because
+The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system. The main package is not called `confq`, because
 npm refuses a name that is too similar to another one.
 
 npm drops the permission for `release.yml` if nothing is published within two days. So give it right before a release. This needs
@@ -54,7 +54,7 @@ npm 11.15 or newer and asks for the second factor:
 ```sh
 npm login
 for name in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
-  npm trust github "@ymlio/$name" --repo mekkyz/ymlio --file release.yml --env release --allow-publish --yes
+  npm trust github "@confq/$name" --repo mekkyz/confq --file release.yml --env release --allow-publish --yes
 done
 ```
 
@@ -62,7 +62,7 @@ After the first release that used it, the permission stays.
 
 ## The modules for Python and JavaScript
 
-They have no packages of their own: `import ymlio` is in the package on PyPI, and `require("@ymlio/cli")` in the one on npm. So they need no
+They have no packages of their own: `import confq` is in the package on PyPI, and `require("@confq/cli")` in the one on npm. So they need no
 other name and no other permission. [registries.py](registries.py) puts them into the packages with the version of the program, and
 [start-test.sh](start-test.sh) changes a file with both on every system before anything is public.
 
@@ -71,7 +71,7 @@ Python and Node that the pages name and with newer ones. If the pages name other
 
 ## Make the built-in schemas again
 
-`ymlio validate` has the schemas of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm inside. The versions stand at the top of the script. For a
+`confq validate` has the schemas of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm inside. The versions stand at the top of the script. For a
 new version of Kubernetes, or of Kustomize, change them there and in the name in `built_in.rs`:
 
 <!-- not run: needs the internet -->
@@ -83,7 +83,7 @@ It also writes what an editor says about the keys, into the files with `-words.t
 
 The files of Kubernetes, Kustomize, Compose and the JSON Schema Store (Helm and Dependabot) have the Apache License 2.0, those of GitHub Actions and
 GitLab the MIT License. Both texts and the names of the projects are in `LICENSE` and `NOTICE` in
-[crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+[crates/confq/schemas](../crates/confq/schemas), and every package with the program brings both files.
 
 ## The licences of the crates
 
@@ -119,7 +119,7 @@ The recording of the interactive view is a real session. [agg](https://github.co
 <!-- not run: needs agg -->
 ```sh
 cargo build --release
-python3 packaging/record-view.py target/release/ymlio target/view.cast
+python3 packaging/record-view.py target/release/confq target/view.cast
 agg --font-family "DejaVu Sans Mono" --font-size 28 --last-frame-duration 1.2 target/view.cast docs/pictures/view.gif
 ```
 

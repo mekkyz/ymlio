@@ -1,8 +1,8 @@
 {
-  "name": "ymlio-website",
+  "name": "confq-website",
   "private": true,
   "type": "module",
-  "homepage": "https://ymlio.com/",
+  "homepage": "https://confq.dev/",
   "scripts": {
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",

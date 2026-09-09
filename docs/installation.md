@@ -1,13 +1,13 @@
-# Install ymlio
+# Install confq
 
-Install ymlio on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `ymlio version` shows
+Install confq on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `confq version` shows
 whether it worked.
 
 ## Linux and macOS
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://ymlio.com/install.sh | sh
+curl -fsSL https://confq.dev/install.sh | sh
 ```
 
 If your shell says `command not found` afterwards, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new
@@ -18,20 +18,20 @@ and delete the program to remove it. You can also choose the version and the fol
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.3.0 YMLIO_FOLDER=~/bin sh
+curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.3.0 CONFQ_FOLDER=~/bin sh
 ```
 
-This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by
-Apple. Use the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine ymlio`.
+This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because confq is not notarised by
+Apple. Use the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine confq`.
 
 ## Homebrew
 
 <!-- not run: loads from the internet -->
 ```sh
-brew install mekkyz/tap/ymlio
+brew install mekkyz/tap/confq
 ```
 
-`brew upgrade ymlio` updates it, and `brew uninstall ymlio` removes it.
+`brew upgrade confq` updates it, and `brew uninstall confq` removes it.
 
 ## Windows
 
@@ -40,15 +40,15 @@ With [Scoop](https://scoop.sh), on Windows 10 or newer:
 <!-- not run: loads from the internet -->
 ```powershell
 scoop bucket add mekkyz https://github.com/mekkyz/homebrew-tap
-scoop install mekkyz/ymlio
+scoop install mekkyz/confq
 ```
 
-`scoop update ymlio` updates it, and `scoop uninstall ymlio` removes it.
+`scoop update confq` updates it, and `scoop uninstall confq` removes it.
 
 [npm](#npm) works too. Without both, download the `.zip` file of the
-[latest release](https://github.com/mekkyz/ymlio/releases/latest): `windows-x86_64` for almost all computers, `windows-aarch64` for those
+[latest release](https://github.com/mekkyz/confq/releases/latest): `windows-x86_64` for almost all computers, `windows-aarch64` for those
 with an ARM processor. Unpack it, open "Edit environment variables for your account" from the start menu, and add the folder with
-`ymlio.exe` to `Path`.
+`confq.exe` to `Path`.
 
 These pages put some paths in single quotes. In `cmd.exe`, use double quotes there. The script above also works in Git Bash.
 
@@ -58,18 +58,18 @@ On Linux, macOS and Windows, with Node.js 18 or newer:
 
 <!-- not run: loads from the internet -->
 ```sh
-npm install --global @ymlio/cli
+npm install --global @confq/cli
 ```
 
-The command is still called `ymlio`. The same line updates it, and `npm uninstall --global @ymlio/cli` removes it. `npx` starts it without
+The command is still called `confq`. The same line updates it, and `npm uninstall --global @confq/cli` removes it. `npx` starts it without
 installing it:
 
 <!-- not run: loads from the internet -->
 ```sh
-npx @ymlio/cli compose.yml
+npx @confq/cli compose.yml
 ```
 
-In a project, `npm install @ymlio/cli` works too, and [a script in JavaScript](javascript.md) can load it then.
+In a project, `npm install @confq/cli` works too, and [a script in JavaScript](javascript.md) can load it then.
 
 ## pipx and uv
 
@@ -77,44 +77,44 @@ On Linux, macOS and Windows, with [pipx](https://pipx.pypa.io) or with [uv](http
 
 <!-- not run: loads from the internet -->
 ```sh
-pipx install ymlio
-uv tool install ymlio
+pipx install confq-cli
+uv tool install confq-cli
 ```
 
-`pipx upgrade ymlio` or `uv tool upgrade ymlio` updates it, and `pipx uninstall ymlio` or `uv tool uninstall ymlio` removes it. In a
-virtual environment, `pip install ymlio` works too, and [a Python script](python.md) can `import ymlio` then.
+`pipx upgrade confq-cli` or `uv tool upgrade confq-cli` updates it, and `pipx uninstall confq-cli` or `uv tool uninstall confq-cli` removes it. In a
+virtual environment, `pip install confq-cli` works too, and [a Python script](python.md) can `import confq` then.
 
 ## Cargo
 
-This compiles the program, with Rust 1.95 or newer. The same line updates it, and `cargo uninstall ymlio` removes it.
+This compiles the program, with Rust 1.95 or newer. The same line updates it, and `cargo uninstall confq` removes it.
 
 <!-- not run: loads from the internet -->
 ```sh
-cargo install --locked ymlio
+cargo install --locked confq
 ```
 
 ## Packages for Linux
 
-The [latest release](https://github.com/mekkyz/ymlio/releases/latest) has a `.deb` for Debian 12, Ubuntu 22.04 and newer, an `.rpm` and an
+The [latest release](https://github.com/mekkyz/confq/releases/latest) has a `.deb` for Debian 12, Ubuntu 22.04 and newer, an `.rpm` and an
 `.apk`, each for x86_64 and ARM processors. [Check the download](#check-a-download) first, because your package manager cannot do it. Update
 with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
-sudo apt install ./ymlio_1.3.0_amd64.deb
-sudo dnf install ./ymlio-1.3.0-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./ymlio-1.3.0-1.x86_64.rpm
-sudo apk add --allow-untrusted ./ymlio_1.3.0_x86_64.apk
+sudo apt install ./confq_1.3.0_amd64.deb
+sudo dnf install ./confq-1.3.0-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./confq-1.3.0-1.x86_64.rpm
+sudo apk add --allow-untrusted ./confq_1.3.0_x86_64.apk
 ```
 
 ## mise
 
 <!-- not run: loads from the internet -->
 ```sh
-mise use --global github:mekkyz/ymlio
+mise use --global github:mekkyz/confq
 ```
 
-mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/ymlio@1.3.0`, you get it at once.
+mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/confq@1.3.0`, you get it at once.
 `mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion
@@ -123,38 +123,38 @@ The packages for Linux set it up. Otherwise add a line to the settings of your s
 
 <!-- not run: belongs into the settings of a shell -->
 ```sh
-eval "$(ymlio completion bash)"
+eval "$(confq completion bash)"
 ```
 
 For zsh, in `~/.zshrc` below `compinit`:
 
 <!-- not run: belongs into the settings of a shell -->
 ```sh
-source <(ymlio completion zsh)
+source <(confq completion zsh)
 ```
 
 For fish, in `~/.config/fish/config.fish`:
 
 <!-- not run: belongs into the settings of a shell -->
 ```sh
-ymlio completion fish | source
+confq completion fish | source
 ```
 
 For elvish, in `~/.config/elvish/rc.elv`:
 
 <!-- not run: belongs into the settings of a shell -->
 ```sh
-eval (ymlio completion elvish | slurp)
+eval (confq completion elvish | slurp)
 ```
 
 For PowerShell, in the file `$PROFILE`:
 
 <!-- not run: belongs into the settings of a shell -->
 ```powershell
-ymlio completion powershell | Out-String | Invoke-Expression
+confq completion powershell | Out-String | Invoke-Expression
 ```
 
-It also completes the keys of a file: press tab after `ymlio get compose.yml services.` to see the services.
+It also completes the keys of a file: press tab after `confq get compose.yml services.` to see the services.
 
 ## Check a download
 
@@ -171,7 +171,7 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 
 <!-- not run: needs a release -->
 ```sh
-gh attestation verify ymlio-1.3.0-linux-x86_64.tar.gz --repo mekkyz/ymlio
+gh attestation verify confq-1.3.0-linux-x86_64.tar.gz --repo mekkyz/confq
 ```
 
 You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).

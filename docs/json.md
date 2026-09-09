@@ -1,6 +1,6 @@
 # Change JSON files and keep their comments
 
-`ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma
+`confq get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma
 behind the last entry. [The comparison](comparison.md#json-with-comments) shows what other tools do with such files.
 
 <!-- file: tsconfig.json -->
@@ -18,12 +18,12 @@ behind the last entry. [The comparison](comparison.md#json-with-comments) shows 
 ```
 
 ```console
-$ ymlio get tsconfig.json compilerOptions.target
+$ confq get tsconfig.json compilerOptions.target
 es5
-$ ymlio set tsconfig.json compilerOptions.target es2022 'compilerOptions.lib[+]' dom --create
+$ confq set tsconfig.json compilerOptions.target es2022 'compilerOptions.lib[+]' dom --create
 note: tsconfig.json: compilerOptions.lib is a new key
 changed tsconfig.json (1 line changed, 1 added, 9 stay exactly as they are)
-$ ymlio delete tsconfig.json compilerOptions.module
+$ confq delete tsconfig.json compilerOptions.module
 changed tsconfig.json (2 lines removed, 9 stay exactly as they are)
 $ cat tsconfig.json
 {
@@ -40,7 +40,7 @@ $ cat tsconfig.json
 A comment above an entry or behind it goes with this entry, as [in YAML](changing-values.md#delete). In `1, /* two */ 2` it belongs to the 2.
 The comment at the top of the file stays, and a note says so.
 If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always writes a new value as JSON, so `[a, 0x1F]` becomes
-`["a", 31]`, also in an empty file. It takes no value with comments, but `ymlio edit` does.
+`["a", 31]`, also in an empty file. It takes no value with comments, but `confq edit` does.
 
 `move` and `sort` take these comments along. A comment at the top, a heading above several entries such as `/* Basic Options */` and a
 comment below the last entry stay, by [the rules for YAML](changing-values.md#put-keys-or-items-in-order), and a note names them. If two
@@ -67,10 +67,10 @@ printf '{\n  "name": "web",\n  "license": "MIT"\n}\n' > packages/web/package.jso
 printf '{\n  "name": "api",\n  "license": "ISC"\n}\n' > packages/api/package.json
 -->
 ```console
-$ ymlio get 'packages/*/package.json' license
+$ confq get 'packages/*/package.json' license
 ISC
 MIT
-$ ymlio set 'packages/**/package.json' license MIT
+$ confq set 'packages/**/package.json' license MIT
 packages/api/package.json:3  license  changed
 1 value in 1 file changed, 1 is so already
 ```
@@ -91,11 +91,11 @@ path with `[**]` finds places in all of them:
 ```
 
 ```console
-$ ymlio get events.jsonl '[**].text' --where level=error
+$ confq get events.jsonl '[**].text' --where level=error
 disk full
-$ ymlio set events.jsonl disk.free 12 --document 2
+$ confq set events.jsonl disk.free 12 --document 2
 changed events.jsonl (1 line changed, 2 stay exactly as they are)
-$ ymlio delete events.jsonl level --all-documents
+$ confq delete events.jsonl level --all-documents
 events.jsonl:1  level  removed
 events.jsonl:2  level  removed
 events.jsonl:3  level  removed
@@ -106,19 +106,19 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-`ymlio delete events.jsonl --document 2 --whole` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
-file, in standard input and in a file with a name that ymlio does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
+`confq delete events.jsonl --document 2 --whole` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
+file, in standard input and in a file with a name that confq does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
 
 ## One file for each key
 
 `split --json` takes a JSON file apart into `.json` files. A comment above a key or behind it goes into the file of this key:
 
 ```console
-$ ymlio split tsconfig.json --at compilerOptions -o options --json
+$ confq split tsconfig.json --at compilerOptions -o options --json
 created options/target.json
 created options/strict.json
 created options/lib.json
-the way back: ymlio combine options --into tsconfig.json --at compilerOptions --json
+the way back: confq combine options --into tsconfig.json --at compilerOptions --json
 $ cat options/target.json
 "es2022" // old browsers
 ```
@@ -129,15 +129,15 @@ Change these files, delete some or add new ones. `check` says what is different,
 $ echo '"es2023" // since May' > options/target.json
 $ echo '"nodenext"' > options/module.json
 $ rm options/lib.json
-$ ymlio check tsconfig.json options --at compilerOptions --json
+$ confq check tsconfig.json options --at compilerOptions --json
 options/target.json: ~ the whole document: es2022 -> es2023
 options/lib.json: the file is missing
 options/module.json: the file has no entry in tsconfig.json
 tsconfig.json: 2 of 3 parts are missing or different
 1 file in options is new
-  tip: ymlio combine options --into tsconfig.json --at compilerOptions --json puts the parts into tsconfig.json
-  tip: ymlio split tsconfig.json -o options --force --at compilerOptions --json writes the parts again
-$ ymlio combine options --into tsconfig.json --at compilerOptions --json --delete
+  tip: confq combine options --into tsconfig.json --at compilerOptions --json puts the parts into tsconfig.json
+  tip: confq split tsconfig.json -o options --force --at compilerOptions --json writes the parts again
+$ confq combine options --into tsconfig.json --at compilerOptions --json --delete
 replaced: compilerOptions.target (line 4) with options/target.json
 removed: compilerOptions.lib (line 6), because options/lib.json is gone
 new: compilerOptions.module from options/module.json
@@ -167,7 +167,7 @@ in [the guide for YAML](way-back.md).
 ## JSON5
 
 Single quotes, keys without quotes and numbers such as `0xFF` are read, and a new value gets double quotes. Some things that JSON5 allows
-cannot be read for certain. Then ymlio stops before it writes anything, and `lint` reports the file:
+cannot be read for certain. Then confq stops before it writes anything, and `lint` reports the file:
 
 - a text in single quotes with a backslash, an escape that JSON does not have, such as `\x41`, and a text over several lines
 - `Infinity`, `NaN`, and hexadecimal numbers such as `0XFF` or `-0xF`
@@ -182,7 +182,7 @@ cannot be read for certain. Then ymlio stops before it writes anything, and `lin
 ```
 
 ```console
-$ ymlio set renovate.json5 prTitle update
+$ confq set renovate.json5 prTitle update
 error: renovate.json5:3: this JSON5 cannot be read: a text in single quotes with a backslash cannot be read here
 
   tip: write it in double quotes
@@ -203,22 +203,22 @@ there twice, a number that JavaScript [rounds](lint.md#rounded-number), [a comma
 ```
 
 ```console
-$ ymlio lint package.json
+$ confq lint package.json
 package.json:3:3: This is not valid JSON: a comma is missing before this. Add it. (syntax)
 package.json:3: possible repair: write a comma behind the entry above
   - 2 |   "name": "..."
   + 2 |   "name": "...",
 
-  With this change the file can be read. Nothing was written, ymlio lint package.json --repair writes it.
+  With this change the file can be read. Nothing was written, confq lint package.json --repair writes it.
 
 1 finding in 1 file
 ```
 
-`// ymlio: ignore duplicate-key` allows a finding, as [in YAML](lint.md#exceptions).
+`// confq: ignore duplicate-key` allows a finding, as [in YAML](lint.md#exceptions).
 
 ## After a merge of two branches
 
-`ymlio merge` [solves conflicts in JSON files](merge.md#json-files), with the commas and comments. After `ymlio merge --install --json`, git
+`confq merge` [solves conflicts in JSON files](merge.md#json-files), with the commas and comments. After `confq merge --install --json`, git
 does it by itself.
 
 ## What does not work
@@ -230,5 +230,5 @@ does it by itself.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text. A change
   that would hit such a comment stops.
-- `ymlio merge` needs [each entry on a line of its own](merge.md#json-files). Otherwise the conflict of git stays.
+- `confq merge` needs [each entry on a line of its own](merge.md#json-files). Otherwise the conflict of git stays.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.

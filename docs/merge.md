@@ -1,12 +1,12 @@
 # Solve a git conflict in a YAML file
 
 git merges lines. If two people change lines next to each other, it has a conflict, also if the changes are in different entries.
-`ymlio merge` looks at the entries and takes both changes.
+`confq merge` looks at the entries and takes both changes.
 
 ## In the middle of a conflict
 
 git has stopped, and `compose.yml` has lines with `<<<<<<<` in it. Your branch has three replicas and `nginx:1.28`, and the other one has
-`nginx:1.29` and a cache. Name the file, and ymlio takes the three versions out of git:
+`nginx:1.29` and a cache. Name the file, and confq takes the three versions out of git:
 
 <!-- run
 git init -q && git config user.name Ada && git config user.email ada@example.org
@@ -17,12 +17,12 @@ git switch -q - && shop 1.28 3 && git commit -q -a -m "three for the sale"
 git merge update > /dev/null || true
 -->
 ```console
-$ ymlio merge compose.yml --dry-run
+$ confq merge compose.yml --dry-run
 compose.yml: both sides changed 1 place in different ways, choose with --ours PATH and --theirs PATH in one call
 services.web.image: line 3 of ours, line 3 of theirs
   ours      3 |     image: nginx:1.28
   theirs    3 |     image: nginx:1.29
-$ ymlio merge compose.yml --theirs services.web.image
+$ confq merge compose.yml --theirs services.web.image
 compose.yml: solved with your choice: services.web.image (theirs), and all other changes are in the file: services.web.replicas (ours), services.cache (theirs)
 changed compose.yml
   tip: look at it, then: git add compose.yml
@@ -37,14 +37,14 @@ $ git add compose.yml && git commit -q -m "update nginx"
 ```
 
 Only what both sides changed in different ways needs a choice. Everything else is taken from both, which `git checkout --theirs` does not do. If
-nothing is open, `ymlio merge compose.yml` writes the file right away.
+nothing is open, `confq merge compose.yml` writes the file right away.
 
 - `--ours` is your branch. In a rebase it is the other way round: git calls the branch below ours, and your own commit theirs.
 - A choice counts for all open places below its path, and the nearest one wins. `--ours services --theirs services.web.image` is ours for
   all services, except for this image. `--ours ''` is ours for the whole file.
 - Without a side for each place, nothing is written. So give all of them in one call.
-- If neither side is right, take one and change it then: `ymlio set compose.yml services.web.image nginx:1.30`.
-- If somebody has repaired something in the file already, ymlio does not write over it. `git checkout -m compose.yml` brings back what git
+- If neither side is right, take one and change it then: `confq set compose.yml services.web.image nginx:1.30`.
+- If somebody has repaired something in the file already, confq does not write over it. `git checkout -m compose.yml` brings back what git
   left, and `-o new.yml` writes the result into a new file.
 - Sometimes a side for each place is not enough, for example if both sides put another new entry in place of the same old one. Then the first
   line says so, and you repair the marks in the file by hand.
@@ -82,7 +82,7 @@ services:
 ```
 
 ```console
-$ ymlio merge base.yml ours.yml theirs.yml
+$ confq merge base.yml ours.yml theirs.yml
 ours.yml: solved a conflict of git, all changes are in the file: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
 services:
   web:
@@ -96,9 +96,9 @@ The merged file goes to standard output and the line about it to standard error.
 writes the result into your file.
 
 The base has to be the version before both changes, and not the newest one of a branch. With another file, a change can be lost, because
-ymlio takes it for one that somebody took back. For two branches, `git merge-base main cache` names the right commit.
+confq takes it for one that somebody took back. For two branches, `git merge-base main cache` names the right commit.
 
-ymlio takes both changes only if it can prove that every line and every value of the result comes from one of the two files and stands
+confq takes both changes only if it can prove that every line and every value of the result comes from one of the two files and stands
 at its own place. If one place in the file does not pass, you get what `git merge-file` gives, with its marks and the exit code 1:
 
 <!-- file: other.yml -->
@@ -110,9 +110,9 @@ services:
 ```
 
 ```console
-$ ymlio merge base.yml other.yml theirs.yml
+$ confq merge base.yml other.yml theirs.yml
 other.yml: a conflict is left: both sides changed services.web.image (line 3 of the base)
-  tip: take ours there: ymlio merge base.yml other.yml theirs.yml --ours services.web.image
+  tip: take ours there: confq merge base.yml other.yml theirs.yml --ours services.web.image
 services:
   web:
 <<<<<<< other.yml
@@ -129,14 +129,14 @@ services:
 
 <!-- not run: changes the settings of git -->
 ```sh
-ymlio merge --install
+confq merge --install
 ```
 
-From then on, git calls ymlio for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash:
+From then on, git calls confq for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash:
 
 <!-- run
 git switch -q -c shop
-ymlio merge --install > /dev/null 2>&1
+confq merge --install > /dev/null 2>&1
 cp base.yml compose.yml && git add compose.yml && git commit -q -m "start the shop"
 git switch -q -c cache && cp theirs.yml compose.yml && git commit -q -a -m "add a cache"
 git switch -q shop && cp ours.yml compose.yml && git commit -q -a -m "three for the sale"
@@ -156,14 +156,14 @@ If a conflict is left, the file has the usual marks. If you can solve it with a 
 - `--global` does it for all of your repositories, and `--dry-run` only shows the lines that would change.
 - It has to be set up on each computer. Nothing changes for others who work in the same repository, and the merge button on a website such
   as GitHub does not use it.
-- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` stay in your own
+- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq` stay in your own
   attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
   except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
 - A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
-- If ymlio is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
+- If confq is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
 - Options about the content, such as `-X ours`, `-X patience` or `git rebase --ignore-whitespace`, do nothing for these files, because git
-  does not tell ymlio about them. The settings `merge.conflictStyle` and `diff.algorithm` count. `git checkout --conflict=diff3` merges the
+  does not tell confq about them. The settings `merge.conflictStyle` and `diff.algorithm` count. `git checkout --conflict=diff3` merges the
   file again, but without the lines of the base.
 - With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
 
@@ -194,7 +194,7 @@ web:
 ```
 
 ```console
-$ ymlio merge before.yml sorted.yml scaled.yml
+$ confq merge before.yml sorted.yml scaled.yml
 sorted.yml: solved a conflict of git, all changes are in the file: the order in web (ours), web.replicas (theirs)
 web:
   image: nginx:1.27
@@ -207,7 +207,7 @@ for the items of a list, because their order means something.
 ## JSON files
 
 In a `package.json` or `tsconfig.json`, git has a conflict even more often: a new last entry also changes the line above it, because that one
-gets a comma. ymlio joins the entries, puts the commas where they belong and keeps `//` and `/* */`:
+gets a comma. confq joins the entries, puts the commas where they belong and keeps `//` and `/* */`:
 
 <!-- file: base.json -->
 ```json
@@ -239,7 +239,7 @@ gets a comma. ymlio joins the entries, puts the commas where they belong and kee
 ```
 
 ```console
-$ ymlio merge base.json ours.json theirs.json
+$ confq merge base.json ours.json theirs.json
 ours.json: solved a conflict of git, all changes are in the file: scripts.build (theirs), scripts.test (ours), private (theirs)
 {
   "scripts": {
@@ -254,7 +254,7 @@ git does this in every merge only if you ask for it with a flag of its own:
 
 <!-- not run: changes the settings of git -->
 ```sh
-ymlio merge --install --json
+confq merge --install --json
 ```
 
 - It is for `*.json` and `*.jsonc`, and for YAML as before. Another repository that has only `--install` still leaves its JSON to git.
@@ -287,7 +287,7 @@ services:
 ```
 
 ```console
-$ ymlio merge base.yml always.yml never.yml
+$ confq merge base.yml always.yml never.yml
 always.yml: git joined the lines, but the key restart is there twice (lines 3 and 6)
 services:
   web:
@@ -297,7 +297,7 @@ services:
     restart: "no"
 ```
 
-ymlio changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
+confq changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
 it. Repair the place and `git add` the file. It stops like this if
 
 - a key, an anchor, an item or a document is there twice, or a comment twice at one place, and neither side wrote it twice,
@@ -308,14 +308,14 @@ it. Repair the place and `git add` the file. It stops like this if
 If both sides changed the same place and the result can still be right, the exit code is 0, and one line says where to look:
 
 - One side gave an entry another name or made two out of it, and the other one changed something in it. The line says where this change
-  is now. In a list without names, ymlio knows an item by its first entry. If this one changed, there is only a line if the list also has
+  is now. In a list without names, confq knows an item by its first entry. If this one changed, there is only a line if the list also has
   more items now.
 - One side changed what stands behind an anchor, and the other one uses it at a new place, such as with `<<: *common`.
 
 These lines go into the log of a build server too, so they show places and no values. With `--autostash`, git hides them. Then
 `git checkout -m compose.yml` shows them once more, before you repair anything.
 
-Sometimes ymlio stops although the result can be right:
+Sometimes confq stops although the result can be right:
 
 - One side moved an entry below another key, made a map out of a list, or gave an entry a new name beside another one that looks just
   like it, and the other one changed something in it.
@@ -333,17 +333,17 @@ Sometimes ymlio stops although the result can be right:
 - Both sides wrote the same comment above different new entries.
 - Both sides added or took out items of one list, and git has a conflict anywhere in the file.
 - A file has several documents and gets one more, or ends with a `---` that has nothing below it.
-- The file is one of those that ymlio does not check.
+- The file is one of those that confq does not check.
 
-## What ymlio does not check
+## What confq does not check
 
 - Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that was there twice or
-  with other mistakes. ymlio takes what git joined and says in one line that it did not check it. If only a key was there twice before, it
+  with other mistakes. confq takes what git joined and says in one line that it did not check it. If only a key was there twice before, it
   leaves out the map with this key and checks the others. The same goes for a list with hundreds of items that both sides changed.
-- Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask ymlio there. The same goes for patches
+- Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask confq there. The same goes for patches
   that fit, as in `git am` and `git rebase --apply`.
 
-For the others, this is a check and no proof. A change can still stand at the wrong place, as with git alone. ymlio cannot see it if
+For the others, this is a check and no proof. A change can still stand at the wrong place, as with git alone. confq cannot see it if
 
 - nothing tells two items or documents apart, neither a name nor their first entry, or only the order of single words is wrong,
 - it is a comment inside of brackets, or at an item without a `name` that changed as well,
@@ -352,7 +352,7 @@ For the others, this is a check and no proof. A change can still stand at the wr
 - a list has the same variable with two values, such as `- DEBUG=1` and `- DEBUG=0`,
 - the two branches merged each other before. git then makes the common version itself, sometimes with marks of a conflict in it.
 
-ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
+confq cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
 result. It does not know what a comment means either.
 
 ---

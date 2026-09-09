@@ -39,10 +39,10 @@ services:
 
 ## Get them back
 
-`git diff` shows nearly every line now. `ymlio diff` says what is different in meaning:
+`git diff` shows nearly every line now. `confq diff` says what is different in meaning:
 
 ```console
-$ git show HEAD:./compose.yml | ymlio diff - compose.yml
+$ git show HEAD:./compose.yml | confq diff - compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
 ```
 
@@ -51,9 +51,9 @@ So only one value is new. Keep the file of the script beside yours, take the old
 ```console
 $ mv compose.yml script.yml
 $ git restore --source HEAD compose.yml
-$ ymlio set compose.yml services.db.image postgres:18
+$ confq set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 8 stay exactly as they are)
-$ ymlio diff compose.yml script.yml
+$ confq diff compose.yml script.yml
 no difference in meaning
 $ git diff --unified=0 HEAD | tail -n 2
 -    image: postgres:17
@@ -76,44 +76,44 @@ printf 'services:\n  web:\n    image: nginx:1.27\n    ports:\n      - 80:80\n   
 printf 'services:\n  cache: {image: redis:8, restart: always, init: true, read_only: true, command: redis-server --save 60 1}\n  web:\n    image: nginx:1.27\n    ports: [443:443, 8443:8443]\n' > script.yml
 -->
 ```console
-$ ymlio diff compose.yml script.yml
+$ confq diff compose.yml script.yml
 - services.web.ports[0]: 80:80
 - services.web.ports[1]: 81:81
 + services.web.ports[1]: 8443:8443
 + services.cache: map with 5 keys
-$ ymlio set compose.yml 'services.web.ports[+]' 8443:8443 services.cache "$(ymlio get script.yml services.cache)"
+$ confq set compose.yml 'services.web.ports[+]' 8443:8443 services.cache "$(confq get script.yml services.cache)"
 note: compose.yml: services.cache is a new key
 changed compose.yml (2 lines added, 7 stay exactly as they are)
-$ ymlio delete compose.yml 'services.web.ports[0]' 'services.web.ports[1]'
+$ confq delete compose.yml 'services.web.ports[0]' 'services.web.ports[1]'
 changed compose.yml (2 lines removed, 7 stay exactly as they are)
-$ ymlio diff compose.yml script.yml
+$ confq diff compose.yml script.yml
 no difference in meaning
 ```
 
 - A new item gets `[+]`, the end of the list. With its number, `set` replaces the item that has this place now.
 - If a new item is not the last one, or a line starts with `>` because an item is at another place, open the list with
-  `ymlio edit compose.yml services.web.ports`.
-- If `ymlio diff` only says `map with 5 keys`, or cuts a long value with `…`, take it from the file of the script, as `services.cache` here.
+  `confq edit compose.yml services.web.ports`.
+- If `confq diff` only says `map with 5 keys`, or cuts a long value with `…`, take it from the file of the script, as `services.cache` here.
 
 PyYAML [reads some words and numbers in its own way](surprising-values.md) and writes down what it understood. So there can be lines that
-nobody wanted, such as `mode: 0644 -> 420`. In a GitHub workflow, it makes `true:` out of the key `on:`, and `ymlio diff` shows a line with
-`- on:` and one with `+ true:`. Leave all these out, and only they are left in the last `ymlio diff`.
+nobody wanted, such as `mode: 0644 -> 420`. In a GitHub workflow, it makes `true:` out of the key `on:`, and `confq diff` shows a line with
+`- on:` and one with `+ true:`. Leave all these out, and only they are left in the last `confq diff`.
 
 ## So that it does not happen again
 
-- **PyYAML**: `yaml.dump` writes the file from the data, and the comments are not in there. Call `ymlio set` instead, as below.
+- **PyYAML**: `yaml.dump` writes the file from the data, and the comments are not in there. Call `confq set` instead, as below.
 - **[yq](https://github.com/mikefarah/yq)** keeps nearly all comments and drops most blank lines,
-  [with numbers](comparison.md#change-one-value). Use `ymlio set FILE services.db.image postgres:18` instead.
+  [with numbers](comparison.md#change-one-value). Use `confq set FILE services.db.image postgres:18` instead.
 - **[ruamel.yaml](https://pypi.org/project/ruamel.yaml/)** keeps comments, but can change
-  [other lines](comparison.md#change-one-value). Call `ymlio set` instead, as below.
+  [other lines](comparison.md#change-one-value). Call `confq set` instead, as below.
 - **The editor of Home Assistant** writes `automations.yaml` again after each change. Leave that file to the editor, see below.
 
-In a Python script, let ymlio do the writing:
+In a Python script, let confq do the writing:
 
 ```python
 import subprocess
 
-subprocess.run(["ymlio", "set", "compose.yml", "services.db.image", "postgres:18"], check=True)
+subprocess.run(["confq", "set", "compose.yml", "services.db.image", "postgres:18"], check=True)
 ```
 
 **Home Assistant** says that `automations.yaml` [belongs to its editor](https://www.home-assistant.io/docs/automation/yaml/). Write a note

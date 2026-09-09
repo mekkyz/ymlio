@@ -8,11 +8,11 @@ import { Library } from "../library.js";
 import { pack, unpack } from "../link.js";
 import { folder } from "./browser.js";
 
-const library = await Library.from(await readFile(join(folder, "ymlio.wasm")));
+const library = await Library.from(await readFile(join(folder, "confq.wasm")));
 const example = (name) => readFile(join(folder, "examples", `${name}.yml`), "utf8");
 
 test("the library cannot reach anything outside", async () => {
-  const module = await WebAssembly.compile(await readFile(join(folder, "ymlio.wasm")));
+  const module = await WebAssembly.compile(await readFile(join(folder, "confq.wasm")));
   assert.deepEqual(WebAssembly.Module.imports(module), []);
 });
 
@@ -83,7 +83,7 @@ test("the worker starts a new library after a crash", async () => {
   Object.assign(globalThis, { onmessage: null, postMessage: (answer) => answers.push(answer) });
   await import("../worker.js");
   const ask = (kind, ...texts) => globalThis.onmessage({ data: { id: answers.length, kind, texts } });
-  await ask("start", await readFile(join(folder, "ymlio.wasm")));
+  await ask("start", await readFile(join(folder, "confq.wasm")));
   await ask("nothing");
   await ask("part", "a: 1\n", "a: 2\n");
   assert.equal(count, 2);

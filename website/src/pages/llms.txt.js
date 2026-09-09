@@ -10,5 +10,5 @@ export const GET = async ({ site }) => {
   const commands = pages.get(`${address}docs/commands.md`).body.match(/^- \[.*\n/gm).join("");
   const groups = overview.body.slice(overview.body.indexOf("## "));
   const text = listOf(groups).replace(/^(- \[All commands\].*\n)/m, `$1${listOf(commands)}`);
-  return new Response(`# ymlio\n\n> ${overview.data.description}\n\n${text}`);
+  return new Response(`# confq\n\n> ${overview.data.description}\n\n${text}`);
 };

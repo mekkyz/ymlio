@@ -1,19 +1,19 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
-project_name: ymlio
+project_name: confq
 
 before:
   hooks:
     - cargo fetch --locked
     # The program itself writes the manual pages and the completion scripts.
-    - cargo build --locked --package ymlio
-    - python3 packaging/shell-files.py target/debug/ymlio out
+    - cargo build --locked --package confq
+    - python3 packaging/shell-files.py target/debug/confq out
     - python3 packaging/licences.py out/THIRD-PARTY-LICENSES
 
 builds:
   - builder: rust
     tool: ./packaging/cargo.sh
-    flags: [--release, --locked, --package=ymlio]
+    flags: [--release, --locked, --package=confq]
     env:
       # Without this line zig asks for the newest macOS.
       - MACOSX_DEPLOYMENT_TARGET=11.0
@@ -42,7 +42,7 @@ archives:
     files:
       - src: LICENSE
         info: { mtime: "{{ .CommitDate }}" }
-      - src: crates/ymlio/schemas/{LICENSE,NOTICE}
+      - src: crates/confq/schemas/{LICENSE,NOTICE}
         dst: schemas
         info: { mtime: "{{ .CommitDate }}" }
       - src: out/THIRD-PARTY-LICENSES
@@ -62,50 +62,50 @@ archives:
 nfpms:
   - formats: [deb, rpm, apk]
     file_name_template: "{{ .ConventionalFileName }}"
-    maintainer: mekkyz <info@ymlio.com>
+    maintainer: mekkyz <info@confq.dev>
     vendor: mekkyz
     description: |-
       Takes big YAML files apart and puts them together again
-      ymlio splits, combines, changes and checks YAML files. Every line that was
+      confq splits, combines, changes and checks YAML files. Every line that was
       not touched stays the same, comments too.
-    homepage: https://ymlio.com
+    homepage: https://confq.dev
     license: MIT AND Apache-2.0
     section: utils
     priority: optional
     mtime: "{{ .CommitDate }}"
     # the name of the building machine would make every package different
-    rpm: { buildhost: ymlio }
-    # for "ymlio log" and the older values in the view
+    rpm: { buildhost: confq }
+    # for "confq log" and the older values in the view
     suggests: [git]
     contents:
       - src: LICENSE
-        dst: /usr/share/doc/ymlio/copyright
+        dst: /usr/share/doc/confq/copyright
         file_info: { mode: 0644 }
-      - src: crates/ymlio/schemas/LICENSE
-        dst: /usr/share/doc/ymlio/schemas/LICENSE
+      - src: crates/confq/schemas/LICENSE
+        dst: /usr/share/doc/confq/schemas/LICENSE
         file_info: { mode: 0644 }
-      - src: crates/ymlio/schemas/NOTICE
-        dst: /usr/share/doc/ymlio/schemas/NOTICE
+      - src: crates/confq/schemas/NOTICE
+        dst: /usr/share/doc/confq/schemas/NOTICE
         file_info: { mode: 0644 }
       - src: out/THIRD-PARTY-LICENSES
-        dst: /usr/share/doc/ymlio/THIRD-PARTY-LICENSES
+        dst: /usr/share/doc/confq/THIRD-PARTY-LICENSES
         file_info: { mode: 0644 }
-      - src: out/completion/ymlio.bash
-        dst: /usr/share/bash-completion/completions/ymlio
+      - src: out/completion/confq.bash
+        dst: /usr/share/bash-completion/completions/confq
         file_info: { mode: 0644 }
-      - src: out/completion/ymlio.fish
-        dst: /usr/share/fish/vendor_completions.d/ymlio.fish
+      - src: out/completion/confq.fish
+        dst: /usr/share/fish/vendor_completions.d/confq.fish
         file_info: { mode: 0644 }
-      - src: out/completion/_ymlio
-        dst: /usr/share/zsh/vendor-completions/_ymlio
+      - src: out/completion/_confq
+        dst: /usr/share/zsh/vendor-completions/_confq
         file_info: { mode: 0644 }
         packager: deb
-      - src: out/completion/_ymlio
-        dst: /usr/share/zsh/site-functions/_ymlio
+      - src: out/completion/_confq
+        dst: /usr/share/zsh/site-functions/_confq
         file_info: { mode: 0644 }
         packager: rpm
-      - src: out/completion/_ymlio
-        dst: /usr/share/zsh/site-functions/_ymlio
+      - src: out/completion/_confq
+        dst: /usr/share/zsh/site-functions/_confq
         file_info: { mode: 0644 }
         packager: apk
       - src: out/man/*.gz

@@ -1,6 +1,6 @@
 # Split a Docker Compose file into multiple files and back
 
-`ymlio split` writes each service of a `compose.yml` into its own file, and `ymlio combine` puts the files back into it. What you did
+`confq split` writes each service of a `compose.yml` into its own file, and `confq combine` puts the files back into it. What you did
 not change stays the same, byte for byte.
 
 ## Do you need this?
@@ -24,10 +24,10 @@ More than one `-f`, as in `docker compose -f compose.yml -f test.yml up`, is for
 [changes on top of another file](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/), such as other ports for a test.
 There all paths start at the folder of the first file.
 
-ymlio is for a file that has to stay in one piece, because a server, a program or other people expect it. For example, `docker stack deploy`
-does not know `include`. The parts that ymlio writes have no `services:` line, so they do not fit into `include`.
+confq is for a file that has to stay in one piece, because a server, a program or other people expect it. For example, `docker stack deploy`
+does not know `include`. The parts that confq writes have no `services:` line, so they do not fit into `include`.
 
-If you only want to change one service now and then, `ymlio edit compose.yml services.cart`
+If you only want to change one service now and then, `confq edit compose.yml services.cart`
 [opens that part in your editor](changing-values.md#edit-one-part-in-your-editor) and leaves no second copy.
 
 ## Split it
@@ -58,12 +58,12 @@ services:
 `--at` says where to take the file apart, and `-o` is the folder for the parts. With another path it works for every other YAML file.
 
 ```console
-$ ymlio split compose.yml --at services -o services
+$ confq split compose.yml --at services -o services
 note: compose.yml: lines 10, 14: the alias *defaults leads to another part, its value is written out in full
 created services/web.yml
 created services/cart.yml
 created services/db.yml
-the way back: ymlio combine services --into compose.yml --at services
+the way back: confq combine services --into compose.yml --at services
 $ cat services/db.yml
 # only the shop can reach it
 image: postgres:17
@@ -77,22 +77,22 @@ git.
 
 ## Change a part and put it back
 
-Edit `services/cart.yml` in your editor or with `ymlio set`. `check` says what does not match:
+Edit `services/cart.yml` in your editor or with `confq set`. `check` says what does not match:
 
 ```console
-$ ymlio set services/cart.yml image shop/cart:2.2
+$ confq set services/cart.yml image shop/cart:2.2
 changed services/cart.yml (1 line changed, 4 stay exactly as they are)
-$ ymlio check compose.yml services --at services
+$ confq check compose.yml services --at services
 services/cart.yml: ~ image: shop/cart:2.1 -> shop/cart:2.2
 compose.yml: 1 of 3 parts is missing or different
-  tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
-  tip: ymlio split compose.yml -o services --force --at services writes the parts again
+  tip: confq combine services --into compose.yml --at services puts the parts into compose.yml
+  tip: confq split compose.yml -o services --force --at services writes the parts again
 ```
 
 `combine` puts it back, and with `--dry-run` it only shows the lines:
 
 ```console
-$ ymlio combine services --into compose.yml --at services --dry-run
+$ confq combine services --into compose.yml --at services --dry-run
 replaced: services.cart (line 14) with services/cart.yml
 --- compose.yml
 +++ compose.yml (changed)
@@ -106,7 +106,7 @@ replaced: services.cart (line 14) with services/cart.yml
    # only the shop can reach it
    db:
 dry run, nothing was written (1 line changed, 18 stay exactly as they are)
-$ ymlio combine services --into compose.yml --at services
+$ confq combine services --into compose.yml --at services
 replaced: services.cart (line 14) with services/cart.yml
 changed compose.yml (1 line changed, 18 stay exactly as they are)
 ```
@@ -117,32 +117,32 @@ changed compose.yml (1 line changed, 18 stay exactly as they are)
 a colleague updates nginx, but does it in `compose.yml`:
 
 ```console
-$ ymlio set compose.yml services.web.image nginx:1.29
+$ confq set compose.yml services.web.image nginx:1.29
 changed compose.yml (1 line changed, 18 stay exactly as they are)
-$ ymlio check compose.yml services --at services
+$ confq check compose.yml services --at services
 services/web.yml: ~ image: nginx:1.29 -> nginx:1.27
 compose.yml: 1 of 3 parts is missing or different
-  tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
-  tip: ymlio split compose.yml -o services --force --at services writes the parts again
+  tip: confq combine services --into compose.yml --at services puts the parts into compose.yml
+  tip: confq split compose.yml -o services --force --at services writes the parts again
 ```
 
 The line with `~` shows what `combine` would do: go back to 1.27. What helps depends on who changed what:
 
 - Only `compose.yml` was changed: `split --force` writes the parts again.
 - Only parts were changed: `combine`, as above.
-- Both were changed: write the newer values into the parts first, here with `ymlio set services/web.yml image nginx:1.29`, and then run
+- Both were changed: write the newer values into the parts first, here with `confq set services/web.yml image nginx:1.29`, and then run
   `combine`. `split --force` would overwrite your own work.
-- Somebody added a service to `compose.yml`, for example `mail`: `ymlio split compose.yml --at services -o services --only mail` writes
+- Somebody added a service to `compose.yml`, for example `mail`: `confq split compose.yml --at services -o services --only mail` writes
   only this part, and your other parts stay as they are.
 
 Here only `compose.yml` was changed:
 
 ```console
-$ ymlio split compose.yml --at services -o services --force
+$ confq split compose.yml --at services -o services --force
 note: compose.yml: lines 10, 14: the alias *defaults leads to another part, its value is written out in full
 changed services/web.yml
 2 files stayed as before
-the way back: ymlio combine services --into compose.yml --at services
+the way back: confq combine services --into compose.yml --at services
 ```
 
 `check` compares values, so it does not see a comment that differs. `combine --dry-run` shows that too. To notice such changes early, let
@@ -166,10 +166,10 @@ As long as you leave these lines alone, `combine` keeps the short `<<: *defaults
 shared block after the split:
 
 ```console
-$ ymlio set compose.yml x-defaults.environment.DB_PORT 5433
+$ confq set compose.yml x-defaults.environment.DB_PORT 5433
 note: compose.yml: lines 10, 14: the alias *defaults gets the new value too
 changed compose.yml (1 line changed, 18 stay exactly as they are)
-$ ymlio combine services --into compose.yml --at services --dry-run
+$ confq combine services --into compose.yml --at services --dry-run
 replaced: services.web (line 10) with services/web.yml
 replaced: services.cart (line 14) with services/cart.yml
 --- compose.yml
@@ -201,7 +201,7 @@ The parts still have the old port, and the parts win. The old port would come ba
 shared. So change shared values in `compose.yml`, and run `split --force` before you touch a part.
 
 <!-- run
-ymlio split compose.yml --at services -o services --force 2> /dev/null
+confq split compose.yml --at services -o services --force 2> /dev/null
 -->
 If the block with the `&` is inside of a service, change it in the part of this service, run `combine` and then `split --force`. Otherwise
 the other parts keep the old values, and the next `combine` writes them back into `compose.yml`.
@@ -214,11 +214,11 @@ deleted the file yourself, `--delete` says that you mean it:
 
 ```console
 $ rm services/db.yml
-$ ymlio combine services --into compose.yml --at services
+$ confq combine services --into compose.yml --at services
 error: in services: the part db.yml is missing. Bring it back, or use --delete to remove its entry from compose.yml
 
-  tip: ymlio combine services --into compose.yml --at services --delete --dry-run shows what would go
-$ ymlio combine services --into compose.yml --at services --delete
+  tip: confq combine services --into compose.yml --at services --delete --dry-run shows what would go
+$ confq combine services --into compose.yml --at services --delete
 removed: services.db (line 19), because services/db.yml is gone
 changed compose.yml (4 lines removed, 15 stay exactly as they are)
 ```
@@ -241,12 +241,12 @@ Docker Compose can tell you whether the file still means the same. Ask it before
 <!-- not run: needs Docker -->
 ```sh
 docker compose config > before.txt
-ymlio combine services --into compose.yml --at services
+confq combine services --into compose.yml --at services
 docker compose config > after.txt
 diff before.txt after.txt
 ```
 
-`diff` shows only what you changed yourself. ymlio makes no backup file, so commit before you combine, and `git restore compose.yml` takes
+`diff` shows only what you changed yourself. confq makes no backup file, so commit before you combine, and `git restore compose.yml` takes
 you back.
 
 ## A new file from many parts
@@ -259,7 +259,7 @@ printf 'port: 80 # the page\n' > conf/app.yml
 printf 'hello\n' > conf/motd.txt
 -->
 ```console
-$ ymlio combine conf -o all.yml
+$ confq combine conf -o all.yml
 created all.yml
 $ cat all.yml
 app.yml:

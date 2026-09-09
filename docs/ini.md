@@ -1,6 +1,6 @@
 # Change a value in an INI file
 
-ymlio reads and changes `.ini`, `.cfg` and `.conf` files with the same commands as YAML. A path is the section, a dot and the key.
+confq reads and changes `.ini`, `.cfg` and `.conf` files with the same commands as YAML. A path is the section, a dot and the key.
 
 <!-- file: app.ini -->
 ```ini
@@ -14,17 +14,17 @@ level = info
 ```
 
 ```console
-$ ymlio set app.ini server.host www.example
+$ confq set app.ini server.host www.example
 changed app.ini (1 line changed, 6 stay exactly as they are)
-$ ymlio set app.ini log.file shop.log
+$ confq set app.ini log.file shop.log
 note: app.ini: log.file is a new key
 changed app.ini (1 line added, 7 stay exactly as they are)
-$ ymlio paths app.ini
+$ confq paths app.ini
 server.port	8080
 server.host	www.example
 log.level	info
 log.file	shop.log
-$ ymlio get app.ini server
+$ confq get app.ini server
 port = 8080   ; the same as in compose.yml
 host = "www.example"
 ```
@@ -32,9 +32,9 @@ host = "www.example"
 The comments, the quotes and the blanks around `=` stay, and a new key is written like the one above it. A new section needs `--create`:
 
 ```console
-$ ymlio set app.ini cache.size 10
+$ confq set app.ini cache.size 10
 error: app.ini: there is no section cache, --create adds it
-$ ymlio set app.ini cache.size 10 --create --dry-run
+$ confq set app.ini cache.size 10 --create --dry-run
 note: app.ini: cache.size is a new key
 --- app.ini
 +++ app.ini (changed)
@@ -51,9 +51,9 @@ dry run, nothing was written (3 lines added, 8 stay exactly as they are)
 `delete` and `rename` take a key or a whole section. A comment directly above it goes with it:
 
 ```console
-$ ymlio rename app.ini log logging
+$ confq rename app.ini log logging
 changed app.ini (1 line added, 1 removed, 7 stay exactly as they are)
-$ ymlio delete app.ini logging.file
+$ confq delete app.ini logging.file
 changed app.ini (1 line removed, 7 stay exactly as they are)
 ```
 
@@ -62,7 +62,7 @@ a value.
 
 ## Names with a dot
 
-Many sections and keys have a dot in their name. You can type the path as it is, ymlio finds the right section. In what ymlio prints, such a
+Many sections and keys have a dot in their name. You can type the path as it is, confq finds the right section. In what confq prints, such a
 name has quotes, and with them the path is always clear:
 
 <!-- file: logging.conf -->
@@ -72,9 +72,9 @@ log.level = info
 ```
 
 ```console
-$ ymlio get logging.conf handlers.file.log.level
+$ confq get logging.conf handlers.file.log.level
 info
-$ ymlio paths logging.conf
+$ confq paths logging.conf
 "handlers.file"."log.level"	info
 ```
 
@@ -88,18 +88,18 @@ extension[] = gd
 ```
 
 ```console
-$ ymlio set php/modules.ini 'php.extension[][+]' intl
+$ confq set php/modules.ini 'php.extension[][+]' intl
 changed php/modules.ini (1 line added, 3 stay exactly as they are)
-$ ymlio paths php/modules.ini
+$ confq paths php/modules.ini
 php."extension[]"[0]	curl
 php."extension[]"[1]	gd
 php."extension[]"[2]	intl
-$ ymlio delete php/modules.ini 'php.extension[][0]'
+$ confq delete php/modules.ini 'php.extension[][0]'
 changed php/modules.ini (1 line removed, 3 stay exactly as they are)
 ```
 
 If a key and a section are both called `home`, `home.title` works, and `set` with `home` changes the key. `delete` and `rename` need a line
-there, as in `ymlio delete app.ini:3`.
+there, as in `confq delete app.ini:3`.
 
 ## Files of Python tools
 
@@ -119,16 +119,16 @@ install_requires =
 ```
 
 ```console
-$ ymlio get setup.cfg options.install_requires
+$ confq get setup.cfg options.install_requires
 
 flask>=3
 redis
-$ ymlio set setup.cfg options.python_requires '>=3.10'
+$ confq set setup.cfg options.python_requires '>=3.10'
 note: setup.cfg: options.python_requires is a new key
 changed setup.cfg (1 line added, 8 stay exactly as they are)
 ```
 
-`set` replaces a value of several lines with one line, and `delete` takes all of its lines. ymlio does not write a new value with several
+`set` replaces a value of several lines with one line, and `delete` takes all of its lines. confq does not write a new value with several
 lines.
 
 ## Files of git
@@ -147,13 +147,13 @@ lines.
 ```
 
 ```console
-$ ymlio get .gitmodules 'submodule[*].url'
+$ confq get .gitmodules 'submodule[*].url'
 https://git.example/cart.git
 https://git.example/mail.git
-$ ymlio set .gitmodules submodule.lib/cart.branch main
+$ confq set .gitmodules submodule.lib/cart.branch main
 note: .gitmodules: submodule.lib/cart.branch is a new key
 changed .gitmodules (1 line added, 6 stay exactly as they are)
-$ ymlio get .gitmodules submodule.lib/cart
+$ confq get .gitmodules submodule.lib/cart
 	path = lib/cart
 	url = https://git.example/cart.git
 	branch = main
@@ -161,7 +161,7 @@ $ ymlio get .gitmodules submodule.lib/cart
 
 A key that is there several times, such as `remote.origin.fetch`, is a list: `[0]` is the first line, and `[+]` adds one. Quotes and `\` are
 written where git needs them. `rename .git/config remote.origin upstream` changes only the header, and a note names the lines that still use
-the old name. ymlio does not look into the files that `[include]` names.
+the old name. confq does not look into the files that `[include]` names.
 
 ## Files with a token
 
@@ -175,11 +175,11 @@ save-exact=true
 ```
 
 ```console
-$ ymlio paths .npmrc
-note: only names are listed, because the values can be passwords, 'ymlio get FILE NAME' shows one
+$ confq paths .npmrc
+note: only names are listed, because the values can be passwords, 'confq get FILE NAME' shows one
 "//registry.npmjs.org/:_authToken"
 save-exact
-$ ymlio set .npmrc //registry.npmjs.org/:_authToken npm_other --dry-run
+$ confq set .npmrc //registry.npmjs.org/:_authToken npm_other --dry-run
 .npmrc:1  "//registry.npmjs.org/:_authToken"  changed
 dry run, nothing was written
 ```
@@ -203,14 +203,14 @@ events {
 ```
 
 ```console
-$ ymlio get nginx.conf events.worker_connections
+$ confq get nginx.conf events.worker_connections
 error: nginx.conf: this is neither YAML nor INI, because it has no line such as [section]
 ```
 
-In `my.cnf`, lines with `!include` and `!includedir` stay where they are. ymlio does not look into the files that they name, and a value
+In `my.cnf`, lines with `!include` and `!includedir` stay where they are. confq does not look into the files that they name, and a value
 there can win over the one that you set.
 
-`php.ini`, `.editorconfig`, `.properties` and the files of systemd such as `shop.service` have rules of their own, and ymlio does not know
+`php.ini`, `.editorconfig`, `.properties` and the files of systemd such as `shop.service` have rules of their own, and confq does not know
 them.
 
 ## Programs do not agree
@@ -234,7 +234,7 @@ package `ini` of npm, `ini.v1` for Go and `inifile` for Ruby.
 So `set` stops where these programs would read the new line in different ways, and writes nothing:
 
 ```console
-$ ymlio set app.ini server.port '80 ; 81'
+$ confq set app.ini server.port '80 ; 81'
 error: app.ini: programs do not agree how the new value of server.port is written
 
   tip: write it in quotes by hand if your program knows them, then set keeps the quotes
@@ -243,7 +243,7 @@ error: app.ini: programs do not agree how the new value of server.port is writte
 - A value with ` ;`, `#`, quotes or a line break in it. If the old value is in quotes, `;` and `#` can be in the new one.
 - A value that goes on in the next line, with an indent or a `\`. The files of Python tools do not have this stop.
 - A key that differs from another one only in upper and lower case, because many programs see one key there.
-- A key that is there twice. `ymlio delete app.ini:12` deletes the one on line 12.
+- A key that is there twice. `confq delete app.ini:12` deletes the one on line 12.
 
 ## What does not work
 

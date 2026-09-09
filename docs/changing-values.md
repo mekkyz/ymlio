@@ -1,6 +1,6 @@
 # Edit YAML from the command line and keep the comments
 
-`ymlio set` changes a value in a YAML file, by hand or in a script, and leaves every other line alone, with its comments and blank lines.
+`confq set` changes a value in a YAML file, by hand or in a script, and leaves every other line alone, with its comments and blank lines.
 
 ## Replace a value
 
@@ -19,9 +19,9 @@ services:
 ```
 
 ```console
-$ ymlio set compose.yml services.web.image python:3.12 services.db.image postgres:18
+$ confq set compose.yml services.web.image python:3.12 services.db.image postgres:18
 changed compose.yml (2 lines changed, 8 stay exactly as they are)
-$ ymlio get compose.yml services.web.image
+$ confq get compose.yml services.web.image
 python:3.12
 ```
 
@@ -34,9 +34,9 @@ changed lines and writes nothing.
 `get` prints a text without its quotes, so you can put it into a variable. If there is nothing at the path, the exit code is 2:
 
 ```console
-$ image=$(ymlio get compose.yml services.db.image) && echo "the database is $image"
+$ image=$(confq get compose.yml services.db.image) && echo "the database is $image"
 the database is postgres:18
-$ ymlio get compose.yml services.db.port || echo "exit code $?"
+$ confq get compose.yml services.db.port || echo "exit code $?"
 error: compose.yml: there is nothing at services.db.port: the keys are image (line 10)
 exit code 2
 ```
@@ -49,10 +49,10 @@ Without quotes, YAML reads `3.10` as the number 3.1. So if the old value is a te
 it needs them:
 
 ```console
-$ ymlio set compose.yml services.web.environment.VERSION 3.10
+$ confq set compose.yml services.web.environment.VERSION 3.10
 note: compose.yml: line 8: the old value is a text, so 3.10 is written as a text too, use --yaml if it is something else
 changed compose.yml (1 line changed, 9 stay exactly as they are)
-$ ymlio get compose.yml services.web.environment
+$ confq get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
@@ -66,9 +66,9 @@ If the old value is something else, or the key is new, the new value is read as 
 so. `--text` keeps it a text:
 
 ```console
-$ ymlio set compose.yml services.web.environment.WORKERS 8
+$ confq set compose.yml services.web.environment.WORKERS 8
 changed compose.yml (1 line changed, 9 stay exactly as they are)
-$ ymlio set compose.yml services.web.environment.PYTHON 3.10 --dry-run
+$ confq set compose.yml services.web.environment.PYTHON 3.10 --dry-run
 note: compose.yml: services.web.environment.PYTHON is a new key
 note: compose.yml: 3.10 is read as the number 3.1, use --text to keep it a text
 --- compose.yml
@@ -82,7 +82,7 @@ note: compose.yml: 3.10 is read as the number 3.1, use --text to keep it a text
    db:
      image: postgres:18
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
-$ ymlio set compose.yml services.web.environment.PYTHON 3.10 --text
+$ confq set compose.yml services.web.environment.PYTHON 3.10 --text
 note: compose.yml: services.web.environment.PYTHON is a new key
 changed compose.yml (1 line changed, 9 stay exactly as they are)
 ```
@@ -91,7 +91,7 @@ changed compose.yml (1 line changed, 9 stay exactly as they are)
 new comment after the value:
 
 ```console
-$ ymlio set compose.yml services.web.image 'python:3.13 # the slim one works now' --yaml --dry-run
+$ confq set compose.yml services.web.image 'python:3.13 # the slim one works now' --yaml --dry-run
 note: compose.yml: line 4: # the slim one works now is read as a comment, use --text to keep it a text
 --- compose.yml
 +++ compose.yml (changed)
@@ -128,7 +128,7 @@ run: |
 ```
 
 ```console
-$ ymlio set deploy.yml about 'Builds the shop and puts it on the test server.' run 'npm test' --dry-run
+$ confq set deploy.yml about 'Builds the shop and puts it on the test server.' run 'npm test' --dry-run
 --- deploy.yml
 +++ deploy.yml (changed)
 @@ -1,6 +1,5 @@
@@ -153,7 +153,7 @@ For a new text over several lines, use `--text`. Here it is the content of `noti
 printf 'We close at 6.\nClosed on Mondays.\n' > notice.txt
 -->
 ```console
-$ ymlio set compose.yml x-notice "$(cat notice.txt)" --text --dry-run
+$ confq set compose.yml x-notice "$(cat notice.txt)" --text --dry-run
 note: compose.yml: x-notice is a new key
 --- compose.yml
 +++ compose.yml (changed)
@@ -172,7 +172,7 @@ dry run, nothing was written (3 lines added, 10 stay exactly as they are)
 If only the last key of the path is missing, it is added below the others. `[+]` adds an item at the end of a list:
 
 ```console
-$ ymlio set compose.yml services.db.user shop 'services.web.ports[+]' 8080 --dry-run
+$ confq set compose.yml services.db.user shop 'services.web.ports[+]' 8080 --dry-run
 note: compose.yml: services.db.user is a new key
 --- compose.yml
 +++ compose.yml (changed)
@@ -186,16 +186,16 @@ note: compose.yml: services.db.user is a new key
      image: postgres:18
 +    user: shop
 dry run, nothing was written (2 lines added, 10 stay exactly as they are)
-$ ymlio set compose.yml services.db.user shop 'services.web.ports[+]' 8080
+$ confq set compose.yml services.db.user shop 'services.web.ports[+]' 8080
 note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
-To put an item in the middle, give `ymlio patch` the operation `add`. The number at the end of its path is the place of the new item, and
+To put an item in the middle, give `confq patch` the operation `add`. The number at the end of its path is the place of the new item, and
 the first place is `0`:
 
 ```console
-$ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | ymlio patch compose.yml - --dry-run
+$ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | confq patch compose.yml - --dry-run
 --- compose.yml
 +++ compose.yml (changed)
 @@ -4,6 +4,7 @@
@@ -214,9 +214,9 @@ a note names the other one. `--where` with the same path [changes only what is t
 last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 
 ```console
-$ ymlio set compose.yml services.web.deploy.replicas 2
+$ confq set compose.yml services.web.deploy.replicas 2
 error: compose.yml: there is nothing at services.web.deploy: the keys are image, ports, environment. The rest of the path is missing too, --create adds all of it
-$ ymlio set compose.yml services.web.deploy.replicas 2 --create
+$ confq set compose.yml services.web.deploy.replicas 2 --create
 note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
@@ -249,7 +249,7 @@ its own line. `combine --into` does so for a new part:
 ```
 
 ```console
-$ ymlio set web.yml metadata.labels.tier front --dry-run
+$ confq set web.yml metadata.labels.tier front --dry-run
 note: web.yml: metadata.labels.tier is a new key
 --- web.yml
 +++ web.yml (changed)
@@ -262,7 +262,7 @@ note: web.yml: metadata.labels.tier is a new key
    },
    spec: {
 dry run, nothing was written (1 line added, 17 stay exactly as they are)
-$ ymlio set web.yml 'spec.containers[name=web].resources.limits.memory' 1Gi --create --dry-run
+$ confq set web.yml 'spec.containers[name=web].resources.limits.memory' 1Gi --create --dry-run
 note: web.yml: spec.containers[0].resources is a new key
 --- web.yml
 +++ web.yml (changed)
@@ -285,7 +285,7 @@ A document counts as KYAML if it is one map in `{ }` with a comma behind its las
 quotes. A new map or list is on one line if the one around it is, or if its lines start with tabs. For a new key, a word such as `no` or
 `1.10` stays as you type it, as in every other file, and `--text` puts it in quotes.
 
-Some things still look different from the output of `kubectl`: ymlio writes a text with several lines on one line, with `\n`, and a key such
+Some things still look different from the output of `kubectl`: confq writes a text with several lines on one line, with `\n`, and a key such
 as `a b` without quotes.
 
 ## At every service
@@ -306,14 +306,14 @@ services:
 ```
 
 ```console
-$ ymlio set server.yml 'services[*].restart' always --without 'services[*].restart'
+$ confq set server.yml 'services[*].restart' always --without 'services[*].restart'
 server.yml:7  services.worker.restart  new
 changed server.yml (1 line added, 9 stay exactly as they are)
-$ ymlio set server.yml 'services[*].restart' always
+$ confq set server.yml 'services[*].restart' always
 server.yml:4   services.web.restart  changed
 server.yml:10  services.db.restart   changed
 changed server.yml (2 lines changed, 8 stay exactly as they are)
-$ ymlio delete server.yml 'services[*].restart' --where 'services[*].image=nginx:1.27'
+$ confq delete server.yml 'services[*].restart' --where 'services[*].image=nginx:1.27'
 server.yml:4  services.web.restart  removed
 changed server.yml (1 line removed, 9 stay exactly as they are)
 ```
@@ -332,7 +332,7 @@ printf 'kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1 # enough f
 printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 2\n---\nkind: Service\nmetadata: {name: cart}\n' > k8s/cart/all.yaml
 -->
 ```console
-$ ymlio set k8s spec.replicas 3 --where kind=Deployment
+$ confq set k8s spec.replicas 3 --where kind=Deployment
 k8s/cart/all.yaml:4  spec.replicas  changed
 k8s/web.yml:4        spec.replicas  changed
 2 values in 2 files changed
@@ -353,7 +353,7 @@ objects or entries get it.
 
 ## Edit one part in your editor
 
-`ymlio edit` opens only the part you name. When you close the editor, the part goes back to its place in the file:
+`confq edit` opens only the part you name. When you close the editor, the part goes back to its place in the file:
 
 <!-- run
 cat > "$HOME/my-editor" <<'EDITOR'
@@ -363,28 +363,28 @@ EDITOR
 chmod +x "$HOME/my-editor"
 -->
 ```console
-$ EDITOR=~/my-editor ymlio edit compose.yml services.db
+$ EDITOR=~/my-editor confq edit compose.yml services.db
 changed compose.yml (1 line changed, 13 stay exactly as they are)
 ```
 
 The editor is the one in `VISUAL` or `EDITOR`. Without both it is `editor`, `nano` or `vi`, and Notepad on Windows. VS Code needs `--wait`,
-otherwise ymlio thinks that you are done at once:
+otherwise confq thinks that you are done at once:
 
 <!-- not run: opens a window -->
 ```sh
-EDITOR="code --wait" ymlio edit compose.yml services.db
+EDITOR="code --wait" confq edit compose.yml services.db
 ```
 
-In PowerShell, write `$env:EDITOR = 'code --wait'` on a line before. If your text is not valid YAML, ymlio says where and asks if you want
+In PowerShell, write `$env:EDITOR = 'code --wait'` on a line before. If your text is not valid YAML, confq says where and asks if you want
 to edit it again. If somebody else changed `compose.yml` in the meantime, the file stays as it is and your text is kept next to it, in
 `compose.yml.edited`.
 
 ## Delete
 
 ```console
-$ ymlio delete compose.yml services.web.deploy 'services.web.ports[1]'
+$ confq delete compose.yml services.web.deploy 'services.web.ports[1]'
 changed compose.yml (4 lines removed, 10 stay exactly as they are)
-$ ymlio delete compose.yml services.web --dry-run
+$ confq delete compose.yml services.web --dry-run
 --- compose.yml
 +++ compose.yml (changed)
 @@ -1,10 +1,5 @@
@@ -412,7 +412,7 @@ from another map, that value counts afterwards, and a note says so.
 
 ## Rename a key
 
-`ymlio rename` gives a key another name. Only the characters of the key change, so its value, its comments and its place stay.
+`confq rename` gives a key another name. Only the characters of the key change, so its value, its comments and its place stay.
 
 <!-- file: shop.yml -->
 ```yaml
@@ -425,10 +425,10 @@ services:
 ```
 
 ```console
-$ ymlio rename shop.yml services.db database
+$ confq rename shop.yml services.db database
 note: shop.yml: line 4: db is also at services.web.depends_on[0], nothing changes there
 changed shop.yml (1 line changed, 5 stay exactly as they are)
-$ ymlio set shop.yml 'services.web.depends_on[0]' database
+$ confq set shop.yml 'services.web.depends_on[0]' database
 changed shop.yml (1 line changed, 5 stay exactly as they are)
 ```
 
@@ -436,11 +436,11 @@ The note counts all places where the old name is a whole key or value. They stay
 same service. A name inside of a longer text, such as in `http://db:5432`, is not counted.
 
 If the map has a key with the new name already, `rename` stops. `'services[*].container-name'` is this key in every service, and a folder
-works as with `set`. If a map has the same key twice, `ymlio rename shop.yml:5 cache` renames the one on line 5.
+works as with `set`. If a map has the same key twice, `confq rename shop.yml:5 cache` renames the one on line 5.
 
 ## Move an entry to another map
 
-`ymlio move` cuts an entry out of one map and adds it at the end of another one. Its lines and its comments go with it, and only their
+`confq move` cuts an entry out of one map and adds it at the end of another one. Its lines and its comments go with it, and only their
 indentation changes. Both paths are complete:
 
 <!-- file: logging.yml -->
@@ -457,7 +457,7 @@ services:
 ```
 
 ```console
-$ ymlio move logging.yml services.web.logging services.db.logging
+$ confq move logging.yml services.web.logging services.db.logging
 changed logging.yml (4 lines added, 3 removed, 6 stay exactly as they are)
 $ cat logging.yml
 services:
@@ -496,7 +496,7 @@ services:
 ```
 
 ```console
-$ ymlio move swarm.yml 'services[*].labels' 'services[*].deploy.labels'
+$ confq move swarm.yml 'services[*].labels' 'services[*].deploy.labels'
 swarm.yml:6   services.web.labels  moved to services.web.deploy.labels
 swarm.yml:11  services.db.labels   moved to services.db.deploy.labels
 changed swarm.yml (2 lines added, 2 removed, 9 stay exactly as they are)
@@ -504,7 +504,7 @@ changed swarm.yml (2 lines added, 2 removed, 9 stay exactly as they are)
 
 ## Put keys or items in order
 
-`ymlio sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them
+`confq sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them
 changes.
 
 <!-- file: order.yml -->
@@ -524,7 +524,7 @@ services:
 ```
 
 ```console
-$ ymlio sort order.yml services
+$ confq sort order.yml services
 note: order.yml: line 1: services has 2 parts with a comment between them, and each part is sorted on its own
 note: order.yml: line 8: "# Tools" stays as a heading, it was above "mailer" and is now above "cron"
 changed order.yml (4 lines added, 4 removed, 8 stay exactly as they are)
@@ -565,7 +565,7 @@ other files, half of a condition or a loop such as `# {% if debug %}` does not m
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
 and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For [TOML files](toml.md) such as
-`Cargo.toml`, for [`.env` files](env.md), for [INI files](ini.md) and for [Terraform](terraform.md), ymlio has pages of their own. `sed`
+`Cargo.toml`, for [`.env` files](env.md), for [INI files](ini.md) and for [Terraform](terraform.md), confq has pages of their own. `sed`
 changes only what you tell it to, but it does not know which `image:` belongs to which service.
 
 In a script, the modules for [Python](python.md) and [JavaScript](javascript.md) change values in the same way as these commands.

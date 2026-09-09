@@ -47,7 +47,7 @@ describe("for search engines", () => {
   test("the facts about the program are the ones of Cargo.toml", () => {
     const facts = JSON.parse(first(read("index.html"), /<script type="application\/ld\+json">(.+?)<\/script>/));
     const version = first(inProject("Cargo.toml"), /^version = "(.+)"$/m);
-    assert.deepEqual([facts["@type"], facts.name, facts.url, facts.softwareVersion], ["SoftwareApplication", "ymlio", site, version]);
+    assert.deepEqual([facts["@type"], facts.name, facts.url, facts.softwareVersion], ["SoftwareApplication", "confq", site, version]);
   });
 
   test("a link to any page has a preview with the picture in the usual size", () => {
@@ -65,8 +65,8 @@ describe("for search engines", () => {
     assert.equal(read("install.sh"), inProject("install.sh"));
   });
 
-  test("the start page, the README and the docs install ymlio with the same lines", () => {
-    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio"];
+  test("the start page, the README and the docs install confq with the same lines", () => {
+    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @confq/cli", "cargo install --locked confq"];
     for (const page of [read("index.html"), inProject("README.md"), inProject("docs/installation.md")]) {
       const text = page.replaceAll("\\|", "|").replace(/<\/?span[^>]*>/g, "");
       assert.deepEqual(lines.filter((line) => !text.includes(line)), []);
@@ -263,7 +263,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.match(await copied(".install .frame"), /^curl .*install\.sh \| sh$/);
     assert.equal(
       await copied(".job:has(#change) .frame"),
-      "ymlio set compose.yml services.web.image nginx:1.29\ngrep nginx compose.yml",
+      "confq set compose.yml services.web.image nginx:1.29\ngrep nginx compose.yml",
     );
   });
 
@@ -427,7 +427,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(found, []);
   });
 
-  test("the columns of ymlio log can be read on a normal screen", async () => {
+  test("the columns of confq log can be read on a normal screen", async () => {
     for (const path of ["docs/log/", "docs/commands/log/"]) {
       const tab = await open(path);
       const heights = await tab.$$eval('[data-language="console"], [data-language="text"]', (blocks) => blocks.flatMap((block) => [...block.querySelectorAll(".ec-line")].map((line) => line.offsetHeight)));
@@ -445,7 +445,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     const tab = await open("playground/");
     await tab.waitForSelector("#part .is-key");
     const links = await tab.$$eval("header a, #command a", (all) => all.map((link) => link.href));
-    assert.deepEqual(links, [server.address, `${server.address}docs/`, `${server.address}playground/`, "https://github.com/mekkyz/ymlio", `${server.address}docs/installation/`]);
+    assert.deepEqual(links, [server.address, `${server.address}docs/`, `${server.address}playground/`, "https://github.com/mekkyz/confq", `${server.address}docs/installation/`]);
     await Promise.all([tab.waitForNavigation(), tab.click("header a")]);
     assert.equal(tab.url(), server.address);
     assert.deepEqual(tab.mistakes, []);

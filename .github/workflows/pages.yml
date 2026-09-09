@@ -1,4 +1,4 @@
-# Puts the start page, the docs and the playground on https://ymlio.com/. The tests run in the pull request.
+# Puts the start page, the docs and the playground on https://confq.dev/. The tests run in the pull request.
 name: pages
 
 on:

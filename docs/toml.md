@@ -1,6 +1,6 @@
 # Change values in TOML and keep the comments
 
-ymlio also reads and changes TOML files such as `Cargo.toml` and `pyproject.toml`, with the same paths as in YAML. Only the value that you
+confq also reads and changes TOML files such as `Cargo.toml` and `pyproject.toml`, with the same paths as in YAML. Only the value that you
 name changes.
 
 <!-- file: Cargo.toml -->
@@ -21,7 +21,7 @@ name = "worker"
 ```
 
 ```console
-$ ymlio set Cargo.toml package.version 1.5.0 --dry-run
+$ confq set Cargo.toml package.version 1.5.0 --dry-run
 --- Cargo.toml
 +++ Cargo.toml (changed)
 @@ -1,7 +1,7 @@
@@ -37,12 +37,12 @@ dry run, nothing was written (1 line changed, 12 stay exactly as they are)
 ```
 
 ```console
-$ ymlio get Cargo.toml 'dependencies.serde.features[0]'
+$ confq get Cargo.toml 'dependencies.serde.features[0]'
 derive
-$ ymlio get Cargo.toml 'bin[*].name'
+$ confq get Cargo.toml 'bin[*].name'
 server
 worker
-$ ymlio paths Cargo.toml package
+$ confq paths Cargo.toml package
 package.name	shop
 package.version	1.4.0
 ```
@@ -51,7 +51,7 @@ A new key goes to the end of its table, and `[+]` adds an item or a new `[[bin]]
 [another place](#packages-of-rust-and-python).
 
 ```console
-$ ymlio set Cargo.toml 'bin[+]' '{ name = "backup" }' --dry-run
+$ confq set Cargo.toml 'bin[+]' '{ name = "backup" }' --dry-run
 --- Cargo.toml
 +++ Cargo.toml (changed)
 @@ -11,3 +11,6 @@
@@ -67,7 +67,7 @@ dry run, nothing was written (3 lines added, 13 stay exactly as they are)
 `rename` gives a table its new name in every header, also in one such as `[bin.part]`:
 
 ```console
-$ ymlio rename Cargo.toml bin example --dry-run
+$ confq rename Cargo.toml bin example --dry-run
 --- Cargo.toml
 +++ Cargo.toml (changed)
 @@ -6,8 +6,8 @@
@@ -103,7 +103,7 @@ shop-data = { path = "../data" }
 ```
 
 ```console
-$ ymlio sort api/Cargo.toml dependencies --dry-run
+$ confq sort api/Cargo.toml dependencies --dry-run
 note: api/Cargo.toml: line 1: dependencies has 2 parts with a blank line or other lines between them, and each part is sorted on its own
 note: api/Cargo.toml: line 7: "# from this workspace" stays as a heading, it was above "shop-types" and is now above "shop-data"
 --- api/Cargo.toml
@@ -122,7 +122,7 @@ note: api/Cargo.toml: line 7: "# from this workspace" stays as a heading, it was
  shop-data = { path = "../data" }
 +shop-types = { path = "../types" }
 dry run, nothing was written (3 lines added, 3 removed, 6 stay exactly as they are)
-$ ymlio sort api/Cargo.toml dependencies.tokio.features --values
+$ confq sort api/Cargo.toml dependencies.tokio.features --values
 changed api/Cargo.toml (1 line changed, 8 stay exactly as they are)
 ```
 
@@ -144,7 +144,7 @@ serde = "1.0" # data
 ```
 
 ```console
-$ ymlio set tools/Cargo.toml dependencies '{"anyhow": "1", "serde": {"version": "1.0", "features": ["derive"]}}' --dry-run
+$ confq set tools/Cargo.toml dependencies '{"anyhow": "1", "serde": {"version": "1.0", "features": ["derive"]}}' --dry-run
 note: tools/Cargo.toml: 1 comment in the old value is gone
 --- tools/Cargo.toml
 +++ tools/Cargo.toml (changed)
@@ -162,9 +162,9 @@ The value can be TOML, JSON or YAML. So a script can read a table with `--format
 difference changes in the file:
 
 ```console
-$ ymlio get tools/Cargo.toml dependencies --format json > old.json
+$ confq get tools/Cargo.toml dependencies --format json > old.json
 $ python3 -c 'import json; new = json.load(open("old.json"))[0]["data"]; new["rand"] = "0.10"; print(json.dumps(new))' > new.json
-$ ymlio set tools/Cargo.toml dependencies "$(cat new.json)" --dry-run
+$ confq set tools/Cargo.toml dependencies "$(cat new.json)" --dry-run
 --- tools/Cargo.toml
 +++ tools/Cargo.toml (changed)
 @@ -1,5 +1,5 @@
@@ -218,7 +218,7 @@ line-length = 100
 ```
 
 ```console
-$ ymlio set pyproject.toml 'project.dependencies[name=httpx]' 'httpx[http2]>=0.28' 'project.dependencies[+]' 'pydantic>=2' --dry-run
+$ confq set pyproject.toml 'project.dependencies[name=httpx]' 'httpx[http2]>=0.28' 'project.dependencies[+]' 'pydantic>=2' --dry-run
 --- pyproject.toml
 +++ pyproject.toml (changed)
 @@ -2,7 +2,8 @@
@@ -235,7 +235,7 @@ dry run, nothing was written (2 lines added, 1 removed, 9 stay exactly as they a
 ```
 
 ```console
-$ ymlio delete pyproject.toml 'project.dependencies[name=rich]' tool.black --dry-run
+$ confq delete pyproject.toml 'project.dependencies[name=rich]' tool.black --dry-run
 --- pyproject.toml
 +++ pyproject.toml (changed)
 @@ -3,8 +3,4 @@
@@ -264,10 +264,10 @@ tracing = "0.1"
 ```
 
 ```console
-$ ymlio set cli/Cargo.toml 'dependencies.clap.features[+]' derive --create
+$ confq set cli/Cargo.toml 'dependencies.clap.features[+]' derive --create
 note: cli/Cargo.toml: dependencies.clap was a text and is a table with this version now
 changed cli/Cargo.toml (1 line changed, 5 stay exactly as they are)
-$ ymlio delete cli/Cargo.toml dependencies.tracing --dry-run
+$ confq delete cli/Cargo.toml dependencies.tracing --dry-run
 note: cli/Cargo.toml: line 2: tracing is also at features.logs[0], nothing changes there
 --- cli/Cargo.toml
 +++ cli/Cargo.toml (changed)
@@ -292,7 +292,7 @@ serde = { version = "1.0", features = ["derive"] }
 ```
 
 ```console
-$ ymlio set workspace/Cargo.toml 'workspace.dependencies[**].version' 1.5.0 --where 'workspace.dependencies[**].path' --dry-run
+$ confq set workspace/Cargo.toml 'workspace.dependencies[**].version' 1.5.0 --where 'workspace.dependencies[**].path' --dry-run
 note: workspace/Cargo.toml: 1 version keeps the sign in front, as at workspace.dependencies.shop-core.version
 --- workspace/Cargo.toml
 +++ workspace/Cargo.toml (changed)
@@ -309,7 +309,7 @@ dry run, nothing was written (2 lines changed, 3 stay exactly as they are)
 
 `[**]` only changes what is there, and `[*]` would also give `shop-tests` a version.
 
-ymlio never goes online, so it does not know the newest version or the features of a package, and it does not change `Cargo.lock` or
+confq never goes online, so it does not know the newest version or the features of a package, and it does not change `Cargo.lock` or
 `uv.lock`. `cargo add`, `uv add` and `poetry add` do that.
 
 ## Many files at once
@@ -318,7 +318,7 @@ A pattern in quotes changes many files, all of them or none:
 
 <!-- not run: needs a workspace with several packages -->
 ```sh
-ymlio set '*/Cargo.toml' package.version 1.5.0
+confq set '*/Cargo.toml' package.version 1.5.0
 ```
 
 A folder still means only its YAML files, so name TOML files or a pattern that ends with `.toml`. With a line such as `Cargo.toml:10`, a line
@@ -329,7 +329,7 @@ A key with a point needs quotes in a path, and both kinds work, as in `target.'c
 
 ## Compare two versions
 
-[`ymlio diff`](diff.md) compares the values and not the lines. Another order, other quotes or `0xFF` for `255` is no difference:
+[`confq diff`](diff.md) compares the values and not the lines. Another order, other quotes or `0xFF` for `255` is no difference:
 
 <!-- file: old/Cargo.toml -->
 ```toml
@@ -342,16 +342,16 @@ name = "shop"
 ```
 
 ```console
-$ ymlio diff old/Cargo.toml Cargo.toml
+$ confq diff old/Cargo.toml Cargo.toml
 ~ dependencies.serde.version: "1" -> "1.0"
 + bin: [{ name = "server" }, { name = "worker" }]
 ```
 
-In `git diff` it works [as for YAML](diff.md#in-git-diff), with the line `*.toml diff=ymlio`.
+In `git diff` it works [as for YAML](diff.md#in-git-diff), with the line `*.toml diff=confq`.
 
 ## Who changed a version
 
-[`ymlio log`](log.md) lists the commits that changed a value, here in the history of a small library. A commit that only sorted the file or
+[`confq log`](log.md) lists the commits that changed a value, here in the history of a small library. A commit that only sorted the file or
 wrote a table in another way is not in the list:
 
 <!-- run
@@ -366,7 +366,7 @@ git add -A && commit Sam 2026-03-20 "sort"
 cd ..
 -->
 ```console
-$ ymlio log library/Cargo.toml dependencies.rand
+$ confq log library/Cargo.toml dependencies.rand
 2026-02-03  677eadf5  Sam  changed  "0.8" -> "0.9"  new random numbers
 2026-01-12  a2a5a5df  Ada  added    "0.8"           a library
 ```
@@ -387,7 +387,7 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
   because Cargo takes nothing else. Other programs take `true` in a table with this name.
 - With `--create`, a new table looks like the ones beside it: `serde.workspace = true` below another line of this form, and otherwise
   `serde = { workspace = true }` in a table such as `[dependencies]`. Everywhere else, it gets a header such as `[profile.dev]`.
-- If you type a table or a list for a text, as in `ymlio set Cargo.toml dependencies.serde '{ version = "1.0", features = ["derive"] }'`,
+- If you type a table or a list for a text, as in `confq set Cargo.toml dependencies.serde '{ version = "1.0", features = ["derive"] }'`,
   it takes the place of the text, and a note says so. In YAML, it would stay a text. JSON with `{` does so only for a package, because
   other texts can contain JSON, and a note names `--yaml` for them.
 - `--yaml` reads the value as TOML here, the language of the file, and a map or a list also as JSON or YAML.
@@ -395,15 +395,15 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
   and a note says so if its name was not only a part of `[name.other]`.
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
   the start of the file stay.
-- ymlio reads TOML 1.1. A program that only knows 1.0 can refuse a file that ymlio accepts.
+- confq reads TOML 1.1. A program that only knows 1.0 can refuse a file that confq accepts.
 - `log` and `diff` write a key such as `"cfg(unix)"` with its quotes. All commands take a path with or without them.
 - In `log`, an item such as `"attrs==24.1"` is known by its number, and not by the name in front of the `=` as in YAML.
 - `set --tag` and `paths --depth` work as for YAML, and so does `--format json`. `get` and `paths` give the data in JSON then. A date is a
   text there, and so are `inf` and `nan`.
-- [In your editor](editors.md#what-you-see), `ymlio lsp` shows the findings of `lint` and renames keys, if you turn it on for TOML.
+- [In your editor](editors.md#what-you-see), `confq lsp` shows the findings of `lint` and renames keys, if you turn it on for TOML.
 - `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
 
-Before a file is written, the new text is read twice, by ymlio and by
+Before a file is written, the new text is read twice, by confq and by
 [toml_parser](https://crates.io/crates/toml_parser), which was written by other people. Both have to find every value at the same place.
 
 ## What does not work yet
@@ -411,7 +411,7 @@ Before a file is written, the new text is read twice, by ymlio and by
 - Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
-- `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but ymlio reads only a file that ends with `.toml` as TOML.
+- `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
