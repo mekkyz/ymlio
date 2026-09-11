@@ -1,6 +1,6 @@
 # confq
 
-Takes YAML files apart and puts them together again. What you do not touch stays as it is.
+Changes YAML, JSON and TOML files without touching anything else in them.
 
 ```text
 confq FILE [--plain] [--theme dark|light|terminal] [--no-mouse]
@@ -10,6 +10,8 @@ confq COMMAND
 `confq FILE` opens the [interactive view](../view.md), to look around in a file and change it. `--plain` does the same in questions and
 answers, line by line. `--theme` chooses the colours, and `--no-mouse` leaves the mouse to the terminal. In a pipe, `confq FILE` prints
 every path with its value.
+
+In TOML files, [some commands do not work yet](../toml.md#what-does-not-work-yet).
 
 `confq COMMAND --help` prints the page of a command in the terminal. [How to write a path](../path-syntax.md) and what the
 [exit codes](../programs.md#exit-codes) mean is the same for all commands.

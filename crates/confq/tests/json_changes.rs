@@ -790,3 +790,27 @@ fn errors_of_other_commands_and_after_a_list_stay_on_standard_error() {
     get.says(2, &["bad.yml:1: "]);
     assert_eq!(read_json(&get.output).list().len(), 2);
 }
+
+#[test]
+fn the_notes_are_the_same_as_without_json_if_nothing_changes() {
+    let place = Workplace::new(&[
+        ("f.yml", "a: &x 1\nb: \"q\"\nc:\n  e: 1\n\n  # part\n\n  d: 1\nf: *x\n"),
+        ("j.json", "{\"a\": 1}\n"),
+    ]);
+    let before = place.all();
+    for (words, note) in [
+        (&["sort", "f.yml", "c"][..], "c has 2 parts"),
+        (&["set", "f.yml", "b", "\"q\""], "the quotes of \"q\" are read as YAML"),
+        (&["set", "f.yml", "a", "&x 1"], "the alias *x gets the new value too"),
+        (&["set", "j.json", "a", "0x1"], "0x1 is written as the number 1"),
+    ] {
+        let plain = place.run(words);
+        plain.says(0, &[note, "stays as it is, nothing is different"]);
+        let json = place.run(&[words, &["--format", "json"]].concat());
+        assert_eq!(json.messages, plain.messages, "{words:?}");
+    }
+    // the other way through the code without JSON
+    let star = place.run(&["sort", "f.yml", "[*]"]);
+    star.says(0, &["c has 2 parts"]);
+    assert_eq!(place.all(), before);
+}

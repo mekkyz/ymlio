@@ -111,11 +111,11 @@ export const pages = (root, site) => {
   });
 };
 
-/** The parts of the README, each by its heading. */
+/** The parts of the README, each by its heading. Its recordings are for GitHub, the website has pictures of its own. */
 export const partsOfReadme = (root, site) => {
   const { pathname } = new URL(site);
   const [, ...parts] = withLinks(textOf(root, "README.md"), { root, file: "README.md", known: new Set(files(root)), site: pathname, pageOf: (id) => `${pathname}${id}/` }).split(/^## /m);
-  return parts.map((part) => ({ heading: part.slice(0, part.indexOf("\n")), body: part.slice(part.indexOf("\n")).trim() }));
+  return parts.map((part) => ({ heading: part.slice(0, part.indexOf("\n")), body: part.slice(part.indexOf("\n")).replace(/^<p align="center"><picture>.*\n/gm, "").trim() }));
 };
 
 /** Below the first entry, the groups and their order are the ones in docs/README.md. */

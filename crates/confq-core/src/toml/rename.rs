@@ -55,7 +55,11 @@ pub(crate) fn rename(text: &str, places: &[(usize, Path)], name: &str) -> Result
         let old = tree.value(*key);
         let after = parse_toml(&done.text);
         let is_other = |id: NodeId| !keys.iter().any(|(key, _)| *key == id) && means(&tree, id, &old);
-        done.notes.extend(note_about((&tree, &after), &old, is_other));
+        let others = tree
+            .roots()
+            .flat_map(|root| tree.below(root))
+            .filter(|id| is_other(*id));
+        done.notes.extend(note_about((&tree, &after), &old, others));
     }
     Ok(done)
 }
@@ -116,16 +120,17 @@ pub(super) fn means(tree: &Tree, id: NodeId, name: &str) -> bool {
         return false;
     }
     let text = tree.value(id);
-    let crate_name = text.split_once('/').map_or(&*text, |(before, _)| before);
-    let crate_name = crate_name
-        .strip_prefix("dep:")
-        .unwrap_or(crate_name)
-        .trim_end_matches('?');
     text == name
-        || crate_name == name && {
+        || package_of(&text) == name && {
             let path = path_of(tree, id);
             path.steps().first().and_then(|step| step.as_key()) == Some("features")
         }
+}
+
+/// The package that a feature such as `dep:name`, `name/std` or `name?/std` is about.
+pub(super) fn package_of(feature: &str) -> &str {
+    let name = feature.split_once('/').map_or(feature, |(before, _)| before);
+    name.strip_prefix("dep:").unwrap_or(name).trim_end_matches('?')
 }
 
 impl Tree<'_> {

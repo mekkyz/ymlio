@@ -726,7 +726,7 @@ impl Choice {
         {
             return Failure::from(Problem { hint: tip, ..problem }).in_file(name);
         }
-        if let ("confq delete", "double-key", Some(place)) = (call.name(), problem.code, problem.place)
+        if let ("delete", "double-key", Some(place)) = (call.name(), problem.code, problem.place)
             && tree.is_settings()
         {
             let (file, line) = (shell_word(&source.name), place.line);

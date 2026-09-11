@@ -26,6 +26,7 @@ cargo build -p confq-core --target wasm32-unknown-unknown
 | `crates/confq` | the program, with one file per command in `src/commands` |
 | `crates/confq-wasm`, `playground` | the library for a browser, and the [page](https://confq.dev/playground/) that uses it ([how to build it](playground/README.md)) |
 | `docs` | the pages. Those in `docs/commands` are made from the help texts in `src/commands` |
+| `lsp` | the settings that Neovim takes from here ([how](docs/editors.md#neovim)) |
 | `website` | the [site](https://confq.dev/) with these pages ([how to build it](website/README.md)) |
 | `comparison` | the script and the lists of files behind the [comparison with other tools](docs/comparison.md) |
 | `packaging` | everything for a [release](packaging/README.md) |

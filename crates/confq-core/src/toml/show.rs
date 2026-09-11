@@ -8,7 +8,7 @@ use crate::cut::Shown;
 use crate::lines::{line_start_of_text, next_line, slice};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, Tree};
@@ -70,7 +70,7 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
 
 fn cannot_show(path: &Path) -> Problem {
     let message = format!("{path} cannot be shown as a text of its own");
-    Problem::new("other-data", message, MISTAKE)
+    Problem::new("other-data", message, mistake())
 }
 
 /// True if both have the same values in the same order.

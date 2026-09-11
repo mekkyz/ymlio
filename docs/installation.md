@@ -1,7 +1,7 @@
 # Install confq
 
 Install confq on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `confq version` shows
-whether it worked.
+whether it worked. Each way also brings the command `ymlio`, the [name until version 1.3](coming-from-ymlio.md).
 
 ## Linux and macOS
 
@@ -18,7 +18,7 @@ and delete the program to remove it. You can also choose the version and the fol
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.3.0 CONFQ_FOLDER=~/bin sh
+curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.4.0 CONFQ_FOLDER=~/bin sh
 ```
 
 This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because confq is not notarised by
@@ -61,7 +61,7 @@ On Linux, macOS and Windows, with Node.js 18 or newer:
 npm install --global @confq/cli
 ```
 
-The command is still called `confq`. The same line updates it, and `npm uninstall --global @confq/cli` removes it. `npx` starts it without
+The command is called `confq`. The same line updates it, and `npm uninstall --global @confq/cli` removes it. `npx` starts it without
 installing it:
 
 <!-- not run: loads from the internet -->
@@ -82,7 +82,8 @@ uv tool install confq-cli
 ```
 
 `pipx upgrade confq-cli` or `uv tool upgrade confq-cli` updates it, and `pipx uninstall confq-cli` or `uv tool uninstall confq-cli` removes it. In a
-virtual environment, `pip install confq-cli` works too, and [a Python script](python.md) can `import confq` then.
+virtual environment, `pip install confq-cli` works too, and [a Python script](python.md) can `import confq` then. The name is longer here because
+PyPI does not allow `confq`. The command is `confq`.
 
 ## Cargo
 
@@ -101,10 +102,10 @@ with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
-sudo apt install ./confq_1.3.0_amd64.deb
-sudo dnf install ./confq-1.3.0-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./confq-1.3.0-1.x86_64.rpm
-sudo apk add --allow-untrusted ./confq_1.3.0_x86_64.apk
+sudo apt install ./confq_1.4.0_amd64.deb
+sudo dnf install ./confq-1.4.0-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./confq-1.4.0-1.x86_64.rpm
+sudo apk add --allow-untrusted ./confq_1.4.0_x86_64.apk
 ```
 
 ## mise
@@ -114,7 +115,7 @@ sudo apk add --allow-untrusted ./confq_1.3.0_x86_64.apk
 mise use --global github:mekkyz/confq
 ```
 
-mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/confq@1.3.0`, you get it at once.
+mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/confq@1.4.0`, you get it at once.
 `mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion
@@ -171,7 +172,7 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 
 <!-- not run: needs a release -->
 ```sh
-gh attestation verify confq-1.3.0-linux-x86_64.tar.gz --repo mekkyz/confq
+gh attestation verify confq-1.4.0-linux-x86_64.tar.gz --repo mekkyz/confq
 ```
 
 You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).

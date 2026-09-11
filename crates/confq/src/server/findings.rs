@@ -235,7 +235,7 @@ impl<'t> Shown<'t> {
         let link = rule.filter(|_| self.abilities.opens_links).map(|rule| {
             let page = match rule.to_string().parse::<lint::Rule>() {
                 Ok(rule) => format!("lint/#{rule}"),
-                Err(_) => "commands/confq-validate".to_string(),
+                Err(_) => "commands/validate".to_string(),
             };
             format!(r#""codeDescription":{{"href":"https://confq.dev/docs/{page}"}},"#)
         });

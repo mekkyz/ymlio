@@ -74,6 +74,8 @@ pub(super) struct Count {
     pub(super) has_other_value: bool,
     /// One for each path.
     pub(super) seen: Vec<Seen>,
+    /// About the only file, if nothing changes in it.
+    pub(super) notes: Vec<Note>,
     pub(super) empty: EmptyKeys,
     /// For `set --tag`.
     images: Images,
@@ -435,10 +437,13 @@ impl Changing<'_> {
         count.other_files += usize::from(!is_meant);
         self.sort(&sorted, &mut editor)?;
         if values.is_empty() && editor.text() == self.tree.text() {
+            if !self.is_one_of_several {
+                count.notes = editor.finish().map_err(in_file)?.notes;
+            }
             return Ok(None);
         }
-        let has_star = self.request.has_star();
-        deleted.delete(&mut editor, has_star).map_err(in_file)?;
+        let is_at_once = self.request.has_star() || self.tree.is_toml();
+        deleted.delete(&mut editor, is_at_once).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
         values.extend(self.new_orders(&after.changes));
         let written = self.tree.read_again(&after.text);
@@ -471,6 +476,7 @@ impl Changing<'_> {
             }
         }
         notes.extend(deleted.still_there(self.tree, &after.text));
+        notes.extend(self.packages_twice(&written, &after.changes));
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),

@@ -839,6 +839,28 @@ fn a_deleted_package_that_a_feature_uses_gets_a_note() {
     // it is still in [dev-dependencies]
     assert_eq!(notes("dependencies.b"), [""; 0]);
     assert_eq!(notes("dependencies.c"), [""; 0]);
+    let many = |paths: &[&str]| {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        let places: Vec<_> = paths.iter().map(|at| (0, path(at))).collect();
+        editor.delete_in_documents(&places).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        notes.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let all = [
+        "dev-dependencies.b",
+        "dependencies.c",
+        "dependencies.b",
+        "dependencies.a",
+    ];
+    let of_a = "line 2, column 6: a is also at features.x[0]";
+    assert_eq!(
+        many(&all),
+        ["line 2, column 15: b is also at features.x[1], features.b", of_a]
+    );
+    assert_eq!(many(&all[1..]), [of_a]);
+    // the feature goes too
+    assert_eq!(many(&["dependencies.a", "features.x"]), [""; 0]);
 }
 
 #[test]

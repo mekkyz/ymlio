@@ -124,7 +124,7 @@ fn other_commands_do_not_touch_toml() {
         vec!["edit", "one/Cargo.toml", "package"],
         vec!["patch", "one/Cargo.toml", "two/a.yml"],
         vec!["why", "one/Cargo.toml", "package.name"],
-        vec!["merge", "one/Cargo.toml", "one/Cargo.toml", "two/Cargo.toml"],
+        vec!["merge", "one/Cargo.toml"],
         vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
         vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
         vec!["split", "one/Cargo.toml", "--json"],
@@ -138,6 +138,26 @@ fn other_commands_do_not_touch_toml() {
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);
+}
+
+#[test]
+fn three_toml_files_are_merged_by_their_lines_as_before() {
+    let base = "[a]\nx = 1\ny = 1\nz = 1\n";
+    let [ours, theirs] = [base.replace("x = 1", "x = 2"), base.replace("z = 1", "z = 2")];
+    let other = base.replace("x = 1", "x = 3");
+    let files = [
+        ("base.toml", base),
+        ("ours.toml", ours.as_str()),
+        ("theirs.toml", theirs.as_str()),
+        ("other.toml", other.as_str()),
+    ];
+    let place = Workplace::new(&files);
+    let ran = place.run(&["merge", "base.toml", "ours.toml", "theirs.toml"]);
+    ran.says(0, &["git joined the lines, and confq could not check them"]);
+    assert_eq!(ran.output, "[a]\nx = 2\ny = 1\nz = 2\n");
+    let ran = place.run(&["merge", "base.toml", "ours.toml", "other.toml"]);
+    ran.says(1, &["a conflict is left"]);
+    assert!(ran.output.contains("<<<<<<<"), "{}", ran.output);
 }
 
 #[test]
@@ -304,6 +324,100 @@ fn a_package_has_the_same_path_in_every_form() {
         .says(0, &["dependencies.log was a text and is a table with this version now"]);
     let table = "log = { version = \"0.4\", features = [\"std\"] }";
     assert_eq!(place.read("Cargo.toml"), cargo.replace("log = \"0.4\"", table));
+}
+
+#[test]
+fn a_new_text_keeps_the_name_of_its_package() {
+    let python = "[project]\ndependencies = [\n  \"rich\",\n  \"click[x]>=8 ; python_version < '3.9'\",\n]\n";
+    let place = Workplace::new(&[("pyproject.toml", python), ("b/pyproject.toml", python)]);
+    let path = "project.dependencies[name=click]";
+    let stops = |words: &[&str], tip: &str| {
+        let ran = place.run(&[&["set"], words].concat());
+        let message = "project.dependencies[1] is about click, and the new text does not start with this name (line 4)";
+        ran.expect(2, "", &[message, &format!("tip: {tip}")]);
+        assert_eq!(place.read("pyproject.toml"), python);
+        assert_eq!(place.read("b/pyproject.toml"), python);
+    };
+    let file = "pyproject.toml";
+    let whole = "\"click[x]>=9 ; python_version < '3.9'\"";
+    let meant = format!("did you mean confq set pyproject.toml '{path}' {whole}");
+    stops(&[file, path, ">=9"], &meant);
+    stops(&[file, path, "9"], &meant);
+    stops(&[file, path, ">=9", "--text"], &format!("{meant} --text"));
+    stops(
+        &[file, path, "\">=9\"", "--yaml"],
+        "did you mean confq set pyproject.toml",
+    );
+    stops(&["**/pyproject.toml", path, ">=9"], "did you mean confq set");
+    stops(&[file, "project[*][name=click]", ">=9"], "did you mean confq set");
+    stops(
+        &[file, path, "flask>=3"],
+        "confq set pyproject.toml 'project.dependencies[1]' 'flask>=3' puts another package in its place",
+    );
+    stops(&[file, path, "=9"], "write the whole text, such as 'click>=2.0'");
+    // the tip works as it is
+    let fixed = "click[x]>=9 ; python_version < '3.9'";
+    place.run(&["set", file, path, fixed]).says(0, &["1 line changed"]);
+    assert_eq!(place.read(file), python.replace("=8", "=9"));
+    // a number means the item, whatever is there
+    place.run(&["set", file, "project.dependencies[1]", ">=9"]).says(0, &[]);
+    assert_eq!(
+        place.read(file),
+        "[project]\ndependencies = [\n  \"rich\",\n  \">=9\",\n]\n"
+    );
+}
+
+#[test]
+fn a_second_item_for_a_package_gets_a_note() {
+    let python = "[project]\ndependencies = [\n  \"rich\",\n  \"Click[x]>=8\",\n]\nkeywords = [\"click\"]\n";
+    let place = Workplace::new(&[("pyproject.toml", python)]);
+    let (file, new) = ("pyproject.toml", "project.dependencies[+]");
+    let note = "note: pyproject.toml: line 4: project.dependencies has Click already, \
+                confq set pyproject.toml 'project.dependencies[1]' 'click[x]>=9' changes that one";
+    let trial = place.run(&["set", file, new, "click>=9", "-n"]);
+    trial.says(0, &[note]);
+    assert!(!trial.messages.contains("confq delete"), "{}", trial.messages);
+    let undo = "confq delete pyproject.toml 'project.dependencies[2]' removes the new one";
+    let written = python.replace("x]>=8\",\n", "x]>=8\",\n  \"click>=9\",\n");
+    for more in [&[][..], &["--format", "json"]] {
+        place.write(file, python);
+        let ran = place.run(&[&["set", file, new, "click>=9"], more].concat());
+        ran.says(0, &[&format!("{note}, and {undo}")]);
+        assert_eq!(place.read(file), written);
+    }
+    place.write(file, python);
+    // keywords is no list of packages
+    let ran = place.run(&["set", file, "project[*][+]", "click>=9"]);
+    assert_eq!(
+        (ran.code, ran.messages.matches("already").count()),
+        (0, 1),
+        "{}",
+        ran.messages
+    );
+    // both commands work as they are
+    place.write(file, &written);
+    place
+        .run(&["set", file, "project.dependencies[1]", "click[x]>=9"])
+        .says(0, &[]);
+    place.run(&["delete", file, "project.dependencies[2]"]).says(0, &[]);
+    assert_eq!(place.read(file), python.replace("Click[x]>=8", "click[x]>=9"));
+    // a later step moves the numbers, and two new ones are meant
+    place.write(file, "[project]\ndependencies = [\"click>=8\", \"rich\"]\n");
+    let moved = "confq set pyproject.toml 'project.dependencies[1]' 'click>=9' changes that one, \
+                 and confq delete pyproject.toml 'project.dependencies[2]' removes";
+    place
+        .run(&["set", file, new, "click>=9", new, "attrs"])
+        .says(0, &[moved]);
+    let both = [
+        "set",
+        file,
+        new,
+        "httpx>=1 ; os_name == 'nt'",
+        new,
+        "httpx>=2 ; os_name != 'nt'",
+    ];
+    let ran = place.run(&both);
+    assert!(ran.code == 0 && !ran.messages.contains("already"), "{}", ran.messages);
 }
 
 #[test]

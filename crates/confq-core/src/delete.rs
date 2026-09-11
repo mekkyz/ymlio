@@ -12,7 +12,7 @@ use crate::lines::{
 };
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::put::{edit, no_way};
 use crate::rename::shown;
 use crate::suggest::path_of;
@@ -108,7 +108,7 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
         taken_in = comments_of_text_above(places, &entry, own);
         let all = with_next(places, own, taken_in);
         let again = all
-            .filter(|_| problem.hint == MISTAKE)
+            .filter(|_| problem.hint == mistake())
             .map(|all| remove(places, &entry, all));
         again.and_then(Result::ok).ok_or(problem)
     });

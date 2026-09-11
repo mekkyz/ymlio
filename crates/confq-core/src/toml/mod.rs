@@ -1,6 +1,7 @@
 //! TOML in the same tree as YAML, so paths, conditions and answers are the same.
 
 mod data;
+mod delete;
 mod edit;
 mod form;
 mod hcl;
@@ -23,15 +24,16 @@ mod sort;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use edit::{Target, delete, finish, set, set_in_hcl};
+pub(crate) use delete::delete;
+pub(crate) use edit::{Round, Target, finish, set, set_in_hcl};
 pub use hcl::Hcl;
 pub(crate) use hcl::parse_hcl;
 pub use hcl_replace::is_hcl_value;
 pub(crate) use hcl_replace::of_json as json_as_hcl;
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
+pub use packages::{LostPackage, SamePackage, is_package as is_package_in_toml, with_same_sign};
 pub(crate) use packages::{has_requirements, is_about, name_in};
-pub use packages::{is_package as is_package_in_toml, with_same_sign};
 pub(crate) use reader::parse_toml;
 pub(crate) use rename::rename;
 pub(crate) use scalar::is_bare_key;

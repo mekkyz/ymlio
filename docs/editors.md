@@ -37,7 +37,17 @@ If no word is marked, see [Nothing is marked](#nothing-is-marked).
 
 ## Neovim
 
-This needs Neovim 0.11 or newer. Write this into the new file `~/.config/nvim/lsp/confq.lua`:
+From Neovim 0.12 on, write these two lines into `~/.config/nvim/init.lua`:
+
+```lua
+vim.pack.add({ 'https://github.com/mekkyz/confq' })
+vim.lsp.enable('confq')
+```
+
+At its next start, Neovim asks if it may install confq. That downloads the repository with Git, but Neovim only uses
+[the settings](https://github.com/mekkyz/confq/blob/main/lsp/confq.lua) in it. The program has to be on your computer too.
+
+Neovim 0.11 needs only the second line there. Write the settings into `~/.config/nvim/lsp/confq.lua` yourself:
 
 ```lua
 return {
@@ -48,12 +58,6 @@ return {
   -- Neovim can do this, but does not say so
   capabilities = { workspace = { workspaceEdit = { documentChanges = true } } },
 }
-```
-
-And this into `~/.config/nvim/init.lua`:
-
-```lua
-vim.lsp.enable('confq')
 ```
 
 A finding is underlined as soon as you leave the insert mode. With these lines in `init.lua` too, its text stands at the end of the line, and
@@ -257,6 +261,8 @@ for, in the words of the project that made it.
 
 Names from the file itself are offered too: the other jobs behind `needs`, what is below `services`, `networks`, `volumes` and `secrets` in a
 Compose file, the stages and jobs of a pipeline, the volumes of a pod in `volumeMounts`, and its labels in a `selector`.
+
+An `action.yml` gets offers as soon as it has the key `runs`, because other programs have files with this name too.
 
 This also works while a line is only half written, and with a mistake in another line. If a mistake or a template makes it unsure what
 belongs at the cursor, you get no offers. There are none for a file that names a schema of its own either.

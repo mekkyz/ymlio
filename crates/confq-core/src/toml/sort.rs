@@ -12,7 +12,7 @@ use crate::lines::{blank_lines_between, first_break, is_blank_line, is_first_on_
 use crate::lines::{next_line, skip_blanks, slice};
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::sort::{Rank, SortOptions, check_kind, ranks_of_items};
 use crate::suggest::path_of;
 use crate::text::{Span, excerpt};
@@ -79,7 +79,7 @@ pub(crate) fn sort(text: &str, path: &Path, options: &SortOptions) -> Result<Don
     });
     if old != new {
         let message = "a comment would be lost or changed";
-        return Err(Problem::new("other-comment", message, MISTAKE));
+        return Err(Problem::new("other-comment", message, mistake()));
     }
     Ok(done)
 }

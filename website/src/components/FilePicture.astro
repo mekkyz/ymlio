@@ -1,0 +1,218 @@
+---
+// One file on paper: whole with one changed line, or cut into its parts.
+const { isCut = false } = Astro.props;
+const command = "confq set compose.yml services.web.image nginx:1.29";
+const answer = "changed compose.yml (1 line changed, 16 stay exactly as they are)";
+
+const whole = `# The shop
+services:
+  web:
+    image: nginx:1.29   # the page
+    ports: ["80:80"]
+    environment:
+      TZ: Europe/Berlin
+      DEBUG: no
+
+  # the nightly backup needs this name
+  db:
+    image: 'postgres:17'
+    volumes:
+      - data:/var/lib/postgresql/data
+
+volumes:
+  data: {}`;
+const cut = [
+  ["compose.yml", "# The shop\nservices:"],
+  ["web.yml", '  web:\n    image: nginx:1.29   # the page\n    ports: ["80:80"]\n    environment:\n      TZ: Europe/Berlin\n      DEBUG: no'],
+  ["db.yml", "  # the nightly backup needs this name\n  db:\n    image: 'postgres:17'\n    volumes:\n      - data:/var/lib/postgresql/data"],
+  ["compose.yml", "volumes:\n  data: {}"],
+];
+const kinds = /(?<comment>#.*$)|(?<key>[\w-]+(?=:( |$)))|(?<text>["'][^"']*["']|(?<=(: |- ))[^\s"'[{].*?(?= {3}#|$))/g;
+/** The coloured words of a line and the text between them. */
+const wordsOf = (line) => {
+  const words = [];
+  let end = 0;
+  for (const { index, 0: text, groups } of line.matchAll(kinds)) {
+    words.push([line.slice(end, index)], [text, Object.keys(groups).find((kind) => groups[kind])]);
+    end = index + text.length;
+  }
+  return [...words, [line.slice(end)]];
+};
+const parts = isCut ? cut : [["compose.yml", whole]];
+const label = isCut
+  ? "compose.yml is cut into its parts: web.yml with one changed line, db.yml, and the rest."
+  : `The command ${command} changes one line of compose.yml, the image nginx:1.27 to nginx:1.29. Every other line and all comments stay.`;
+---
+
+<div class:list={["file not-content", isCut ? "cut" : "whole"]} role="img" aria-label={label}>
+  {!isCut && <div class="terminal"><div class="command">$ {command}</div><div class="answer">{answer}</div></div>}
+  {parts.map(([name, text]) => (
+    <div class="part">
+      <span class="name">{name}</span>
+      {text.split("\n").map((line) => (
+        <div class:list={["line", { changed: line.includes("nginx") }]}>
+          {wordsOf(line).map(([word, kind]) =>
+            !isCut && word === "nginx:1.29" ? (
+              <span class="text swap"><span class="old">nginx:1.27</span><span class="new">{word}</span></span>
+            ) : kind ? <span class={kind}>{word}</span> : word
+          )}
+        </div>
+      ))}
+    </div>
+  ))}
+</div>
+
+<style>
+  .file {
+    --paper: #fff;
+    --letters: #24292e;
+    --faint: #5e6062;
+    --key: #0b57a4;
+    --text: #1a6b33;
+    --comment: #5a6169;
+    --changed: #dcebe0;
+    display: flex;
+    flex-direction: column;
+    color: var(--letters);
+    font: 0.875rem/1.375rem var(--__sl-font-mono);
+    white-space: pre;
+  }
+  .part {
+    position: relative;
+    background: var(--paper);
+    padding: 0.75rem 1.25rem;
+  }
+  .name {
+    position: absolute;
+    right: 1.25rem;
+    z-index: 1;
+    background: inherit;
+    padding-left: 0.75rem;
+    color: var(--faint);
+    font-size: 0.8125rem;
+  }
+  .line {
+    min-height: 1.375rem;
+    margin: 0 -1.25rem;
+    padding: 0 1.25rem;
+  }
+  .changed {
+    background: var(--changed);
+  }
+  .key {
+    color: var(--key);
+  }
+  .text {
+    color: var(--text);
+  }
+  .comment {
+    color: var(--comment);
+    font-style: italic;
+  }
+
+  .whole {
+    align-self: end;
+  }
+  .whole .part {
+    padding-bottom: 1.5rem;
+  }
+  .terminal {
+    background: var(--deep);
+    padding: 0.875rem 1.25rem;
+    color: #fff;
+    white-space: pre-wrap;
+  }
+  .command {
+    padding-left: 2ch;
+    text-indent: -2ch;
+  }
+  .answer {
+    color: var(--pale);
+  }
+  .whole .changed {
+    animation: change 0.5s 1s backwards;
+  }
+  .swap {
+    display: inline-grid;
+  }
+  .swap > * {
+    grid-area: 1 / 1;
+  }
+  .old {
+    animation: leave 0.5s 1s backwards;
+    opacity: 0;
+  }
+  .new {
+    animation: come 0.5s 1s backwards;
+  }
+  @keyframes change {
+    from {
+      background: var(--paper);
+    }
+  }
+  @keyframes leave {
+    from {
+      opacity: 1;
+    }
+  }
+  @keyframes come {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .changed,
+    .old,
+    .new {
+      animation: none !important;
+    }
+  }
+
+  .cut {
+    gap: 0.5625rem;
+    font-size: 0.8125rem;
+  }
+  .cut .part {
+    border: 1px solid #c9d1d6;
+  }
+  .cut .part:nth-child(2) {
+    margin-inline: 1.5rem -1.5rem;
+  }
+  :global([data-theme="dark"]) .cut {
+    --paper: #1f2429;
+    --letters: #e1e4e8;
+    --faint: #a9b1b8;
+    --key: #8ab4f8;
+    --text: #7ed387;
+    --comment: #a3abb3;
+    --changed: #29452f;
+  }
+  :global([data-theme="dark"]) .cut .part {
+    border-color: #444c54;
+  }
+
+  @media (max-width: 50rem) {
+    .cut .part:nth-child(2) {
+      margin-inline: 0.5rem 0;
+    }
+  }
+  @media (max-width: 30rem) {
+    .file {
+      font-size: 0.75rem;
+      line-height: 1.25rem;
+    }
+    .part,
+    .terminal {
+      padding-inline: 0.75rem;
+    }
+    .line {
+      min-height: 1.25rem;
+      margin-inline: -0.75rem;
+      padding-inline: 0.75rem;
+    }
+    .name {
+      right: 0.75rem;
+      font-size: inherit;
+    }
+  }
+</style>

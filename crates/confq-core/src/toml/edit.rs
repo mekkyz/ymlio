@@ -2,7 +2,7 @@
 
 use super::data::Data;
 use super::form::{self, Headers, fitted, from_yaml};
-use super::packages::{is_for_dependencies, is_package, note_about_features, stands_beside_version};
+use super::packages::{is_for_dependencies, is_package, stands_beside_version};
 use super::packages::{place_in_order, place_of_requirement};
 use super::reader::DEEPEST;
 use super::rename::keys_of;
@@ -13,13 +13,11 @@ use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
 use crate::find::{Found, plural};
-use crate::lines::{
-    blanks_before, first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start,
-};
+use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
 use crate::parser::parse_json_value;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::proof::{MISTAKE, Proof};
+use crate::proof::{Proof, mistake};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::Span;
@@ -339,27 +337,6 @@ impl Areas {
     }
 }
 
-pub(crate) fn delete(dialect: Dialect, text: &str, path: &Path) -> Result<Done> {
-    let tree = dialect.parse(text).valid()?;
-    let plan = remove(&tree, path)?;
-    let value = tree.find(0, path)?.value;
-    let mut done = prove(&tree, plan).map_err(|problem| {
-        let around = std::iter::successors(Some(value), |id| tree.parent(*id));
-        let mut origins = around.filter_map(|id| tree.origin(id));
-        // { a.b = 1, x = 2, a.c = 3 }
-        if origins.any(|origin| origin == Origin::Dotted) && origins.any(|origin| origin == Origin::Inline) {
-            let message = format!("{path} is in brackets where the keys of one table stand apart");
-            return Problem::new("no-place", message, "delete it by hand").at(tree.place_of(value));
-        }
-        problem
-    })?;
-    if tree.is_toml() {
-        let after = parse_toml(&done.text);
-        done.notes.extend(note_about_features(&tree, path, &after));
-    }
-    Ok(done)
-}
-
 /// Asks the second parser about the last text. It has to read it if it could read the first one.
 pub(crate) fn finish(
     dialect: Dialect,
@@ -373,7 +350,7 @@ pub(crate) fn finish(
     let after = second_opinion::ask(&dialect.parse(&text).valid()?)?;
     if let (SecondOpinion::Agrees, SecondOpinion::Refused(reason)) = (&before, &after) {
         let message = format!("a second parser cannot read the new text ({reason})");
-        return Err(Problem::new("second-opinion", message, MISTAKE));
+        return Err(Problem::new("second-opinion", message, mistake()));
     }
     let proof = Proof::known(checked, before.and(after));
     notes.extend(proof.note());
@@ -397,8 +374,8 @@ pub(super) fn prove(tree: &Tree, plan: Plan) -> Result<Done> {
     })
 }
 
-fn compare(tree: &Tree, edits: &[Edit], expected: &Data, text: &str) -> Result<Checked> {
-    let failed = |message: &str| Problem::new("other-data", message, MISTAKE);
+pub(super) fn compare(tree: &Tree, edits: &[Edit], expected: &Data, text: &str) -> Result<Checked> {
+    let failed = |message: &str| Problem::new("other-data", message, mistake());
     let after = tree.dialect().unwrap_or_default().parse(text);
     if let Some(problem) = after.problems().first() {
         if problem.code == "too-deep" {
@@ -421,7 +398,7 @@ fn compare(tree: &Tree, edits: &[Edit], expected: &Data, text: &str) -> Result<C
         return Err(Problem::new(
             "other-comment",
             "a comment would be lost or changed",
-            MISTAKE,
+            mistake(),
         ));
     }
     Ok(Checked {
@@ -820,6 +797,17 @@ pub(super) fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &s
     }
 }
 
+/// What a new value is as a text. `None` for a list or a table, and for a broken one.
+pub(super) fn new_text(tree: &Tree, old: NodeId, value: &str, read_as: ReadAs) -> Option<String> {
+    match new_value(tree, &path_of(tree, old), Some(old), value, read_as)
+        .ok()?
+        .data
+    {
+        Data::Single(_, text) => Some(text),
+        _ => None,
+    }
+}
+
 /// `typed` is the text that somebody typed without a flag that says how to read it.
 fn replace(
     tree: &Tree,
@@ -891,7 +879,7 @@ fn replace(
     })
 }
 
-fn comments_in<'tree>(tree: &'tree Tree, span: Span) -> &'tree [Comment] {
+pub(super) fn comments_in<'tree>(tree: &'tree Tree, span: Span) -> &'tree [Comment] {
     let comments = tree.all_comments();
     let first = comments.partition_point(|comment| comment.span.start < span.start);
     let last = comments.partition_point(|comment| comment.span.end <= span.end);
@@ -907,18 +895,18 @@ pub(super) fn change(path: &Path, action: Action) -> Change {
 }
 
 /// Where the lines of a table are.
-struct Table<'tree, 'text> {
+pub(super) struct Table<'tree, 'text> {
     tree: &'tree Tree<'text>,
     /// The header, `None` above the first one.
-    header: Option<&'tree Statement>,
-    entries: &'tree [Statement],
+    pub(super) header: Option<&'tree Statement>,
+    pub(super) entries: &'tree [Statement],
     /// The start of the comments above the next header, or the end of the text.
     end: usize,
 }
 
 impl<'tree, 'text> Table<'tree, 'text> {
     /// All tables in the order of the text. The first one has no header.
-    fn all(tree: &'tree Tree<'text>) -> Vec<Table<'tree, 'text>> {
+    pub(super) fn all(tree: &'tree Tree<'text>) -> Vec<Table<'tree, 'text>> {
         let mut tables = Vec::new();
         let mut rest = tree.statements();
         let mut header = None;
@@ -941,7 +929,7 @@ impl<'tree, 'text> Table<'tree, 'text> {
     }
 
     /// The end of the last line with a key, or of the header.
-    fn last_line(&self) -> Option<usize> {
+    pub(super) fn last_line(&self) -> Option<usize> {
         let last = self.entries.last().or(self.header)?;
         Some(line_end(self.tree.text(), last.span.end as usize))
     }
@@ -1651,9 +1639,8 @@ pub(super) fn key_of(tree: &Tree, value: NodeId) -> Option<NodeId> {
     tree.entries(map).find(|(_, other)| *other == value).map(|(key, _)| key)
 }
 
-/// The start of the line or the entry `a.b.c = 1`, from the value or from any table on its way.
-fn start_of_keys(tree: &Tree, value: NodeId) -> usize {
-    let start = tree.node(key_of(tree, value).unwrap_or(value)).span.start;
+/// The start of the line or the entry `a.b.c = 1`, from the start of any of its keys.
+pub(super) fn start_behind_dots(tree: &Tree, start: u32) -> usize {
     let before = tree.tokens().partition_point(|token| token.span.start < start);
     let before = tree.tokens().get(..before).unwrap_or_default().iter().rev();
     let mut before = before.filter(|token| token.kind != crate::TokenKind::Space);
@@ -1677,275 +1664,22 @@ fn last_end(tree: &Tree, id: NodeId) -> usize {
 
 /// The end of the comma that follows, also behind blanks and comments.
 pub(super) fn comma_behind(tree: &Tree, at: usize) -> Option<usize> {
-    let start = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
-    let mut rest = tree.tokens().iter().skip(start);
+    comma_behind_from(tree, at, |at| at)
+}
+
+/// The same if `skip` leads over parts that are gone.
+pub(super) fn comma_behind_from(tree: &Tree, mut at: usize, skip: impl Fn(usize) -> usize) -> Option<usize> {
     use crate::TokenKind::{Break, Comma, Comment, Space};
-    let next = rest.find(|token| !matches!(token.kind, Space | Break | Comment))?;
-    (next.kind == Comma).then_some(next.span.end as usize)
-}
-
-/// A table that has nothing left and no line of its own is gone in TOML.
-fn with_empty_tables(tree: &Tree, mut id: NodeId) -> NodeId {
-    while let Some(around) = tree.parent(id) {
-        let is_alone = tree.children(around).count() == if tree.node(around).kind == Kind::Map { 2 } else { 1 };
-        let has_no_line = matches!(
-            tree.origin(around),
-            Some(Origin::Implied | Origin::Tables | Origin::Dotted)
-        );
-        if !is_alone || !has_no_line {
-            break;
+    loop {
+        at = skip(at);
+        let next = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
+        let next = tree.tokens().get(next)?;
+        let (start, end) = (next.span.start as usize, next.span.end as usize);
+        match next.kind {
+            _ if skip(start) > start => at = start,
+            Space | Break | Comment => at = end,
+            Comma => return Some(end),
+            _ => return None,
         }
-        id = around;
-    }
-    id
-}
-
-fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
-    if path.is_empty() {
-        return Err(Problem::new(
-            "whole-document",
-            "the whole file cannot be deleted here",
-            "delete the file",
-        ));
-    }
-    let asked = tree.find(0, path)?.value;
-    let target = with_empty_tables(tree, asked);
-    let mut expected = Data::of(tree, root(tree)?);
-    let gone = path_of(tree, target);
-    if !expected.delete(&gone) {
-        return Err(Problem::new("no-such-key", format!("there is nothing at {path}"), ""));
-    }
-    if tree.is_block(target)
-        && let Some((list, Step::Index(_))) = gone.split_last()
-    {
-        expected.one_block(&list);
-    }
-    let mut notes = Vec::new();
-    // the name tool in [tool.black] has no line of its own that somebody could miss
-    let around = std::iter::successors(tree.parent(asked), |id| tree.parent(*id));
-    let mut empty = around.take_while(|id| tree.is_within(*id, target));
-    if !tree.is_hcl() && empty.any(|id| tree.origin(id) != Some(Origin::Implied)) {
-        let message = format!("{gone} has nothing left, so it is gone too, because TOML writes no empty table there");
-        notes.push(Note::new(message));
-    }
-    if !tree.is_hcl() {
-        notes.extend(note_below(tree, target, &gone));
-    }
-    let mut edits = lines_of(tree, target);
-    if edits.is_empty() {
-        edits.push(in_brackets(tree, target));
-    }
-    Ok(Plan {
-        edits,
-        notes,
-        changes: vec![change(path, Action::Delete)],
-        expected,
-    })
-}
-
-/// All headers and lines that make up a value, empty for a part of a line.
-fn lines_of(tree: &Tree, target: NodeId) -> Vec<Edit> {
-    let text = tree.text();
-    if tree.is_hcl() {
-        let mut parts: Vec<Span> = Vec::new();
-        for statement in tree
-            .statements()
-            .iter()
-            .filter(|part| tree.is_within(part.node, target))
-        {
-            let is_inside = |outer: &Statement| {
-                outer.is_header
-                    && outer.node != statement.node
-                    && outer.span.contains(statement.span)
-                    && tree.is_within(outer.node, target)
-            };
-            let start = start_with_comments(tree, statement.span);
-            let (first, last) = (statement.span.start as usize, statement.span.end as usize);
-            let is_alone = is_first_on_line(text, first) && !slice(text, last, line_end(text, last)).contains('}');
-            if !tree.statements().iter().any(is_inside) {
-                let span = Span::new(start, next_line(text, last));
-                // the empty lines between two parts go with them
-                match parts.last_mut().filter(|before| {
-                    is_alone
-                        && slice(text, before.end as usize, start).trim().is_empty()
-                        && before.end as usize <= start
-                }) {
-                    Some(before) => before.end = span.end,
-                    None if is_alone => parts.push(span),
-                    None => parts.push(Span::new(blanks_before(text, first), last)),
-                }
-            }
-        }
-        let edit = |span: Span| Edit {
-            span: if slice(text, 0, span.end as usize).ends_with('\n') {
-                without_gap_at_brace(text, without_double_gap(text, span))
-            } else {
-                span
-            },
-            text: String::new(),
-        };
-        return parts.into_iter().map(edit).collect();
-    }
-    let is_part = |statement: &Statement| tree.is_within(statement.node, target);
-    let mut spans: Vec<Span> = Vec::new();
-    for table in Table::all(tree) {
-        if let Some(header) = table.header.filter(|header| is_part(header)) {
-            let last = table.last_line().unwrap_or(table.end);
-            spans.push(Span::new(
-                start_with_comments(tree, header.span),
-                end_with_comments(tree, last),
-            ));
-            continue;
-        }
-        for line in table.entries.iter().filter(|line| is_part(line)) {
-            let start = start_with_comments(tree, line.span);
-            spans.push(Span::new(start, next_line(text, line.span.end as usize)));
-        }
-    }
-    let mut joined: Vec<Span> = Vec::new();
-    for span in spans {
-        let gap = |last: &&mut Span| slice(text, last.end as usize, span.start as usize).trim().is_empty();
-        match joined.last_mut().filter(gap) {
-            Some(last) => last.end = span.end,
-            None => joined.push(span),
-        }
-    }
-    let edit = |span| Edit {
-        span: without_double_gap(text, span),
-        text: String::new(),
-    };
-    joined.into_iter().map(edit).collect()
-}
-
-/// Takes the comments directly below a table, but not the ones of the next header.
-fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
-    let text = tree.text();
-    let mut end = next_line(text, line_end);
-    let comments = tree.all_comments();
-    let first = comments.partition_point(|comment| (comment.span.start as usize) < end);
-    for comment in comments.iter().skip(first) {
-        if !comment.has_own_line || line_start_of_text(text, comment.span.start as usize) != end {
-            break;
-        }
-        end = next_line(text, comment.span.end as usize);
-    }
-    let next = tree
-        .statements()
-        .iter()
-        .find(|next| next.is_header && next.span.start as usize >= end);
-    let belongs_to_next = next.is_some_and(|next| start_with_comments(tree, next.span) < end);
-    if belongs_to_next {
-        next_line(text, line_end)
-    } else {
-        end
-    }
-}
-
-/// Such a comment can also be a switched-off key, or be about something else.
-fn note_below(tree: &Tree, target: NodeId, path: &Path) -> Option<Note> {
-    let tables = Table::all(tree);
-    let is_gone = |table: &&Table| table.header.is_some_and(|header| tree.is_within(header.node, target));
-    let below = tables.iter().filter(is_gone).filter_map(|table| {
-        let last = table.last_line()?;
-        Some(Span::new(last, end_with_comments(tree, last)))
-    });
-    let below: Vec<Span> = below.collect();
-    let is_below = |comment: &&Comment| below.iter().any(|span| span.contains(comment.span));
-    let mut comments = tree.all_comments().iter().filter(is_below);
-    let first = comments.next()?;
-    let more = match comments.count() {
-        0 => String::new(),
-        count => format!(" and {}", plural(count, "more line")),
-    };
-    let shown = tree.raw(first.span).trim_end();
-    let note = Note::new(format!("the comment below {path} goes with it: {shown}{more}"));
-    Some(note.at(tree.place(first.span.start)))
-}
-
-/// Takes the empty lines too that would be directly behind a `{` or in front of a `}`.
-fn without_gap_at_brace(text: &str, span: Span) -> Span {
-    let (mut start, mut end) = (span.start as usize, span.end as usize);
-    let before = slice(text, 0, start).trim_end();
-    let rest = slice(text, end, text.len()).trim_start();
-    if before.ends_with('{') {
-        end = end.max(line_start_of_text(text, text.len() - rest.len()));
-    }
-    if rest.starts_with('}') {
-        start = start.min(next_line(text, before.len()));
-    }
-    Span::new(start, end)
-}
-
-/// Leaves one gap of empty lines where there would be two.
-fn without_double_gap(text: &str, span: Span) -> Span {
-    let (start, end) = (span.start as usize, span.end as usize);
-    let before = slice(text, 0, start);
-    let blank_before = before.trim_end_matches([' ', '\t', '\r', '\n']);
-    let has_gap_before = blank_before.len() == text_start(text) || next_line(text, blank_before.len()) < start;
-    if !has_gap_before {
-        return span;
-    }
-    let rest = slice(text, end, text.len());
-    let blank_after = rest.len() - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
-    if blank_after == rest.len() {
-        // nothing follows, so the gap above goes
-        let is_all = blank_before.len() <= text_start(text);
-        let start = if is_all {
-            text_start(text)
-        } else {
-            next_line(text, blank_before.len())
-        };
-        return Span::new(start, text.len());
-    }
-    Span::new(start, line_start_of_text(text, end + blank_after).max(end))
-}
-
-/// Removes an item or a key inside of brackets, with its comma.
-fn in_brackets(tree: &Tree, target: NodeId) -> Edit {
-    let text = tree.text();
-    let empty = |start, end| Edit {
-        span: Span::new(start, end),
-        text: String::new(),
-    };
-    let around = tree.parent(target);
-    let start = start_of_keys(tree, target);
-    let end = last_end(tree, target);
-    let comma = comma_behind(tree, end);
-    let siblings: Vec<NodeId> = around.map(|around| tree.children(around).collect()).unwrap_or_default();
-    let step = if around.is_some_and(|around| tree.node(around).kind == Kind::Map) {
-        2
-    } else {
-        1
-    };
-    let number = siblings.iter().position(|id| *id == target).unwrap_or_default();
-    let has_comment = |start, end| {
-        let span = Span::new(start, end);
-        tree.comments().any(|comment| span.contains(comment.span))
-    };
-    let line_ends = line_end(text, comma.unwrap_or(end));
-    let behind = slice(text, comma.unwrap_or(end), line_ends).trim_start();
-    if is_first_on_line(text, start) && (behind.is_empty() || behind.starts_with('#')) {
-        let span = Span::new(start, end);
-        return empty(start_with_comments(tree, span), next_line(text, line_ends));
-    }
-    let next = siblings.get(number + 1).map(|next| start_of_keys(tree, *next));
-    let before = number.checked_sub(step).and_then(|before| siblings.get(before));
-    let before = before.map(|before| last_end(tree, *before));
-    match (next, before, around) {
-        (Some(next), _, _) if !has_comment(end, next) => empty(start, next),
-        (None, Some(before), _) if !has_comment(before, start) => empty(before, end),
-        (None, None, Some(around)) => {
-            let span = tree.node(around).span;
-            let (start, end) = (span.start as usize + 1, span.end as usize - 1);
-            if has_comment(start, end) {
-                empty(
-                    start.max(start_of_keys(tree, target)),
-                    comma.unwrap_or(last_end(tree, target)),
-                )
-            } else {
-                empty(start, end)
-            }
-        }
-        _ => empty(start, comma.unwrap_or(end)),
     }
 }

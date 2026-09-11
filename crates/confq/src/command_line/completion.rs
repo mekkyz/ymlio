@@ -9,23 +9,38 @@ use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, complete};
+use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::{Address, Kind, NodeId, Path, Step, Tree, parse_named};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 
-/// The scripts ask with this variable.
-const VARIABLE: &str = "CONFQ_COMPLETE";
 /// The scripts of version 0.1 ask with this word.
 const OLD_QUESTION: &str = "__complete";
-/// zsh loads the script at the first tab key, and without this line only the second one gets an answer.
-const FIRST_TAB_OF_ZSH: &str = "[ \"$funcstack[1]\" = _confq ] && _clap_dynamic_completer_confq \"$@\"\n";
 /// Reading a larger file takes too long for the tab key.
 const LARGEST: u64 = 20 << 20;
 
 /// The words that were typed after `confq`.
 static WORDS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The scripts ask with this variable.
+fn variable() -> &'static str {
+    if PROGRAM.is_old() {
+        "YMLIO_COMPLETE"
+    } else {
+        "CONFQ_COMPLETE"
+    }
+}
+
+fn is_asked() -> bool {
+    std::env::var_os(variable()).is_some_and(|value| !value.is_empty())
+}
+
+/// zsh loads the script at the first tab key, and without this line only the second one gets an answer.
+fn first_tab_of_zsh() -> String {
+    format!("[ \"$funcstack[1]\" = _{PROGRAM} ] && _clap_dynamic_completer_{PROGRAM} \"$@\"\n")
+}
 
 /// Answers the script of a shell. False if no shell asks.
 pub(super) fn answer_shell(arguments: &[String]) -> bool {
@@ -36,7 +51,13 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
         answer_old_script(words);
         return true;
     }
-    if std::env::var_os(VARIABLE).is_none_or(|value| value.is_empty()) {
+    // pnpm, and npm on Windows, start both commands under one name, so the question has the right one
+    let typed = PROGRAM.name();
+    if !is_asked() {
+        PROGRAM.set(OsStr::new(if PROGRAM.is_old() { "confq" } else { "ymlio" }));
+    }
+    if !is_asked() {
+        PROGRAM.set(OsStr::new(typed));
         return false;
     }
     let start = arguments.iter().take_while(|word| *word != "--").count() + 1;
@@ -47,9 +68,9 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
     let _ = WORDS.set(line.iter().skip(1).cloned().collect());
     let shell = CompleteEnv::with_factory(command_with_file)
         .shells(shells::ALL)
-        .var(VARIABLE)
-        .bin("confq")
-        .completer("confq");
+        .var(variable())
+        .bin(PROGRAM.name())
+        .completer(PROGRAM.name());
     let folder = std::env::current_dir().ok();
     let words = std::iter::once("confq").chain(questions.iter().chain(&line).map(String::as_str));
     shell.try_complete(words, folder.as_deref()).unwrap_or(true)
@@ -101,11 +122,12 @@ pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
         return Err(call.unknown_word(message, shell, &known));
     };
     let mut script = Vec::new();
+    let name = PROGRAM.name();
     found
-        .write_registration(VARIABLE, "confq", "confq", "confq", &mut script)
+        .write_registration(variable(), name, name, name, &mut script)
         .map_err(|error| Failure::new(format!("the script cannot be written: {error}")))?;
     if shell == "zsh" {
-        script.extend_from_slice(FIRST_TAB_OF_ZSH.as_bytes());
+        script.extend_from_slice(first_tab_of_zsh().as_bytes());
     }
     print_bytes(&script)?;
     Ok(Answer::Fine)

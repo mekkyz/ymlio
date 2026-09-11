@@ -1,7 +1,7 @@
 # Change values in TOML and keep the comments
 
 confq also reads and changes TOML files such as `Cargo.toml` and `pyproject.toml`, with the same paths as in YAML. Only the value that you
-name changes.
+name changes. [Some commands](#what-does-not-work-yet), such as `split` and `merge`, do not know TOML yet.
 
 <!-- file: Cargo.toml -->
 ```toml
@@ -196,7 +196,7 @@ These are the everyday changes, with the path that each one needs:
 | What you want | `Cargo.toml` | `pyproject.toml` |
 |---|---|---|
 | a new package | `dependencies.anyhow` | `'project.dependencies[+]'` |
-| another version | `dependencies.anyhow`, or `dependencies.serde.version` in a table | `'project.dependencies[name=httpx]'` |
+| another version | `dependencies.anyhow`, or `dependencies.serde.version` in a table | `'project.dependencies[name=httpx]'`, with the whole new text such as `'httpx>=0.28'` |
 | a feature | `'dependencies.anyhow.features[+]'`, with `--create` if it is the first one | a new text for the whole item |
 | a tool or a part of it | `profile.release`, `package.metadata.docs` | `tool.black`, `tool.ruff.lint` |
 | one of several tables | `'bin[name=worker].path'` | `'tool.mypy.overrides[module=yaml]'` |
@@ -233,6 +233,10 @@ $ confq set pyproject.toml 'project.dependencies[name=httpx]' 'httpx[http2]>=0.2
  
 dry run, nothing was written (2 lines added, 1 removed, 9 stay exactly as they are)
 ```
+
+`[name=httpx]` only takes a text about the same package. With `'>=0.28'` alone it stops, and the tip shows the whole text.
+A number such as `[1]` takes any text. `[+]` with a package that is there already adds a second line, because two lines with different
+markers are allowed, and a note names the first one with the command that changes it.
 
 ```console
 $ confq delete pyproject.toml 'project.dependencies[name=rich]' tool.black --dry-run
@@ -321,6 +325,9 @@ A pattern in quotes changes many files, all of them or none:
 confq set '*/Cargo.toml' package.version 1.5.0
 ```
 
+If a package takes its version from the workspace (`version.workspace = true`), confq stops there and writes nothing.
+`--without package.version.workspace` leaves these packages out.
+
 A folder still means only its YAML files, so name TOML files or a pattern that ends with `.toml`. With a line such as `Cargo.toml:10`, a line
 `[name]` or `[[name]]` means this one table. The whole list of `[[bin]]` is only `bin`.
 
@@ -408,12 +415,15 @@ Before a file is written, the new text is read twice, by confq and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands, such as `split` and
+  `edit`, and the interactive view say so and change nothing.
+  Only `merge` with three files joins their lines as git does, and says that it could not check them.
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
-- Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
+- `set` with hundreds of paths in one call is slow, because each one is checked on its own: twice the paths take four times as long.
+  `set` with `[*]` or `[**]` is quick, and so is `delete`.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
 - In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
 - A broken file is explained with its line, but no repair is shown.

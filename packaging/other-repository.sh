@@ -10,10 +10,14 @@ case $repository in
     python3 "$(dirname "$0")/store-files.py" "$version" "$files/checksums.txt" "$work"
     mkdir -p "$checkout/Formula" "$checkout/bucket"
     cp "$work/Formula/confq.rb" "$checkout/Formula/"
-    cp "$work/bucket/confq.json" "$checkout/bucket/"
+    # Homebrew looks into formula_renames.json only if the old formula is gone.
+    rm -f "$checkout/Formula/ymlio.rb"
+    cp "$work/formula_renames.json" "$checkout/"
+    cp "$work"/bucket/*.json "$checkout/bucket/"
     ;;
   apt)
     mkdir -p "$checkout/tools"
+    rm -f "$checkout/tools/ymlio"
     echo "$version" > "$checkout/tools/confq"
     ;;
   *) echo "unknown repository $repository" >&2; exit 2 ;;

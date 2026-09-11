@@ -1,7 +1,8 @@
-# Solve a git conflict in a YAML file
+# Solve a git conflict in a YAML or JSON file
 
 git merges lines. If two people change lines next to each other, it has a conflict, also if the changes are in different entries.
-`confq merge` looks at the entries and takes both changes.
+`confq merge` looks at the entries and takes both changes. The examples are in YAML, and [JSON files](#json-files) such as `package.json` work
+in the same way.
 
 ## In the middle of a conflict
 
@@ -156,9 +157,10 @@ If a conflict is left, the file has the usual marks. If you can solve it with a 
 - `--global` does it for all of your repositories, and `--dry-run` only shows the lines that would change.
 - It has to be set up on each computer. Nothing changes for others who work in the same repository, and the merge button on a website such
   as GitHub does not use it.
-- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq` stay in your own
-  attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
-  except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
+- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq`, and
+  those for JSON, stay in your own attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without
+  the settings they do nothing, except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
+- `merge=ymlio` and the settings `merge.ymlio` from [before version 1.4](coming-from-ymlio.md) keep working. `--uninstall` takes them out too.
 - A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
 - If confq is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
@@ -250,7 +252,8 @@ ours.json: solved a conflict of git, all changes are in the file: scripts.build 
 }
 ```
 
-git does this in every merge only if you ask for it with a flag of its own:
+In the middle of a conflict, `confq merge package.json` does the same. git does it in every merge only if you ask for it with a flag of its
+own:
 
 <!-- not run: changes the settings of git -->
 ```sh

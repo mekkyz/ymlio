@@ -117,7 +117,7 @@ data:
 ```
 
 `true` and `8080` are correct YAML, and only Kubernetes wants a text there, so `confq lint` does not report them.
-[kubeconform](https://github.com/yannh/kubeconform) finds them before the cluster does.
+[`confq validate`](commands/confq-validate.md) finds them before the cluster does.
 
 ## Merge keys
 

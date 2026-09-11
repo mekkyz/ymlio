@@ -2,6 +2,7 @@
 
 use super::language::Language;
 use crate::failure::{Cause, Failure, Message};
+use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::{Advice, Note, json};
 
@@ -26,6 +27,7 @@ const OPEN_CODES: &[&str] = &[
     "not-a-map",
     "not-a-table",
     "other-action",
+    "other-package",
     "other-type",
     "several-documents",
     "several-items",
@@ -146,6 +148,8 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
         text.push_str(", items cannot be counted from the end");
     }
     let names_the_right_one = text.contains(" typo of ") || text.contains(", but there is ");
+    // the whole text would show the old one
+    let hides_tip = names_the_right_one || message.cause.code == "other-package";
     for tip in &message.tips {
         if tip.starts_with("if it is mounted into a container") {
             text.push_str(&format!(", {tip}"));
@@ -165,7 +169,7 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
             text.push_str(", so delete it instead");
         } else if tip.starts_with("every entry is [*]") {
             text.push_str(", every entry is [*]");
-        } else if tip.starts_with("did you mean ") && !names_the_right_one {
+        } else if tip.starts_with("did you mean ") && !hides_tip {
             text.push_str(&format!(", {tip}"));
         }
     }
@@ -175,8 +179,9 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
 pub(super) fn note_text(note: &Note, language: Language) -> String {
     let parse = language.switch("parse");
     // a comment comes last, and so does a tip for the shell
-    let ends = [": #", ": //", ": /*", ", and in bash"]
-        .iter()
+    let command = format!(", {PROGRAM} set ");
+    let ends = [": #", ": //", ": /*", ", and in bash", &command]
+        .into_iter()
         .filter_map(|end| note.message.find(end));
     let text = ends.min().and_then(|end| note.message.get(..end));
     let text = text.unwrap_or(&note.message);
@@ -211,7 +216,7 @@ pub(super) fn code(cause: Cause, is_saving: bool) -> &'static str {
         _ if is_saving => "not-written",
         _ if cause.is_missing => "missing",
         "broken" | "broken-toml" | "broken-hcl" | "broken-env" | "broken-ini" => "not-valid",
-        "broken-value" | "no-null" | "not-a-table" | "too-deep" | "wrong-value" => "wrong-value",
+        "broken-value" | "no-null" | "not-a-table" | "other-package" | "too-deep" | "wrong-value" => "wrong-value",
         "double-key" | "several-documents" | "several-items" | "several-places" => "several-places",
         "no-such-document" | "no-such-item" | "no-such-key" | "wrong-path" | "wrong-step" => "wrong-path",
         "other-type" => "other-type",

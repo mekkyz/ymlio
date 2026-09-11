@@ -9,12 +9,15 @@ use crate::layout::{Layout, check_order};
 use crate::lines::{count_breaks, line_end, lines};
 use crate::parser::template::find_actions;
 use crate::problem::{Problem, Result};
-use crate::proof::{MISTAKE, difference};
+use crate::proof::{difference, mistake};
 use crate::tabs::words_before_tabs;
 use crate::text::{Span, excerpt, shown_name, shown_value};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+
+/// The end of a problem with an alias.
+pub(crate) const OTHER_ALIAS: &str = "would get another value";
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Source<'a> {
@@ -268,11 +271,11 @@ impl<'a> Expected<'a> {
                 )
             }
         };
-        Err(Problem::new("other-comment", message, MISTAKE))
+        Err(Problem::new("other-comment", message, mistake()))
     }
 
     fn wrong(&self, source: Option<Source>, message: String) -> Problem {
-        let problem = Problem::new("other-data", message, MISTAKE);
+        let problem = Problem::new("other-data", message, mistake());
         match source.filter(|source| self.is_base(source.tree)) {
             Some(Source { tree, node }) => problem.at(tree.place_of(node)),
             None => problem,
@@ -327,7 +330,7 @@ impl<'a> Expected<'a> {
             return Err(Problem::new(
                 "other-bytes",
                 "the text is not the old one with these changes",
-                MISTAKE,
+                mistake(),
             ));
         }
         let areas = self.changed_areas(places);
@@ -340,7 +343,7 @@ impl<'a> Expected<'a> {
             {
                 let message = "something outside of the change would be different";
                 let place = places.tree.place(edit.span.start);
-                return Err(Problem::new("other-bytes", message, MISTAKE).at(place));
+                return Err(Problem::new("other-bytes", message, mistake()).at(place));
             }
         }
         Ok(())
@@ -771,7 +774,7 @@ impl<'a> Comparison<'a, '_, '_> {
         if tree.node(node).kind == Kind::Alias {
             if !self.leads_to_same(source, new) {
                 let name = shown_name(tree.alias(node));
-                let problem = wrong(format!("the alias *{name} would get another value"));
+                let problem = wrong(format!("the alias *{name} {OTHER_ALIAS}"));
                 return match self.after.anchors().target(new) {
                     None => problem,
                     Some(_) => problem.map_err(|problem| Problem {

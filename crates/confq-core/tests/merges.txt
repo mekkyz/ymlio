@@ -4507,7 +4507,7 @@ new:
   o: 1
   p: 1
   x: *d
--> look: old is gone on one side, and what the other side changed in it is in new now, and confq could not check all lines: in the base, the key k is there twice (lines 2 and 3)
+-> look: old is gone on one side, and what the other side changed in it is in new now, and not all lines could be checked: in the base, the key k is there twice (lines 2 and 3)
 === a new double anchor beside an old one
 o: &o 1
 o2: &o 1
@@ -8961,7 +8961,7 @@ site:
   q: 1
   r: 1
   s: 2
--> look: web is gone on one side, and what the other side changed in it is in site now, and confq could not check all lines: in the base, the key k is there twice (lines 2 and 3)
+-> look: web is gone on one side, and what the other side changed in it is in site now, and not all lines could be checked: in the base, the key k is there twice (lines 2 and 3)
 === two equal blocks get new names
 services:
   web:

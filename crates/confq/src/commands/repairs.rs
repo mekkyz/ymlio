@@ -109,7 +109,7 @@ fn repair<R: AnyRule>(
     let found = tree.find(place.document, &place.path).ok()?;
     let line = tree.line_number(&found);
     let command = |words: &[&str]| {
-        let mut command: Vec<String> = vec!["confq".into()];
+        let mut command: Vec<String> = vec![PROGRAM.to_string()];
         command.extend(words.iter().map(|word| shell_word(word)));
         if let Some(document) = document {
             command.extend(["--document".into(), shell_word(document)]);

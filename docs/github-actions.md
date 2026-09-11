@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/confq@v1.3.0
+      - uses: mekkyz/confq@v1.4.0
         with:
           files: .
           exclude: vendor,node_modules
@@ -46,7 +46,8 @@ compose.yml:4:26: Programs with YAML 1.1 read no as false, others read it as tex
 exit code 1
 ```
 
-confq does not know which keys a program allows in its file. [Other tools check that](problems.md#what-confq-does-not-check). If every
+`confq validate .` also finds keys and values that Kubernetes, Compose or GitHub do not know
+([more](commands/confq-validate.md)). For what it does not check, there are [other tools](problems.md#what-confq-does-not-check). If every
 service needs a key such as `restart`, [a script of three lines](programs.md#stop-if-something-is-missing) finds the ones without it.
 
 ## Do a file and its parts still match?
@@ -54,7 +55,7 @@ service needs a key such as `restart`, [a script of three lines](programs.md#sto
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
 
 ```yaml
-      - uses: mekkyz/confq@v1.3.0
+      - uses: mekkyz/confq@v1.4.0
       - run: confq check compose.yml services --at services --no-values
 ```
 
@@ -87,7 +88,7 @@ If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-
 ```yaml
 repos:
   - repo: https://github.com/mekkyz/confq
-    rev: v1.3.0
+    rev: v1.4.0
     hooks:
       - id: confq-lint
       - id: confq-check

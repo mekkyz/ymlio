@@ -1,6 +1,7 @@
 //! Gives a block of HCL new contents. What stays the same keeps its lines and its comments.
 
 use super::data::Data;
+use super::delete::delete_one;
 use super::edit::{self, change, new_value, root};
 use super::{Dialect, Origin, hcl, hcl_add};
 use crate::change::Action;
@@ -10,7 +11,7 @@ use crate::expected::Checked;
 use crate::find::plural;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::second_opinion;
 use crate::suggest::path_of;
 use crate::tree::{Kind, NodeId, Style, Tree};
@@ -80,7 +81,7 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
         return Err(Problem::new("whole-table", message, hint).at(tree.place_of(old)));
     }
     if new.kind == "a list" && new.text.trim_start_matches('[').trim_start().starts_with(']') {
-        return edit::delete(dialect, tree.text(), path);
+        return delete_one(dialect, tree.text(), path);
     }
     let place = path_of(tree, old);
     let whole = format!("v={}\n", new.text);
@@ -92,7 +93,7 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
         dialect,
     };
     let Some(new_node) = new_node else {
-        return Err(Problem::new("other-data", "the new value is empty", MISTAKE));
+        return Err(Problem::new("other-data", "the new value is empty", mistake()));
     };
     if is_list {
         replacing.items(&place, new_node)?;
@@ -110,7 +111,7 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
     let data = Data::of(&after, root(&after)?);
     if !is_right || data != expected {
         let message = "something outside of the change would be different";
-        return Err(Problem::new("other-data", message, MISTAKE));
+        return Err(Problem::new("other-data", message, mistake()));
     }
     let comments = after.comments().count();
     let lost = tree.comments().count().saturating_sub(comments);
@@ -190,7 +191,7 @@ pub(super) fn add_with_blocks(tree: &Tree, path: &Path, value: &str, options: Se
     let data = Data::of(&after, root(&after)?);
     if !is_right || data != expected {
         let message = "something outside of the change would be different";
-        return Err(Problem::new("other-data", message, MISTAKE));
+        return Err(Problem::new("other-data", message, mistake()));
     }
     let mut notes = first.notes;
     notes.extend(edit::notes_on_words(tree, &place, &new, options.read_as));
@@ -238,7 +239,7 @@ impl Replacing<'_, '_> {
     }
 
     fn delete(&mut self, path: &Path) -> Result<()> {
-        self.text = edit::delete(self.dialect, &self.text, path)?.text;
+        self.text = delete_one(self.dialect, &self.text, path)?.text;
         Ok(())
     }
 

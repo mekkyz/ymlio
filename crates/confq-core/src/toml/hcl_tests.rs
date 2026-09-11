@@ -777,6 +777,11 @@ fn several_blocks_are_deleted_with_the_lines_between_them() {
             "a {\n  x = 1\n\n  y = 1\n}\n",
         ),
         ("b {}\n\nb {}\n\nc {}\n", "b", "c {}\n"),
+        (
+            "d = 1\nh \"x\" {\n  b = 1\n}\n\nh \"x\" \"y\" {\n  c = 1\n}\nh \"z\" {}\n",
+            "h.x",
+            "d = 1\nh \"z\" {}\n",
+        ),
         ("a { x = 1 }\n", "a.x", "a { }\n"),
         ("a {\n  x = 1\n}\n", "a.x", "a {\n}\n"),
         ("c {}\nb {}", "b", "c {}\n"),

@@ -9,7 +9,7 @@ use crate::find::Found;
 use crate::lines::{first_break, line_start_of_text, next_line, slice, text_start};
 use crate::path::{Path, Step};
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
@@ -707,7 +707,7 @@ fn no_form(name: &str) -> Problem {
 
 fn other_data() -> Problem {
     let message = "something outside of the change would be different";
-    Problem::new("other-data", message, MISTAKE)
+    Problem::new("other-data", message, mistake())
 }
 
 /// Two groups keep one blank line between them, and the file does not end with blank lines.

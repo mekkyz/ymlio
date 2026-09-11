@@ -1,6 +1,6 @@
 [package]
 name = "confq-core"
-description = "Splits, combines and edits YAML without changing anything else in the text"
+description = "Reads and changes YAML, JSON and TOML and keeps every other byte of the text"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

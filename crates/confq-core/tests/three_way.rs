@@ -855,6 +855,38 @@ fn sorted_json_gets_the_other_change_and_its_commas() {
 }
 
 #[test]
+fn another_key_can_come_first() {
+    let base = "{\n  \"r\": 1,\n  \"i\": 2\n}\n";
+    let sorted = "{\n  \"i\": 2,\n  \"r\": 1\n}\n";
+    for start in ["", "// head\n"] {
+        let [base, sorted] = [base, sorted].map(|text| format!("{start}{text}"));
+        let theirs = with(&base, &[("1,", "3,")]);
+        let merged = merge_as(&base, &sorted, &theirs, Json::Expected).unwrap();
+        assert_eq!(merged.text, with(&sorted, &[("1", "3")]));
+        let places: Vec<_> = merged.changes.iter().map(|change| &*change.place).collect();
+        assert_eq!(places, ["the order in the file", "r"]);
+    }
+    for start in ["---\n", "%YAML 1.2\n--- # all\n", "# head\n\n---\n# all\n\n"] {
+        let [base, sorted, theirs, result] = [
+            "r: 1 # r\ni: 2\n",
+            "i: 2\nr: 1 # r\n",
+            "r: 3 # r\ni: 2\n",
+            "i: 2\nr: 3 # r\n",
+        ]
+        .map(|text| format!("{start}{text}"));
+        assert_eq!(merged(&base, &sorted, &theirs), result);
+        assert_eq!(merged(&base, &theirs, &sorted), result);
+    }
+    // the start and the first entry are two places
+    assert_eq!(
+        merged("---\na: 1\n", "--- # c\na: 1\n", "---\na: 2\n"),
+        "--- # c\na: 2\n"
+    );
+    let found = merge("---\na: 1\n", "--- # c\na: 1\n", "---\na: 1\nb: 1\n").unwrap();
+    assert_eq!(found.changes[0].place, "the start of the file");
+}
+
+#[test]
 fn line_breaks_and_the_byte_order_mark_come_from_the_side_that_changed_them() {
     let base = "a: 1\nb: 1\n";
     let theirs = "a: 1\nb: 2\n";
@@ -884,6 +916,19 @@ fn json_that_does_not_fit_is_refused_with_its_lines() {
             one.replace('1', "2"),
             "ours does not have a line of its own for each entry",
         ),
+        (
+            one,
+            "{\n  /* one */ \"a\": 1\n}\n".into(),
+            one.replace('1', "2"),
+            "line 2 of ours has a comment, a blank or a line break at an unusual place",
+        ),
+        (
+            one,
+            "{\n  \"a\": 1,\n  \"b\": {\n  }\n}\n".into(),
+            one.replace('1', "2"),
+            "line 4 of ours has a comment, a blank or a line break at an unusual place",
+        ),
+        (one, "{}\n".into(), one.replace('1', "2"), "ours has no entries"),
         (
             one,
             one.replace("  ", "    "),
@@ -948,6 +993,80 @@ fn json_that_git_joined_is_looked_at() {
     ] {
         assert_eq!(found(&ours, &theirs, &with(&joined, &[(old, new)])), mistake);
     }
+}
+
+#[test]
+fn a_comment_behind_a_bracket_stays_there() {
+    let base = "{
+  \"a\": {
+    \"x\": 1,
+    \"y\": 1
+  }, // end of a
+  \"b\": [
+    1
+  ] /* end of b */
+} // end
+";
+    for (ours, theirs, result) in [
+        // each one gets a new last entry
+        (
+            with(base, &[("\"y\": 1", "\"y\": 1,\n    \"z\": 1")]),
+            with(base, &[("] /* end of b */", "], /* end of b */\n  \"c\": 1")]),
+            with(
+                base,
+                &[
+                    ("\"y\": 1", "\"y\": 1,\n    \"z\": 1"),
+                    ("] /* end of b */", "], /* end of b */\n  \"c\": 1"),
+                ],
+            ),
+        ),
+        (
+            with(base, &[("end of a", "a ends")]),
+            with(base, &[("} // end\n", "} // the end\n"), ("\"x\": 1", "\"x\": 2")]),
+            with(base, &[("end of a", "a ends"), ("} // end\n", "} // the end\n"), ("\"x\": 1", "\"x\": 2")]),
+        ),
+        // it moves and goes with its entry
+        (
+            "{\n  \"b\": [\n    1\n  ], /* end of b */\n  \"a\": {\n    \"x\": 1,\n    \"y\": 1\n  } // end of a\n} // end\n".into(),
+            with(base, &[("    \"x\": 1,\n", "")]),
+            "{\n  \"b\": [\n    1\n  ], /* end of b */\n  \"a\": {\n    \"y\": 1\n  } // end of a\n} // end\n".into(),
+        ),
+        (
+            with(base, &[("  \"a\": {\n    \"x\": 1,\n    \"y\": 1\n  }, // end of a\n", "")]),
+            with(base, &[("    1\n", "    1, // l\n")]),
+            "{\n  \"b\": [\n    1, // l\n  ] /* end of b */\n} // end\n".into(),
+        ),
+    ] {
+        for (ours, theirs) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = merge_as(base, ours, theirs, Json::WithComments).unwrap();
+            assert_eq!(merged.text, result);
+            let found = judge_as(base, ours, theirs, &result, Json::WithComments);
+            assert_eq!(found, Ok(None));
+        }
+    }
+}
+
+#[test]
+fn json_in_another_form_is_judged_by_its_data() {
+    // the comment above the first key of `b` would belong to it in YAML
+    let base = "{
+  \"a\": 1, /* one */ \"b\": {
+    \"c\": 1, \"d\": 1
+  },
+  \"e\": 1
+}
+";
+    let ours = with(base, &[("\"c\": 1, ", "")]);
+    let theirs = with(base, &[("\"e\": 1", "\"e\": 2")]);
+    let judged = |joined: &str| judge_as(base, &ours, &theirs, joined, Json::WithComments).unwrap();
+    let joined = with(&ours, &[("\"e\": 1", "\"e\": 2")]);
+    let reason = "the base does not have a line of its own for each entry";
+    assert_eq!(judged(&joined), Some(Finding::NotAll(reason.into())));
+    let joined = with(base, &[("\"e\": 1", "\"e\": 2")]);
+    let Some(Finding::Mistake(mistake)) = judged(&joined) else {
+        panic!("an entry that ours took out is there again");
+    };
+    assert_eq!(mistake, "b.c is there again");
 }
 
 #[test]

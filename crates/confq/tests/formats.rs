@@ -22,8 +22,10 @@ const FORMATS: [(&str, &str, &str, &str); 6] = [
     ("INI", "a.ini", INI, "server.port"),
 ];
 
-/// The row about more than the exit code.
+/// The rows about more than the exit code.
 const WITH_MAP: &str = "`set` with a whole map as JSON";
+const WITH_ONE: &str = "`merge` with a conflict in one file";
+const WITH_THREE: &str = "`merge` with three files";
 
 const SCHEMA: &str = "{\"type\": \"object\"}\n";
 const PATCH: &str = "[{\"op\": \"test\", \"path\": \"/server/port\", \"value\": 80}]\n";
@@ -58,7 +60,6 @@ fn call(command: &str, (_, name, _, path): (&str, &str, &str, &str)) -> Vec<Stri
         "lint" => vec![command, name],
         "validate" => vec![command, name, "--schema", "schema.json"],
         "patch" => vec![command, name, "patch.json", "--dry-run"],
-        "merge" => vec![command, name, name, name],
         "split" => vec![command, name, "--stdout"],
         "check" => vec![command, name, "parts"],
         "combine" => vec![command, name, "--stdout"],
@@ -75,7 +76,7 @@ fn the_table_is_true() {
     let heads: Vec<&str> = FORMATS.iter().map(|format| format.0).collect();
     assert_eq!(table[0][1..], heads);
     let mut seen = Vec::new();
-    for row in table[1..].iter().filter(|row| row[0] != WITH_MAP) {
+    for row in table[1..].iter().filter(|row| !row[0].contains(" with ")) {
         for command in row[0].split(", ").map(|command| command.trim_matches('`')) {
             seen.push(command.to_string());
             for (format, cell) in FORMATS.into_iter().zip(&row[1..]) {
@@ -115,7 +116,7 @@ fn the_table_is_true() {
         }
     }
     for command in [
-        "get", "set", "sort", "move", "merge", "combine", "validate", "log", "edit", "why",
+        "get", "set", "sort", "move", "combine", "validate", "log", "edit", "why",
     ] {
         assert!(
             seen.iter().any(|one| one == command),
@@ -135,6 +136,73 @@ fn the_row_about_maps_is_true() {
         let found = place.run(&["get", name, &format!("{map}.new.a[1]")]);
         let is_there = ran.code == 0 && found.output == "2\n";
         assert_eq!(is_there, cell == "yes", "{name}: {}{}", ran.messages, found.messages);
+    }
+}
+
+#[test]
+fn the_rows_about_merge_are_true() {
+    let table = table();
+    let row = |name: &str| table.iter().find(|row| row[0] == name).unwrap()[1..].to_vec();
+    // two values on neighbouring lines
+    let texts = [
+        ("a:\n", "  x: 1\n  y: 1\n", ""),
+        ("{\n", "  \"x\": 1,\n  \"y\": 1,\n", "  \"z\": 1\n}\n"),
+        ("[a]\n", "x = 1\ny = 1\n", ""),
+        ("a {\n", "  x = 1\n  y = 1\n", "}\n"),
+        ("", "X=1\nY=1\n", ""),
+        ("[a]\n", "x = 1\ny = 1\n", ""),
+    ];
+    let (one, three) = (row(WITH_ONE), row(WITH_THREE));
+    for (((_, name, _, _), (start, base, end)), (one, three)) in
+        FORMATS.into_iter().zip(texts).zip(one.iter().zip(three))
+    {
+        let theirs = base.replacen('1', "2", 1);
+        let (first, second) = base.split_once('\n').unwrap();
+        let ours = format!("{first}\n{}", second.replace('1', "2"));
+        let whole = |middle: &str| format!("{start}{middle}{end}");
+        let both = whole(&base.replace('1', "2"));
+        let folders = ["base", "ours", "theirs"].map(|folder| format!("{folder}/{name}"));
+        let [in_base, in_ours, in_theirs] = folders.each_ref().map(String::as_str);
+        let place = Workplace::new(&[
+            (in_base, &whole(base)),
+            (in_ours, &whole(&ours)),
+            (in_theirs, &whole(&theirs)),
+        ]);
+        let ran = place.run(&["merge", in_base, in_ours, in_theirs]);
+        match three.as_str() {
+            "yes" => ran.expect(0, &both, &[]),
+            "only lines" => ran.says(1, &["a conflict is left"]),
+            other => panic!("{name}: {other}"),
+        };
+        let git = |words: &[&str]| {
+            let user = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+            place.command_of("git", &[&user, words].concat()).output().unwrap();
+        };
+        for (step, text) in [
+            (&["init", "-q", "-b", "ours"][..], base),
+            (&["checkout", "-q", "-b", "theirs"], &theirs),
+            (&["checkout", "-q", "ours"], &ours),
+        ] {
+            git(step);
+            place.write(name, &whole(text));
+            git(&["add", name]);
+            git(&["commit", "-qm", "all"]);
+        }
+        git(&["merge", "-q", "theirs"]);
+        let marked = place.read(name);
+        assert!(marked.contains("<<<<<<<"), "{marked}");
+        let ran = place.run(&["merge", name]);
+        match one.as_str() {
+            "yes" => {
+                ran.says(0, &[]);
+                assert_eq!(place.read(name), both);
+            }
+            "no" => {
+                ran.says(2, &["this is "]);
+                assert_eq!(place.read(name), marked);
+            }
+            other => panic!("{name}: {other}"),
+        }
     }
 }
 
@@ -203,7 +271,6 @@ fn every_command_that_reads_a_pipe_takes_the_language() {
         vec!["split", "-", "--stdout"],
         vec!["check", "-"],
         vec!["validate", "-"],
-        vec!["merge", "-", "a.yml", "a.yml"],
     ] {
         let ran = toml(&words);
         ran.expect(2, "", &["standard input: this is TOML, and only get, paths, set"]);

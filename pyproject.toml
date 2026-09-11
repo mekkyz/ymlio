@@ -2,7 +2,7 @@
 [project]
 name = "confq-pre-commit"
 version = "0"
-dependencies = ["confq-cli==1.3.0"]
+dependencies = ["confq-cli==1.4.0"]
 
 [tool.setuptools]
 py-modules = []

@@ -1,7 +1,7 @@
 # Change a YAML file from JavaScript
 
 `@confq/cli` changes values in a YAML file from a script for Node. Every other byte of the file stays as it is, also comments, quotes and
-line ends.
+line ends. JSON files and [TOML files](#a-toml-file) work in the same way.
 
 <!-- not run: loads from the internet -->
 ```sh
@@ -232,7 +232,7 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 | a new key below one that is missing too, such as `cache.image` | `{ create: true }` adds all of them |
 
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
-with a `message` and a `line`. Nothing is printed.
+with a `message` and a `line`, which is `null` for a new key. Nothing is printed.
 
 If a path leads to nothing, the error is a `confq.MissingError`, which is a `ConfqError` too:
 

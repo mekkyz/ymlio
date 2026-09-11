@@ -12,12 +12,15 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5` and `.jsonl` are
 | `rename` | yes | yes | yes | no | yes | yes |
 | `sort` | yes | yes | yes | no | no | no |
 | `move`, `patch`, `edit`, `why` | yes | yes | no | no | no | no |
-| `validate`, `merge`, `split`, `check` | yes | yes | no | no | no | no |
+| `validate`, `split`, `check` | yes | yes | no | no | no | no |
+| `merge` with a conflict in one file | yes | yes | no | no | no | no |
+| `merge` with three files | yes | yes | only lines | only lines | only lines | only lines |
 | `combine` | yes | yes | yes | yes | yes | yes |
 | `combine --into` | yes | yes | no | no | no | no |
 
 A command that cannot work in a file says so and changes nothing. The exit code is 2 then.
 
+- `merge` with three files joins the lines of the other formats as git does, and does not look at their values.
 - `combine` always writes YAML. A file in another format becomes a text in it, with all its lines.
 - In Terraform, other files use the name of a block or a variable. `rename` would not change it there, so it stops.
 - In a `.env` file, a line can use the ones above it, as in `URL=http://$HOST`. So `sort` stops.

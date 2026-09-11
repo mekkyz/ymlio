@@ -505,7 +505,7 @@ fn failure(id: &str, code: i32, message: &str) -> String {
 
 /// The editor shows this to the person.
 fn told(note: &str) -> String {
-    let params = format!(r#"{{"type":3,"message":{}}}"#, string(&format!("confq: {note}")));
+    let params = format!(r#"{{"type":3,"message":{}}}"#, string(&format!("{PROGRAM}: {note}")));
     format!(r#"{{"jsonrpc":"2.0","method":"window/showMessage","params":{params}}}"#)
 }
 

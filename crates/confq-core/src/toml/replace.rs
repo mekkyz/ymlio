@@ -1,6 +1,7 @@
 //! Gives a table or a list new contents. What stays the same keeps its lines and its comments.
 
 use super::data::Data;
+use super::delete::delete_one;
 use super::edit::{self, Value, change, indent_of, root};
 use super::form::is_tables;
 use super::packages::{has_requirements, name_in};
@@ -14,7 +15,7 @@ use crate::find::plural;
 use crate::lines::{first_break, with_breaks};
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::sequence::common;
 use crate::suggest::path_of;
 use crate::tree::{Kind, NodeId, Tree};
@@ -72,7 +73,7 @@ fn replace_at(tree: &Tree, path: &Path, (old, true_path): (NodeId, Path), value:
     let whole = format!("v={}", value.text);
     let new_tree = parse_toml(&whole).valid()?;
     let new = new_tree.entries(root(&new_tree)?).next().map(|(_, node)| node);
-    let new = new.ok_or_else(|| Problem::new("other-data", "the new value is empty", MISTAKE))?;
+    let new = new.ok_or_else(|| Problem::new("other-data", "the new value is empty", mistake()))?;
     check_kind(tree, path, old, &new_tree, new)?;
     let place = path_of(tree, old);
     let mut replacing = Replacing {
@@ -93,7 +94,7 @@ fn replace_at(tree: &Tree, path: &Path, (old, true_path): (NodeId, Path), value:
     let data = Data::of(&after, root(&after)?);
     if !is_right || data != expected {
         let message = "something outside of the change would be different";
-        return Err(Problem::new("other-data", message, MISTAKE));
+        return Err(Problem::new("other-data", message, mistake()));
     }
     let comments = after.comments().count();
     let lost = tree.comments().count().saturating_sub(comments);
@@ -179,7 +180,7 @@ impl<'new> Replacing<'new, '_> {
     }
 
     fn delete(&mut self, path: &Path) -> Result<()> {
-        self.text = edit::delete(Dialect::Toml, &self.text, path)?.text;
+        self.text = delete_one(Dialect::Toml, &self.text, path)?.text;
         Ok(())
     }
 

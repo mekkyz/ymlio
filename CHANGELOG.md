@@ -48,11 +48,6 @@ What changed for users of confq, the newest version first.
 - For TOML files, `set` names a new key as in YAML, and `lint` names the pattern that finds them in a folder.
 - For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
 
-### Fixed
-
-- `set` adds a new `[table]` also to a TOML file whose last comment ends with a space. Before, it said that this is a mistake in confq, and
-  wrote nothing.
-
 ## 1.5, not released yet
 
 The most important changes:
@@ -60,8 +55,10 @@ The most important changes:
 - `confq merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
   puts the commas where they belong and keeps the comments. `confq merge --install --json` lets git do it in every merge
   ([more](docs/merge.md#json-files)).
-- In an editor, `confq lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
-  actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
+- `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` also work in [TOML files](docs/toml.md) such as `Cargo.toml`,
+  with the same paths. The other commands, such as `split` and `merge`, [do not know TOML yet](docs/toml.md#what-does-not-work-yet).
+- In an editor, `confq lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes and in the files of Compose, GitHub,
+  GitLab, Helm and Kustomize, also while the file has a mistake. If you ask about a key, it says what the key is for
   ([more](docs/editors.md#keys-and-values-while-you-type)). Names from the file itself are offered too, such as the other jobs behind
   `needs`.
 - `import confq` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
@@ -70,10 +67,9 @@ The most important changes:
   has types for TypeScript and needs Node 18 or newer. It is new too.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
   same calls. In a Markdown file, only the YAML at the top is read and changed.
-- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths.
 
-A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with the name
-`.toml` is read as TOML, and the exit code of `lint` if a comment allows a finding in a text over several lines.
+A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with a
+name that ends with `.toml` is read as TOML, and `lint` can end with 0 if a comment allows a finding in a text over several lines.
 
 ### Added
 
@@ -121,6 +117,8 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
 - `confq validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
   its file can have none, because programs such as Jenkins start one from a file.
+- From Neovim 0.12 on, two lines in `init.lua` are enough for `confq lsp`, because the settings are in this repository now
+  ([more](docs/editors.md#neovim)).
 
 ### Changed
 
@@ -137,15 +135,20 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 
 - After many changes at once in a large file, such as a macro, your editor gets the findings sooner, because `confq lsp` only reads the
   newest text then. With 100 changes in a file of 5 MB, it takes 0.7 seconds in place of 2.6.
-- `confq validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
-- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `confq validate` calls nothing missing, and an expression such as
-  `(length(spec.containers))` is no unknown key.
 - If a file is empty, `get` and the other commands say so. Before, it was "there is no document 1", with a tip that did not help.
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
   of 0.6.
+- If git joined the lines of a JSON file with comments, `confq merge` looks at every entry. Before, it called some right results wrong, and it
+  did not always see that a deleted entry came back.
 
-## 1.4, not released yet
+## 1.4.0, 2026-12-25
+
+**ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
+[Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
+
+**Change one line in a workflow for GitHub**: `uses: mekkyz/ymlio@v1.3.0` does not work any more, because GitHub does not lead an action to a
+new name. Write `mekkyz/confq` in place of `mekkyz/ymlio`, and the older versions work there too.
 
 The most important changes:
 
@@ -163,8 +166,8 @@ The most important changes:
 - `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new.
   [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
 
-A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [two more](docs/stability.md): what `paths` shows for some
-names in a template, and the exit code of `lint` for most Markdown files.
+A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [three more](docs/stability.md): what `paths` shows for some
+names in a template, the exit code of `lint` for most Markdown files, and the comment `# ymlio: ignore unknown-key`.
 
 ### Added
 
@@ -185,7 +188,7 @@ names in a template, and the exit code of `lint` for most Markdown files.
   pages, because their text is no YAML. A page that can be read as a whole is checked as before.
 - For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
   top. Before, they showed a mistake in the text of the page.
-- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
 - The hook `confq-lint` for pre-commit installs confq itself. Before, it took the one on the computer, and `language: system` still does that.
 - A note of `confq get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
   end, and the value of an alias is written out.
@@ -208,6 +211,8 @@ names in a template, and the exit code of `lint` for most Markdown files.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.
 - In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
+- `sort` and `set` say their notes with `--format json` too if nothing changes, such as that a comment parts a map and each part is sorted on
+  its own.
 
 ## 1.3.0, 2026-12-25
 

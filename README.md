@@ -1,6 +1,6 @@
-<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo-dark.svg"><img alt="confq" src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo.svg" width="310" height="70"></picture></h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo-dark.svg"><img alt="confq" src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo.svg" width="231" height="90"></picture></h1>
 
-<p align="center"><b>Take big YAML files apart. Put them back. Nothing else changes.</b></p>
+<p align="center"><b>Change YAML, JSON and TOML files without touching anything else in them.</b></p>
 
 <p align="center">
   <a href="https://github.com/mekkyz/confq/releases/latest"><img alt="newest version" src="https://img.shields.io/github/v/release/mekkyz/confq?label=version&style=flat-square&labelColor=24292e&color=0f4c6e"></a>
@@ -10,10 +10,25 @@
 
 <p align="center"><a href="https://confq.dev/">Website</a> · <a href="https://confq.dev/docs/">Documentation</a> · <a href="https://confq.dev/playground/">Try it in your browser</a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: confq takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, confq puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-light.gif" width="620"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/change-dark.gif"><img alt="A recording of a terminal: confq get shows the image nginx:1.27 in a compose.yml, confq set changes it to nginx:1.29, and git diff shows only this one line. The comment behind it is still there." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/change-light.gif" width="620"></picture></p>
 
-confq splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
-[JSON files](https://confq.dev/docs/json/) such as `tsconfig.json` work too, also with comments.
+confq changes a value in one file or in a whole folder, and your comments, blank lines and order stay where they are. If anything else would
+change, it writes nothing. It is made for people, scripts and AI agents.
+
+- **Change values** in YAML, [JSON with comments](https://confq.dev/docs/json/), [TOML](https://confq.dev/docs/toml/) and
+  [the top of a Markdown file](https://confq.dev/docs/markdown/), all with paths such as `services.web.image`.
+- **Find mistakes**: a broken file with [a possible repair](https://confq.dev/docs/problems/),
+  [values that programs read differently](https://confq.dev/docs/surprising-values/), and
+  [keys that Kubernetes, Compose or GitHub do not know](https://confq.dev/docs/commands/validate/).
+- **Take a big YAML file apart** into small files, and [put it back](https://confq.dev/docs/way-back/).
+- **Merge YAML and JSON in git** [entry by entry](https://confq.dev/docs/merge/), so two changes next to each other are no conflict.
+- **Use it where you work**: in the terminal, [in an editor](https://confq.dev/docs/editors/), from [Python](https://confq.dev/docs/python/) or
+  [JavaScript](https://confq.dev/docs/javascript/), and [in GitHub Actions](https://confq.dev/docs/github-actions/).
+
+YAML files can use every command, [TOML files not all of them yet](https://confq.dev/docs/toml/#what-does-not-work-yet).
+
+confq was called ymlio until version 1.3. The command `ymlio` still works, but `uses: mekkyz/ymlio@` in a workflow for GitHub
+[needs a new line](https://confq.dev/docs/coming-from-ymlio/).
 
 ## Install
 
@@ -29,6 +44,8 @@ Or with `brew install mekkyz/tap/confq`, `npm install --global @confq/cli` or `c
 
 One small file for each service. Afterwards, only what you changed goes back.
 [Kubernetes manifests](https://confq.dev/docs/documents/) become one file for each object.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: confq takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, confq puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-light.gif" width="620"></picture></p>
 
 <!-- run
 printf '%s\n' '# The shop' 'services:' '  web:' '    image: nginx:1.27   # the page' '    environment: {APP_VERSION: 1.10}' '' '  # the nightly backup needs this name' '  db:' "    image: 'postgres:17'" > compose.yml
@@ -53,7 +70,8 @@ If somebody else changes `compose.yml` in between, `combine` brings the older te
 In one file, [at every service](https://confq.dev/docs/changing-values/#at-every-service), in
 [a whole folder](https://confq.dev/docs/image-versions/) or in [a Helm template](https://confq.dev/docs/templates/).
 `confq log` shows [who changed a value](https://confq.dev/docs/log/), and `confq merge` solves
-[git conflicts](https://confq.dev/docs/merge/) where both sides changed different entries. For calculations, use [yq](https://github.com/mikefarah/yq).
+[git conflicts](https://confq.dev/docs/merge/) in YAML and JSON files where both sides changed different entries.
+For calculations, use [yq](https://github.com/mikefarah/yq).
 After `pip install confq-cli` or `npm install @confq/cli`, a script in [Python](https://confq.dev/docs/python/) or
 [JavaScript](https://confq.dev/docs/javascript/) can do it too.
 
