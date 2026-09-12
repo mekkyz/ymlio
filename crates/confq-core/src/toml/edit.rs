@@ -13,7 +13,9 @@ use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
 use crate::find::{Found, plural};
-use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
+use crate::lines::{
+    first_break, is_blank_line, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start,
+};
 use crate::parser::parse_json_value;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
@@ -956,7 +958,9 @@ pub(super) fn start_with_comments(tree: &Tree, span: Span) -> usize {
     let mut first = start;
     for comment in comments.iter().take(before).rev() {
         let at = line_start_of_text(text, comment.span.start as usize);
-        if !comment.has_own_line || next_line(text, comment.span.end as usize) != first {
+        // /* a */ b = 1 has the comment of another entry
+        let is_alone = comment.has_own_line && is_blank_line(text, comment.span.end as usize);
+        if !is_alone || next_line(text, comment.span.end as usize) != first {
             break;
         }
         first = at;

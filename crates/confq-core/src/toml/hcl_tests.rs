@@ -248,6 +248,21 @@ fn a_block_or_a_line_is_deleted_with_its_comment() {
 }
 
 #[test]
+fn a_comment_in_front_of_an_entry_is_not_about_the_next_one() {
+    let text = "x = 1\n/* one */ a = 1\nb = 2\n/* two */\nc = 3\n";
+    for (at, expected) in [
+        ("b", text.replace("b = 2\n", "")),
+        ("c", text.replace("/* two */\nc = 3\n", "")),
+        ("a", text.replace(" a = 1", "")),
+    ] {
+        let tree = parse_hcl(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path(at)).unwrap();
+        assert_eq!(editor.finish().unwrap().text, expected, "{at}");
+    }
+}
+
+#[test]
 fn a_mistake_has_its_line() {
     for (text, expected) in [
         ("a {\n  b = 1\n", "line 1, column 3"),

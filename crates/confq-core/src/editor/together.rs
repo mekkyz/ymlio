@@ -1376,7 +1376,7 @@ mod tests {
             "# mine\na = 1\n\n# b\nb \"x\" \"y\" {\n\n  a = 1 # one\n\n  c {\n    x = 1\n  }\n  c {\n    x = 2\n    a = 2\n  }\n\n  c {}\n\n}\n\nb \"x\" \"z\" { a = 1 }\nd = [1, 2]\n",
             "a {\n  x = {\n    a = 1\n    c = \"b\", x = 3\n    # name\n    name = [1, 2, 3]\n  }\n  l = [\n    1, # one\n    { a = 1, x = 2 },\n  ]\n}\na {\n  x = 1\n}\n",
             "a {\n  a {\n    a { x = 1 }\n    a { x = 2 }\n  }\n  a {\n    x = 1\n\n    # last\n  }\n}\n\n\na { x = 1 }\n\n# end\n",
-            "a = <<E\n  x\nE\nx = <<-E\n  a\n  E\n\nc = 1\nname = \"a${1}\" // name\n",
+            "a = <<E\n  x\nE\nx = <<-E\n  a\n  E\n\n/* c */ c = 1\nname = \"a${1}\" // name\n",
         ];
         const MORE: [&str; 6] = [
             "# mine\na = 1\nb = 2\n\n# c\nc = 3\n\n\nd = 4 # d\n\n# e\n\ne = 5\nf = 6\n\n# end\n",
