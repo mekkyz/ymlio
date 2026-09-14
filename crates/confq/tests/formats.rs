@@ -92,7 +92,14 @@ fn the_table_is_true() {
                 place.set("EDITOR", "true");
                 if command == "log" {
                     for words in [vec!["init", "-q"], vec!["add", "."], vec!["commit", "-qm", "all"]] {
-                        let user = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+                        let user = [
+                            "-c",
+                            "user.name=a",
+                            "-c",
+                            "user.email=a@example.com",
+                            "-c",
+                            "core.autocrlf=false",
+                        ];
                         let ran = place.command_of("git", &[&user[..], &words].concat()).output().unwrap();
                         assert!(ran.status.success(), "{ran:?}");
                     }
@@ -175,7 +182,14 @@ fn the_rows_about_merge_are_true() {
             other => panic!("{name}: {other}"),
         };
         let git = |words: &[&str]| {
-            let user = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+            let user = [
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@example.com",
+                "-c",
+                "core.autocrlf=false",
+            ];
             place.command_of("git", &[&user, words].concat()).output().unwrap();
         };
         for (step, text) in [
