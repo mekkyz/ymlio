@@ -1,5 +1,7 @@
 # What works in YAML, JSON, TOML, Terraform, .env and INI
 
+confq has the same commands for all of these files, but not every command works in every one.
+
 The name of a file says what it is: `.json`, `.jsonc`, `.json5` and `.jsonl` are JSON, `.toml` is TOML, and `.tf`, `.tofu`, `.tfvars`,
 `.hcl` and `.nomad` are HCL, the language of [Terraform](terraform.md). `.env.local` is a `.env` file and `setup.cfg` an
 [INI file](ini.md). All others are YAML.

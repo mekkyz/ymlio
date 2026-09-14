@@ -24,7 +24,7 @@ services:
 | add a key and the map around it, which is missing too | `confq set compose.yml services.cache.image redis:7 --create` |
 | add an item at the end of a list | `confq set compose.yml 'services.web.ports[+]' 8443:443` |
 | put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| confq patch compose.yml -` |
-| change an item such as `- PORT=80` | `confq set compose.yml 'services.web.environment[PORT=]' PORT=8000` |
+| change an item such as `PORT=80` | `confq set compose.yml 'services.web.environment[PORT=]' PORT=8000` |
 | remove an entry with its comments | `confq delete compose.yml services.db`, a note says where its name still is, such as in `depends_on` |
 | rename a key | `confq rename compose.yml services.db data`, with the same note |
 | move an entry | `confq move compose.yml services.web.environment x-environment` |
@@ -32,7 +32,7 @@ services:
 | see what is really different | `confq diff old.yml new.yml` |
 | find out who changed a value, when and why | `confq log compose.yml services.web.image` |
 | find out why a file does not load | `confq lint compose.yml`, `--repair` writes the repair that it shows, and `--repair=2` the second one, which gives other data |
-| find keys that Compose, Kubernetes, GitHub or GitLab does not know | `confq validate compose.yml` |
+| find keys that the program behind the file does not know | `confq validate compose.yml` |
 
 A new key in a map that is there needs no `--create`, but a new key in a folder or with a star does. A text stays a text. In place of
 anything else, and for a new key, `8080` is a number, `true` a switch and `'[a, b]'` a list, and `--text` makes a text of it.
