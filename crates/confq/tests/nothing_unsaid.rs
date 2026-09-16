@@ -258,8 +258,7 @@ services:
 volumes: {db: }
 ";
     let place = Workplace::new(&[("c.yml", TEXT)]);
-    let note = "note: c.yml: db is gone, but it is still named at services.web.image, services.web.depends_on[0], services.job.depends_on.db, nothing \
-                changes there\n";
+    let note = "note: c.yml: db is gone, but it is still named at services.web.depends_on[0], services.job.depends_on.db, nothing changes there\n";
     place.run(&["delete", "c.yml", "services.db"]).says(0, &[note]);
     for (paths, expected) in [
         (vec!["services.cache"], 1),
@@ -282,4 +281,56 @@ volumes: {db: }
     place.write("c.yml", TEXT);
     let ran = place.run(&["delete", "c.yml", "services.db", "--format", "json"]);
     ran.says(0, &["db is gone, but it is still named at"]);
+}
+
+/// Whoever reads that `db` is still named at `password` knows the password.
+#[test]
+fn no_note_about_a_deleted_name_tells_what_a_value_is() {
+    const TEXT: &str = "\
+services:
+  shop:
+    image: x
+    user: shop
+    command: [shop]
+    environment: {PASSWORD: shop, needs: [shop]}
+  web:
+    volumes: [shop, {type: volume, source: shop}, {target: shop}]
+    networks: {shop: {aliases: [shop]}}
+    depends_on: [shop]
+    extends: {service: shop, file: shop}
+networks: {shop: {}}
+volumes: {shop: }
+jobs:
+  shop: {}
+  one: {needs: shop}
+  two: {needs: [{job: shop, ref: shop}]}
+db: {password: shop, users: [{name: shop}], keys: {shop: shop}}
+";
+    let service = "services.web.depends_on[0], services.web.extends.service, jobs.one.needs and 1 more";
+    for file in ["c.yml", "k/c.yml"] {
+        let place = Workplace::new(&[(file, TEXT)]);
+        for (path, expected) in [
+            ("services.shop", service),
+            (
+                "volumes.shop",
+                "services.web.volumes[0], services.web.volumes[1].source",
+            ),
+            ("networks.shop", "services.web.networks.shop"),
+        ] {
+            place.write(file, TEXT);
+            let word = file.split('/').next().unwrap();
+            let ran = place.run(&["delete", word, path]);
+            ran.says(
+                0,
+                &[&format!(
+                    "shop is gone, but it is still named at {expected}, nothing changes there\n"
+                )],
+            );
+            for secret in [
+                "password", "PASSWORD", "user", "command", "image", "keys", "ref", "target", "aliases",
+            ] {
+                assert!(!ran.messages.contains(secret), "{path} {}", ran.messages);
+            }
+        }
+    }
 }

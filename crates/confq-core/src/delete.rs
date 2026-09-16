@@ -10,7 +10,8 @@ use crate::lines::{
     blanks_before, count_breaks, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, lines,
     next_line, skip_blanks, slice, text_start, without_break,
 };
-use crate::path::{Path, Position, Step};
+use crate::mentions::{key_around, names_entry};
+use crate::path::{Path, Position};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::mistake;
 use crate::put::{edit, no_way};
@@ -20,7 +21,7 @@ use crate::template;
 use crate::text::{Span, break_length, line_start, listed};
 use crate::tree::{Comment, Kind, NodeId, Style, Tree};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 /// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
@@ -172,37 +173,33 @@ pub fn still_named<'path>(
         return Vec::new();
     }
     // others name a service or a volume, but not a single value such as an image
-    let name_of = |(document, path): &(usize, Path)| {
+    let name_of = |(document, path): &'path (usize, Path)| {
         let found = before.find(*document, path).ok()?;
         let node = before.node(found.value);
         let has_name = node.kind == Kind::Map || node.style == Style::Empty;
         let name = before.key_name(found.key?).filter(|_| has_name)?;
-        Some(name.into_owned())
+        Some((name.into_owned(), key_around(path)))
     };
-    let names: HashSet<String> = deleted.filter_map(name_of).collect();
-    if !names.iter().any(|name| after.contains(name.as_str())) {
+    let mut names: HashMap<String, Vec<Option<&str>>> = HashMap::new();
+    for (name, around) in deleted.filter_map(name_of) {
+        names.entry(name).or_default().push(around);
+    }
+    if !names.keys().any(|name| after.contains(name.as_str())) {
         return Vec::new();
     }
     let after = &before.read_again(after);
-    let is_key = |id: NodeId| {
-        let around = after.parent(id);
-        around.is_some_and(|map| after.entries(map).any(|(key, _)| key == id))
-    };
-    // depends_on can be a map too
-    let is_reference = |path: &Path| {
-        let around = path.steps().iter().rev().nth(1);
-        around.and_then(Step::as_key) == Some("depends_on")
-    };
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for id in after.roots().flat_map(|root| after.below(root)) {
-        let node = after.node(id);
-        if node.kind != Kind::Scalar || !names.contains(after.value(id).as_ref()) {
+        if after.node(id).kind != Kind::Scalar {
             continue;
         }
-        let path = path_of(after, id);
-        if !is_key(id) || is_reference(&path) {
-            let places = found.entry(after.value(id).into_owned()).or_default();
-            places.push(path.to_string());
+        let name = after.value(id);
+        let Some(from) = names.get(name.as_ref()) else {
+            continue;
+        };
+        if from.iter().any(|around| names_entry(after, id, *around)) {
+            let places = found.entry(name.into_owned()).or_default();
+            places.push(path_of(after, id).to_string());
         }
     }
     let note = |(name, places): (&String, &Vec<String>)| {

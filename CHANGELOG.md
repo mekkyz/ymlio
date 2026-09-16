@@ -23,8 +23,7 @@ What changed for users of confq, the newest version first.
   keeps its lines and comments, so the `data` from `get --format json` can go straight back in. A dict from
   [Python](docs/python.md#a-toml-file) and an object from [JavaScript](docs/javascript.md#a-toml-file) do the same for a whole table.
 - `confq lint FILE --repair=2` writes the second possible repair, and the message has the command for each one.
-- If you delete a service that is still in the `depends_on` of another one, a note says where. It is the same for each map and each key without
-  a value.
+- If you delete a service that is still in the `depends_on` of another one, a note says where. The same goes for jobs, networks and volumes.
 - With `--format json`, each change of a Kubernetes object has its kind and name in the field [`object`](docs/programs.md), such as
   `Deployment/mail`.
 - `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
