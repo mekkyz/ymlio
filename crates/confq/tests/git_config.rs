@@ -273,3 +273,16 @@ fn only_get_shows_a_value_of_gitconfig() {
         );
     }
 }
+
+#[test]
+fn a_note_about_a_renamed_remote_looks_only_at_keys_that_name_one() {
+    let text = "[remote \"up\"]\n\turl = https://git.example/up/shop\n[branch \"main\"]\n\tremote = up\n\tdescription = up\n\
+                [sendemail]\n\tsmtpPass = up\n";
+    let place = Workplace::new(&[(".gitconfig", text)]);
+    let run = place.run(&["rename", ".gitconfig", "remote.up", "new"]);
+    run.says(
+        0,
+        &["line 4: remote.up is new now, but this value still has the old name"],
+    );
+    assert!(!run.messages.contains("lines"), "{}", run.messages);
+}

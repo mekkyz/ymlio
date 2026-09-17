@@ -810,11 +810,15 @@ fn rename_section(open: &Open, path: &Path, name: &str) -> Result<Done> {
     check_rest(settings, &after, &expected)?;
     let changes = change(path, Action::Rename(name.to_string()));
     let old = path.steps().last().and_then(Step::as_key).filter(|_| is_git && is_part);
+    // any other value with the old name could be a password
     let using = reading.entries.iter().filter(|entry| {
         let value = entry.value.map(|value| settings.plain(slice_of(open.text, value)));
-        value
-            .zip(old)
-            .is_some_and(|(value, old)| value == old || value.contains(&format!("/{old}/")))
+        let key = settings.id_of_key(entry.key);
+        value.zip(old).is_some_and(|(value, old)| match key.as_str() {
+            "remote" | "pushremote" | "pushdefault" => value == old,
+            "fetch" | "push" => value.contains(&format!("/{old}/")),
+            _ => false,
+        })
     });
     let note = |entry: &Entry| {
         let message = format!("{} is {name} now, but this value still has the old name", name_of(path));
