@@ -321,3 +321,25 @@ fn no_value_is_shown_unless_get_asks_for_it() {
         }
     }
 }
+
+/// bash runs the value of `A= value` as a command, and its error shows it.
+#[test]
+fn a_new_value_stands_directly_behind_the_sign() {
+    let place = Workplace::new(&[(".env", "")]);
+    for (before, value, after) in [
+        ("A= \nB=1\n", "x", "A=x\nB=1\n"),
+        ("A= # c\n", "x", "A=x # c\n"),
+        ("A=\t# c\n", "x y", "A='x y' # c\n"),
+        ("A= old # c\n", "x", "A=x # c\n"),
+        ("A= old # c\n", "", "A= # c\n"),
+        ("A= \"old\"\n", "x", "A=\"x\"\n"),
+        ("export A = old\n", "x", "export A=x\n"),
+        ("export A =\"old\" # c\n", "x", "export A=\"x\" # c\n"),
+        // bash runs A here, and not the value
+        ("A = old\n", "x", "A = x\n"),
+    ] {
+        place.write(".env", before);
+        place.run(&["set", ".env", "A", value]).says(0, &["changed .env"]);
+        assert_eq!(place.read(".env"), after, "{before}");
+    }
+}

@@ -534,7 +534,7 @@ mod tests {
             ("A='1'", "it's", "A=\"it's\""),
             ("A=\"1\nB=2\"\nC=3", "2", "A=\"2\"\nC=3"),
             ("A=# c", "2", "A=2"),
-            ("A= # c", "2", "A= 2 # c"),
+            ("A= # c", "2", "A=2 # c"),
         ] {
             assert_eq!(set(ENV, before, "A", value).as_deref(), Ok(after), "{before:?}");
         }

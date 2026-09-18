@@ -320,6 +320,9 @@ impl<'text> Open<'text> {
             return Err(stop(doubt));
         }
         let is_git = self.settings.form == Form::Git;
+        if let Some(span) = entry.value.filter(|span| span.is_empty() && value.is_empty()) {
+            return Ok((edit(span, String::new()), Vec::new()));
+        }
         let Some(span) = entry.value else {
             if !is_git {
                 return Err(stop("the line has no ="));
@@ -334,18 +337,34 @@ impl<'text> Open<'text> {
         }
         let comment = (self.settings.form == Form::Ini && has_comment(self.text, entry)).then(|| Note::new(COMMENT));
         let comment = comment.map(|note| note.at(self.reading.place(entry.span)));
+        let around = usize::from(entry.quote.is_some());
+        let start = span.start as usize - around;
+        let key_end = entry.key_span.end as usize;
+        // bash shows the value of "A= value" and "export A = value" in its error, because it takes it for a command or a name
+        let is_exported = slice(self.text, entry.span.start as usize, key_end)
+            .trim_start()
+            .strip_prefix("export")
+            .is_some_and(|rest| rest.starts_with([' ', '\t']));
+        let (start, sign) = match slice(self.text, key_end, start) {
+            _ if !self.settings.is_env() => (start, ""),
+            between if between.starts_with('=') => (key_end + 1, ""),
+            _ if is_exported => (key_end, "="),
+            _ => (start, ""),
+        };
+        let whole = Span::new(start, span.end as usize + around);
         if let Some(quote) = entry.quote
             && self.settings.fits(value, Some(quote))
         {
-            return Ok((edit(span, value.to_string()), comment.into_iter().collect()));
+            return Ok((
+                edit(whole, format!("{sign}{quote}{value}{quote}")),
+                comment.into_iter().collect(),
+            ));
         }
         let (written, mut notes) = self.settings.written(name, value)?;
         if entry.quote.is_some() {
             notes.clear();
         }
         notes.extend(comment);
-        let around = usize::from(entry.quote.is_some());
-        let whole = Span::new(span.start as usize - around, span.end as usize + around);
         // A= and then a comment
         let behind = slice(self.text, whole.end as usize, self.text.len());
         let gap = if span.is_empty() && (behind.starts_with('#') || is_git && behind.starts_with(';')) {
@@ -356,7 +375,7 @@ impl<'text> Open<'text> {
         // name =
         let before = slice(self.text, 0, whole.start as usize);
         let is_wide = !self.settings.is_env() && (before.ends_with(" =") || before.ends_with(" :"));
-        let start = if is_wide && !written.is_empty() { " " } else { "" };
+        let start = if is_wide && !written.is_empty() { " " } else { sign };
         Ok((edit(whole, format!("{start}{written}{gap}")), notes))
     }
 
