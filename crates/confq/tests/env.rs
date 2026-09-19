@@ -343,3 +343,47 @@ fn a_new_value_stands_directly_behind_the_sign() {
         assert_eq!(place.read(".env"), after, "{before}");
     }
 }
+
+#[test]
+fn a_quote_that_is_probably_never_closed_stops_a_change() {
+    let place = Workplace::new(&[(".env", "")]);
+    for (text, words) in [
+        (
+            "Z=1\nA=\"x\nB=1\nC=\"y\"\nD=1\n",
+            "its quote is open from line 2 to line 4, and programs do not agree on text behind the closing quote",
+        ),
+        (
+            "A='x\nB=1\nexport C='\nD=1\n",
+            "its quote is open from line 1 to line 3, and the closing quote stands where the value of another name starts",
+        ),
+        (
+            "A=\"x\\\"\nB=2\"\n",
+            "from line 1 to line 2, and programs do not agree on \\ before a quote",
+        ),
+        ("A=x\\\nB=1\n", ""),
+        ("P=x\\\nA=1\n", "do not agree where it ends (line 2)"),
+        ("A=`x\nB=1`\n", ""),
+    ] {
+        place.write(".env", text);
+        for change in [&["delete", ".env", "A"][..], &["set", ".env", "A", "new"]] {
+            place.run(change).says(2, &["A cannot be changed safely: ", words]);
+            assert_eq!(place.read(".env"), text, "{change:?}");
+        }
+    }
+    // a key file, and a value with settings of its own
+    let key = "A=\"-----BEGIN KEY-----\nMIIBozCC\nZm9vYg==\n-----END KEY-----\"\nB=1\n";
+    place.write(".env", key);
+    let run = place.run(&["delete", ".env", "A"]);
+    run.says(0, &["4 lines removed"]);
+    assert!(!run.messages.contains("note"), "{}", run.messages);
+    let settings = "A=\"x=1\ny=2\"\nB=1\n";
+    let note = "line 1: the old value went on to line 2, also over a line that looks like another name";
+    for (change, after) in [
+        (&["delete", ".env", "A"][..], "B=1\n"),
+        (&["set", ".env", "A", "z"], "A=\"z\"\nB=1\n"),
+    ] {
+        place.write(".env", settings);
+        place.run(change).says(0, &[note]);
+        assert_eq!(place.read(".env"), after);
+    }
+}

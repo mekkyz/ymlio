@@ -13,7 +13,7 @@ pub use tree::parse_settings;
 pub(crate) use tree::{meaning, show, value};
 
 use crate::change::Edit;
-use crate::lines::{blanks_before, line_end, next_line, skip_blanks, slice, text_start};
+use crate::lines::{blanks_before, line_end, line_start_of_text, next_line, skip_blanks, slice, text_start};
 use crate::problem::{Problem, Result};
 use crate::text::{Lines, Span};
 use std::ops::Range;
@@ -209,7 +209,27 @@ impl Settings {
     }
 }
 
+/// What is behind the `=` if a line looks like `NAME=value`.
+fn name_in_line(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+    let (name, value) = line.split_once('=')?;
+    let is_name = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    let is_name = is_name && !name.is_empty() && !name.starts_with(|first: char| first.is_ascii_digit());
+    is_name.then_some(value)
+}
+
 impl Entry<'_> {
+    /// True for a value in quotes over several lines if one of them looks like `NAME=value`.
+    fn has_other_name(&self, text: &str) -> bool {
+        let value = self.value.filter(|_| self.quote.is_some());
+        let lines = value.map_or("", |value| slice_of(text, value)).lines().skip(1);
+        // the end of Base64 has a = too
+        lines
+            .filter_map(name_in_line)
+            .any(|value| !value.trim_start_matches('=').is_empty())
+    }
+
     fn name(&self) -> String {
         self.section
             .map_or_else(|| self.key.to_string(), |section| format!("{section}.{}", self.key))
@@ -307,9 +327,14 @@ impl<'text> Reading<'text> {
             }
         };
         let (end, next) = (line_end(self.text, stop + 1), next_line(self.text, stop + 1));
-        let behind = slice(self.text, stop + 1, end).trim_start();
-        let doubt = if !behind.is_empty() && !behind.starts_with('#') {
+        let behind = slice(self.text, stop + 1, end);
+        let last_line = slice(self.text, line_start_of_text(self.text, stop).max(inside), stop);
+        let doubt = if !behind.trim_start().is_empty() && !behind.trim_start().starts_with('#') {
             Some("programs do not agree on text behind the closing quote")
+        } else if last_line.len() < stop - inside && name_in_line(last_line).is_some_and(|rest| rest.trim().is_empty())
+        {
+            // this one opens the value of the next name
+            Some("the closing quote stands where the value of another name starts, so one is probably missing")
         } else if has_escape {
             Some("programs do not agree on \\ before a quote")
         } else {

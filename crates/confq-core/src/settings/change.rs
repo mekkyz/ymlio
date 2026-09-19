@@ -305,6 +305,9 @@ impl<'text> Open<'text> {
                 let entry = entry.and_then(|at| Some((at, self.reading.entries.get(at)?)));
                 let (at, entry) =
                     entry.ok_or_else(|| Problem::new("no-such-key", format!("there is no {name}"), ""))?;
+                if self.settings.is_env() {
+                    self.check_end(at, false)?;
+                }
                 let (edit, notes) = self.replace(entry, &name, value)?;
                 Ok((edit, notes, Some(at)))
             }
@@ -317,7 +320,7 @@ impl<'text> Open<'text> {
             Problem::new("unsure-value", message, BY_HAND).at(self.reading.place(entry.span))
         };
         if let Some(doubt) = entry.doubt {
-            return Err(stop(doubt));
+            return Err(self.open_quote(entry, name).unwrap_or_else(|| stop(doubt)));
         }
         let is_git = self.settings.form == Form::Git;
         if let Some(span) = entry.value.filter(|span| span.is_empty() && value.is_empty()) {
@@ -336,6 +339,7 @@ impl<'text> Open<'text> {
             return Ok((edit(span, written), Vec::new()));
         }
         let comment = (self.settings.form == Form::Ini && has_comment(self.text, entry)).then(|| Note::new(COMMENT));
+        let comment = comment.or_else(|| self.note_replaced(entry, slice_of(self.text, span)));
         let comment = comment.map(|note| note.at(self.reading.place(entry.span)));
         let around = usize::from(entry.quote.is_some());
         let start = span.start as usize - around;
@@ -377,6 +381,32 @@ impl<'text> Open<'text> {
         let is_wide = !self.settings.is_env() && (before.ends_with(" =") || before.ends_with(" :"));
         let start = if is_wide && !written.is_empty() { " " } else { sign };
         Ok((edit(whole, format!("{start}{written}{gap}")), notes))
+    }
+
+    /// The problem with a value in quotes that programs do not agree on, if it goes over several lines.
+    fn open_quote(&self, entry: &Entry, name: &str) -> Option<Problem> {
+        let value = entry
+            .value
+            .filter(|_| self.settings.is_env() && entry.quote.is_some())?;
+        let more = slice_of(self.text, value).matches('\n').count();
+        let (doubt, place) = (entry.doubt.filter(|_| more > 0)?, self.reading.place(entry.span));
+        let message = format!(
+            "{name} cannot be changed safely: its quote is open from line {} to line {}, and {doubt}",
+            place.line,
+            place.line + more
+        );
+        Some(Problem::new("unsure-value", message, BY_HAND))
+    }
+
+    /// What goes with the old value, and could be something else for somebody.
+    fn note_replaced(&self, entry: &Entry, old: &str) -> Option<Note> {
+        if entry.has_other_name(self.text) {
+            let last = self.reading.place(entry.span).line + old.matches('\n').count();
+            return Some(Note::new(format!(
+                "the old value went on to line {last}, also over a line that looks like another name"
+            )));
+        }
+        None
     }
 
     /// One more line behind the last one of a list.
@@ -563,13 +593,26 @@ impl<'text> Open<'text> {
     /// Stops if some programs find the end of an entry at another place.
     fn check_end(&self, at: usize, has_lines: bool) -> Result<()> {
         let entries = &self.reading.entries;
-        let ends_open = |entry: &Entry| slice_of(self.text, entry.span).trim_end().ends_with('\\');
-        let Some(entry) = entries.get(at).filter(|_| self.settings.form == Form::Ini) else {
+        let is_env = self.settings.is_env();
+        let ends_open = |entry: &Entry| match entry.value {
+            // the reader has a doubt too if only some programs go on
+            Some(value) if is_env => {
+                let line = slice_of(self.text, entry.span).trim_end();
+                entry.doubt.is_some() && (line.ends_with('\\') || slice_of(self.text, value).starts_with('`'))
+            }
+            _ => slice_of(self.text, entry.span).trim_end().ends_with('\\'),
+        };
+        let has_open_end = matches!(self.settings.form, Form::Ini | Form::Env);
+        let Some(entry) = entries.get(at).filter(|_| has_open_end) else {
             return Ok(());
         };
         let before = at.checked_sub(1).and_then(|before| entries.get(before));
         let is_open = before.is_some_and(|before| before.span.end == entry.span.start && ends_open(before));
-        let is_long = has_lines && (ends_open(entry) || slice_of(self.text, entry.span).lines().count() > 1);
+        if let Some(problem) = self.open_quote(entry, entry.key).filter(|_| has_lines) {
+            return Err(problem);
+        }
+        let has_more = !is_env && slice_of(self.text, entry.span).lines().count() > 1;
+        let is_long = has_lines && (ends_open(entry) || has_more);
         if !is_open && !is_long {
             return Ok(());
         }
@@ -656,6 +699,13 @@ fn delete_entry(open: &Open, at: usize) -> Result<(String, Vec<Note>)> {
         &after,
         &all_lines(settings, reading, |number, _| number != at),
     )?;
+    if entry.has_other_name(text) {
+        let old = entry.value.map_or("", |value| slice_of(text, value));
+        notes.extend(
+            open.note_replaced(entry, old)
+                .map(|note| note.at(reading.place(entry.span))),
+        );
+    }
     if !open.has_twin(at) {
         notes.extend(open.users(at, "is gone, but this value uses it"));
     }
