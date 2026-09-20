@@ -329,7 +329,9 @@ impl<'text> Reading<'text> {
         let (end, next) = (line_end(self.text, stop + 1), next_line(self.text, stop + 1));
         let behind = slice(self.text, stop + 1, end);
         let last_line = slice(self.text, line_start_of_text(self.text, stop).max(inside), stop);
-        let doubt = if !behind.trim_start().is_empty() && !behind.trim_start().starts_with('#') {
+        let doubt = if behind.starts_with('#') {
+            Some("programs do not agree on a # directly behind the closing quote")
+        } else if !behind.trim_start().is_empty() && !behind.trim_start().starts_with('#') {
             Some("programs do not agree on text behind the closing quote")
         } else if last_line.len() < stop - inside && name_in_line(last_line).is_some_and(|rest| rest.trim().is_empty())
         {

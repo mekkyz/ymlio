@@ -387,3 +387,21 @@ fn a_quote_that_is_probably_never_closed_stops_a_change() {
         assert_eq!(place.read(".env"), after);
     }
 }
+
+#[test]
+fn a_sign_that_only_some_programs_take_for_a_comment_is_no_surprise() {
+    let place = Workplace::new(&[(".env", "")]);
+    for text in ["A=\"x\"#c\n", "A='x'#c\n"] {
+        place.write(".env", text);
+        let words = "programs do not agree on a # directly behind the closing quote";
+        place.run(&["set", ".env", "A", "y"]).says(2, &[words]);
+        assert_eq!(place.read(".env"), text);
+        assert_eq!(place.run(&["get", ".env", "A"]).says(0, &[words]).output, "x\n");
+    }
+    place.write(".env", "A=x#c\nB=x # c\n");
+    let note = "line 1: some programs start a comment at the # in the old value, and it is gone too";
+    place.run(&["set", ".env", "A", "y"]).says(0, &[note]);
+    let run = place.run(&["set", ".env", "B", "y"]);
+    assert!(!run.messages.contains("note"), "{}", run.messages);
+    assert_eq!(place.read(".env"), "A=y\nB=y # c\n");
+}

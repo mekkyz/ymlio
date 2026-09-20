@@ -406,7 +406,18 @@ impl<'text> Open<'text> {
                 "the old value went on to line {last}, also over a line that looks like another name"
             )));
         }
-        None
+        let signs: &[char] = match self.settings.form {
+            Form::Env => &['#'],
+            Form::Ini | Form::Npm => &['#', ';'],
+            Form::Python | Form::Git => return None,
+        };
+        let sign = old
+            .chars()
+            .find(|letter| signs.contains(letter))
+            .filter(|_| entry.quote.is_none())?;
+        Some(Note::new(format!(
+            "some programs start a comment at the {sign} in the old value, and it is gone too"
+        )))
     }
 
     /// One more line behind the last one of a list.
