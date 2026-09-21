@@ -473,7 +473,8 @@ impl<'text> Reading<'text> {
 /// The value without quotes and without a comment behind it.
 fn ini_value(value: &str, from: usize, form: Form) -> (Span, Option<char>, Option<&'static str>) {
     let whole = Span::new(from, from + value.len());
-    let is_start = |at: &usize| slice(value, 0, *at).ends_with([' ', '\t']);
+    // color = #fff
+    let is_start = |at: &usize| slice(value, 0, *at).ends_with([' ', '\t']) || *at == 0 && form == Form::Npm;
     let comment = value.match_indices([';', '#']).map(|(at, _)| at).find(is_start);
     if form == Form::Python {
         let doubt = "programs do not agree if the ; or # behind it starts a comment";
@@ -485,7 +486,9 @@ fn ini_value(value: &str, from: usize, form: Form) -> (Span, Option<char>, Optio
         let behind = slice(value, length + 2, value.len()).trim_start();
         if behind.is_empty() || behind.starts_with([';', '#']) {
             let inside = Span::new(from + 1, from + 1 + length);
-            return (inside, Some(quote), None);
+            let doubt = "npm takes the quotes as a part of the value if a comment is behind them";
+            let has_doubt = form == Form::Npm && !behind.is_empty();
+            return (inside, Some(quote), has_doubt.then_some(doubt));
         }
         return (
             whole,

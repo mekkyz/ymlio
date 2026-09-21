@@ -588,3 +588,30 @@ fn no_token_is_shown_unless_get_asks_for_it() {
         }
     }
 }
+
+#[test]
+fn an_empty_value_in_front_of_a_comment_is_right_or_explained() {
+    let place = Workplace::new(&[(".npmrc", ""), ("a.ini", "")]);
+    let quotes = "npm takes the quotes as a part of the value if a comment is behind them";
+    let taken = "some programs would take the comment for its value if it is empty";
+    for (file, before, value, after) in [
+        (".npmrc", "a=x ; c\n", "", Ok("a= ; c\n")),
+        (".npmrc", "a = x # c\n", "", Ok("a =  # c\n")),
+        (".npmrc", "a= # c\n", "y", Ok("a= y # c\n")),
+        (".npmrc", "a=;c\n", "y", Ok("a=y ;c\n")),
+        (".npmrc", "a=\"x\" ; c\n", "y", Err(quotes)),
+        ("a.ini", "a = x ; c\n", "", Err(taken)),
+        ("a.ini", "a = \"x\" ; c\n", "", Ok("a = \"\" ; c\n")),
+        ("a.ini", "a = #fff\n", "#000", Err("do not agree how the new value")),
+    ] {
+        place.write(file, before);
+        let run = place.run(&["set", file, "a", value]);
+        match after {
+            Ok(after) => assert_eq!((run.code, place.read(file).as_str()), (0, after), "{}", run.messages),
+            Err(words) => {
+                run.says(2, &[words]);
+                assert_eq!(place.read(file), before);
+            }
+        }
+    }
+}

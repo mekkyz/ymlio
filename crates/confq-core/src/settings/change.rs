@@ -365,13 +365,19 @@ impl<'text> Open<'text> {
             ));
         }
         let (written, mut notes) = self.settings.written(name, value)?;
+        if written.is_empty() && self.settings.form == Form::Ini && has_comment(self.text, entry) {
+            return Err(stop(
+                "some programs would take the comment for its value if it is empty",
+            ));
+        }
         if entry.quote.is_some() {
             notes.clear();
         }
         notes.extend(comment);
         // A= and then a comment
         let behind = slice(self.text, whole.end as usize, self.text.len());
-        let gap = if span.is_empty() && (behind.starts_with('#') || is_git && behind.starts_with(';')) {
+        let has_semicolon = matches!(self.settings.form, Form::Git | Form::Npm);
+        let gap = if span.is_empty() && (behind.starts_with('#') || has_semicolon && behind.starts_with(';')) {
             " "
         } else {
             ""
