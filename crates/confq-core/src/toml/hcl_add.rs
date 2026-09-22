@@ -3,7 +3,7 @@
 
 use super::data::Data;
 use super::edit::{Plan, Value, change, comma_behind, indent_of, root, wrapped};
-use super::hcl::{comments_end, ends_with_mark, is_name, written, written_key};
+use super::hcl::{check_keys, comments_end, ends_with_mark, is_calculated, is_name, key_in_path, written};
 use super::{Dialect, Hcl, Origin, Statement};
 use crate::change::{Action, Edit};
 use crate::lines::{first_break, is_blank_line, is_first_on_line, line_start_of_text, next_line, slice, text_start};
@@ -250,7 +250,8 @@ impl<'tree> Adding<'tree, '_> {
             None if steps.len() > 1 && !(is_item && steps.len() == 2) => return Err(unclear(&path, steps)),
             Some(Shape::Value) | None => {
                 let rest = steps.get(1..).unwrap_or_default();
-                let text = wrapped(rest, &value.text, written_key)?;
+                check_keys(rest)?;
+                let text = wrapped(rest, &value.text, key_in_path)?;
                 return Ok((New::Pair((*name).to_string(), text), steps.to_vec()));
             }
         };
@@ -499,10 +500,11 @@ pub(super) fn in_map(tree: &Tree, map: NodeId, steps: &[Step], value: &Value) ->
     else {
         return Err(Problem::new("no-place", "a map needs a key here", ""));
     };
-    let value = wrapped(rest, &value.text, written_key)?;
+    check_keys(steps)?;
+    let value = wrapped(rest, &value.text, key_in_path)?;
     let (open, close) = (span.start as usize + 1, span.end as usize - 1);
     let Some((key, last)) = tree.entries(map).last() else {
-        let pair = format!("{} = {value}", written_key(name));
+        let pair = format!("{} = {value}", key_in_path(name));
         let inside = slice(text, open, close);
         if !inside.contains('\n') {
             let gap = if inside.trim().is_empty() { "" } else { " " };
@@ -515,10 +517,10 @@ pub(super) fn in_map(tree: &Tree, map: NodeId, steps: &[Step], value: &Value) ->
     };
     let key_span = tree.node(key).span;
     let mut keys = tree.entries(map).map(|(key, _)| tree.raw(tree.node(key).span));
-    let name = if keys.all(|key| key.starts_with('"')) {
-        written(name, true)
+    let name = if keys.all(|key| key.starts_with('"')) && !is_calculated(name) {
+        written(name, false)
     } else {
-        written_key(name)
+        key_in_path(name)
     };
     let between = slice(text, key_span.end as usize, tree.node(last).span.start as usize);
     let mark = if between.trim_start().starts_with(':') {

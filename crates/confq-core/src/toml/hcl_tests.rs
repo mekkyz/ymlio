@@ -1059,3 +1059,58 @@ fn a_block_is_shown_with_what_stands_beside_its_braces() {
     }
     assert_eq!(value("a { # x\n  y = 2\n}\n", "a"), "y = 2\n");
 }
+
+#[test]
+fn a_key_with_an_expression_is_written_as_paths_shows_it() {
+    let creates = SetOptions {
+        read_as: ReadAs::LikeBefore,
+        creates_path: true,
+    };
+    let text = "locals {\n  a = {\n    b = 1\n  }\n}\n";
+    for (key, expected) in [
+        ("\"${var.n}\"", Ok("\"${var.n}\" = 2")),
+        ("\"${(var.n)}\"", Ok("\"${(var.n)}\" = 2")),
+        ("\"x-${var.n}\"", Ok("\"x-${var.n}\" = 2")),
+        ("\"(var.n)\"", Ok("(var.n) = 2")),
+        ("\"(old)\"", Ok("\"(old)\" = 2")),
+        ("\"$${x}\"", Ok("\"$${x}\" = 2")),
+        ("\"50%\"", Ok("\"50%\" = 2")),
+        ("\"(var.n)\".c", Ok("(var.n) = { c = 2 }")),
+        (
+            "\"${x\"",
+            Err("${x cannot be a key, because a ${ or %{ in it starts nothing"),
+        ),
+        (
+            "c.\"${x\"",
+            Err("${x cannot be a key, because a ${ or %{ in it starts nothing"),
+        ),
+    ] {
+        let new = set_in(Hcl::Terraform, text, (&format!("locals.a.{key}"), "2"), creates).map(|(text, _)| text);
+        match expected {
+            Ok(line) => assert_eq!(new, Ok(text.replace("b = 1", &format!("b = 1\n    {line}"))), "{key}"),
+            Err(words) => assert!(new.unwrap_err().contains(words), "{key}"),
+        }
+    }
+    // a file with such a key can be changed too
+    let text = "a = { \"$${x}\" = 1, b = 1 }\n";
+    let new = set_in(Hcl::Plain, text, ("a.b", "2"), SetOptions::default()).map(|(text, _)| text);
+    assert_eq!(new, Ok(text.replace("b = 1", "b = 2")));
+}
+
+#[test]
+fn json_gives_each_new_key_of_a_map_its_form() {
+    let text = "a \"b\" {\n  tags = {\n    x = 1\n  }\n}\n";
+    let new = "{\"tags\": {\"x\": 1, \"${f(y)}\": 2, \"g(y)\": 3, \"${var.n}\": 4, \"${(var.n)}\": 5}, \"o\": {\"(var.n)\": 6}}";
+    let expected = "a \"b\" {\n  tags = {\n    x = 1\n    f(y) = 2\n    \"g(y)\" = 3\n    \"${var.n}\" = 4\n    (var.n) = 5\n  }\n  o = { \"(var.n)\" = 6 }\n}\n";
+    let without_blanks = |text: &str| {
+        text.split(' ')
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (new, _) = set_in(Hcl::Plain, text, ("a.b", new), SetOptions::default()).unwrap();
+    assert_eq!(without_blanks(&new), without_blanks(expected), "{new}");
+    let both = "{\"tags\": {\"${f(y)}\": 2, \"f(y)\": 3}}";
+    let problem = set_in(Hcl::Plain, text, ("a.b", both), SetOptions::default()).unwrap_err();
+    assert!(problem.contains("the new value has the key f(y) twice"), "{problem}");
+}

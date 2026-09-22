@@ -109,7 +109,13 @@ fn of_tree(tree: &Tree, id: NodeId, path: &[String], places: &mut Vec<Place>) {
                 places.push((path.to_vec(), kind, span, String::new()));
             }
             for (key, value) in tree.entries(id) {
-                of_tree(tree, value, &below(path, tree.value(key)), places);
+                let name = tree.value(key);
+                let name = if has_template(&name) {
+                    name.into_owned()
+                } else {
+                    without_marks(&name)
+                };
+                of_tree(tree, value, &below(path, name), places);
             }
         }
         Kind::List => {
@@ -130,14 +136,15 @@ fn of_tree(tree: &Tree, id: NodeId, path: &[String], places: &mut Vec<Place>) {
                 Style::Literal => without_margin(&value).into(),
                 _ => value,
             };
-            let value = if is_plain {
-                value.replace("$${", "${").replace("%%{", "%{")
-            } else {
-                String::new()
-            };
+            let value = if is_plain { without_marks(&value) } else { String::new() };
             places.push((path.to_vec(), kind, node.span, value));
         }
     }
+}
+
+/// `$${` is a `${` that starts nothing.
+fn without_marks(text: &str) -> String {
+    text.replace("$${", "${").replace("%%{", "%{")
 }
 
 /// The two count the margin of `<<-` in other ways if a line has only blanks.

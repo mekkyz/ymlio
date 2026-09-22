@@ -1335,7 +1335,7 @@ impl Adding<'_, '_, '_> {
             return Ok(self.value.text.clone());
         };
         let key = if self.tree.is_hcl() {
-            hcl::written_key
+            hcl::key_in_path
         } else {
             written_key
         };

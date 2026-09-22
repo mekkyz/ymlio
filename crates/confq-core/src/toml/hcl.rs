@@ -1,10 +1,12 @@
 //! Reads HCL, the language of Terraform and OpenTofu, into the same tree. An expression such as `var.x` is one value as written.
 
+use super::hcl_replace::is_hcl_value;
 use super::reader::{Read, Reader, wrong};
 use super::scalar::unescaped;
 use super::{Dialect, Origin};
 use crate::lines::{line_end, line_start_of_text, lines, next_line, slice};
 use crate::path::{Path, Step};
+use crate::problem::{Problem, Result};
 use crate::text::{Span, offset};
 use crate::tree::{Kind, Node, NodeId, Style, TokenKind, Tree};
 use std::borrow::Cow;
@@ -80,12 +82,43 @@ pub(super) fn is_reference(text: &str) -> bool {
     is_right
 }
 
-/// A key of a map. `for` would start an expression.
+/// A key of a map. `for` would start an expression, and `${ }` is one in quotes too.
 pub(super) fn written_key(key: &str) -> String {
     if is_name(key) && key != "for" {
         key.to_string()
     } else {
-        written(key, true)
+        written(key, false)
+    }
+}
+
+/// True for a key such as `(var.x)`, which is calculated. `(old)` is more likely a text.
+pub(super) fn is_calculated(key: &str) -> bool {
+    let inside = key.strip_prefix('(').and_then(|key| key.strip_suffix(')'));
+    inside.is_some_and(|inside| inside.contains('.') && is_reference(inside))
+}
+
+/// A new key from a path, which has the form that `paths` shows.
+pub(super) fn key_in_path(key: &str) -> String {
+    if is_calculated(key) {
+        key.to_string()
+    } else {
+        written_key(key)
+    }
+}
+
+/// Stops at a `${` that nobody can read.
+pub(super) fn check_keys(steps: &[Step]) -> Result<()> {
+    let has_mistake = |key: &&str| key.contains(['$', '%']) && !is_hcl_value(&written(key, false));
+    match steps.iter().filter_map(Step::as_key).find(has_mistake) {
+        Some(key) => {
+            let message = format!("{key} cannot be a key, because a ${{ or %{{ in it starts nothing that HCL can read");
+            Err(Problem::new(
+                "wrong-key",
+                message,
+                "write $${ or %%{ if it is only a text",
+            ))
+        }
+        None => Ok(()),
     }
 }
 

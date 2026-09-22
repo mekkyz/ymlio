@@ -16,6 +16,7 @@ use crate::second_opinion;
 use crate::suggest::path_of;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::is_json;
+use std::collections::HashSet;
 
 /// JSON in the dialect of Terraform, where `"${var.x}"` is the expression `var.x`, as `--format json` writes it.
 pub(super) fn from_json(text: &str) -> Option<String> {
@@ -49,8 +50,10 @@ pub(crate) fn of_json(tree: &Tree, id: NodeId) -> String {
             let entry = |(key, value)| {
                 let key = tree.value(key);
                 // such as (var.name) = 1
-                let key = match hcl::only_expression(&key) {
+                let is_calculated = |key: &&str| !hcl::is_name(key) && !hcl::is_reference(key);
+                let key = match hcl::only_expression(&key).filter(is_calculated) {
                     Some(key) => key.to_string(),
+                    // Terraform refuses { var.name = 1 }
                     None => hcl::written_key(&key),
                 };
                 format!("{key} = {}", inside(value))
@@ -95,6 +98,10 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
     let Some(new_node) = new_node else {
         return Err(Problem::new("other-data", "the new value is empty", mistake()));
     };
+    if let Some(key) = key_there_twice(&new_tree, new_node) {
+        let message = format!("the new value has the key {} twice", new_tree.value(key));
+        return Err(Problem::new("double-key", message, "remove one of them"));
+    }
     if is_list {
         replacing.items(&place, new_node)?;
     } else {
@@ -127,6 +134,15 @@ pub(super) fn replace(tree: &Tree, path: &Path, old: NodeId, value: &str, read_a
         changes: vec![change(path, Action::Replace(new.text))],
         notes: if text == tree.text() { Vec::new() } else { notes },
         text,
+    })
+}
+
+/// `f(x)` and `"f(x)"` cannot be told apart in a path.
+fn key_there_twice(tree: &Tree, id: NodeId) -> Option<NodeId> {
+    tree.below(id).find_map(|map| {
+        let mut known = HashSet::new();
+        let mut keys = tree.entries(map).map(|(key, _)| key);
+        keys.find(|key| !known.insert(tree.value(*key)))
     })
 }
 
@@ -258,12 +274,35 @@ impl Replacing<'_, '_> {
         let names = |tree: &Tree, map| tree.entries(map).map(|(key, _)| tree.value(key).into_owned()).collect();
         let old: Vec<String> = self.now(|tree| Ok(names(tree, tree.find(0, path)?.value)))?;
         for (key, value) in self.new.entries(new) {
-            let here = path.join(Step::Key(self.new.value(key).into_owned()));
-            self.entry(&here, value, old.iter().any(|old| *old == self.new.value(key)))?;
+            let name = self.new.value(key);
+            let is_there = old.iter().any(|old| *old == name);
+            let here = path.join(Step::Key(name.to_string()));
+            self.entry(&here, value, is_there)?;
+            if !is_there {
+                self.keep_form(&here, key)?;
+            }
         }
         let kept: Vec<String> = names(self.new, new);
         for name in old.into_iter().filter(|name| !kept.contains(name)) {
             self.delete(&path.join(Step::Key(name)))?;
+        }
+        Ok(())
+    }
+
+    /// A path does not tell the text `"f(x)"` from the expression `f(x)`.
+    fn keep_form(&mut self, path: &Path, key: NodeId) -> Result<()> {
+        let wanted = self.new.raw(self.new.node(key).span);
+        let is_text = |raw: &str| raw.starts_with('"') || hcl::is_name(raw);
+        let span = self.now(|tree| {
+            let found = tree.find(0, path).ok().and_then(|found| found.key);
+            let span = found.map(|key| tree.node(key).span);
+            Ok(span.filter(|span| is_text(tree.raw(*span)) != is_text(wanted)))
+        })?;
+        if let Some(span) = span {
+            // the = stays below the others
+            let width = (span.end - span.start) as usize;
+            self.text
+                .replace_range(span.start as usize..span.end as usize, &format!("{wanted:<width$}"));
         }
         Ok(())
     }
