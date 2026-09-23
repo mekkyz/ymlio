@@ -170,7 +170,13 @@ pub(crate) fn set_in_hcl(dialect: Dialect, text: &str, path: &Path, value: &str,
             return hcl_replace::replace(&tree, path, found.value, value, options.read_as);
         }
         Ok(found) => {
+            let typed = value;
             let value = new.value(&tree, path, Some(found.value))?;
+            let is_map = value.entries.as_ref().is_some_and(|entries| !entries.is_empty());
+            // somebody who types line breaks has given the form
+            if is_map && !typed.trim().contains('\n') && has_lines(&tree, found.value) {
+                return hcl_replace::replace(&tree, path, found.value, typed, options.read_as);
+            }
             if tree.node(found.value).is_collection() && tree.origin(found.value) != Some(Origin::Inline) {
                 let message = format!(
                     "{} is more than one block, and only a single one can be replaced",
@@ -196,6 +202,13 @@ pub(crate) fn set_in_hcl(dialect: Dialect, text: &str, path: &Path, value: &str,
         expected,
     };
     prove(&tree, plan)
+}
+
+/// True for a map in braces with each entry on a line of its own.
+fn has_lines(tree: &Tree, id: NodeId) -> bool {
+    let mut entries = tree.entries(id).peekable();
+    let is_first = |key: NodeId| is_first_on_line(tree.text(), tree.node(key).span.start as usize);
+    tree.origin(id) == Some(Origin::Inline) && entries.peek().is_some() && entries.all(|(key, _)| is_first(key))
 }
 
 /// True for a whole table, and for a map or a list from JSON or YAML in place of another one. What is typed as TOML has its form already.

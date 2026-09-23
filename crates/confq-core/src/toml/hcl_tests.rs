@@ -1114,3 +1114,36 @@ fn json_gives_each_new_key_of_a_map_its_form() {
     let problem = set_in(Hcl::Plain, text, ("a.b", both), SetOptions::default()).unwrap_err();
     assert!(problem.contains("the new value has the key f(y) twice"), "{problem}");
 }
+
+#[test]
+fn a_new_map_keeps_the_lines_of_the_old_one() {
+    const TAGS: &str = "a \"b\" {\n  tags = {\n    Name = \"x\" # stays\n    # who pays\n    Team = \"ops\"\n  }\n  size = { x = 1 }\n}\n";
+    for (at, new, old, expected) in [
+        ("tags", "{ Name = \"x\", Team = \"web\" }", "\"ops\"", "\"web\""),
+        (
+            "tags",
+            "{\"Name\": \"x\", \"Env\": \"test\"}",
+            "    # who pays\n    Team = \"ops\"\n",
+            "    Env  = \"test\"\n",
+        ),
+        // somebody has given the form
+        (
+            "tags",
+            "{\n    Name = \"y\"\n  }",
+            "\"x\" # stays\n    # who pays\n    Team = \"ops\"",
+            "\"y\"",
+        ),
+        ("size", "{ x = 2, y = 3 }", "{ x = 1 }", "{ x = 2, y = 3 }"),
+    ] {
+        let new = set_in(Hcl::Plain, TAGS, (&format!("a.b.{at}"), new), SetOptions::default());
+        assert_eq!(new.map(|(text, _)| text), Ok(TAGS.replace(old, expected)));
+    }
+    for (new, form) in [("{}", "tags = {}\n"), ("merge(var.a, {})", "tags = merge(var.a, {})\n")] {
+        let options = SetOptions {
+            read_as: ReadAs::Yaml,
+            creates_path: false,
+        };
+        let (new, notes) = set_in(Hcl::Plain, TAGS, ("a.b.tags", new), options).unwrap();
+        assert!(new.contains(form) && notes[0].contains("2 comments"), "{new} {notes:?}");
+    }
+}
