@@ -173,6 +173,9 @@ Quotes that are there stay. For new quotes, a note says that `docker run --env-f
 form, as for a value with `'` and `"` in it, nothing is written. A line that programs read in different ways, such as `A="b"c`, is not
 changed either. `get` shows the text in the file, and one note if programs make something else of it.
 
+A new value stands directly behind the `=`, also in place of `A= b`, because bash runs that `b` as a command and shows it in its error. If a
+quote is probably never closed, `set` and `delete` stop and name the lines, because the names below it would be a part of the value.
+
 ## In a script
 
 The modules for [Python](python.md) and [JavaScript](javascript.md) read and change `.env` files too. A number such as `8080` is written as
