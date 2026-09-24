@@ -23,6 +23,11 @@ pub(crate) fn is_key(tree: &Tree, id: NodeId) -> bool {
     map.is_some_and(|map| tree.entries(map).any(|(key, _)| key == id))
 }
 
+/// True for the value of `name`, which is never a password.
+pub(crate) fn is_name_of(tree: &Tree, id: NodeId) -> bool {
+    path_of(tree, id).steps().last().and_then(Step::as_key) == Some("name")
+}
+
 /// True only where a program looks for the name of an entry. Any other value with the same text could be a password.
 pub(crate) fn names_entry(tree: &Tree, id: NodeId, around: Option<&str>) -> bool {
     let path = path_of(tree, id);

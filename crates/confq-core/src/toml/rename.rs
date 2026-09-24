@@ -6,6 +6,7 @@ use super::scalar::{Quotes, written, written_key};
 use super::{Statement, parse_toml};
 use crate::change::{Action, Edit};
 use crate::editor::Done;
+use crate::mentions::{is_key, is_name_of};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::rename::{note_about, shown};
@@ -114,17 +115,19 @@ fn key_like(old: &str, name: &str) -> String {
     }
 }
 
-/// True for the name itself, and in `[features]` of a `Cargo.toml` also for `dep:name`, `name/std` and `name?/std`.
+/// True for a key and the value of `name`, and in `[features]` of a `Cargo.toml` also for `dep:name`, `name/std` and `name?/std`.
 pub(super) fn means(tree: &Tree, id: NodeId, name: &str) -> bool {
     if tree.node(id).kind != Kind::Scalar {
         return false;
     }
     let text = tree.value(id);
-    text == name
-        || package_of(&text) == name && {
-            let path = path_of(tree, id);
-            path.steps().first().and_then(|step| step.as_key()) == Some("features")
-        }
+    if package_of(&text) != name && text != name {
+        return false;
+    }
+    let path = path_of(tree, id);
+    let is_feature = path.steps().first().and_then(|step| step.as_key()) == Some("features");
+    // the note would tell what any other value is, also a password
+    is_feature || text == name && (is_key(tree, id) || is_name_of(tree, id))
 }
 
 /// The package that a feature such as `dep:name`, `name/std` or `name?/std` is about.

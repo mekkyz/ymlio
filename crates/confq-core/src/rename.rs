@@ -7,6 +7,7 @@ use crate::expected::{Checked, Expected, Item};
 use crate::find::plural;
 use crate::json;
 use crate::lines::slice;
+use crate::mentions::{is_key, is_name_of, key_around, names_entry};
 use crate::parser::LONGEST_KEY;
 use crate::path::{Path, Step};
 use crate::problem::{Advice, Note, Problem, Result};
@@ -351,8 +352,15 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
     // the same key a second time in its map is no other place
     let twice = |key: &Key| tree.entries(key.map).map(|(key, _)| key).collect::<Vec<_>>();
     let left_out: HashSet<NodeId> = keys.iter().flat_map(twice).collect();
-    let name = tree.value(keys.first()?.id);
-    let is_name = |id: NodeId| tree.node(id).kind == Kind::Scalar && tree.value(id) == name && !left_out.contains(&id);
+    let first = keys.first()?;
+    let name = tree.value(first.id);
+    let path = path_of(tree, first.id);
+    // the note would tell what any other value is, also a password
+    let can_be_told = |id: NodeId| is_key(tree, id) || is_name_of(tree, id) || names_entry(tree, id, key_around(&path));
+    let is_name = |id: NodeId| {
+        let is_same = tree.node(id).kind == Kind::Scalar && tree.value(id) == name;
+        is_same && !left_out.contains(&id) && can_be_told(id)
+    };
     let names = tree.roots().flat_map(|root| tree.below(root));
     note_about((tree, after), &name, names.filter(|id| is_name(*id)))
 }
@@ -635,9 +643,9 @@ mod tests {
         let text = "s:\n  web: {}\n  db:\n    needs: [web]\nnets: {web: 1}\nx: a web\n";
         let expected = "# line 4, column 13: web is also at s.db.needs[0], nets.web\n";
         assert!(rename(text, &["s.web"], "front").ends_with(expected));
-        let many = rename("a: 1\nb: [a, a, a, a, a, a, a]\n", &["a"], "z");
+        let many = rename("a: 1\nneeds: [a, a, a, a, a, a, a]\n", &["a"], "z");
         assert!(
-            many.ends_with("a is also at b[0], b[1], b[2], b[3], b[4] and in 2 more places\n"),
+            many.ends_with("a is also at needs[0], needs[1], needs[2], needs[3], needs[4] and in 2 more places\n"),
             "{many}"
         );
         // the path after the change
