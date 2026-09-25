@@ -41,6 +41,7 @@ mod layout;
 mod lines;
 pub mod lint;
 pub mod markdown;
+mod mentions;
 mod merge;
 mod move_entry;
 mod names;

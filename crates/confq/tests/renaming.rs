@@ -294,10 +294,34 @@ fn a_whole_path_is_no_new_name() {
 #[test]
 fn many_files_get_only_a_few_notes() {
     let names: Vec<String> = (1..=8).map(|number| format!("many/{number}.yml")).collect();
-    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "a: 1\nb: a\n")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "a: 1\nneeds: a\n")).collect();
     let ran = Workplace::new(&files).run(&["rename", "many", "a", "z", "-n"]);
     ran.says(0, &["note: 3 more files with the old name in other places\n"]);
-    assert_eq!(ran.messages.matches("a is also at b").count(), 5, "{}", ran.messages);
+    assert_eq!(
+        ran.messages.matches("a is also at needs").count(),
+        5,
+        "{}",
+        ran.messages
+    );
+}
+
+/// Whoever reads that `web` is also at `password` knows the password.
+#[test]
+fn no_note_about_an_old_name_tells_what_a_value_is() {
+    let yaml = "services:\n  web: {}\n  db:\n    depends_on: [web]\n    user: web\n    command: [web]\nnets: {web: {name: web}}\npassword: web\n";
+    let json = "{\n  \"web\": 1,\n  \"needs\": [\"web\"],\n  \"password\": \"web\"\n}\n";
+    let place = Workplace::new(&[("a.yml", yaml), ("a.json", json)]);
+    for (file, path, expected) in [
+        (
+            "a.yml",
+            "services.web",
+            "web is also at services.db.depends_on[0], nets.web, nets.web.name, nothing",
+        ),
+        ("a.json", "web", "web is also at needs[0], nothing"),
+    ] {
+        let run = place.run(&["rename", file, path, "front"]);
+        run.says(0, &[expected]);
+    }
 }
 
 #[test]
