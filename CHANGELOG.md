@@ -206,6 +206,8 @@ names in a template, the exit code of `lint` for most Markdown files, and the co
 - If the colon is missing in the first line of a file, as in `apiVersion v2`, the first possible repair writes it. Before, it removed the line.
 - If a file is broken, the message shows no line that could be a password: one with a word such as `password`, `token` or `secret` in it, in the
   line above or in a key around it. Before, the possible repair showed the whole line.
+- After `rename`, the note about the old name only names keys, and places where a name belongs, such as `depends_on`. Before, it also named
+  any value with the same text, and so it could tell what a password is.
 - `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.
