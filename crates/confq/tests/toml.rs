@@ -299,6 +299,24 @@ fn the_flags_of_version_1_3_work_or_say_why_not() {
     assert_eq!(place.read("broken.toml"), "a = [\n");
 }
 
+/// Below a comment, `[server` looks like the start of a list in YAML.
+#[test]
+fn a_broken_toml_file_is_never_repaired_as_yaml() {
+    for text in [
+        "# x\n[server\nport = 80\n",
+        "\n[server\nport = 80\n",
+        "# x\na = [1, 2\n",
+        "# x\nname\n",
+    ] {
+        let place = Workplace::new(&[("x.toml", text)]);
+        let repair = place.run(&["lint", "x.toml", "--repair"]);
+        repair.says(1, &["x.toml: no repair is known, nothing was written"]);
+        assert_eq!(place.read("x.toml"), text);
+        let plain = place.run(&["lint", "x.toml"]);
+        assert!(!plain.output.contains("repair:") && !plain.messages.contains("repair:"));
+    }
+}
+
 #[test]
 fn a_package_has_the_same_path_in_every_form() {
     let python = "[project]\ndependencies = [\"click>=8\", \"rich\"]\n";
