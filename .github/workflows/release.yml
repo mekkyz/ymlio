@@ -90,8 +90,21 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: again, path: again }
       - name: Both builds must be the same
-        # The crate lists (sbom) contain the build time.
-        run: diff <(grep -v sbom files/checksums.txt) <(grep -v sbom again/checksums.txt)
+        # The crate lists (sbom) contain the build time, and the two programs for Windows can be in any order.
+        run: |
+          content() (
+            cd "$1"
+            grep -v -e sbom -e windows checksums.txt
+            for zip in *windows*.zip; do
+              unzip -Zs "$zip" | sort
+              unzip -q "$zip" -d "$RUNNER_TEMP/$1"
+            done
+            cd "$RUNNER_TEMP/$1"
+            find . -type f -exec sha256sum {} + | sort -k 2
+          )
+          content files > "$RUNNER_TEMP/first.txt"
+          content again > "$RUNNER_TEMP/second.txt"
+          diff "$RUNNER_TEMP/first.txt" "$RUNNER_TEMP/second.txt"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with: { subject-checksums: files/checksums.txt }
 
