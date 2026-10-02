@@ -9,9 +9,9 @@ use crate::output::{is_person_reading, say};
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, open};
 use clap::ArgMatches;
-use confq_core::is_markdown_name;
 use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
+use confq_core::{is_markdown_name, is_toml_name};
 use std::path::Path;
 
 /// The flags of `confq FILE`.
@@ -172,6 +172,12 @@ fn unknown_command(name: &str, arguments: &[String]) -> Failure {
         .map(|(command, _)| *command);
     if let Some(command) = other {
         let failure = Failure::wrong_use(format!("there is no command {name}"));
+        // a TOML file cannot be opened or patched yet
+        let command = match command {
+            "" if arguments.get(1).is_some_and(|file| is_toml_name(file)) => "paths",
+            "patch" if arguments.get(1).is_some_and(|file| is_toml_name(file)) => "set",
+            _ => command,
+        };
         let words: Vec<_> = arguments.iter().skip(1).map(|word| shell_word(word)).collect();
         let words: Vec<_> = [PROGRAM.name(), command]
             .into_iter()

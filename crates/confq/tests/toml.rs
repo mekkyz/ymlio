@@ -153,11 +153,22 @@ fn three_toml_files_are_merged_by_their_lines_as_before() {
     ];
     let place = Workplace::new(&files);
     let ran = place.run(&["merge", "base.toml", "ours.toml", "theirs.toml"]);
-    ran.says(0, &["git joined the lines, and confq could not check them"]);
+    ran.says(
+        0,
+        &["git joined the lines, and confq could not check them: this is TOML, and merge does not know it yet\n"],
+    );
     assert_eq!(ran.output, "[a]\nx = 2\ny = 1\nz = 2\n");
     let ran = place.run(&["merge", "base.toml", "ours.toml", "other.toml"]);
-    ran.says(1, &["a conflict is left"]);
+    ran.says(
+        1,
+        &["a conflict is left: this is TOML, and merge does not know it yet\n"],
+    );
     assert!(ran.output.contains("<<<<<<<"), "{}", ran.output);
+    for (word, tip) in [("insert", "confq set base.toml"), ("view", "confq paths base.toml")] {
+        place
+            .run(&[word, "base.toml"])
+            .says(2, &[&format!("did you mean {tip}\n")]);
+    }
 }
 
 #[test]
