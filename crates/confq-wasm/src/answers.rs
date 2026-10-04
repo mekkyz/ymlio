@@ -8,8 +8,8 @@ use confq_core::lint::{Rule, lint};
 use confq_core::preview::{Preview, Row, Side};
 use confq_core::text::{Lines, visible};
 use confq_core::{
-    File, NodeId, Note, Path, Place, Plan, Problem, PutBackOptions, SplitOptions, Step, TokenKind, Tree, is_yaml_name,
-    parse,
+    File, Json, NodeId, Note, Path, Place, Plan, Problem, PutBackOptions, SplitOptions, Step, TokenKind, Tree,
+    is_yaml_name, parse, parse_as,
 };
 use std::collections::HashMap;
 
@@ -31,7 +31,9 @@ pub fn look(text: &str, name: &str, before: &str, at: Option<&str>) -> String {
     let wanted = at.and_then(|at| at.parse().ok());
     let wanted = wanted.filter(|at| tree.find(0, at).is_ok() && !has_several_documents(&tree));
     let at = wanted.unwrap_or_else(|| usual_place(&tree));
-    let plan = broken.is_none().then(|| plan(&tree, &at));
+    // the parts are YAML files here, and they cannot hold comments with //
+    let comments = parse_as(text, Json::of_name(name)).for_yaml_parts().err();
+    let plan = broken.is_none().then(|| comments.map_or_else(|| plan(&tree, &at), Err));
     let refused = plan.as_ref().and_then(|plan| plan.as_ref().err());
     let plan = plan.as_ref().and_then(|plan| plan.as_ref().ok());
     let (findings, remark) = findings(text, &units);
@@ -695,6 +697,22 @@ mod tests {
     fn nothing_unseen_is_hidden_from_people() {
         let answer = look_at("\"a\\u202Eb\": 1\nc: 2\n", "a.yml", "");
         assert!(!answer.contains('\u{202e}'), "{answer}");
+    }
+
+    #[test]
+    fn json_with_comments_is_refused_as_in_the_program() {
+        for text in [
+            "{\n  // x\n  \"a\": {\"b\": 1}\n}\n",
+            "{\n  \"a\": {\"b\": 1, // x\n  \"c\": 2}\n}\n",
+        ] {
+            let answer = look(text, "tsconfig.json", text, None);
+            assert!(
+                answer.contains("this is JSON with comments, and its parts would be YAML"),
+                "{answer}"
+            );
+        }
+        let plain = look("{\"a\": {\"b\": 1}}", "a.json", "", None);
+        assert!(!plain.contains("JSON with comments"), "{plain}");
     }
 
     #[test]
