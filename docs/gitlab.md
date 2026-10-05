@@ -1,4 +1,4 @@
-# Check and change YAML files in GitLab
+# Check and change YAML, JSON and TOML files in GitLab
 
 A job with confq finds broken files and values that programs read differently, and the merge request shows which findings are new.
 
@@ -21,6 +21,7 @@ lint-yaml:
 - The job also runs for the default branch, because GitLab compares the two reports. Lines above a finding do not make it a new one.
 - It fails if there is a finding. If your files still have old ones, add `allow_failure: {exit_codes: 1}`. A file that cannot be opened
   gives 2 and still stops the pipeline.
+- The `.` means all `.yml` and `.yaml` files. For others, add a pattern such as `'**/*.json'` or `'**/*.toml'`.
 - Start it at the top of the repository, because GitLab wants the paths from there. `--ignore boolean-word` turns a [rule](lint.md) off.
 - If your runner cannot load images from `ghcr.io`, take `image: python:3-alpine` and `before_script: [pip install confq-cli==1.5.0]`.
 

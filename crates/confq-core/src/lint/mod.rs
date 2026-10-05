@@ -114,7 +114,7 @@ pub enum Rule {
     ExtraComma,
     /// A comment in a file such as `package.json`.
     CommentInJson,
-    /// This is not valid YAML or JSON.
+    /// This is not valid YAML, JSON or TOML.
     Syntax,
 }
 
@@ -176,7 +176,7 @@ impl Rule {
             Rule::InvisibleCharacter => "An invisible character",
             Rule::ExtraComma => "A comma behind the last entry in JSON",
             Rule::CommentInJson => "A comment in a file such as package.json",
-            Rule::Syntax => "This is not valid YAML or JSON",
+            Rule::Syntax => "This is not valid YAML, JSON or TOML",
         }
     }
 

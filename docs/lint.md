@@ -380,8 +380,8 @@ In other JSON files comments are not reported.
 
 ## syntax
 
-The file is not valid YAML, so no program can read it. A file that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML
-in it is reported too. `lint` shows a possible repair with it:
+No program can read this file. One that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML in it is reported too, and
+one that ends with `.toml` has to be [TOML](toml.md#what-does-not-work-yet). For YAML and JSON, `lint` shows a possible repair with it:
 
 <!-- file: syntax.yml -->
 ```yaml

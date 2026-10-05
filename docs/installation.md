@@ -179,4 +179,4 @@ You can also [build the same file yourself or look for known vulnerabilities](..
 
 ---
 
-Next: [your first split in ten minutes](first-steps.md)
+Next: [first steps in ten minutes](first-steps.md)

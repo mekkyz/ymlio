@@ -33,7 +33,7 @@ It also finds a name that is nowhere in the file, where the program refuses that
 
 An object of Kubernetes without a name is found too. Only a Pod or a Job that is alone in its file can have none, because many programs start one from a file. Nothing is missing in patches of Kustomize, in tests of kuttl and Chainsaw, and where ytt adds something.
 
-A comment such as `# confq: ignore unknown-key` allows a finding, as for lint.
+A comment such as `# confq: ignore unknown-key` allows a finding, as for lint, and in JSON `// confq: ignore unknown-key`.
 
 If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. The exit code is 1 if something does not fit, so a build server can stop there.
 

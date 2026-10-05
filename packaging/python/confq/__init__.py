@@ -40,7 +40,7 @@ class Note(SimpleNamespace):
 
 
 def open(file: Union[str, "os.PathLike[str]"]) -> "Config":
-    """Reads a YAML file, or a TOML file such as Cargo.toml. It stays as it is until save."""
+    """Reads a YAML, JSON or TOML file. It stays as it is until save."""
     name = os.fspath(file)
     try:
         with io.open(name, "rb") as opened:

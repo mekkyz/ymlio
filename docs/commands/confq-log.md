@@ -7,7 +7,7 @@ confq log FILE [PATH] [OPTIONS]
 confq log FILE:LINE[:COLUMN] [OPTIONS]
 ```
 
-Lists the commits that changed the value at `PATH`, or the values below it, the newest one first. Commits that only sorted or formatted the file are left out. It goes on if a key or the file had another name before, and if the value came from another YAML file. These steps are guesses, and each one says so.
+Lists the commits that changed the value at `PATH`, or the values below it, the newest one first. Commits that only sorted or formatted the file are left out. It goes on if a key or the file had another name before, and if the value came from another file. These steps are guesses, and each one says so.
 
 Without `PATH`, each value of the file is listed with its last change. A value that was removed is not in this list. With `''` as `PATH`, every change of the whole file is listed.
 
@@ -77,7 +77,7 @@ confq log compose.yml '' --since yesterday   # every change of the file
 ```
 
 The guide shows how it follows a value when the file was sorted, renamed or split:
-[Find out who changed a YAML value in git](../log.md).
+[Find out who changed a value in git](../log.md).
 
 ## Flags
 

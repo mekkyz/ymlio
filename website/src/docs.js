@@ -54,7 +54,7 @@ const withLinks = (markdown, { root, file, known, pageOf, site, isPlain }) =>
 const spoken = (markdown) =>
   markdown
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[`*]/g, "")
+    .replace(/`([^`]*)`|\*/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 

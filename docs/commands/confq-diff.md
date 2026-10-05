@@ -16,7 +16,7 @@ With `--no-values`, only the paths are shown, as for the public log of a build s
 
 A `.toml` file is read as TOML, and a pipe is read like the other file.
 
-`git diff` can use it for YAML files. Put the line `*.yml diff=confq` into the file `.gitattributes` and run this once:
+`git diff` can use it too. Put a line such as `*.yml diff=confq` or `*.json diff=confq` into the file `.gitattributes` and run this once:
 
 ```text
 git config diff.confq.command 'confq diff --'
@@ -90,7 +90,7 @@ In bash and zsh, two outputs can be compared without writing them to files first
 confq diff <(helm template old) <(helm template new)
 ```
 
-How to use it for every `git diff` is in the guide: [Compare two YAML files by meaning](../diff.md#in-git-diff).
+How to use it for every `git diff` is in the guide: [Compare two files by meaning](../diff.md#in-git-diff).
 
 ## Flags
 

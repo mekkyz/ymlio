@@ -40,7 +40,7 @@ npm test --prefix website
 
 Each pull request runs these tests ([test.yml](../.github/workflows/test.yml)), and every push to `main` puts the site online
 ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has to be the source under "Pages" in the settings of the
-repository, and `confq.dev` the domain. The old address, `mekkyz.github.io/confq`, leads there.
+repository, and `confq.dev` the domain. The address that GitHub gives, `mekkyz.github.io/confq`, leads there.
 
 ## Another address
 

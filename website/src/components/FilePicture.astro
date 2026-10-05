@@ -24,7 +24,7 @@ volumes:
 const cut = [
   ["compose.yml", "# The shop\nservices:"],
   ["web.yml", '  web:\n    image: nginx:1.29   # the page\n    ports: ["80:80"]\n    environment:\n      TZ: Europe/Berlin\n      DEBUG: no'],
-  ["db.yml", "  # the nightly backup needs this name\n  db:\n    image: 'postgres:17'\n    volumes:\n      - data:/var/lib/postgresql/data"],
+  ["db.yml", "  # the nightly backup needs this name\n  db:\n    image: 'postgres:18'\n    volumes:\n      - data:/var/lib/postgresql/data"],
   ["compose.yml", "volumes:\n  data: {}"],
 ];
 const kinds = /(?<comment>#.*$)|(?<key>[\w-]+(?=:( |$)))|(?<text>["'][^"']*["']|(?<=(: |- ))[^\s"'[{].*?(?= {3}#|$))/g;
@@ -40,7 +40,7 @@ const wordsOf = (line) => {
 };
 const parts = isCut ? cut : [["compose.yml", whole]];
 const label = isCut
-  ? "compose.yml is cut into its parts: web.yml with one changed line, db.yml, and the rest."
+  ? "compose.yml is cut into its parts: web.yml, db.yml with one changed line, and the rest."
   : `The command ${command} changes one line of compose.yml, the image nginx:1.27 to nginx:1.29. Every other line and all comments stay.`;
 ---
 
@@ -50,7 +50,7 @@ const label = isCut
     <div class="part">
       <span class="name">{name}</span>
       {text.split("\n").map((line) => (
-        <div class:list={["line", { changed: line.includes("nginx") }]}>
+        <div class:list={["line", { changed: line.includes(isCut ? "postgres" : "nginx") }]}>
           {wordsOf(line).map(([word, kind]) =>
             !isCut && word === "nginx:1.29" ? (
               <span class="text swap"><span class="old">nginx:1.27</span><span class="new">{word}</span></span>

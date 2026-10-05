@@ -1,6 +1,7 @@
-# Your first split in ten minutes
+# First steps in ten minutes
 
-Here you take a small Docker Compose file apart with confq, change one part, add another one and put everything back together.
+Here you change a value in a small Docker Compose file with confq, take the file apart, find a mistake in a part and put everything back
+together.
 
 At the end you have a git folder in which a commit stops if the file and its parts do not match. You need a terminal, and `git` for the
 last step.
