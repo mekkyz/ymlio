@@ -115,8 +115,10 @@ Tags:
 - cli
 - docker-compose
 - helm
+- json
 - kubernetes
 - linter
+- toml
 - yaml
 ReleaseNotesUrl: {repository}/releases/tag/v{version}
 Documentations:

@@ -428,3 +428,20 @@ fn the_tab_key_knows_the_languages() {
         }
     }
 }
+
+/// The repairs are for YAML and JSON, and a line of another language can look like a mistake in YAML.
+#[test]
+fn no_other_language_gets_a_repair_for_yaml() {
+    let files = [
+        ("x.toml", "# x\n[server\nport = 80\n"),
+        ("x.tf", "# x\n[server\nport = 80\n"),
+        ("x.ini", "# x\n[server\nport = 80\n"),
+        (".env", "# x\n[server\nPORT=80\n"),
+    ];
+    let place = Workplace::new(&files);
+    for (name, text) in files {
+        let run = place.run(&["lint", name, "--repair"]);
+        assert!(!run.messages.contains("# before it"), "{name}: {}", run.messages);
+        assert_eq!(place.read(name), text, "{name}: {}", run.messages);
+    }
+}

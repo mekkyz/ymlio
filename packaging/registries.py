@@ -100,7 +100,7 @@ def npm(version, programs, output):
         # npx only starts a package with two commands if both are the same file
         bin=dict.fromkeys((NAME, OLD_NAME), f"bin/{NAME}.js"),
         engines={"node": ">=18"},
-        keywords=["yaml", "split", "combine", "lint", "cli"],
+        keywords=["yaml", "json", "toml", "config", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
     for name in files:

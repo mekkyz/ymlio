@@ -1,14 +1,14 @@
 # Documentation
 
 confq changes YAML, JSON and TOML files without touching anything else in them. It also finds mistakes,
-takes big YAML files apart and merges in git. In TOML files, [some commands do not work yet](toml.md#what-does-not-work-yet).
+takes big YAML and JSON files apart and merges in git. In TOML files, [some commands do not work yet](toml.md#what-does-not-work-yet).
 
-New here? Start with [your first split](first-steps.md), or try it in the [playground](https://confq.dev/playground/).
+New here? Start with the [first steps](first-steps.md), or try it in the [playground](https://confq.dev/playground/).
 
 ## Start
 
 - [Install confq](installation.md): on Linux, macOS or Windows
-- [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
+- [First steps in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
 - [How confq keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
 - [Why not yq? A comparison with numbers](comparison.md): what confq and other tools do with the same real files
 
@@ -25,8 +25,8 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
-- [Change a YAML file from Python](python.md): your script should change a value and keep the comments
-- [Change a YAML file from JavaScript](javascript.md): the same for a script that runs with Node
+- [Change a YAML, JSON or TOML file from Python](python.md): your script should change a value and keep the comments
+- [Change a YAML, JSON or TOML file from JavaScript](javascript.md): the same for a script that runs with Node
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
 - [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there

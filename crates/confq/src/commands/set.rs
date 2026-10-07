@@ -53,7 +53,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes"))
+        .arg(yaml_file().help("The file, a folder or a pattern in quotes"))
         .arg(
             Arg::new("words")
                 .value_names(["PATH", "VALUE"])

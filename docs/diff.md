@@ -1,6 +1,6 @@
-# Compare two YAML files by meaning, also in git diff
+# Compare two YAML, JSON or TOML files by meaning, also in git diff
 
-`confq diff` shows which values are different in two YAML files. Lines that only moved, comments and quotes do not count.
+`confq diff` shows which values are different in two YAML, JSON or TOML files. Lines that only moved, comments and quotes do not count.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -75,7 +75,8 @@ $ cat compose.new.yml | confq diff compose.yml -
 
 ## In git diff
 
-Git can call `confq diff` for YAML files. In your repository, `.gitattributes` says for which files, and `git config` says what to call:
+Git can call `confq diff` for YAML, JSON and TOML files. In your repository, `.gitattributes` says for which files, and `git config` says
+what to call:
 
 <!-- run
 git init -q
@@ -94,7 +95,7 @@ confq diff compose.yml
 ```
 
 Commit `.gitattributes`. The setting of `git config` is only on your computer, so everybody else sees the usual diff until they set it too.
-For `.yaml` files add a second line, and for TOML the line `*.toml diff=confq`.
+For `.yaml`, `.json` and `.toml` files add a line each, such as `*.toml diff=confq`.
 
 `git diff --no-ext-diff` shows the lines again. `git log -p` always shows lines, unless you add `--ext-diff`. `git diff` itself never passes
 on the exit code of `confq diff`, so in a script call `confq diff` directly.

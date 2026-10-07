@@ -108,8 +108,8 @@ nfpms:
     vendor: mekkyz
     description: |-
       Change YAML, JSON and TOML files without touching anything else in them
-      confq changes values, finds mistakes, takes big YAML files apart and merges
-      in git. Comments, blank lines and the order stay where they are.
+      confq changes values, finds mistakes, takes big YAML and JSON files apart and
+      merges in git. Comments, blank lines and the order stay where they are.
     homepage: https://confq.dev
     license: MIT AND Apache-2.0
     section: utils

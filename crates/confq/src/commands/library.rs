@@ -63,15 +63,16 @@ impl Request {
         }
         // these functions need a call for their tips, which are not in the answer
         let call = empty_call(&set::ENTRY);
+        let file = self.file.as_deref().unwrap_or_default();
         match &self.task {
             Task::Change { steps, way } => self.change(&call, steps, *way),
             Task::Get { path, is_source } => {
                 let answer = self.get(&call, path, *is_source);
-                answer.map_err(|failure| without_values(failure, path))
+                answer.map_err(|failure| without_values(failure, path, file))
             }
             Task::Paths(path) => {
                 let answer = self.paths(&call, path);
-                answer.map_err(|failure| without_values(failure, path))
+                answer.map_err(|failure| without_values(failure, path, file))
             }
             Task::Save(before) => self.save(before),
         }
@@ -118,13 +119,14 @@ impl Request {
     /// Each step sees the text after the one before it, like one call of the program after the other.
     fn change(&self, call: &Call, steps: &[Step], way: Way) -> Result<String> {
         let mut source = self.source(self.text.clone())?;
+        let file = self.file.as_deref().unwrap_or_default();
         if steps.is_empty() {
-            source.any_tree().map_err(|failure| without_values(failure, ""))?;
+            source.any_tree().map_err(|failure| without_values(failure, "", file))?;
         }
         let mut notes = Vec::new();
         for step in steps {
             let changed = self.make(call, &source, step, way);
-            let Some(changed) = changed.map_err(|failure| without_values(failure, &step.path))? else {
+            let Some(changed) = changed.map_err(|failure| without_values(failure, &step.path, file))? else {
                 continue;
             };
             let said = take_notes().into_iter().map(Note::new);

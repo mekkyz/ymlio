@@ -1,6 +1,6 @@
 # confq split
 
-Take a YAML file apart into one file for each key or document.
+Take a YAML or JSON file apart into one file for each key or document.
 
 ```text
 confq split FILE [OPTIONS]

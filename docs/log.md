@@ -1,6 +1,7 @@
-# Find out who changed a YAML value in git
+# Find out who changed a value in git
 
-`confq log` shows who changed one value of a YAML file, when and why, even after somebody formatted, renamed or split the file.
+`confq log` shows who changed one value of a YAML, JSON or TOML file, when and why, even after somebody formatted, renamed or split the
+file.
 
 `git blame` cannot always tell you that, because it follows lines. After somebody sorted or formatted a file, it shows that commit for
 every line. Here it only knows the last two commits, and `confq log` goes back to the first one:

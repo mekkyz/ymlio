@@ -1,7 +1,7 @@
-# Change a YAML file from Python
+# Change a YAML, JSON or TOML file from Python
 
-`import confq` changes values in a YAML file from a Python script. Every other byte of the file stays as it is, also comments, quotes and
-line ends. JSON files and [TOML files](#a-toml-file) work in the same way.
+`import confq` changes values in a YAML, JSON or TOML file from a Python script. Every other byte of the file stays as it is, also comments,
+quotes and line ends. [A TOML file](#a-toml-file) has a part of its own below.
 
 <!-- not run: loads from the internet -->
 ```sh

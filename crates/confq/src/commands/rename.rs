@@ -54,7 +54,7 @@ changed text is printed.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes,\n- is standard input"))
+        .arg(yaml_file().help("The file, a folder or a pattern in quotes,\n- is standard input"))
         .arg(
             Arg::new("words")
                 .value_name("PATH NEW-KEY")

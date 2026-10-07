@@ -71,8 +71,8 @@ impl Outcome {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Reading {
     As(Json),
-    /// Another program writes this file again, so the lines of git are enough.
-    NotAtAll,
+    /// The lines of git are enough, for this reason.
+    NotAtAll(&'static str),
 }
 
 /// True for the files in which npm and NuGet write down what they have installed.
@@ -84,7 +84,7 @@ pub(crate) fn is_written_again(name: &str) -> bool {
 impl Reading {
     pub(crate) fn of(name: &str) -> Reading {
         if is_written_again(name) {
-            Reading::NotAtAll
+            Reading::NotAtAll(WRITTEN)
         } else {
             Reading::As(language_of(name).json())
         }
@@ -125,16 +125,19 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
             outcome(reason)
         }
     };
-    let Reading::As(json) = reading else {
-        let outcome = if joined.has_conflict {
-            Outcome::Conflict(WRITTEN.into())
-        } else {
-            unchecked(Outcome::Unchecked, WRITTEN.into())
-        };
-        return Ok(Merged {
-            content: joined.content,
-            outcome,
-        });
+    let json = match reading {
+        Reading::As(json) => json,
+        Reading::NotAtAll(reason) => {
+            let outcome = if joined.has_conflict {
+                Outcome::Conflict(reason.into())
+            } else {
+                unchecked(Outcome::Unchecked, reason.into())
+            };
+            return Ok(Merged {
+                content: joined.content,
+                outcome,
+            });
+        }
     };
     let texts = read_texts([&base.content, &ours.content, &theirs.content, &joined.content]);
     let outcome = match texts {
@@ -165,6 +168,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
 
 const NOT_UTF8: &str = "it is not UTF-8 text";
 const WRITTEN: &str = "a program writes this file, so let it do that again";
+pub(crate) const UNKNOWN: &str = "merge only knows YAML and JSON so far";
 
 fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
     let [base, ours, theirs, joined] = contents;

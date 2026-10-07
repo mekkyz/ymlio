@@ -36,7 +36,7 @@ The editor is the one in $VISUAL or, without it, in $EDITOR. If both are empty,
 it is editor, nano or vi, and Notepad on Windows. An editor with its own window
 has to wait, for example EDITOR=\"code --wait\".
 
-If the text is not valid YAML, you can edit it again or give up. FILE is only
+If the text is not valid, you can edit it again or give up. FILE is only
 written when everything fits. If FILE was changed in the meantime, or the editor
 ended with an error, FILE stays as it is and your text is kept as FILE.edited.
 
@@ -61,7 +61,7 @@ const ENDING: &[i32] = &[signal_hook::consts::SIGTERM, signal_hook::consts::SIGH
 const ENDING: &[i32] = &[signal_hook::consts::SIGTERM];
 
 fn define(command: Command) -> Command {
-    Choice::flag(command.arg(yaml_file().help("The YAML file")).arg(path_word()))
+    Choice::flag(command.arg(yaml_file().help("The file")).arg(path_word()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

@@ -175,6 +175,13 @@ fn unknown_command(name: &str, arguments: &[String]) -> Failure {
         .map(|(command, _)| *command);
     if let Some(command) = other {
         let failure = Failure::wrong_use(format!("there is no command {name}"));
+        // only YAML and JSON files can be opened or patched
+        let is_other = arguments.get(1).is_some_and(|file| refuse_other_file(file).is_err());
+        let command = match command {
+            "" if is_other => "paths",
+            "patch" if is_other => "set",
+            _ => command,
+        };
         let words: Vec<_> = arguments.iter().skip(1).map(|word| shell_word(word)).collect();
         let words: Vec<_> = [PROGRAM.name(), command]
             .into_iter()

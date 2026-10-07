@@ -18,7 +18,7 @@ pub(super) const ENTRY: Entry = Entry {
     name: "split",
     group: Some(Group::TakeApart),
     line: "one file for each key or document",
-    summary: "Take a YAML file apart into one file for each key or document",
+    summary: "Take a YAML or JSON file apart into one file for each key or document",
     text: "
 One document gives one file for each key, and '--at services' gives one for each
 key below services. The file gets the name of the key, with .yml added if it is

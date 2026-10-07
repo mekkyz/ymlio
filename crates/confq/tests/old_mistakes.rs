@@ -295,7 +295,7 @@ fn imports_are_read_next_to_the_file_and_not_outside() {
     assert!(!place.path("two").exists());
 }
 
-/// https://github.com/mekkyz/ymlio/issues/14
+/// https://github.com/mekkyz/confq/issues/14
 #[test]
 fn keys_without_an_ending_become_files() {
     let place = Workplace::new(&[(
@@ -313,7 +313,7 @@ fn keys_without_an_ending_become_files() {
     assert_eq!(files(&place, "out"), pairs(&expected));
 }
 
-/// https://github.com/mekkyz/ymlio/issues/13
+/// https://github.com/mekkyz/confq/issues/13
 #[test]
 fn the_output_can_be_named_and_is_never_guessed() {
     let place = Workplace::new(&[("a.yml", "1\n"), ("b.yml", "2\n"), ("c.yml", "3\n")]);
@@ -341,7 +341,7 @@ fn the_output_can_be_named_and_is_never_guessed() {
     assert!(!place.path("-").exists());
 }
 
-/// https://github.com/mekkyz/ymlio/issues/16
+/// https://github.com/mekkyz/confq/issues/16
 #[test]
 fn pages_are_written_only_if_somebody_asks() {
     let place = Workplace::new(&[("a.yml", "a: 1\n"), ("b.yml", "1\n")]);

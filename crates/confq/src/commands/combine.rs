@@ -29,7 +29,7 @@ pub(super) const ENTRY: Entry = Entry {
     name: "combine",
     group: Some(Group::TakeApart),
     line: "the parts back into one file",
-    summary: "Put files together into one YAML file",
+    summary: "Put parts back into their file, or files together into one YAML file",
     text: "
 --into puts the parts of 'confq split' back into the file they come from, with
 the same --at, --by, --name and --json. The order, the keys and every line that

@@ -1,7 +1,7 @@
 # The keys of the interactive view
 
 `confq compose.yml` opens a file in the terminal, with the tree on the left and the text on the right. `confq compose.yml:14` starts at
-that line, and `confq` alone lets you choose a file first.
+that line, and `confq` alone lets you choose a YAML file first.
 
 ![The changed lines before they are saved, and below them the same change as a command](pictures/save.png)
 

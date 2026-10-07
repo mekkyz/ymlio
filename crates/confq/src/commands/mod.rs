@@ -156,12 +156,12 @@ fn yaml_files() -> Arg {
     file_word(
         "file",
         "FILE",
-        "The YAML file, a folder or a pattern in quotes, - is standard input",
+        "The file, a folder or a pattern in quotes, - is standard input",
     )
 }
 
 fn yaml_file() -> Arg {
-    file_word("file", "FILE", "The YAML file, - is standard input")
+    file_word("file", "FILE", "The file, - is standard input")
 }
 
 fn path_word() -> Arg {

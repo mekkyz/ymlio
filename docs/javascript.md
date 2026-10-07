@@ -1,7 +1,7 @@
-# Change a YAML file from JavaScript
+# Change a YAML, JSON or TOML file from JavaScript
 
-`@confq/cli` changes values in a YAML file from a script for Node. Every other byte of the file stays as it is, also comments, quotes and
-line ends. JSON files and [TOML files](#a-toml-file) work in the same way.
+`@confq/cli` changes values in a YAML, JSON or TOML file from a script for Node. Every other byte of the file stays as it is, also comments,
+quotes and line ends. [A TOML file](#a-toml-file) has a part of its own below.
 
 <!-- not run: loads from the internet -->
 ```sh

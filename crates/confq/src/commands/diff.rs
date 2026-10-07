@@ -29,8 +29,8 @@ server. The exit code is 1 if there is a difference.
 TOML, .env and INI work too, and a pipe is read like the other file. For .env
 files, only the names are shown, because the values are often passwords.
 
-'git diff' can use it for YAML files. Put the line '*.yml diff=confq' into the
-file .gitattributes and run this once:
+'git diff' can use it too. Put a line such as '*.yml diff=confq' or
+'*.json diff=confq' into the file .gitattributes and run this once:
 
   git config diff.confq.command 'confq diff --'
 

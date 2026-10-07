@@ -23,7 +23,7 @@ pub(super) const ENTRY: Entry = Entry {
 Lists the commits that changed the value at PATH, or the values below it, the
 newest one first. Commits that only sorted or formatted the file are left out.
 It goes on if a key or the file had another name before, and if the value came
-from another YAML file. These steps are guesses, and each one says so.
+from another file. These steps are guesses, and each one says so.
 
 Without PATH, each value of the file is listed with its last change. A value
 that was removed is not in this list. With '' as PATH, every change of the whole
@@ -48,7 +48,7 @@ The history is read with the program git. Nothing is changed.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML, TOML, .env or INI file"))
+        .arg(yaml_file().help("The file"))
         .arg(path_word())
         .arg(option("number", "N", "The newest N commits, or N values without PATH").short('n'))
         .arg(option(

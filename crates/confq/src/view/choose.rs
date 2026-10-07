@@ -76,7 +76,7 @@ pub(super) fn start_page(files: &[PathBuf]) -> String {
     const MOST_SHOWN: usize = 8;
     let mut page = format!("{PROGRAM} changes YAML, JSON and TOML files without touching anything else in them.\n\n");
     if files.is_empty() {
-        page.push_str("There is no YAML file in this folder or below it.\n\n");
+        page.push_str("There is no YAML file in this folder or below it. A JSON file needs its name:\n\n");
     } else {
         page.push_str("YAML files here:\n");
         for file in files.iter().take(MOST_SHOWN) {
@@ -89,7 +89,7 @@ pub(super) fn start_page(files: &[PathBuf]) -> String {
     }
     let first = files
         .first()
-        .map_or("compose.yml".into(), |file| file.to_string_lossy());
+        .map_or("tsconfig.json".into(), |file| file.to_string_lossy());
     let call = format!("{PROGRAM} {}", crate::command_line::shell_word(&clean(&first)));
     let room = width(&call).max(12);
     page.push_str(&format!(

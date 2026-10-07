@@ -30,7 +30,7 @@ impl Address {
         }
         if file.is_dir() {
             let message = format!("{typed} is a folder");
-            return Err(Problem::new("is-folder", message, "name a YAML file in it"));
+            return Err(Problem::new("is-folder", message, "name a file in it"));
         }
         let address = Address {
             typed: typed.to_string(),

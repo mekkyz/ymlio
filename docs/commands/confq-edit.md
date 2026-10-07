@@ -11,7 +11,7 @@ Lines that you do not change stay the same.
 
 The editor is the one in `$VISUAL` or, without it, in `$EDITOR`. If both are empty, it is editor, nano or vi, and Notepad on Windows. An editor with its own window has to wait, for example `EDITOR="code --wait"`.
 
-If the text is not valid YAML, you can edit it again or give up. `FILE` is only written when everything fits. If `FILE` was changed in the meantime, or the editor ended with an error, `FILE` stays as it is and your text is kept as `FILE.edited`.
+If the text is not valid, you can edit it again or give up. `FILE` is only written when everything fits. If `FILE` was changed in the meantime, or the editor ended with an error, `FILE` stays as it is and your text is kept as `FILE.edited`.
 
 `FILE:LINE` is the value on this line. If several documents (`---`) have the path, `--document` chooses one. In a template (Helm, Jinja), only parts without a template action can be edited.
 

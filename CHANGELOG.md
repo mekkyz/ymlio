@@ -47,7 +47,17 @@ What changed for users of confq, the newest version first.
 - For TOML files, `set` names a new key as in YAML, and `lint` names the pattern that finds them in a folder.
 - For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
 
-## 1.5, not released yet
+## 1.5.0, 2026-12-25
+
+**ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
+[Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
+
+**Change one line in a workflow for GitHub**: `uses: mekkyz/ymlio@v1.3.0` does not work any more, because GitHub does not lead an action to a
+new name. Write `mekkyz/confq` in place of `mekkyz/ymlio`, and the older versions work there too.
+
+Version 1.4.0 was not published, so its part below is new too: [`confq validate`](docs/commands/confq-validate.md) finds keys that a program
+does not know, [`confq lsp`](docs/editors.md) shows mistakes in your editor, and confq changes
+[the YAML at the top of a Markdown file](docs/markdown.md).
 
 The most important changes:
 
@@ -141,13 +151,9 @@ name that ends with `.toml` is read as TOML, and `lint` can end with 0 if a comm
 - If git joined the lines of a JSON file with comments, `confq merge` looks at every entry. Before, it called some right results wrong, and it
   did not always see that a deleted entry came back.
 
-## 1.4.0, 2026-12-25
+## 1.4.0, not published
 
-**ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
-[Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
-
-**Change one line in a workflow for GitHub**: `uses: mekkyz/ymlio@v1.3.0` does not work any more, because GitHub does not lead an action to a
-new name. Write `mekkyz/confq` in place of `mekkyz/ymlio`, and the older versions work there too.
+Nobody could install this version. 1.5.0 has everything from it.
 
 The most important changes:
 
@@ -512,7 +518,7 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 
 - ymlio is also on npm, PyPI and crates.io, and there are packages for Homebrew and Scoop, see
   [how to install it](docs/installation.md).
-- The documentation is a [website](https://confq.dev/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
+- The documentation is a [website](https://confq.dev/docs/) with a search, and the install script is at `https://confq.dev/install.sh`.
 - The [page to try ymlio in the browser](https://confq.dev/playground/) shows a file and one of its parts side by side. A copied link can
   carry the file.
 

@@ -4,7 +4,7 @@ use super::language::Language;
 use crate::failure::{Cause, Failure, Message};
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
-use confq_core::{Advice, Note, json};
+use confq_core::{Advice, Json, Note, json};
 
 /// The codes of problems whose messages name only paths, lines and documents.
 const OPEN_CODES: &[&str] = &[
@@ -57,7 +57,7 @@ pub(super) fn is_key_with_dot(message: &str) -> bool {
 const ITEM_NAMES: &str = ": the items have the ";
 
 /// Leaves out what a message can show of a file or a new value.
-pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
+pub(super) fn without_values(mut failure: Failure, path: &str, file: &str) -> Failure {
     let start = if path.is_empty() { "" } else { &format!("{path}: ") };
     for message in &mut failure.messages {
         if let Some((text, line)) = without_action(&message.text) {
@@ -76,6 +76,9 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
         let Cause { code, line, .. } = message.cause;
         message.text = match code {
             "" => continue,
+            "broken" if Json::of_name(file).is_named() => {
+                format!("this is not valid JSON (line {})", line.unwrap_or(1))
+            }
             "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
             "broken-toml" => format!("this is not valid TOML (line {})", line.unwrap_or(1)),
             "broken-hcl" => format!("this is not valid HCL (line {})", line.unwrap_or(1)),

@@ -76,7 +76,7 @@ export class ConfqError extends Error {
 /** The path leads to nothing. */
 export class MissingError extends ConfqError {}
 
-/** Reads a YAML file, or a TOML file such as Cargo.toml, by its name or a `file:` URL. It stays as it is until `save`. */
+/** Reads a YAML, JSON or TOML file by its name or a `file:` URL. It stays as it is until `save`. */
 export function open(file: string | { readonly href: string }): Config;
 
 /** The text of a YAML, TOML or JSON file. A text without a file is read as YAML or JSON. */

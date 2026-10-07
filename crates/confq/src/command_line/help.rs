@@ -49,14 +49,14 @@ pub(crate) fn front_page(ink: Ink) -> String {
         page.push_str(&format!("  {line}\n"));
     }
     page.push_str(&format!(
-        "\n{}\n  FILE can be a folder. Then all files in it are changed, or none.\n  \
+        "\n{}\n  FILE can be a folder. Then all .yml and .yaml files in it are changed, or none.\n  \
          --document 2 or --document Deployment/web is one of several documents (---), and\n  \
          --where kind=Deployment is every one that fits. If --where or --without starts with\n  \
          the same [*] as the path, it chooses entries, such as services.\n  \
          set adds a key if only the last one of the path is missing, --create adds the others too.\n  \
          In a folder, every new key needs --create, with --where or a [*].\n  \
          'ports[+]' is a new item at the end, patch puts one in the middle.\n  \
-         A text stays a text. For a new key, VALUE can be '{{a: 1, b: [2]}}'.\n  \
+         A text stays a text. For a new key, VALUE can be '{{a: 1, b: [2]}}', in TOML '{{ a = 1 }}'.\n  \
          set --tag gives images a new tag and keeps their names, such as 'shop/*:2.1'.\n  \
          delete takes the comments of an entry along. With --document and --whole, all of it goes.\n  \
          -n shows the changed lines and writes nothing.\n",
@@ -66,7 +66,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
          Only get, paths, set, delete, lint, diff and log know TOML, HCL, .env and INI too.\n  \
-         rename knows all of them but HCL, and sort knows TOML.\n  \
+         rename knows all of them but HCL, and sort and lsp know TOML.\n  \
          The file name - is standard input, and --language toml says what comes in.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          {PROGRAM} FILE takes --theme dark|light|terminal and --no-mouse too.\n  \

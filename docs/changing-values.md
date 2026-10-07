@@ -1,6 +1,7 @@
-# Edit YAML from the command line and keep the comments
+# Edit YAML, JSON and TOML from the command line and keep the comments
 
-`confq set` changes a value in a YAML file, by hand or in a script, and leaves every other line alone, with its comments and blank lines.
+`confq set` changes a value in a YAML, JSON or TOML file, by hand or in a script, and leaves every other line alone, with its comments and
+blank lines.
 
 ## Replace a value
 
@@ -375,7 +376,7 @@ otherwise confq thinks that you are done at once:
 EDITOR="code --wait" confq edit compose.yml services.db
 ```
 
-In PowerShell, write `$env:EDITOR = 'code --wait'` on a line before. If your text is not valid YAML, confq says where and asks if you want
+In PowerShell, write `$env:EDITOR = 'code --wait'` on a line before. If your text is not valid, confq says where and asks if you want
 to edit it again. If somebody else changed `compose.yml` in the meantime, the file stays as it is and your text is kept next to it, in
 `compose.yml.edited`.
 

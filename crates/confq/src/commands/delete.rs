@@ -54,7 +54,7 @@ value on this line, also one of two equal keys. - as FILE prints the text.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder, a pattern in quotes, or -"))
+        .arg(yaml_file().help("The file, a folder, a pattern in quotes, or -"))
         .arg(
             Arg::new("words")
                 .value_name("PATH")
