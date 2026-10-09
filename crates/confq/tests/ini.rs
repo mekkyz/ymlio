@@ -589,6 +589,16 @@ fn no_token_is_shown_unless_get_asks_for_it() {
     }
 }
 
+/// npm reads a key below a section as a part of it.
+#[test]
+fn a_new_key_of_npm_stands_above_a_section() {
+    let place = Workplace::new(&[(".npmrc", "# mine\n[a]\nb=1\n"), ("x/.npmrc", "[a]\r\nb=1")]);
+    place.run(&["set", ".npmrc", "email", "x"]).says(0, &[]);
+    assert_eq!(place.read(".npmrc"), "# mine\nemail=x\n[a]\nb=1\n");
+    place.run(&["set", "x/.npmrc", "email", "x"]).says(0, &[]);
+    assert_eq!(place.read("x/.npmrc"), "email=x\r\n[a]\r\nb=1");
+}
+
 /// The token would be a part of the name then.
 #[test]
 fn a_token_behind_a_forgotten_sign_is_in_no_answer() {

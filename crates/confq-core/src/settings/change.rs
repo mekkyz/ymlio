@@ -512,6 +512,7 @@ impl<'text> Open<'text> {
             (Form::Env, ..) => text.len(),
             (_, Some(last), _) => last.span.end as usize,
             (_, None, Some(header)) => header.end,
+            (Form::Npm, ..) if section.is_none() => reading.sections.first().map_or(text.len(), |first| first.start),
             (_, None, None) => text.len(),
         };
         if let Some(last) = reading.entries.last().filter(|_| at == text.len()) {
