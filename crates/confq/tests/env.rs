@@ -323,6 +323,31 @@ fn no_value_is_shown_unless_get_asks_for_it() {
 }
 
 /// bash runs the value of `A= value` as a command, and its error shows it.
+/// The last line of a private key can end with `=`.
+#[test]
+fn the_end_of_a_private_key_is_no_name() {
+    const KEY: &str =
+        "A=1\nKEY=-----BEGIN KEY-----\nMIIhunter2\nhunter2/ab+c\nhunter2AbCdEf=\n-----END KEY-----\nB_2=\nC\nD=\n";
+    let place = Workplace::new(&[(".env", KEY), (".env.two", &KEY.replace("AbCdEf=", "=="))]);
+    for name in [".env", ".env.two"] {
+        assert_eq!(
+            place.run(&["paths", name]).says(0, &[]).output,
+            "A\nKEY\nB_2\nD\n",
+            "{name}"
+        );
+        place
+            .run(&["get", name, "none"])
+            .says(2, &["the keys are A, KEY, B_2, D"]);
+        place.run(&["lint", name]).says(1, &["3 findings"]);
+    }
+    // a whole key on one line, and an empty value below it
+    place.write(
+        ".env",
+        "KEY=\"-----BEGIN KEY-----\\nab\\n-----END KEY-----\"\nEmpty=\nC\nDebug=\n",
+    );
+    assert_eq!(place.run(&["paths", ".env"]).says(0, &[]).output, "KEY\nEmpty\nDebug\n");
+}
+
 #[test]
 fn a_new_value_stands_directly_behind_the_sign() {
     let place = Workplace::new(&[(".env", "")]);

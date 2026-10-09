@@ -184,6 +184,9 @@ $ confq set .npmrc //registry.npmjs.org/:_authToken npm_other --dry-run
 dry run, nothing was written
 ```
 
+In all of them but the files of git, a line without `=` only counts as a name if it can be a switch such as `save-exact`. Any other one
+could be a token behind a forgotten `=`, so `lint` finds the line, and no message repeats it.
+
 With `--stdin`, a new token is [not in your command](env.md#a-password-that-is-not-in-your-command) either. In all other INI files, values
 are shown as in YAML, also in `paths`, `diff` and `log`.
 
