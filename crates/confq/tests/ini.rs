@@ -599,6 +599,15 @@ fn a_new_key_of_npm_stands_above_a_section() {
     assert_eq!(place.read("x/.npmrc"), "email=x\r\n[a]\r\nb=1");
 }
 
+/// A deeper line would go on with the one above.
+#[test]
+fn a_new_key_is_as_deep_as_the_line_above() {
+    let place = Workplace::new(&[("my.cnf", "[mysqld]\n  port = 1\nskip-networking\n[a]\n")]);
+    place.run(&["set", "my.cnf", "mysqld.user", "x"]).says(0, &[]);
+    let expected = "[mysqld]\n  port = 1\nskip-networking\nuser = x\n[a]\n";
+    assert_eq!(place.read("my.cnf"), expected);
+}
+
 /// The token would be a part of the name then.
 #[test]
 fn a_token_behind_a_forgotten_sign_is_in_no_answer() {
