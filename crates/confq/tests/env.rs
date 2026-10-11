@@ -191,6 +191,39 @@ fn diff_and_log_name_what_changed() {
     assert!(run.output.contains(".env:5"), "{}", run.output);
 }
 
+/// The same password can still be in use.
+#[test]
+fn log_shows_no_value_from_the_time_when_the_file_was_yaml() {
+    let place = Workplace::new(&[(".env", "PASS: hunter1\nPORT: 80\n")]);
+    git(&place, &["init", "-q"]);
+    for (number, text) in ["PASS: hunter2\nPORT: 80\n", "PASS=hunter2\nPORT=80\n"]
+        .iter()
+        .enumerate()
+    {
+        git(&place, &["add", "-f", ".env"]);
+        git(&place, &["commit", "-qm", &number.to_string()]);
+        place.write(".env", text);
+    }
+    git(&place, &["commit", "-qam", "last"]);
+    for arguments in [
+        vec!["log", ".env"],
+        vec!["log", ".env", "PASS"],
+        vec!["log", ".env", "", "--patch"],
+        vec!["log", ".env", "PASS", "--format", "json", "--patch"],
+    ] {
+        let run = place.run(&arguments);
+        run.says(0, &[]);
+        assert!(
+            run.output.contains("PASS") || run.output.contains("changed"),
+            "{arguments:?}"
+        );
+        assert!(
+            !format!("{}{}", run.output, run.messages).contains("hunter"),
+            "{arguments:?}"
+        );
+    }
+}
+
 #[test]
 fn other_commands_say_that_they_cannot() {
     let place = place();
