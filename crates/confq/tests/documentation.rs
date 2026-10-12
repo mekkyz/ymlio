@@ -294,6 +294,8 @@ fn every_command_of_the_skill_works() {
         ),
         (".env", "DB_PASSWORD=old\n"),
         ("password.txt", "new\n"),
+        ("ci.yml", "jobs:\n  test:\n    steps:\n      - run: npm test\n"),
+        ("test.sh", "npm ci\nnpm test\n"),
         ("old.yml", "a: 1\nb: 2\n"),
         ("new.yml", "b: 2\na: 1\n"),
         (

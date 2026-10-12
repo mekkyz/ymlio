@@ -18,8 +18,8 @@ use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use confq_core::{
     Action, Address, Change, Changed, Editor, Kind, Language, NodeId, Note, Path, Problem, ReadAs, SetOptions,
-    Settings, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json,
-    parse, shown_action, still_named,
+    Settings, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml,
+    is_text_with_lines, json, parse, shown_action, still_named,
 };
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -852,7 +852,13 @@ pub(super) fn broken_value(
     let cause = Cause::of("broken-value");
     let failure = Failure::new(message).in_file(source.shown_name()).because(cause);
     if value.contains(['\n', '\r']) {
-        return Some(failure.tip(&first.hint));
+        let is_open = request.options.read_as == ReadAs::LikeBefore;
+        let as_text = if is_open {
+            "--text writes it as a text with all its lines"
+        } else {
+            ""
+        };
+        return Some(failure.tip(&first.hint).tip(as_text));
     }
     let can_only_be_text = value.trim_start().starts_with(['@', '`', '%']);
     let hint = if can_only_be_text { "" } else { &first.hint };
@@ -1032,7 +1038,9 @@ fn check_collection(
         Kind::List => ("a list", plural(tree.children(old).count(), "item")),
         Kind::Scalar | Kind::Alias => return Ok(()),
     };
-    if tree.children(old).next().is_none() || !is_single(value) {
+    let is_other = tree.is_toml() || tree.is_hcl() || tree.is_settings();
+    let is_text = !is_other && is_text_with_lines(value);
+    if tree.children(old).next().is_none() || !is_single(value) && !is_text {
         return Ok(());
     }
     let shown = match tree.hides_values() {
@@ -1048,10 +1056,11 @@ fn check_collection(
     } else if tree.is_settings() && tree.node(old).kind == Kind::List {
         let (first, new) = (path.join(Step::Index(0)), path.join(Step::NewItem));
         format!("{first} is the first one, and {new} a new one")
-    } else if (tree.is_toml() || tree.is_hcl() || tree.is_settings()) && tree.node(old).style == Style::Block {
+    } else if is_other && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
     } else {
-        example(format!("{} replaces it", call.with("--yaml")))
+        let flag = if is_text { "--text" } else { "--yaml" };
+        example(format!("{} replaces it", call.with(flag)))
     };
     Err(Failure::new(message).in_file(source.shown_name()).tip(tip))
 }

@@ -17,6 +17,7 @@ confq set compose.yml services.cache.image redis:7 --create                 # wi
 confq set compose.yml 'services.web.ports[+]' 8443:443                      # a new item at the end
 confq set compose.yml 'services.web.environment[PORT=]' PORT=8000           # the item - PORT=80
 echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' | confq patch compose.yml -   # in front of item 0
+confq set ci.yml 'jobs.test.steps[0].run' --stdin < test.sh                 # a script with all its lines
 confq delete compose.yml services.cache              # a note names other places with this name
 confq rename compose.yml services.db data            # the same, use set for them
 confq move compose.yml services.web.environment x-environment
@@ -37,6 +38,7 @@ confq delete k8s/shop.yml --document Service/web --whole                        
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A path
   that `paths` prints can be copied as it is. The value of a new key can be `'[a, b]'` or `'{a: 1}'`.
+- For a text over several lines, use `--stdin` or `--text`. Without them it keeps its lines too, but `echo: x` in it can make it a map.
 - In `.toml`, `.tf`, `.tfvars`, `.hcl`, `.env` and INI files, only `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` work, in all but HCL
   also `rename`, and in `.toml` also `sort`.
 - `-` as the file is standard input. If it is not YAML or JSON, say what it is: `confq get - package.version --language toml < Cargo.toml`.

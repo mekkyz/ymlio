@@ -34,6 +34,9 @@ What changed for users of confq, the newest version first.
 
 ### Changed
 
+- A new text over several lines keeps them: `confq set ci.yml 'jobs.test.steps[0].run' $'npm ci\nnpm test'` writes them after `|`. Before,
+  they were joined to `npm ci npm test`, and lines with `#` at the top were gone from the text. The same goes for a new text in place of a
+  number, and for JSON ([more](docs/stability.md)).
 - A line such as `PORT=80` that gets another value is counted as changed and no longer as one line added and one removed.
 - An empty `.env` file, or one with only comments, gets `PORT=80` from `set`. Before, it was `PORT: 80`, as in YAML
   ([more](docs/stability.md)).

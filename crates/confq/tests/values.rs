@@ -1911,3 +1911,35 @@ fn a_note_says_how_the_printed_text_differs_from_the_file() {
     let json = place.run(&["get", "a.yml", "", "--format", "json"]);
     assert_eq!((json.code, json.messages.as_str()), (0, ""));
 }
+
+#[test]
+fn a_new_text_over_several_lines_keeps_them() {
+    const RUN: &str = "#!/bin/bash\n# build it\nnpm ci\nnpm test";
+    let place = Workplace::new(&[("w.yml", "steps:\n  - name: x\n"), ("p.json", "{\"a\": {}}\n")]);
+    let note = "the new value is written as a text with all its lines, use --yaml if it is something else";
+    let set = ["set", "w.yml", "steps[0].run", RUN];
+    place.run(&set).expect(0, "", &["steps[0].run is a new key", note]);
+    let expected =
+        "steps:\n  - name: x\n    run: |-\n      #!/bin/bash\n      # build it\n      npm ci\n      npm test\n";
+    assert_eq!(place.read("w.yml"), expected);
+    place.run(&set).expect(0, "", &["w.yml stays as it is"]);
+    place
+        .run(&["get", "w.yml", "steps[0].run"])
+        .expect(0, &format!("{RUN}\n"), &[]);
+    place.run(&["set", "p.json", "a", "one\ntwo"]).expect(0, "", &[note]);
+    assert_eq!(place.read("p.json"), "{\"a\": \"one\\ntwo\"}\n");
+    let joined = "YAML joins the lines of the new value, because there is no | in front of them";
+    place
+        .run_with("a: 1\n", &["set", "-", "a", "one\ntwo", "--yaml"])
+        .expect(0, "a: one\n  two\n", &[joined]);
+    place
+        .run_with("a: 1\n", &["set", "-", "a", "npm ci\ncurl -H \"Accept: x\" y"])
+        .expect(2, "", &["tip: --text writes it as a text with all its lines"]);
+    // a whole map is still not replaced by mistake
+    for value in ["npm ci\nnpm test", "# x\n# y"] {
+        let tip = format!("tip: confq set - a '{value}' --text replaces it");
+        place
+            .run_with("a: {b: 1}\n", &["set", "-", "a", value])
+            .expect(2, "", &["a is a map with 1 key", &tip]);
+    }
+}
