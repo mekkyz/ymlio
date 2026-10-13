@@ -31,6 +31,8 @@ What changed for users of confq, the newest version first.
 - `--language toml` says what comes through a pipe, as in `confq get - package.version --language toml < Cargo.toml`. It knows all formats, also
   for `<(command)` in a shell. Without it, a note names the ones that fit ([more](docs/formats.md#standard-input)).
 - [One table](docs/formats.md) shows which command works in which format.
+- A note says so if a script or a page becomes a map or a list only because of a line such as `echo: x` or `- one`, and that `--text` keeps
+  it a text.
 
 ### Changed
 

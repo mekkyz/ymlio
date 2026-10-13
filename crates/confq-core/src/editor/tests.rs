@@ -942,6 +942,29 @@ fn a_note_says_if_lines_are_read_as_yaml() {
         (in_json.text.as_str(), in_json.notes[0].message.as_str()),
         ("{\"a\": \"b c\"}\n", joined)
     );
+    let map = "the new value is read as a map, and its lines with # as comments";
+    let list = "the new value is read as a list, and its lines with # as comments";
+    let colon = "the new value is read as a map, because it has a colon with a blank behind it";
+    for (value, expected) in [
+        ("#!/bin/bash\necho: x", map),
+        ("# News\n- one\n- two", list),
+        ("echo \"Status: done\"", colon),
+        ("curl -H 'Accept: x' y", colon),
+        ("test $A && echo B: C", colon),
+    ] {
+        assert_eq!(notes(value, ReadAs::LikeBefore), [expected], "{value:?}");
+        assert_eq!(notes(value, ReadAs::Yaml), [""; 0], "{value:?}");
+    }
+    for value in [
+        "b: 1\nc: 2",
+        "b:\n  # x\n  c: 2",
+        "\"b c\": 1",
+        "b c: 1",
+        "{b: '# x'}",
+        "[b, 'c: d']",
+    ] {
+        assert_eq!(notes(value, ReadAs::LikeBefore), [""; 0], "{value:?}");
+    }
 }
 
 #[test]

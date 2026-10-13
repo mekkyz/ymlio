@@ -1932,6 +1932,14 @@ fn a_new_text_over_several_lines_keeps_them() {
     place
         .run_with("a: 1\n", &["set", "-", "a", "one\ntwo", "--yaml"])
         .expect(0, "a: one\n  two\n", &[joined]);
+    // a script that is a map only by accident
+    place
+        .run_with("a: 1\n", &["set", "-", "a", "#!/bin/bash\necho: x"])
+        .expect(
+            0,
+            "a:\n  #!/bin/bash\n  echo: x\n",
+            &["read as a map, and its lines with # as comments, use --text to keep it a text"],
+        );
     place
         .run_with("a: 1\n", &["set", "-", "a", "npm ci\ncurl -H \"Accept: x\" y"])
         .expect(2, "", &["tip: --text writes it as a text with all its lines"]);

@@ -6,7 +6,7 @@ use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
-use crate::lines::{count_breaks, is_blank_line, is_mark, next_line, slice, with_breaks};
+use crate::lines::{count_breaks, is_blank_line, is_mark, lines, next_line, slice, with_breaks};
 use crate::parser::{Json, UNCLEAR, is_commented, parse, parse_as};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::program::PROGRAM;
@@ -122,7 +122,10 @@ pub(super) fn new_value(
     let number = tree
         .first_root()
         .and_then(|root| other_number_note(places, &tree, root));
-    let about_lines = tree.first_root().and_then(|root| joined_note(&tree, root));
+    let about_lines = tree.first_root().and_then(|root| {
+        let script = || script_note(&tree, root).filter(|_| read_as == ReadAs::LikeBefore);
+        joined_note(&tree, root).or_else(script)
+    });
     let value = match check_value(&tree, "the new value: ")? {
         None if tree.comments().next().is_some() => {
             let hint = "put it in quotes if the # belongs to it";
@@ -443,6 +446,34 @@ fn joined_note(tree: &Tree, id: NodeId) -> Option<Note> {
     let is_bare = node.kind == Kind::Scalar && node.style == Style::Plain;
     let has_lines = is_bare && count_breaks(tree.raw(node.span)) > 0;
     has_lines.then(|| Note::new("YAML joins the lines of the new value, because there is no | in front of them"))
+}
+
+/// A script or a page can be a map or a list only by accident.
+fn script_note(tree: &Tree, id: NodeId) -> Option<Note> {
+    let what = match tree.node(id).kind {
+        Kind::Map => "a map",
+        Kind::List => "a list",
+        _ => return None,
+    };
+    let has_hash = lines(tree.text()).any(|line| line.starts_with('#'));
+    let is_command = |key: NodeId| {
+        let key = Some(key)
+            .filter(|key| tree.node(*key).is_plain())
+            .map(|key| tree.value(key));
+        key.is_some_and(|key| {
+            [" \"", " '", " $", "$(", " | ", " && "]
+                .iter()
+                .any(|sign| key.contains(sign))
+        })
+    };
+    let message = if has_hash {
+        format!("the new value is read as {what}, and its lines with # as comments")
+    } else if tree.entries(id).any(|(key, _)| is_command(key)) {
+        format!("the new value is read as {what}, because it has a colon with a blank behind it")
+    } else {
+        return None;
+    };
+    Some(Note::new(message).advise(Advice::KeepAsText))
 }
 
 fn meaning_in_words(reading: &Reading) -> &'static str {
