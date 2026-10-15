@@ -826,6 +826,7 @@ impl<S: Surface> View<S> {
     }
 
     fn paste(&mut self, text: &str) {
+        let has_lines = text.trim_end().contains(['\n', '\r']);
         match &mut self.mode {
             Mode::Find { field, .. } => {
                 field.insert(text);
@@ -838,10 +839,13 @@ impl<S: Surface> View<S> {
                 field.insert(text.trim_end_matches(['\n', '\r']));
                 let (entry, field, read_as) = (*entry, field.clone(), *read_as);
                 self.start_value(entry, field, read_as);
+                if let Mode::Value { problem, .. } = &mut self.mode {
+                    *problem = has_lines.then(|| LINES_ARE_JOINED.into());
+                }
             }
             Mode::Add { around, field, problem } => {
                 field.insert(text.trim_end_matches(['\n', '\r']));
-                *problem = None;
+                *problem = has_lines.then(|| LINES_ARE_JOINED.into());
                 let (around, field) = (*around, field.clone());
                 self.ask_for_new_entry(around, &field);
             }
@@ -859,4 +863,5 @@ impl<S: Surface> View<S> {
 
 /// A terminal can refuse it without a word.
 pub(super) const SENT: &str = "is sent to the clipboard of the terminal";
+const LINES_ARE_JOINED: &str = "each line break is a blank now, esc and then i opens the text, which can have lines";
 pub(super) const CHECKING: &str = "checking that nothing else changes …";

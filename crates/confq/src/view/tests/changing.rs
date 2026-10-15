@@ -565,6 +565,19 @@ fn a_pasted_text_is_never_read_as_keys() {
 }
 
 #[test]
+fn a_pasted_text_with_lines_says_what_happens_to_them() {
+    let words = "each line break is a blank now";
+    let mut player = Player::new("a: 1\nb: 2\n");
+    player.press("<enter><ctrl-u>");
+    player.take(Event::Paste("npm ci\nnpm test\n".into()));
+    player.has(words).press("<esc>a");
+    player.take(Event::Paste("c: npm ci\r\n  npm test".into()));
+    player.has(words).press("<esc>a");
+    player.take(Event::Paste("c: npm ci\n".into()));
+    player.has_not(words);
+}
+
+#[test]
 fn a_json_file_keeps_its_comments_and_stays_json() {
     let text = "{\n  // the port\n  \"port\": 80, /* web */\n  \"tags\": [],\n}\n";
     let mut player = Player::with_file("shop.jsonc", text, (80, 24), Options::default());
