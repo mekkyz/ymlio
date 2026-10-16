@@ -15,6 +15,12 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
         _ => String::new(),
     };
     let word = context(ContextKind::InvalidArg);
+    if error.kind() == ErrorKind::UnknownArgument
+        && flags_of(entry).iter().any(|flag| flag == "--format")
+        && let Some(failure) = json_of_others(entry.name, arguments, &word)
+    {
+        return with_dashes(failure, entry, &word);
+    }
     let hidden = without_values(entry.name, arguments);
     let arguments = hidden.as_deref().unwrap_or(arguments);
     let is_flag = error.kind() == ErrorKind::UnknownArgument && word.starts_with('-');
@@ -44,15 +50,48 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
             Failure::wrong_use(sentence.strip_prefix("error: ").unwrap_or(sentence))
         }
     };
+    if error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
+        return with_dashes(failure, entry, &word);
+    }
+    failure
+}
+
+fn with_dashes(failure: Failure, entry: &Entry, word: &str) -> Failure {
     let what = match entry.name {
         "set" => "value",
         "rename" => "new key",
         _ => return failure,
     };
-    if error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
-        return failure.tip(format!("if {word} is the {what}, put -- in front of it"));
+    failure.tip(format!("if {word} is the {what}, put -- in front of it"))
+}
+
+/// Other programs print JSON with `--json`, `-o json` or `--output=json`. `None` if `word` is something else.
+pub(super) fn json_of_others(name: &str, arguments: &[String], word: &str) -> Option<Failure> {
+    let flag = match word.split('=').next() {
+        Some("-ojson") => "-o",
+        flag => flag.unwrap_or(word),
+    };
+    let count = |(at, argument): (usize, &String)| match argument.as_str() {
+        "--json" => Some((at, 1)),
+        "-ojson" | "-o=json" | "--output=json" => Some((at, 1)),
+        "-o" | "--output" if arguments.get(at + 1).is_some_and(|next| next == "json") => Some((at, 2)),
+        _ => None,
+    };
+    let flags = arguments.iter().take_while(|argument| *argument != "--");
+    let (at, count) = flags.enumerate().find_map(count)?;
+    if !arguments.get(at)?.starts_with(flag) || !flag.starts_with('-') {
+        return None;
     }
-    failure
+    let mut words = arguments.to_vec();
+    words.splice(at..at + count, ["--format".to_string(), "json".to_string()]);
+    let words = without_values(name, &words).unwrap_or(words);
+    let kind = if flag.starts_with("--") {
+        "flag"
+    } else {
+        "shorthand flag"
+    };
+    let failure = Failure::wrong_use(format!("unknown {kind}: {flag}"));
+    Some(failure.tip(format!("did you mean {}", corrected(&words, "", ""))))
 }
 
 /// Without quotes, a shell puts several files in place of a pattern.

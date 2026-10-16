@@ -68,7 +68,8 @@ fn run(call: &Call) -> Result<Answer> {
         return run_for_git(call, (&old, &new), (new_name, new_file));
     }
     if let Some(word) = more.first() {
-        return Err(Failure::wrong_use(format!("\"{word}\" is one argument too many")));
+        let too_many = || Failure::wrong_use(format!("\"{word}\" is one argument too many"));
+        return Err(call.json_of_others(word).unwrap_or_else(too_many));
     }
     if old == STANDARD_INPUT && new == STANDARD_INPUT {
         return Err(Failure::wrong_use("only one of the two files can be standard input"));
