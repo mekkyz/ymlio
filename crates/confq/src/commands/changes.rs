@@ -1,6 +1,7 @@
 //! Changes of values, for `set` and `delete`.
 
 use super::again::Again;
+use super::generated::{is_generated, say_generated};
 use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
@@ -309,6 +310,10 @@ impl After {
 pub(super) fn finish(source: &Source, after: &After, is_trial: bool) -> Result<Answer> {
     say_notes(source.shown_name(), &after.notes);
     source.note_change_below(&after.text);
+    // a text that comes through a pipe is a copy
+    if source.name != STANDARD_INPUT && after.text != source.text && is_generated(&source.text) {
+        say_generated(&[source.shown_name().to_string()]);
+    }
     let save = if after.hides_values { save_unseen } else { save };
     if let Some(report) = &after.report {
         if !is_trial {

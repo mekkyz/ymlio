@@ -33,6 +33,7 @@ What changed for users of confq, the newest version first.
 - [One table](docs/formats.md) shows which command works in which format.
 - A note says so if a script or a page becomes a map or a list only because of a line such as `echo: x` or `- one`, and that `--text` keeps
   it a text.
+- `set`, `delete` and all other changes have a note if the comment at the top of a file says that it is generated or must not be edited.
 - If you type `--json` or `-o json`, as for many other programs, the tip has the command with `--format json`.
 - If a patch in one line has a real line break in a text, a note says that YAML makes a blank of it. `echo` does this in some shells.
 

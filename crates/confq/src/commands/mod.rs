@@ -11,6 +11,7 @@ mod diff;
 mod docs;
 mod edit;
 mod findings;
+mod generated;
 mod get;
 mod image_tag;
 mod json_changes;

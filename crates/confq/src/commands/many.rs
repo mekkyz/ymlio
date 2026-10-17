@@ -2,6 +2,7 @@
 
 use super::again::Again;
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
+use super::generated::{is_generated, say_generated};
 use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
@@ -127,6 +128,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         let more = plural(elsewhere - MOST_SHOWN, "more file");
         say_note(format!("{more} with the old name in other places"));
     }
+    let generated = changes.iter().filter(|change| is_generated(&change.before));
+    say_generated(&generated.map(|change| change.place.clone()).collect::<Vec<_>>());
     if !request.has_tag() {
         say_lacking(&count.lacking, request);
     }
