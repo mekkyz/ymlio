@@ -161,6 +161,35 @@ fn lint_finds_double_names_and_lines_that_nobody_can_read() {
 }
 
 #[test]
+fn a_file_without_an_ending_is_not_read_like_the_other_one() {
+    let place = Workplace::new(&[
+        (".env", "PORT=80\nPASSWORD=hunter2\n"),
+        (".npmrc", "_authToken=hunter2\n"),
+        ("app.ini", "[server]\nport=80\n"),
+        ("a.toml", "port = 80\n"),
+    ]);
+    for (old, new) in [
+        (".env", "app.ini"),
+        ("app.ini", ".env"),
+        (".npmrc", "app.ini"),
+        ("app.ini", ".npmrc"),
+        (".env", ".npmrc"),
+        (".env", "a.toml"),
+    ] {
+        for flags in [&[][..], &["--format", "json"]] {
+            let run = place.run(&[&["diff", old, new], flags].concat());
+            assert_eq!(run.code, 1, "{old} {new}: {}", run.messages);
+            assert!(
+                run.output.contains("PASSWORD") || run.output.contains("_authToken"),
+                "{}",
+                run.output
+            );
+            assert!(!(run.output + &run.messages).contains("hunter2"), "{old} {new}");
+        }
+    }
+}
+
+#[test]
 fn diff_and_log_name_what_changed() {
     let place = place();
     place.write(
