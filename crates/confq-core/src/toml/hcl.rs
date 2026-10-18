@@ -813,7 +813,19 @@ pub(super) fn written(text: &str, is_literal: bool) -> String {
 pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String> {
     let found = heredoc(old, 0).filter(|_| text.ends_with('\n') && !text.contains('\r'))?;
     let body = slice(old, found.body, found.last_line);
-    let margin = if found.is_indented {
+    // Terraform would take a margin of the new text for the one of the file
+    let mut filled = text_lines(text)
+        .into_iter()
+        .filter(|line| !line.trim().is_empty())
+        .peekable();
+    let has_margin = filled.peek().is_some() && filled.all(|line| line.starts_with(char::is_whitespace));
+    let start = slice(old, 0, found.body);
+    let start = if has_margin {
+        start.replacen("<<-", "<<", 1)
+    } else {
+        start.to_string()
+    };
+    let margin = if found.is_indented && !has_margin {
         text_lines(body)
             .into_iter()
             .find(|line| !line.trim().is_empty())
@@ -830,11 +842,7 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String>
         }
     };
     let new: String = text_lines(text).into_iter().map(line).collect();
-    Some(format!(
-        "{}{new}{}",
-        slice(old, 0, found.body),
-        slice(old, found.last_line, old.len())
-    ))
+    Some(format!("{start}{new}{}", slice(old, found.last_line, old.len())))
 }
 
 /// The first names of a reference such as `var.size`.

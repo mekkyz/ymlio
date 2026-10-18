@@ -1060,6 +1060,26 @@ fn a_block_is_shown_with_what_stands_beside_its_braces() {
     assert_eq!(value("a { # x\n  y = 2\n}\n", "a"), "y = 2\n");
 }
 
+/// Terraform takes the blanks away that all lines behind `<<-` have.
+#[test]
+fn a_long_text_keeps_its_own_margin() {
+    let text = "a = <<-EOT\n    o\n    p\n  EOT\n";
+    let as_text = SetOptions {
+        read_as: ReadAs::Text,
+        creates_path: false,
+    };
+    for value in ["\tx\n", "  x\n\n    y\n", "\n\tx\n  y\n", "\u{a0}x\n"] {
+        let (new, _) = set_in(Hcl::Plain, text, ("a", value), as_text).unwrap();
+        assert_eq!(new, format!("a = <<EOT\n{value}  EOT\n"), "{value:?}");
+        assert_eq!(self::value(&new, "a"), value);
+    }
+    for value in ["x\n\ty\n", "  x\ny\n", "\n"] {
+        let (new, _) = set_in(Hcl::Plain, text, ("a", value), as_text).unwrap();
+        assert!(new.starts_with("a = <<-EOT\n"), "{new}");
+        assert_eq!(self::value(&new, "a"), value);
+    }
+}
+
 #[test]
 fn a_key_with_an_expression_is_written_as_paths_shows_it() {
     let creates = SetOptions {
