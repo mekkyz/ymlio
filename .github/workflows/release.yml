@@ -35,7 +35,7 @@ jobs:
       - name: The tag and Cargo.toml must name the same version
         run: |
           grep -qx "version = \"${VERSION_TAG#v}\"" Cargo.toml
-          grep -qx "confq-core = { path = \"crates/confq-core\", version = \"${VERSION_TAG#v}\" }" Cargo.toml
+          grep -qx "confq-core = { path = \"crates/confq-core\", version = \"=${VERSION_TAG#v}\" }" Cargo.toml
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with: { version: 0.17.1, use-cache: false }

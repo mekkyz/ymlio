@@ -12,7 +12,8 @@ homepage = "https://confq.dev"
 repository = "https://github.com/mekkyz/confq"
 
 [workspace.dependencies]
-confq-core = { path = "crates/confq-core", version = "1.5.0" }
+# exactly this one, because the library can change its functions in every minor version
+confq-core = { path = "crates/confq-core", version = "=1.5.0" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
