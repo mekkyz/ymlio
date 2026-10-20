@@ -455,7 +455,8 @@ impl<'t> Put<'t> {
             at += length;
             let (start, end) = (word.end as usize, skip_blanks(text, word.end as usize));
             let new_end = skip_blanks(&change.text, at);
-            if what_stands_at(text, end) != what_stands_at(&change.text, new_end) {
+            // PyYAML refuses &a{b: 1}, so an anchor without a value has no gap to keep
+            if start == end || what_stands_at(text, end) != what_stands_at(&change.text, new_end) {
                 break;
             }
             change.text.replace_range(at..new_end, slice(text, start, end));

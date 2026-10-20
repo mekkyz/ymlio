@@ -1396,6 +1396,15 @@ fn new_entries_stand_like_the_others() {
             "a: 1\nb:\n  c:\n    - d: x\n",
         ),
         ("whole path in an empty file", "", "a.b", "1", true, "a:\n  b: 1\n"),
+        // PyYAML refuses &w{x: 1}
+        (
+            "behind an anchor in brackets",
+            "a: {k: &w}\n",
+            "a.k.x",
+            "1",
+            false,
+            "a: {k: &w {x: 1}}\n",
+        ),
         (
             "rest of a path",
             "a:\n    b: 1\n",

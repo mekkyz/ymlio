@@ -4,6 +4,11 @@ What changed for users of confq, the newest version first.
 
 ## 1.6, not released yet
 
+confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them.
+
+A script for 1.0 works with 1.6 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with a name such as
+`.env`, `app.ini` or `main.tf` is read as what it is, and `set` does not join the lines of a new text any more.
+
 ### Added
 
 - `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` also work in the files of [Terraform and OpenTofu](docs/terraform.md), and in others
@@ -54,6 +59,10 @@ What changed for users of confq, the newest version first.
   what the file is if nothing can be added to it.
 - For TOML files, `set` names a new key as in YAML, and `lint` names the pattern that finds them in a folder.
 - For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
+
+### Fixed
+
+- `set` leaves a space between an anchor and new brackets, as in `{k: &w {x: 1}}`. Without it, PyYAML refuses the file.
 
 ## 1.5.0, 2026-12-25
 
