@@ -159,4 +159,6 @@ jobs:
           python3 packaging/licences.py --check target/image/linux/amd64/confq target/image/linux/amd64/THIRD-PARTY-LICENSES
           packaging/test-image.sh target/image
       - name: The counting of the comparison with other tools
-        run: python3 comparison/test_compare.py
+        run: |
+          python3 comparison/test_compare.py
+          python3 comparison/test_merge.py
