@@ -338,6 +338,107 @@ Sometimes confq stops although the result can be right:
 - A file has several documents and gets one more, or ends with a `---` that has nothing below it.
 - The file is one of those that confq does not check.
 
+## confq or Mergiraf?
+
+[Mergiraf](https://mergiraf.org) merges more than 40 languages and formats in this way, also program code, TOML, HCL and INI, and it solves
+about twice as many conflicts in YAML as confq. confq merges only YAML and JSON, and leaves the marks more often: it writes a result only if
+it can prove that no change is lost.
+
+git, confq and Mergiraf got the same conflicts from real projects:
+
+<!-- numbers: yaml, written by comparison/merge.py -->
+| 746 YAML files with a conflict | git alone | confq | Mergiraf |
+| --- | --- | --- | --- |
+| Solved, nothing is lost | 0 | 110 | 233 |
+| Solved, but a change is lost, or something is there that nobody wrote | 0 | 0 | 54 |
+| Solved, the script cannot tell | 0 | 2 | 18 |
+| The conflict is left | 746 | 634 | 441 |
+| Time for one file, the middle one | 2.6 ms | 12 ms | 26 ms |
+| The longest time | 31 ms | 1.3 s | 11 s |
+<!-- end of numbers -->
+
+<!-- numbers: json, written by comparison/merge.py -->
+| 333 JSON files with a conflict | git alone | confq | Mergiraf |
+| --- | --- | --- | --- |
+| Solved, nothing is lost | 0 | 72 | 92 |
+| Solved, but a change is lost, or something is there that nobody wrote | 0 | 0 | 8 |
+| Solved, the script cannot tell | 0 | 0 | 3 |
+| The conflict is left | 333 | 261 | 230 |
+| Time for one file, the middle one | 2.6 ms | 13 ms | 42 ms |
+| The longest time | 91 ms | 3.0 s | 12 s |
+<!-- end of numbers -->
+
+<!-- numbers: about, written by comparison/merge.py -->
+2026-12-25, a computer with 4 processors: git version 2.52.1, confq version 1.5.0, mergiraf 0.20.0. 30 of the JSON files are lock files such as `package-lock.json`, which confq always leaves to git. 5 of the 8 wrong JSON files are among them.
+<!-- end of numbers -->
+
+- **Take Mergiraf** for program code and for all formats that confq does not merge. It is also good for YAML and JSON if you look at each
+  file that it solved: `mergiraf review` shows what it did.
+- **Take confq** for YAML and JSON if nobody looks at a merge without marks, such as in a rebase with many commits. In `package.json` it
+  also solves more than Mergiraf.
+
+With Mergiraf, look above all at the scripts in a workflow. Here, one side made `npm test -- --all` out of `npm test`, and the other one
+`npm run check`. Mergiraf 0.20.0 says that the conflict is solved, but only one of the two is in the file:
+
+```yaml
+steps:
+  - name: test
+    run: |
+      npm ci
+      npm test -- --all
+```
+
+confq leaves the marks there. Half of the wrong files have such a text over several lines. In a third of them, one side took an entry out
+and the other one changed it, and the file has only one of the two. In most of the others, something is there twice, or the file cannot be
+read any more.
+
+confq leaves the marks in many files that Mergiraf solves well: if one side has all changes of the other one and some more, or if both sides
+added a map with the same name.
+
+### Both together
+
+git can call confq for YAML and JSON, and Mergiraf for everything else:
+
+<!-- not run: changes the settings of git -->
+```sh
+confq merge --install --global --json
+git config --global merge.mergiraf.name mergiraf
+git config --global merge.mergiraf.driver 'mergiraf merge --git %O %A %B -s %S -x %X -y %Y -p %P -l %L'
+```
+
+Then write one line at the top of your attributes file, mostly `~/.config/git/attributes`. If two lines fit a file, the lower one counts, so
+it has to stand above those of confq:
+
+```text
+* merge=mergiraf
+*.yml merge=confq
+*.yaml merge=confq
+*.json merge=confq-json
+```
+
+### How it was measured
+
+This comparison is made by the project of confq. If something in it is not fair, please [tell us](https://github.com/mekkyz/confq/issues).
+
+- **Conflicts**: files in the history of public projects on GitHub that both sides of a merge changed and where git alone leaves marks. A
+  checksum picks at most 25 YAML and 25 JSON files from each project. [The list](../comparison/merges.json) has every file with its commit
+  and its three versions. It was made once, and this is not a part of the script.
+- **Lost**: a script reads the three versions and the result, and counts how often each value and each entry is at its place. If only one
+  side changed that, the result needs what this side has. The script shares no code with confq, and every file that it calls wrong was
+  looked at one by one. An entry that one side took out has to be gone, also if the other side changed it.
+- **Cannot tell**: a version could not be read before, such as a template, or a change stands at another entry than the one where it was
+  written. That can be right if the other side renamed or moved the entry.
+- **Times**: from the start of the program to its end, one file after another. After ten seconds, Mergiraf gives up and leaves what git
+  gives. So a slower computer can have other numbers for large files.
+
+To run it again, you need the same as for [the other comparison](comparison.md#run-it-again), git 2.44 or newer, and
+[cargo](https://rustup.rs), which builds Mergiraf:
+
+<!-- not run: downloads the files and builds Mergiraf -->
+```sh
+python3.12 comparison/merge.py
+```
+
 ## What confq does not check
 
 - Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that was there twice or
