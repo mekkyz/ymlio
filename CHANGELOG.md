@@ -2,6 +2,13 @@
 
 What changed for users of confq, the newest version first.
 
+## 1.7, not released yet
+
+### Changed
+
+- A new text that starts with `---`, such as a Markdown page, keeps its lines like every other text. In 1.6, they were joined with blanks
+  ([more](docs/stability.md)).
+
 ## 1.6.0, 2026-12-25
 
 confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them.

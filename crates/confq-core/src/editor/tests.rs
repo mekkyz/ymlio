@@ -811,7 +811,6 @@ fn a_text_stays_a_text() {
         ),
         ("a: 1\n", "abc #123", Text, "a: \"abc #123\"\n", ""),
         ("a: 1\n", "--- 8080", LikeBefore, "a: 8080\n", MARK),
-        ("a: 1\n", "--- x\ny", LikeBefore, "a: x\n  y\n", MARK),
         ("{\"a\": 1}\n", "--- x", LikeBefore, "{\"a\": \"x\"}\n", MARK),
         // a text keeps it, and whoever writes YAML knows it
         ("a: b\n", "--- x", LikeBefore, "a: \"--- x\"\n", ""),
@@ -888,6 +887,9 @@ fn a_new_text_keeps_its_lines() {
         ("a: 1\n", "a", "# x\n# y", "a: |-\n  # x\n  # y\n"),
         ("a: 1\n", "a", "yes\nno", "a: |-\n  yes\n  no\n"),
         ("a: 1\n", "a", "one\n...", "a: |-\n  one\n  ...\n"),
+        ("a: 1\n", "a", "---\none\ntwo", "a: |-\n  ---\n  one\n  two\n"),
+        ("a: 1\n", "a", "--- one\ntwo", "a: |-\n  --- one\n  two\n"),
+        ("{\"a\": 1}\n", "a", "---\none", "{\"a\": \"---\\none\"}\n"),
         // an alias keeps its anchor
         ("a: &x 1\nb: *x\n", "a", "one\ntwo", "a: &x |-\n  one\n  two\nb: *x\n"),
         ("a: &x {}\nb: *x\n", "a", "one\ntwo", "a: &x |-\n  one\n  two\nb: *x\n"),
@@ -913,7 +915,7 @@ fn a_new_text_keeps_its_lines() {
         ("|\n  b\n  c", ReadAs::LikeBefore, "a: |-\n  b\n  c\n"),
         ("\"b\nc\"", ReadAs::LikeBefore, "a: \"b\n  c\"\n"),
         ("!t b\nc", ReadAs::LikeBefore, "a: !t b\n  c\n"),
-        ("---\nb\nc", ReadAs::LikeBefore, "a: b\n  c\n"),
+        ("---\nb: 1", ReadAs::LikeBefore, "a:\n  b: 1\n"),
         ("b\nc", ReadAs::Yaml, "a: b\n  c\n"),
     ] {
         assert_eq!(set("a: 1\n", "a", value, read_as), expected, "{value:?}");

@@ -81,6 +81,9 @@ the action any more, because GitHub does not lead an action to a new name. [Writ
 - A file that ends with `.tf`, `.tofu`, `.tfvars`, `.hcl` or `.nomad`, also with `.example` behind it, is read as
   [HCL](terraform.md). If it is YAML with a map or a list, it is read as YAML as before.
 
+**Version 1.7 makes one exception** for `set` without `--text`, because the result was wrong
+- A new text that starts with `---` keeps its lines too. In 1.6, they were joined with blanks.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2

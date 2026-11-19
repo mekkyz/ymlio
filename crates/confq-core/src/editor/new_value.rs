@@ -166,14 +166,12 @@ pub(super) fn new_value(
 }
 
 /// True for a value over several lines that YAML would join with blanks to one text, or read as comments alone.
-/// Not behind `---`, which only YAML has.
 pub fn is_text_with_lines(value: &str) -> bool {
     is_text_over_lines(&parse(value.strip_prefix(BYTE_ORDER_MARK).unwrap_or(value)))
 }
 
 fn is_text_over_lines(tree: &Tree) -> bool {
-    let has_mark = || tree.tokens().iter().any(|token| token.kind == TokenKind::DocumentStart);
-    if count_breaks(tree.text().trim()) == 0 || has_mark() {
+    if count_breaks(tree.text().trim()) == 0 {
         return false;
     }
     let Ok(root) = check_value(tree, "") else {
