@@ -193,7 +193,7 @@ fn note_text(note: &Note, lines: &BTreeSet<usize>) -> String {
     let advice = match note.advice {
         Some(Advice::ReadAsYaml) => ", use --yaml if it is something else",
         Some(Advice::KeepAsText) => ", use --text to keep it a text",
-        Some(Advice::KeepQuotes) => ", use --text to keep them",
+        Some(Advice::KeepQuotes | Advice::KeepLines) => ", use --text to keep them",
         Some(Advice::LeaveQuotesOut) => ", use --yaml to leave them out",
         Some(Advice::WriteComment) => ", use --yaml to write a comment",
         Some(Advice::ChangeComment) => ", 'VALUE # COMMENT' with --yaml changes both",

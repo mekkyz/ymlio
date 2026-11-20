@@ -8,6 +8,8 @@ What changed for users of confq, the newest version first.
 
 - A new text that starts with `---`, such as a Markdown page, keeps its lines like every other text. In 1.6, they were joined with blanks
   ([more](docs/stability.md)).
+- `set` writes a text from a Windows file with normal line breaks, because bash can fail on the ones of Windows. A note says so, and `--text`
+  keeps them.
 
 ## 1.6.0, 2026-12-25
 

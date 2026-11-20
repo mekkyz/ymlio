@@ -923,6 +923,39 @@ fn a_new_text_keeps_its_lines() {
 }
 
 #[test]
+fn a_text_from_windows_gets_normal_line_breaks() {
+    const NOTE: &str = "the line breaks of Windows in the new value are written as normal ones";
+    let said = |text: &str, value: &str, options| {
+        let changed = set_with(text, "a", value, options).unwrap();
+        let has_note = changed.notes.iter().any(|note| note.message == NOTE);
+        (changed.text, has_note)
+    };
+    let expected = "a: |-\n  one\n  two\n";
+    for (text, expected) in [
+        ("a: 1\n", expected),
+        ("a: x\n", expected),
+        ("a: \"one\\r\\ntwo\"\n", "a: \"one\\ntwo\"\n"),
+        ("a: 1\r\n", "a: |-\r\n  one\r\n  two\r\n"),
+        ("{\"a\": \"x\"}\n", "{\"a\": \"one\\ntwo\"}\n"),
+    ] {
+        let found = said(text, "one\r\ntwo", SetOptions::default());
+        assert_eq!(found, (expected.to_string(), true), "{text:?}");
+        let again = said(expected, "one\r\ntwo", SetOptions::default());
+        assert_eq!(again, (expected.to_string(), false), "twice, {text:?}");
+    }
+    let as_text = SetOptions {
+        read_as: ReadAs::Text,
+        creates_path: false,
+    };
+    assert_eq!(
+        said("a: x\n", "one\r\ntwo", as_text),
+        ("a: \"one\\r\\ntwo\"\n".into(), false)
+    );
+    let map = said("a: 1\n", "b: 1\r\nc: 2\r\n", SetOptions::default());
+    assert_eq!(map, ("a:\n  b: 1\n  c: 2\n".into(), false));
+}
+
+#[test]
 fn a_note_says_if_lines_are_read_as_yaml() {
     let notes = |value: &str, read_as| {
         let options = SetOptions {
