@@ -8,7 +8,7 @@ use super::reader::DEEPEST;
 use super::rename::keys_of;
 use super::replace::{in_brackets as with_contents, replace as replace_steps};
 use super::scalar::{NORMAL, Quotes, Type, is_bare_key, type_of, written, written_key};
-use super::{Dialect, Hcl, Origin, Statement, hcl, hcl_add, hcl_replace, kind_of, parse_toml};
+use super::{Dialect, Hcl, Origin, Statement, hcl, hcl_add, hcl_list, hcl_replace, kind_of, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
@@ -185,7 +185,29 @@ pub(crate) fn set_in_hcl(dialect: Dialect, text: &str, path: &Path, value: &str,
                 let problem = Problem::new("whole-table", message, "name a key in it, or delete it first");
                 return Err(problem.at(tree.place_of(found.value)));
             }
-            replace(&tree, path, &found, value, new.guessed(), &mut expected)?
+            let is_list = value.kind == "a list" && !typed.trim().contains('\n');
+            let with_lines = is_list.then(|| hcl_list::with_lines(&tree, found.value, &value.text));
+            let single = replace(&tree, path, &found, value, new.guessed(), &mut expected)?;
+            if let Some((lines, lost)) = with_lines.flatten()
+                && let [edit] = single.edits.as_slice()
+            {
+                let all = comments_in(&tree, edit.span).len();
+                let old_note = lost_comments(all);
+                let notes = single.notes.iter().filter(|note| Some(*note) != old_note.as_ref());
+                let plan = Plan {
+                    edits: vec![Edit {
+                        span: edit.span,
+                        text: lines,
+                    }],
+                    notes: notes.cloned().chain(lost_comments(lost)).collect(),
+                    changes: vec![single.change.clone()],
+                    expected: expected.clone(),
+                };
+                if let Ok(done) = prove(&tree, plan) {
+                    return Ok(done);
+                }
+            }
+            single
         }
         Err(problem) if problem.is_missing() => {
             if let Some(done) = hcl_replace::add_with_blocks(&tree, path, value, options)? {
@@ -864,12 +886,7 @@ fn replace(
     if new.is_collection && is_guess {
         notes.extend(notes_on_words(tree, path, &new, ReadAs::LikeBefore));
     }
-    let lost = comments_in(tree, old.span).len();
-    if lost > 0 {
-        let verb = if lost == 1 { "is" } else { "are" };
-        let message = format!("{} in the old value {verb} gone", plural(lost, "comment"));
-        notes.push(Note::new(message));
-    }
+    notes.extend(lost_comments(comments_in(tree, old.span).len()));
     new.text = new.in_place_of(tree, found.value);
     let is_same = Data::of(tree, found.value) == new.data;
     let edits = if is_same {
@@ -892,6 +909,11 @@ fn replace(
         notes,
         change: change(path, Action::Replace(new.text)),
     })
+}
+
+fn lost_comments(count: usize) -> Option<Note> {
+    let verb = if count == 1 { "is" } else { "are" };
+    (count > 0).then(|| Note::new(format!("{} in the old value {verb} gone", plural(count, "comment"))))
 }
 
 pub(super) fn comments_in<'tree>(tree: &'tree Tree, span: Span) -> &'tree [Comment] {

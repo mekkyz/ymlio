@@ -6,6 +6,7 @@ mod edit;
 mod form;
 mod hcl;
 mod hcl_add;
+mod hcl_list;
 mod hcl_replace;
 #[cfg(feature = "second-opinion")]
 pub(crate) mod hcl_second;

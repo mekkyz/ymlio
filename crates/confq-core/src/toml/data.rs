@@ -6,7 +6,7 @@ use crate::tree::{Kind, NodeId, Tree};
 use std::collections::BTreeMap;
 
 /// The order of keys means nothing in TOML.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Data {
     Map(BTreeMap<String, Data>),
     List(Vec<Data>),

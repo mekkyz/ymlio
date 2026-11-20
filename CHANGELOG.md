@@ -10,6 +10,8 @@ What changed for users of confq, the newest version first.
   ([more](docs/stability.md)).
 - `set` writes a text from a Windows file with normal line breaks, because bash can fail on the ones of Windows. A note says so, and `--text`
   keeps them.
+- In a Terraform file, a new value for a whole list keeps one line for each item if the old one had it, and the items that stay keep their
+  comments. Before, all of it was written on one line.
 
 ## 1.6.0, 2026-12-25
 

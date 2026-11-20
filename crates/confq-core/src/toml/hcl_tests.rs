@@ -1136,6 +1136,48 @@ fn json_gives_each_new_key_of_a_map_its_form() {
 }
 
 #[test]
+fn a_new_list_keeps_the_lines_of_the_old_one() {
+    const LIST: &str = "a \"b\" {\n  l = [ # all\n    \"x\", # one\n    # about y\n    \"y\",\n\n    { c = 1 }\n  ]\n  m = [1, 2]\n}\n";
+    let gone = "1 comment in the old value is gone";
+    for (at, new, old, expected, note) in [
+        // the last one has no comma, as before
+        (
+            "l",
+            "[\"x\", \"y\", { c = 1 }, var.z]",
+            "{ c = 1 }\n",
+            "{ c = 1 },\n    var.z\n",
+            "",
+        ),
+        ("l", "[\"x\", \"y\"]", "\"y\",\n\n    { c = 1 }\n", "\"y\"\n", ""),
+        ("l", "[\"x\", {\"c\": 1}]", "    # about y\n    \"y\",\n", "", gone),
+        (
+            "l",
+            "[\"w\", \"x\", \"z\", {\"c\": 1}]",
+            "    # about y\n    \"y\",\n",
+            "    \"z\",\n",
+            gone,
+        ),
+        ("l", "[]", "", "", "3 comments in the old value are gone"),
+        ("m", "[1, 3]", "[1, 2]", "[1, 3]", ""),
+        ("l", "[\n    1\n  ]", "", "", "3 comments in the old value are gone"),
+    ] {
+        let (text, notes) = set_in(Hcl::Plain, LIST, (&format!("a.b.{at}"), new), SetOptions::default()).unwrap();
+        let expected = match old {
+            "" => {
+                let (before, rest) = LIST.split_once("[ #").unwrap();
+                format!("{before}{new}{}", rest.split_once("\n  ]").unwrap().1)
+            }
+            _ => LIST.replace(old, expected),
+        };
+        let expected = match new.starts_with("[\"w\"") {
+            true => expected.replace("    \"x\"", "    \"w\",\n    \"x\""),
+            false => expected,
+        };
+        assert_eq!((text, notes.concat().as_str()), (expected, note), "{new}");
+    }
+}
+
+#[test]
 fn a_new_map_keeps_the_lines_of_the_old_one() {
     const TAGS: &str = "a \"b\" {\n  tags = {\n    Name = \"x\" # stays\n    # who pays\n    Team = \"ops\"\n  }\n  size = { x = 1 }\n}\n";
     for (at, new, old, expected) in [
