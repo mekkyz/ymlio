@@ -2,6 +2,7 @@
 //!
 //! Programs read them in different ways. A line is changed only if the usual programs agree on the new one.
 
+mod bash;
 mod change;
 mod git;
 mod names;

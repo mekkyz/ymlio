@@ -176,6 +176,9 @@ changed either. `get` shows the text in the file, and one note if programs make 
 A new value stands directly behind the `=`, also in place of `A= b`, because bash runs that `b` as a command and shows it in its error. If a
 quote is probably never closed, `set` and `delete` stop and name the lines, because the names below it would be a part of the value.
 
+In the middle of a value without quotes, only bash knows a quote. After `A=it's`, it reads the lines below as a part of `A`, up to the next
+`'`, and its error message can show a password from there. If you change such a line below, a note names the line with the quote.
+
 ## In a script
 
 The modules for [Python](python.md) and [JavaScript](javascript.md) read and change `.env` files too. A number such as `8080` is written as

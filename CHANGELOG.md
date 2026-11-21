@@ -13,6 +13,11 @@ What changed for users of confq, the newest version first.
 - In a Terraform file, a new value for a whole list keeps one line for each item if the old one had it, and the items that stay keep their
   comments. Before, all of it was written on one line.
 
+### Fixed
+
+- After a line such as `A=it's` in a `.env` file, bash reads the lines below as a part of this value. If you change one of them, a note says
+  so and names the line with the quote.
+
 ## 1.6.0, 2026-12-25
 
 confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them.

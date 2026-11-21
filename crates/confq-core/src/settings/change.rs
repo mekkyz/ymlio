@@ -1,5 +1,6 @@
 //! Changes in `.env` and INI files.
 
+use super::bash::note_open_quote;
 use super::tree::{is_at, parse_settings, parts_of};
 use super::{BY_HAND, COMMENT, Entry, Form, Reading, Section, Settings, around_key, edit, git, has_comment, slice_of};
 use crate::change::{Action, Change, Edit, apply};
@@ -15,11 +16,11 @@ use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 
 /// A text with its tree and with its lines.
-struct Open<'text> {
-    settings: Settings,
-    text: &'text str,
+pub(super) struct Open<'text> {
+    pub(super) settings: Settings,
+    pub(super) text: &'text str,
     tree: Tree<'text>,
-    reading: Reading<'text>,
+    pub(super) reading: Reading<'text>,
 }
 
 /// What a path leads to.
@@ -37,6 +38,8 @@ pub(crate) fn set(settings: Settings, text: &str, path: &Path, value: &str, crea
     open.prove(&after, path, value, changed)?;
     if after == text {
         notes.clear();
+    } else {
+        notes.extend(note_open_quote(&open, &name_of(path), edit.span.start as usize));
     }
     let action = if changed.is_none() {
         Action::Add
@@ -684,7 +687,9 @@ fn delete_entries(open: &Open, path: &Path, entries: &[usize]) -> Result<Done> {
     // from the last one to the first one, so the numbers stay
     for at in entries.iter().rev() {
         let open = Open::new(open.settings, &text)?;
-        let (after, more) = delete_entry(&open, *at)?;
+        let (after, mut more) = delete_entry(&open, *at)?;
+        let entry = open.reading.entries.get(*at);
+        more.extend(entry.and_then(|entry| note_open_quote(&open, entry.key, entry.span.start as usize)));
         text = after;
         for note in more {
             if !notes.contains(&note) {
@@ -969,7 +974,8 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
         return Err(other_data());
     }
     let what = format!("is {name} now, but this value still uses the old name");
-    let notes = entries.first().map(|at| open.users(*at, &what)).unwrap_or_default();
+    let mut notes = entries.first().map(|at| open.users(*at, &what)).unwrap_or_default();
+    notes.extend(note_open_quote(open, name, first.span.start as usize));
     let changes = change(path, Action::Rename(name.to_string()));
     done(settings, after, changes, notes)
 }
