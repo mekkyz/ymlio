@@ -990,7 +990,13 @@ fn a_note_says_if_lines_are_read_as_yaml() {
         assert_eq!(notes(value, ReadAs::LikeBefore), [expected], "{value:?}");
         assert_eq!(notes(value, ReadAs::Yaml), [""; 0], "{value:?}");
     }
+    let lost = "the lines with # beside the new text are read as comments";
+    for value in ["# x\n\"b\"", "# x\n|\n  b", "'b'\n# x"] {
+        assert_eq!(notes(value, ReadAs::LikeBefore), [lost], "{value:?}");
+    }
     for value in [
+        "# x\n8080",
+        "\"b\n# c\"",
         "b: 1\nc: 2",
         "b:\n  # x\n  c: 2",
         "\"b c\": 1",
