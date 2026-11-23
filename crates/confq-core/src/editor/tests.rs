@@ -956,6 +956,21 @@ fn a_text_from_windows_gets_normal_line_breaks() {
 }
 
 #[test]
+fn a_block_text_with_an_old_line_break_can_stand_in_brackets() {
+    for (value, expected) in [
+        ("|-\n  one\u{2028}two", "a: {b: \"one\\u2028two\"}\n"),
+        (">-\n  one\u{85}two", "a: {b: \"one\\x85two\"}\n"),
+        ("- |-\n  one\u{2029}two", "a: {b: [\"one\\u2029two\"]}\n"),
+    ] {
+        assert_eq!(
+            set("a: {b: 1}\n", "a.b", value, ReadAs::LikeBefore),
+            expected,
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
 fn a_note_says_if_lines_are_read_as_yaml() {
     let notes = |value: &str, read_as| {
         let options = SetOptions {

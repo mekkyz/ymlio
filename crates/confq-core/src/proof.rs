@@ -5,6 +5,7 @@ use crate::expected::Checked;
 use crate::layout::shown_comment;
 use crate::problem::{Note, Problem, Result};
 use crate::program::PROGRAM;
+use crate::reader::Form;
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::excerpt;
@@ -199,7 +200,11 @@ fn other_content(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Optio
     if old_value != new_value && !is_null {
         return Some(format!("the value of {} changes", path()));
     }
-    let has_other_form = before.reading(old).form != after.reading(new).form && !is_null;
+    let forms = (before.reading(old).form, after.reading(new).form);
+    // block text cannot stand in brackets, and with an escape all programs read what most of them read before
+    let is_block = matches!(before.node(old).style, Style::Literal | Style::Folded);
+    let is_clearer = is_block && forms == (Form::OldBreak, Form::Text);
+    let has_other_form = forms.0 != forms.1 && !is_null && !is_clearer;
     has_other_form.then(|| format!("the value of {} means something else with quotes than without", path()))
 }
 

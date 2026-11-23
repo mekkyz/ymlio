@@ -18,6 +18,8 @@ What changed for users of confq, the newest version first.
 - After a line such as `A=it's` in a `.env` file, bash reads the lines below as a part of this value. If you change one of them, a note says
   so and names the line with the quote.
 - If a new value has lines with `#` beside a text in quotes or after `|`, a note says that they become comments.
+- A text after `|` or `>` with the rare characters U+2028, U+2029 or U+0085 can stand in a map or a list in brackets. Before, `set` stopped
+  there and called it a mistake in confq.
 
 ## 1.6.0, 2026-12-25
 
