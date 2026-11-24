@@ -160,8 +160,20 @@ pub(crate) fn set(
     }
 }
 
+/// Sets one value of HCL, at a path as somebody typed it.
+pub(crate) fn set_typed_in_hcl(
+    dialect: Dialect,
+    text: &str,
+    path: &Path,
+    value: &str,
+    options: SetOptions,
+) -> Result<Done> {
+    let path = &hcl::with_keys_of(dialect, text, path)?;
+    set_in_hcl(dialect, text, path, value, options)
+}
+
 /// Sets one value of HCL.
-pub(crate) fn set_in_hcl(dialect: Dialect, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
+pub(super) fn set_in_hcl(dialect: Dialect, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
     let tree = dialect.parse(text).valid()?;
     let mut expected = Data::of(&tree, root(&tree)?);
     let new = New::Typed(value, options);

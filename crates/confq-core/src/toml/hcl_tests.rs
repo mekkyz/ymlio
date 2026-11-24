@@ -1081,6 +1081,33 @@ fn a_long_text_keeps_its_own_margin() {
 }
 
 #[test]
+fn a_key_with_an_expression_is_found_in_each_form() {
+    let creates = SetOptions {
+        read_as: ReadAs::LikeBefore,
+        creates_path: true,
+    };
+    for (key, typed) in [
+        ("(var.k)", "\"${(var.k)}\""),
+        ("(var.k)", "\"${var.k}\""),
+        ("\"${var.k}\"", "\"(var.k)\""),
+        ("(\"x-${var.k}\")", "\"${\\\"x-${var.k}\\\"}\""),
+    ] {
+        let text = format!("locals {{\n  a = {{\n    {key} = 1\n    b = 1\n  }}\n}}\n");
+        let (new, notes) = set_in(Hcl::Terraform, &text, (&format!("locals.a.{typed}"), "2"), creates).unwrap();
+        assert_eq!(new, text.replacen("= 1", "= 2", 1), "{typed}");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+    let text = "locals {\n  a = {\n    (var.k) = { c = 1 }\n  }\n}\n";
+    let (new, _) = set_in(Hcl::Terraform, text, ("locals.a.\"${var.k}\".d", "2"), creates).unwrap();
+    assert_eq!(new, text.replace("c = 1 }", "c = 1, d = 2 }"));
+    // another expression, and a text
+    for typed in ["\"${var.x}\"", "\"x-${var.k}\"", "\"$${var.k}\""] {
+        let (new, _) = set_in(Hcl::Terraform, text, (&format!("locals.a.{typed}"), "2"), creates).unwrap();
+        assert!(new.contains(&format!("{typed} = 2")), "{new}");
+    }
+}
+
+#[test]
 fn a_key_with_an_expression_is_written_as_paths_shows_it() {
     let creates = SetOptions {
         read_as: ReadAs::LikeBefore,

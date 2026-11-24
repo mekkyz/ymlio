@@ -153,7 +153,7 @@ impl Editor<'_> {
         if let Some(dialect) = self.original.dialect() {
             return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
-                toml::set_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
+                toml::set_typed_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
             });
         }
         if let Some(settings) = self.settings() {

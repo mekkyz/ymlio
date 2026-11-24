@@ -20,6 +20,8 @@ What changed for users of confq, the newest version first.
 - If a new value has lines with `#` beside a text in quotes or after `|`, a note says that they become comments.
 - A text after `|` or `>` with the rare characters U+2028, U+2029 or U+0085 can stand in a map or a list in brackets. Before, `set` stopped
   there and called it a mistake in confq.
+- In Terraform files, `set` finds a key such as `(var.k)` also in the form that JSON has, `"${(var.k)}"`. Before, it wrote the key a second
+  time, and `get --format json` could not read the file any more.
 
 ## 1.6.0, 2026-12-25
 
