@@ -123,8 +123,8 @@ dry run, nothing was written
 `delete` takes the comment directly above a name with it. If another name follows on the next line, the comment stays, because it can be the
 heading of all of them. If a name is there twice, `delete .env:12` deletes the one on line 12.
 
-`lint` finds a name that is there twice, a quote that is never closed, the marks of a merge conflict, and lines in which no program finds a
-name. It says nothing about lines that only some programs can read.
+`lint` finds a name that is there twice, a quote that is never closed or only by the one of another value, the marks of a merge conflict,
+and lines in which no program finds a name. It says nothing about lines that only some programs can read.
 
 `diff` compares the values and not the lines, so another order or other quotes are no difference:
 

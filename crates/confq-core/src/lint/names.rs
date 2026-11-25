@@ -52,6 +52,10 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
         };
         add(Rule::Syntax, span, message.into(), fix);
     }
+    for (span, line) in tree.open_quotes() {
+        let message = format!("The quote that opens here is closed on line {line}, where another value starts.");
+        add(Rule::Syntax, span, message, "Add the missing quote.");
+    }
     for (span, message) in tree.repeated_names() {
         add(Rule::DuplicateKey, span, message, "Delete the one that is wrong.");
     }
