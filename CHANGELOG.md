@@ -23,6 +23,7 @@ What changed for users of confq, the newest version first.
 - In Terraform files, `set` finds a key such as `(var.k)` also in the form that JSON has, `"${(var.k)}"`. Before, it wrote the key a second
   time, and `get --format json` could not read the file any more.
 - `lint` finds a quote in a `.env` file that is closed only by the quote of another value, so that the names between them are lost.
+- The note about a deleted package that `[features]` still names has the number that the item has after the change, as in `features.x[0]`.
 
 ## 1.6.0, 2026-12-25
 

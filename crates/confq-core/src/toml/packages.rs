@@ -286,16 +286,18 @@ pub(super) fn package_in(path: &Path) -> Option<&str> {
 /// What `[features]` of a `Cargo.toml` names, for packages that are gone.
 pub(super) struct Features<'tree, 'text> {
     tree: &'tree Tree<'text>,
-    /// The places of each name, also of the package in `name/std`.
-    names: HashMap<String, Vec<NodeId>>,
+    after: Tree<'text>,
+    /// The places of each name before and after the change, also of the package in `name/std`.
+    names: HashMap<String, Vec<(NodeId, NodeId)>>,
     /// The packages that are still there, in any table.
     packages: HashSet<String>,
 }
 
 impl<'tree, 'text> Features<'tree, 'text> {
     /// `None` if there are none.
-    pub(super) fn new(tree: &'tree Tree<'text>, after: &str, is_left: impl Fn(NodeId) -> bool) -> Option<Self> {
-        let (_, features) = tree.entry(tree.first_root()?, "features").ok()??;
+    pub(super) fn new(tree: &'tree Tree<'text>, after: &'text str, is_left: impl Fn(NodeId) -> bool) -> Option<Self> {
+        let features = |tree: &Tree| Some(tree.entry(tree.first_root()?, "features").ok()??.1);
+        let is_text = |tree: &Tree, id: &NodeId| tree.node(*id).kind == Kind::Scalar;
         let after = parse_toml(after);
         let mut packages = HashSet::new();
         for id in after.roots().flat_map(|root| after.below(root)) {
@@ -306,21 +308,29 @@ impl<'tree, 'text> Features<'tree, 'text> {
                 packages.extend(after.entries(table).map(|(name, _)| after.value(name).into_owned()));
             }
         }
-        let mut names: HashMap<String, Vec<NodeId>> = HashMap::new();
-        let is_name = |id: &NodeId| tree.node(*id).kind == Kind::Scalar && is_left(*id);
-        for id in tree.below(features).filter(is_name) {
+        let old = tree
+            .below(features(tree)?)
+            .filter(|id| is_text(tree, id) && is_left(*id));
+        let new = after.below(features(&after)?).filter(|id| is_text(&after, id));
+        let mut names: HashMap<String, Vec<(NodeId, NodeId)>> = HashMap::new();
+        for (id, now) in old.zip(new) {
             let text = tree.value(id);
             for name in HashSet::from([&*text, package_of(&text)]) {
-                names.entry(name.to_string()).or_default().push(id);
+                names.entry(name.to_string()).or_default().push((id, now));
             }
         }
-        Some(Features { tree, names, packages })
+        Some(Features {
+            tree,
+            after,
+            names,
+            packages,
+        })
     }
 
     /// Cargo refuses a file if a feature names a package that is gone.
     pub(super) fn note(&self, name: &str) -> Option<Note> {
         let places = self.names.get(name).filter(|_| !self.packages.contains(name))?;
-        note_about((self.tree, self.tree), name, places.iter().copied())
+        note_about((self.tree, &self.after), name, places.iter().copied())
     }
 }
 

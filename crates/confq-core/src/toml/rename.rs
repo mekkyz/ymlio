@@ -59,7 +59,8 @@ pub(crate) fn rename(text: &str, places: &[(usize, Path)], name: &str) -> Result
         let others = tree
             .roots()
             .flat_map(|root| tree.below(root))
-            .filter(|id| is_other(*id));
+            .filter(|id| is_other(*id))
+            .map(|id| (id, id));
         done.notes.extend(note_about((&tree, &after), &old, others));
     }
     Ok(done)

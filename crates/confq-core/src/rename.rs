@@ -362,19 +362,20 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
         is_same && !left_out.contains(&id) && can_be_told(id)
     };
     let names = tree.roots().flat_map(|root| tree.below(root));
-    note_about((tree, after), &name, names.filter(|id| is_name(*id)))
+    let found = names.filter(|id| is_name(*id)).map(|id| (id, id));
+    note_about((tree, after), &name, found)
 }
 
-/// The places that `is_name` finds.
+/// Each place that was found, before the change and after it.
 pub(crate) fn note_about(
     (tree, after): (&Tree, &Tree),
     name: &str,
-    mut found: impl Iterator<Item = NodeId>,
+    mut found: impl Iterator<Item = (NodeId, NodeId)>,
 ) -> Option<Note> {
     const MOST_SHOWN: usize = 5;
-    let places: Vec<NodeId> = found.by_ref().take(MOST_SHOWN).collect();
-    let first = *places.first()?;
-    let names: Vec<String> = places.iter().map(|id| path_of(after, *id).to_string()).collect();
+    let places: Vec<(NodeId, NodeId)> = found.by_ref().take(MOST_SHOWN).collect();
+    let (first, _) = *places.first()?;
+    let names: Vec<String> = places.iter().map(|(_, id)| path_of(after, *id).to_string()).collect();
     let more = match found.count() {
         0 => String::new(),
         count => format!(" and in {}", plural(count, "more place")),

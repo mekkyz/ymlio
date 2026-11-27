@@ -875,6 +875,11 @@ fn a_deleted_package_that_a_feature_uses_gets_a_note() {
     assert_eq!(many(&all[1..]), [of_a]);
     // the feature goes too
     assert_eq!(many(&["dependencies.a", "features.x"]), [""; 0]);
+    // the items behind a deleted one have the numbers that they get
+    assert_eq!(
+        many(&["dev-dependencies.b", "dependencies.b", "features.x[0]"]),
+        ["line 2, column 15: b is also at features.x[0], features.b"]
+    );
 }
 
 #[test]
