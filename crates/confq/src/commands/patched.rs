@@ -45,6 +45,22 @@ pub(super) fn patched(before: &Tree, document: usize, changes: &[Change]) -> Vec
     all
 }
 
+/// Where the values that come with these changes of a document are in the new file, `None` for one that is not there any more.
+pub(super) fn places_after(changes: &[&Change]) -> Vec<Option<Vec<String>>> {
+    let operations: Vec<Operation> = changes.iter().map(|change| Operation::of(change)).collect();
+    // without an item that comes or goes, no place has moved
+    let has_items = operations.iter().any(|operation| operation.item.is_some());
+    let place = |(number, operation): (usize, &Operation)| {
+        let later = operations.get(number + 1..).filter(|_| has_items).unwrap_or_default();
+        operation.after_all(later).map(|path| words_of(&path))
+    };
+    operations.iter().enumerate().map(place).collect()
+}
+
+pub(super) fn words_of(path: &Path) -> Vec<String> {
+    path.steps().iter().map(name_of).collect()
+}
+
 fn name_of(step: &Step) -> String {
     match step {
         Step::Index(index) => index.to_string(),
@@ -106,7 +122,7 @@ impl Operation<'_> {
     fn of(change: &Change) -> Operation<'_> {
         Operation {
             action: &change.action,
-            place: change.path.steps().iter().map(name_of).collect(),
+            place: words_of(&change.path),
             item: match change.path.steps().last() {
                 Some(Step::Index(index)) => Some(*index),
                 _ => None,
@@ -171,6 +187,6 @@ impl Operation<'_> {
     }
 }
 
-fn as_path(place: Vec<String>) -> Path {
+pub(super) fn as_path(place: Vec<String>) -> Path {
     place.into_iter().map(Step::Pointer).collect()
 }

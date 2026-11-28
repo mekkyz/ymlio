@@ -218,7 +218,27 @@ $ confq set compose.yml services.web.image nginx:1.29 services.db.restart always
 | `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
 | `skipped` | files in a folder that were left out: `reason` is `template`, `link` or, for a Markdown file, `no-yaml` |
 
-Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
+Notes stay on standard error, and the exit codes are the same as without JSON. One of them is here as data too: a new key that the program
+behind the file does [not know](changing-values.md#a-new-key-with-a-typing-mistake). The field `notes` is only there if there is such a key:
+
+```console
+$ confq set compose.yml services.db.restrat always --dry-run --format json 2> /dev/null
+{
+  "written": false,
+  "changes": [
+    {"file": "compose.yml", "document": null, "path": "services.db.restrat", "change": "added", "new": "always", "new_line": 7}
+  ],
+  "skipped": [],
+  "notes": [
+    {"code": "unknown-key", "file": "compose.yml", "document": null, "path": "services.db.restrat", "line": 7, "meant": "restart", "message": "Compose does not know services.db.restrat, did you mean restart"}
+  ]
+}
+```
+
+`code` is always `unknown-key` so far, `line` is the one in the new file, and `meant` is null if no known key is similar. The words in
+`message` can change with every version.
+
+If `get` refuses a value, such as `{{ name }}` in a
 template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
 
 An entry with a new path, from `rename` or `move`, is one `removed` and one `added`. After `sort`, the map or the list is `changed`.

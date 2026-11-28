@@ -28,6 +28,7 @@ mod merge;
 mod merge_open;
 mod move_entry;
 mod names;
+pub(crate) mod new_keys;
 mod one_file;
 mod parts;
 mod patch;

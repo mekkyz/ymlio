@@ -128,7 +128,7 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
         settle(name)?;
     }
     let (source, after) = Source::work_on(call, name, |source| without_document(call, source, is_trial, has_json))?;
-    finish(&source, &after, is_trial)
+    finish(call, &source, after, is_trial)
 }
 
 fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool) -> Result<After> {

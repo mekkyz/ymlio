@@ -150,6 +150,8 @@ pub(super) struct Session {
     waits_for_repairs: bool,
 
     pub(super) message: Option<(Tone, String)>,
+    /// About a new key of the last change, for the message that it is done.
+    unknown_key: Option<String>,
     pub(super) is_changed_outside: bool,
 }
 
@@ -204,6 +206,7 @@ impl Session {
             waits_for_traps: false,
             waits_for_repairs: false,
             message: None,
+            unknown_key: None,
             is_changed_outside: false,
         };
         session.outline = session.read()?.outline;

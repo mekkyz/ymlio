@@ -7,6 +7,7 @@ mod value;
 mod words;
 
 use super::changes::{After, Request as Changes, Work, change_text};
+use super::new_keys::NewKeys;
 use super::questions::Answered;
 use super::{paths, set};
 use crate::command_line::{Call, empty_call};
@@ -123,7 +124,7 @@ impl Request {
         if steps.is_empty() {
             source.any_tree().map_err(|failure| without_values(failure, "", file))?;
         }
-        let mut notes = Vec::new();
+        let (mut notes, mut new_keys) = (Vec::new(), NewKeys::default());
         for step in steps {
             let changed = self.make(call, &source, step, way);
             let Some(changed) = changed.map_err(|failure| without_values(failure, &step.path, file))? else {
@@ -136,6 +137,11 @@ impl Request {
                 if !notes.contains(&new) {
                     notes.push(new);
                 }
+            }
+            let texts = (source.text.as_str(), changed.text.as_str());
+            // the text can come from anywhere, so no file that it names is read
+            for unknown in new_keys.look(None, file, texts, &changed.changes) {
+                notes.push(note(&self.named(&unknown.message), Some(unknown.line)));
             }
             source = self.source(changed.text)?;
         }

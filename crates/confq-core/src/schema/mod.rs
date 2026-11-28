@@ -16,7 +16,7 @@ mod wanted;
 
 pub use kinds::{Compared, Kinds, Role, defines_kinds};
 pub use names::{Program, names_at, unknown_names};
-pub use report::Rule;
+pub use report::{Rule, WRONG_NAME};
 pub use sources::Draft;
 pub use wanted::{Wanted, WantedKey, can_have_more};
 

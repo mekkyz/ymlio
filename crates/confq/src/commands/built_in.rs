@@ -1,10 +1,11 @@
 //! The schemas inside of confq, made by `packaging/schemas.py`, and the files that they are for.
 
-use confq_core::Tree;
+use confq_core::{Tree, parse};
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// A schema for files with a certain name.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) enum BuiltIn {
     Kubernetes,
     Compose,
@@ -28,6 +29,8 @@ impl BuiltIn {
         BuiltIn::Dependabot,
     ];
 
+    // otherwise the program has all of it once for each caller
+    #[inline(never)]
     pub(crate) fn text(self) -> &'static str {
         match self {
             BuiltIn::Kubernetes => include_str!("../../schemas/kubernetes.json"),
@@ -39,6 +42,15 @@ impl BuiltIn {
             BuiltIn::Kustomize => include_str!("../../schemas/kustomization.json"),
             BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot.json"),
         }
+    }
+
+    /// This one alone, for [`Judges::built_in`](super::judges::Judges::built_in). It is read once, and only if it is needed.
+    pub(super) fn tree(self) -> &'static [(BuiltIn, Tree<'static>)] {
+        static TREES: [OnceLock<(BuiltIn, Tree<'static>)>; BuiltIn::ALL.len()] =
+            [const { OnceLock::new() }; BuiltIn::ALL.len()];
+        let read = || (self, parse(self.text()));
+        let tree = TREES.get(self as usize).map(|tree| tree.get_or_init(read));
+        tree.map(std::slice::from_ref).unwrap_or_default()
     }
 
     /// What people should know about its keys: each place in the schema on a line, and its keys below.
@@ -66,6 +78,19 @@ impl BuiltIn {
             BuiltIn::Chart => "the schema for Chart.yaml",
             BuiltIn::Kustomize => "Kustomize 5.8",
             BuiltIn::Dependabot => "the schema for Dependabot",
+        }
+    }
+
+    /// The program that reads the file.
+    pub(super) fn program(self) -> &'static str {
+        match self {
+            BuiltIn::Kubernetes => "Kubernetes",
+            BuiltIn::Compose => "Compose",
+            BuiltIn::Workflow | BuiltIn::Action => "GitHub",
+            BuiltIn::GitLab => "GitLab",
+            BuiltIn::Chart => "Helm",
+            BuiltIn::Kustomize => "Kustomize",
+            BuiltIn::Dependabot => "Dependabot",
         }
     }
 

@@ -90,6 +90,24 @@ Values are on standard output, messages on standard error, and only `confq edit`
 line, and for an error or a finding often the command that corrects it. All of this [stays the same](stability.md) in every version 1.x. There is more about
 [each field](programs.md#json) and [a second run](programs.md#exit-codes).
 
+If `set`, `patch`, `rename` or `move` writes a key that Kubernetes, Compose, GitHub, GitLab or Helm does not know, the last line on standard
+error says so. The exit code is still 0:
+
+```console
+$ confq set compose.yml services.db.restrat always
+note: compose.yml: services.db.restrat is a new key
+changed compose.yml (1 line added, 9 stay exactly as they are)
+note: compose.yml: line 10: Compose does not know services.db.restrat, did you mean restart
+```
+
+With `--format json`, it is an entry of `notes` with the code `unknown-key`. This field is only there if there is such a key, so `jq` needs a
+question mark:
+
+<!-- not run: needs jq -->
+```sh
+confq set compose.yml services.db.restrat always --format json | jq -r '.notes[]? | "\(.path) \(.meant)"'   # services.db.restrat restart
+```
+
 There is no backup file: `git diff` shows a change, and `git restore` takes back all that is not committed.
 
 ## Tell an agent about it
