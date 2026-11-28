@@ -1340,6 +1340,37 @@ fn a_large_file_is_checked_in_a_moment() {
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
+/// It belongs to the first entry in one version and to the file in another, but it is at the same place in all of them.
+#[test]
+fn a_comment_at_the_top_is_not_moved_if_another_key_comes_first() {
+    let base = "# c1\n# c2\na: {}\n\n# c3\nf: x\ne: y\n";
+    let ours = "# c1\n# c2\na: {}\n\n# c3\ne: y\nf: x\nn: x\n";
+    let theirs = base.replace("a: {}\n", "");
+    let joined = ours.replace("a: {}\n", "");
+    let in_json = |text: &str| {
+        let comments = text.replace("# ", "  // ").replace("a: {}", "  \"a\": {},");
+        let entries = comments
+            .replace("f: x", "  \"f\": \"x\",")
+            .replace("e: y", "  \"e\": \"y\",");
+        let entries = entries.replace("n: x\n", "  \"n\": \"x\",\n");
+        format!("{{\n{}\n}}\n", entries.trim_end().trim_end_matches(','))
+    };
+    let whole = |text: &str| format!("---\n{text}");
+    let as_it_is = |text: &str| text.to_string();
+    for (form, json) in [
+        (&as_it_is as &dyn Fn(&str) -> String, Json::Never),
+        (&whole, Json::Never),
+        (&in_json, Json::WithComments),
+    ] {
+        let [base, ours, theirs, joined] = [base, ours, &theirs, &joined].map(form);
+        let judged = |joined: &str| judge_as(&base, &ours, &theirs, joined, json).unwrap();
+        assert_eq!(judged(&joined), None, "{joined}");
+        // somewhere else, it is still found
+        let moved = joined.replacen("c1", "c0", 1).replacen("c3", "c1", 1);
+        assert!(matches!(judged(&moved), Some(Finding::Mistake(_))), "{moved}");
+    }
+}
+
 /// The log of a build server is often public.
 #[test]
 fn no_message_shows_a_value() {
