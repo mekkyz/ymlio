@@ -1,7 +1,14 @@
 # confq for scripts and AI agents
 
-Each command changes only the lines that it has to, and comments stay. `confq paths` shows where a value is, so nobody has to read the
-whole file first.
+This gives an AI agent such as Claude Code, Codex, Cursor or GitHub Copilot [the instructions for confq](../skills/confq/SKILL.md), and asks
+which one you have. It needs [gh](https://cli.github.com) 2.90 or newer:
+
+<!-- not run: loads from the internet -->
+```sh
+gh skill install mekkyz/confq confq
+```
+
+From then on you can say "use nginx 1.29 in compose.yml", and the agent does this:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -15,6 +22,15 @@ services:
   db:
     image: postgres:17
 ```
+
+```console
+$ confq set compose.yml services.web.image nginx:1.29
+changed compose.yml (1 line changed, 8 stay exactly as they are)
+```
+
+Each command changes only the lines that it has to, and comments stay. `confq paths` shows where a value is, so nobody has to read the
+whole file first. [Other ways to install the instructions](#tell-an-agent-about-it), and [rules so that an agent need not ask for each
+call](#commands-that-only-read), are below.
 
 | To | Command |
 |---|---|
@@ -108,14 +124,70 @@ question mark:
 confq set compose.yml services.db.restrat always --format json | jq -r '.notes[]? | "\(.path) \(.meant)"'   # services.db.restrat restart
 ```
 
-There is no backup file: `git diff` shows a change, and `git restore` takes back all that is not committed.
+There is no backup file: `git diff` shows a change, also a password in it, and `git restore` takes back all that is not committed.
 
 ## Tell an agent about it
 
-[SKILL.md](../skills/confq/SKILL.md) has the usual commands in the open form that many AI agents find by themselves. To use it, copy the
-folder `skills/confq` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough:
+`gh skill install` can do it without a question too, here for all projects of one agent. Other names are `codex`, `cursor`, `gemini-cli`,
+`github-copilot` and `opencode`, and `gh skill update` gets a newer version:
+
+<!-- not run: loads from the internet -->
+```sh
+gh skill install --agent claude-code --scope user mekkyz/confq confq
+```
+
+Gemini CLI can do it without `gh`:
+
+<!-- not run: loads from the internet -->
+```sh
+gemini skills install https://github.com/mekkyz/confq.git --path skills/confq
+```
+
+For any other agent, copy the folder `skills/confq` to the place where it looks for skills, often `.agents/skills`. Without the folder, a
+few lines in AGENTS.md are enough:
 
 ```text
 Change YAML, JSON, TOML, HCL, .env and INI files with confq, not with sed or by writing the file again. Comments and all other lines stay.
 `confq --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
 ```
+
+## Commands that only read
+
+With these rules an agent need not ask before it looks something up or tries a change. If `--dry-run` stands directly after the command,
+nothing is written, whatever follows. For Claude Code, in `.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(confq get *)",
+      "Bash(confq paths *)",
+      "Bash(confq why *)",
+      "Bash(confq diff *)",
+      "Bash(confq log *)",
+      "Bash(confq lint *)",
+      "Bash(confq validate *)",
+      "Bash(confq check *)",
+      "Bash(confq set --dry-run *)",
+      "Bash(confq delete --dry-run *)",
+      "Bash(confq rename --dry-run *)",
+      "Bash(confq move --dry-run *)",
+      "Bash(confq sort --dry-run *)",
+      "Bash(confq patch --dry-run *)"
+    ],
+    "ask": ["Bash(confq lint *--repair*)", "Bash(confq get *.env*)"]
+  }
+}
+```
+
+The two at the end still ask: `lint --repair` writes, and `get` shows the passwords of a `.env` file.
+
+Codex looks only at the start of a command, so `lint` needs `--dry-run` there too. In `~/.codex/rules/confq.rules`:
+
+```text
+prefix_rule(pattern = ["confq", ["get", "paths", "why", "diff", "log", "validate", "check"]])
+prefix_rule(pattern = ["confq", ["set", "delete", "rename", "move", "sort", "patch", "lint"], "--dry-run"])
+prefix_rule(pattern = ["confq", "get", ".env"], decision = "prompt")
+```
+
+Other agents have such a list in their own settings, and the same starts of commands fit there.

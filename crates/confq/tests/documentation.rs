@@ -337,6 +337,35 @@ fn every_command_of_the_skill_works() {
     }
 }
 
+#[test]
+fn the_rules_for_agents_allow_no_command_that_writes() {
+    let page = fs::read_to_string(project().join("docs/scripts-and-agents.md")).unwrap();
+    let place = Workplace::new(&[]);
+    let mut starts = Vec::new();
+    for rule in page.lines().filter(|line| !line.contains("\"ask\"")) {
+        let Some((_, start)) = rule.split_once("\"Bash(confq ") else {
+            continue;
+        };
+        starts.push(start.split_once(" *)").unwrap().0);
+    }
+    assert!(starts.len() > 10, "{starts:?}");
+    for start in starts {
+        let (command, first) = start.split_once(' ').unwrap_or((start, ""));
+        let help = place.run(&[command, "--help"]).output;
+        assert!(help.contains(&format!("confq {command} ")), "{help}");
+        // a command that can write has this flag
+        let can_write = help.contains("-n, --dry-run");
+        let still_asks = page.contains(&format!("\"Bash(confq {command} *--repair*)\""));
+        assert_eq!(can_write && !still_asks, first == "--dry-run", "{start}");
+        let is_for_codex = page.lines().any(|line| {
+            line.starts_with("prefix_rule(")
+                && line.contains(&format!("\"{command}\""))
+                && line.contains("--dry-run") == can_write
+        });
+        assert!(is_for_codex, "{command}");
+    }
+}
+
 /// The lines of a block without those that are only a comment.
 fn typed_commands(block: &str) -> Vec<String> {
     let is_command = |line: &&str| !line.trim().is_empty() && !line.starts_with('#');
