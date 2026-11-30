@@ -143,6 +143,8 @@ Gemini CLI can do it without `gh`:
 gemini skills install https://github.com/mekkyz/confq.git --path skills/confq
 ```
 
+An agent in an app without a terminal, such as Claude Desktop, needs [`confq mcp`](mcp.md).
+
 For any other agent, copy the folder `skills/confq` to the place where it looks for skills, often `.agents/skills`. Without the folder, a
 few lines in AGENTS.md are enough:
 

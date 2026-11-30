@@ -13,6 +13,8 @@ What changed for users of confq, the newest version first.
 - One command gives an AI agent such as Claude Code, Codex or GitHub Copilot [the instructions for confq](skills/confq/SKILL.md):
   `gh skill install mekkyz/confq confq` ([more](docs/scripts-and-agents.md#tell-an-agent-about-it)).
 - [Rules for agents](docs/scripts-and-agents.md#commands-that-only-read) that allow all commands which only read, and each `--dry-run`.
+- `confq mcp` lets an agent in an [app without a terminal](docs/mcp.md), such as Claude Desktop, find, check and compare values in one folder,
+  and change them with `--write`. It shows a value of a `.env` file only if the agent asks for exactly this one.
 
 ### Changed
 

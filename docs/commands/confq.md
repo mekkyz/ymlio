@@ -48,5 +48,6 @@ In TOML files, [some commands do not work yet](../toml.md#what-does-not-work-yet
 
 ### More
 
+- [mcp](confq-mcp.md): for apps with an agent that has no terminal
 - [completion](confq-completion.md): tab completion for your shell, also for the keys in a file
 - [version](confq-version.md): the version of this program

@@ -3,6 +3,7 @@
 use crate::command_line::{Call, completion, example, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Cause, Failure, Result};
+use crate::files::read_content;
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::language::{is_toml_name, telling_name};
 use crate::spelling::{
@@ -210,7 +211,7 @@ fn below_yaml(name: &str, tree: &Tree, line: usize, end: usize) -> Failure {
 /// A line for an example, which a short file has too.
 fn a_line_of(file: &str) -> usize {
     const USUAL: usize = 14;
-    let text = std::fs::read(file).unwrap_or_default();
+    let text = read_content(std::path::Path::new(file)).unwrap_or_default();
     let lines = text.split_inclusive(|byte| *byte == b'\n').take(USUAL).count();
     if lines == 0 { USUAL } else { lines }
 }

@@ -60,11 +60,23 @@ pub(super) fn leave_out(
     }
 }
 
+/// What the text of a new value is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Form {
+    /// What the flags of the call say.
+    Asked,
+    /// A text in JSON, for `confq mcp`. It becomes no number, unless there was one.
+    Text,
+    /// Anything else in JSON.
+    Json,
+}
+
 #[derive(Clone)]
 pub(super) enum Work {
     Set {
         wanted: Wanted,
         value: String,
+        form: Form,
     },
     /// Changes only images that are there.
     Tag {
@@ -451,7 +463,7 @@ impl Changing<'_> {
         let mut sorted = Vec::new();
         for (number, step) in request.steps.iter().enumerate() {
             match step {
-                Work::Set { wanted, value } => {
+                Work::Set { wanted, value, .. } => {
                     // an earlier step may have added the place of this one
                     let text = editor.text().to_string();
                     let again = (number > 0).then(|| tree.read_again(&text));
@@ -635,7 +647,7 @@ impl Changing<'_> {
             call, source, request, ..
         } = *self;
         let (wanted, value) = match work {
-            Work::Set { wanted, value } => (wanted, value.as_str()),
+            Work::Set { wanted, value, .. } => (wanted, value.as_str()),
             work => (work.wanted(), ""),
         };
         if let Some(failure) = broken_value(call, source, request, value, &problem) {

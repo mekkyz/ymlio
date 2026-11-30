@@ -2,6 +2,7 @@
 
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
+use crate::fence;
 use crate::files::is_own;
 use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
 use crate::language::telling_name;
@@ -315,7 +316,7 @@ impl<'call> Search<'call> {
     }
 
     fn add_place(&mut self, place: &str, is_named: bool) {
-        let metadata = match fs::metadata(place) {
+        let metadata = match fence::check(Path::new(place)).and_then(|()| fs::metadata(place)) {
             Ok(metadata) => metadata,
             Err(error) => {
                 self.failures.push(explain(self.call, place, &error));
@@ -393,7 +394,8 @@ impl<'call> Search<'call> {
 
     /// The entries of a folder, sorted by name. `None` if it cannot be read.
     fn entries(&mut self, folder: &str) -> Option<Vec<DirEntry>> {
-        match fs::read_dir(or_here(folder)).and_then(Iterator::collect::<std::io::Result<Vec<_>>>) {
+        let entries = fence::check(Path::new(or_here(folder))).and_then(|()| fs::read_dir(or_here(folder)));
+        match entries.and_then(Iterator::collect::<std::io::Result<Vec<_>>>) {
             Ok(mut entries) => {
                 entries.sort_by_key(DirEntry::file_name);
                 Some(entries)

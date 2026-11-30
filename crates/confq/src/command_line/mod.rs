@@ -9,7 +9,7 @@ mod shells;
 
 pub(crate) use call::{Call, HIDDEN_VALUE, command_in, corrected, example, shell_word, suggested};
 
-use crate::commands::{self, ALL, Entry, library, look};
+use crate::commands::{self, ALL, Entry, library, look, tool};
 use crate::failure::{Answer, Failure, Result};
 use crate::language;
 use crate::output::{has_printed, print_bytes};
@@ -70,19 +70,26 @@ fn start(arguments: Vec<String>) -> Result<Answer> {
         "help" => help::show(arguments.get(1..).unwrap_or_default()),
         "-h" | "--help" => help::show(&[]),
         "-V" | "--version" => start(vec!["version".into()]),
+        "--tool" => tool::answer(arguments.get(1..).unwrap_or_default()),
         "--library" => library::answer(arguments.get(1..).unwrap_or_default()),
         _ => look::file(arguments),
     }
 }
 
 pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer> {
+    match read_call(entry, arguments)? {
+        Some(call) => (entry.run)(&call),
+        None => help::show(&[entry.name.to_string()]),
+    }
+}
+
+/// The call with its flags and words, `None` if it asks for the help.
+pub(crate) fn read_call(entry: &Entry, arguments: Vec<String>) -> Result<Option<Call>> {
     let protected = numbers::protect(entry.name, &arguments);
     let words = std::iter::once("confq").chain(protected.iter().map(String::as_str));
     let matches = match command().try_get_matches_from(words) {
         Ok(matches) => matches,
-        Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => {
-            return help::show(&[entry.name.to_string()]);
-        }
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => return Ok(None),
         Err(error) => return Err(mistakes::explain(&error, entry, &arguments)),
     };
     let Some((_, matches)) = matches.subcommand() else {
@@ -90,7 +97,7 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
     };
     let call = Call::new(entry.name, arguments, matches.clone());
     language::check(&call, call.language().as_deref(), &call.files())?;
-    (entry.run)(&call)
+    Ok(Some(call))
 }
 
 /// A call without any words, for functions that need one for their tips.

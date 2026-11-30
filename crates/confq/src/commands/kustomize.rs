@@ -1,5 +1,7 @@
 //! Files that are only a part, such as patches for Kustomize. Nothing is missing in them.
 
+use crate::fence;
+use crate::files::read_content;
 use crate::input::joined;
 use confq_core::schema::Role;
 use confq_core::{Address, Tree, parse};
@@ -44,7 +46,8 @@ impl Patches {
             } else {
                 around
             };
-            let entries = std::fs::read_dir(place).into_iter().flatten().flatten();
+            let place = Some(place).filter(|place| fence::is_open(place));
+            let entries = place.map(std::fs::read_dir).into_iter().flatten().flatten().flatten();
             let folders = entries.map(|entry| around.join(entry.file_name()));
             let folders = folders.filter(|folder| has_file_of_kustomize(folder));
             let all = folders.chain([around.to_path_buf()]);
@@ -72,7 +75,10 @@ fn is_expectation(file: &Path) -> bool {
 }
 
 fn roles_in(folder: &Path) -> HashMap<PathBuf, Role> {
-    let read = |name: &&str| std::fs::read_to_string(folder.join(name)).ok();
+    let read = |name: &&str| {
+        let content = read_content(&folder.join(name)).ok()?;
+        String::from_utf8(content).ok()
+    };
     let Some(text) = NAMES.iter().find_map(read) else {
         return HashMap::new();
     };

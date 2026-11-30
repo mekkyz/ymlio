@@ -2,6 +2,7 @@
 
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
+use crate::fence;
 use crate::input::{STANDARD_INPUT, Source, joined, shown_name};
 use crate::search::find_most_yaml;
 use confq_core::program::PROGRAM;
@@ -35,6 +36,9 @@ pub(crate) type Reader<'r> = dyn Fn(&str) -> Result<Source, Unread> + 'r;
 
 pub(super) fn from_disk(call: &Call) -> impl Fn(&str) -> Result<Source, Unread> {
     move |place| {
+        if !fence::is_open(Path::new(place)) {
+            return Err(Unread::Refused("is outside of the folder"));
+        }
         if !Path::new(place).is_file() {
             return Err(Unread::Missing);
         }

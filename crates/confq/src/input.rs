@@ -3,6 +3,7 @@
 use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Cause, Failure, Result};
+use crate::fence;
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
 use crate::output::{say_messages, say_note};
@@ -143,7 +144,8 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     let path = Path::new(name);
     let wrong = path.file_name()?.to_str()?;
     let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty());
-    let entries = fs::read_dir(folder.unwrap_or(Path::new("."))).ok()?;
+    let place = folder.unwrap_or(Path::new("."));
+    let entries = fs::read_dir(place).ok().filter(|_| fence::is_open(place))?;
     let names: Vec<String> = entries
         .filter_map(|entry| Some(entry.ok()?.path()).filter(|path| is_wanted(path)))
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))

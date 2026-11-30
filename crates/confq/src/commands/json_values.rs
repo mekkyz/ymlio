@@ -2,6 +2,7 @@
 
 use super::questions::{Answered, Answers, Question};
 use crate::failure::{Answer, Failure, Result};
+use crate::fence;
 use crate::output::{plural, print_text, say_note};
 use crate::places::document_names;
 use confq_core::{JsonWriter, Kind, NodeId, Path, Position, Step, Tree, json};
@@ -16,6 +17,9 @@ pub(super) struct Entries {
     is_outline: bool,
     /// Only names are asked for, so the values of a `.env` file are left out.
     is_for_names: bool,
+    /// Exactly one value is asked for.
+    is_for_one: bool,
+    has_hidden: bool,
 }
 
 impl Entries {
@@ -29,6 +33,11 @@ impl Entries {
     /// For `paths`, which only shows the names in a `.env` file.
     pub(super) fn only_names(&mut self) {
         self.is_for_names = true;
+    }
+
+    /// For `get` with the path of a single value.
+    pub(super) fn only_one(&mut self) {
+        self.is_for_one = true;
     }
 
     /// Adds these values of a file, or none if one of them cannot be written.
@@ -51,7 +60,10 @@ impl Entries {
                 Kind::List if self.is_outline => tree.children(value).count(),
                 _ => 0,
             };
-            let is_hidden = self.is_for_names && tree.hides_values();
+            // an agent gets a password only if it asks for exactly this value
+            let is_asked = self.is_for_one && !tree.node(value).is_collection();
+            let is_hidden = tree.hides_values() && (self.is_for_names || fence::is_closed() && !is_asked);
+            self.has_hidden |= is_hidden && !self.is_for_names;
             let last = match count {
                 _ if is_hidden => "\"data\": null".into(),
                 0 => format!("\"data\": {}", writer.write(value, path)?),
@@ -82,6 +94,9 @@ impl Entries {
             say_note(format!(
                 "{tags} such as !Ref {verb} left out in data, because JSON has none"
             ));
+        }
+        if self.has_hidden {
+            say_note("values that can be passwords are left out, only one file with the path of one value shows it");
         }
         match self.lines.as_slice() {
             [] => "[]\n".into(),
