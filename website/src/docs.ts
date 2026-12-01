@@ -7,16 +7,16 @@ const github = "https://github.com/mekkyz/confq";
 const raw = "https://raw.githubusercontent.com/mekkyz/confq/main";
 const overview = "docs/README.md";
 const allCommands = "docs/commands/confq.md";
-const isCommand = (file) => file.startsWith("docs/commands/") && file !== allCommands;
+const isCommand = (file: string) => file.startsWith("docs/commands/") && file !== allCommands;
 
 /** The file for a page, seen from the root of the repository. */
-export const files = (root) => {
-  const inFolder = (folder) => readdirSync(new URL(folder, root)).filter((name) => name.endsWith(".md")).map((name) => folder + name);
+export const files = (root: URL) => {
+  const inFolder = (folder: string) => readdirSync(new URL(folder, root)).filter((name) => name.endsWith(".md")).map((name) => folder + name);
   return ["CHANGELOG.md", ...inFolder("docs/"), ...inFolder("docs/commands/")];
 };
 
 /** docs/way-back.md is at docs/way-back, and docs/commands/confq-split.md at docs/commands/split. */
-export const idOf = (file) =>
+export const idOf = (file: string) =>
   file === "CHANGELOG.md"
     ? "docs/changelog"
     : file
@@ -25,23 +25,32 @@ export const idOf = (file) =>
         .replace(/\/(README|confq)$/, "");
 
 /** Changes the text and leaves the blocks of code as they are. */
-const outsideOfCode = (markdown, change) =>
+const outsideOfCode = (markdown: string, change: (text: string) => string) =>
   markdown
     .split(/(^```.*\n[\s\S]*?^```$)/m)
     .map((piece, number) => (number % 2 ? piece : change(piece)))
     .join("");
 
-const withFileNames = (markdown) => markdown.replace(/^<!-- file: (\S+) -->\n(```\w+)$/gm, '$2 title="$1"');
-const withoutComments = (markdown) => outsideOfCode(markdown, (text) => text.split(/<!--[\s\S]*?-->\n?/).join(""));
+const withFileNames = (markdown: string) => markdown.replace(/^<!-- file: (\S+) -->\n(```\w+)$/gm, '$2 title="$1"');
+const withoutComments = (markdown: string) => outsideOfCode(markdown, (text) => text.split(/<!--[\s\S]*?-->\n?/).join(""));
+
+interface Links {
+  root: URL;
+  file: string;
+  known: Set<string>;
+  pageOf: (id: string) => string;
+  site: string;
+  isPlain?: boolean;
+}
 
 /** Leads a link to `pageOf(id)`, or to GitHub if the file is no page. */
-const withLinks = (markdown, { root, file, known, pageOf, site, isPlain }) =>
+const withLinks = (markdown: string, { root, file, known, pageOf, site, isPlain }: Links) =>
   outsideOfCode(markdown, (text) =>
-    text.replace(/(!\[[^\]]*)?\]\(([^)\s]+)\)/g, (whole, picture, target) => {
-      const lead = (to) => `${picture ?? ""}](${to})`;
+    text.replace(/(!\[[^\]]*)?\]\(([^)\s]+)\)/g, (whole: string, picture: string | undefined, target: string) => {
+      const lead = (to: string) => `${picture ?? ""}](${to})`;
       if (target.startsWith(settings.homepage)) return lead(site + target.slice(settings.homepage.length));
       if (/^[a-z]+:/.test(target)) return whole;
-      const [path, place] = target.split("#");
+      const [path = "", place] = target.split("#");
       const anchor = place ? `#${place}` : "";
       const goal = path ? posix.join(posix.dirname(file), path) : file;
       if (known.has(goal)) return lead(pageOf(idOf(goal)) + anchor);
@@ -51,7 +60,7 @@ const withLinks = (markdown, { root, file, known, pageOf, site, isPlain }) =>
     }),
   );
 
-const spoken = (markdown) =>
+const spoken = (markdown: string) =>
   markdown
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/`([^`]*)`|\*/g, "$1")
@@ -59,40 +68,42 @@ const spoken = (markdown) =>
     .trim();
 
 /** Whole sentences, as many as a search engine shows. */
-const shortened = (text, most = 160) => {
-  const sentences = text.split(/(?<=[.?!]) /);
-  let result = sentences.shift();
-  while (sentences.length && result.length + sentences[0].length < most) result += ` ${sentences.shift()}`;
+const shortened = (text: string, most = 160) => {
+  let [result = "", ...sentences] = text.split(/(?<=[.?!]) /);
+  for (const sentence of sentences) {
+    if (result.length + sentence.length >= most) break;
+    result += ` ${sentence}`;
+  }
   return result.replace(/:$/, ".");
 };
 
 /** The first paragraph, and for a command also the one below its usage. */
-const describe = (file, body) => {
-  const isText = (paragraph) => /^[^#\s<>|!*-]/.test(paragraph) && !paragraph.startsWith("```");
+const describe = (file: string, body: string) => {
+  const isText = (paragraph: string) => /^[^#\s<>|!*-]/.test(paragraph) && !paragraph.startsWith("```");
   return shortened(spoken(body.split("\n\n").filter(isText).slice(0, isCommand(file) ? 2 : 1).join(" ")));
 };
 
 /** The examples come right after the first paragraph, and not at the end as in the terminal. */
-const withExamplesFirst = (body) => {
-  const [text, examples, flags = ""] = body.split(/^## (?:Examples|Flags)\n\n/m).map((part) => part.trim());
+const withExamplesFirst = (body: string) => {
+  const [text = "", examples, flags = ""] = body.split(/^## (?:Examples|Flags)\n\n/m).map((part) => part.trim());
   const pieces = text.split("\n\n");
   const details = pieces.splice(pieces[3]?.startsWith("```") ? 4 : 3).join("\n\n");
   const parts = Object.entries({ Examples: examples, Details: details, Flags: flags }).filter(([, part]) => part);
   return [...pieces, ...parts.map(([heading, part]) => `## ${heading}\n\n${part}`)].join("\n\n");
 };
 
-const textOf = (root, file) => withoutComments(withFileNames(readFileSync(new URL(file, root), "utf8")));
+const textOf = (root: URL, file: string) => withoutComments(withFileNames(readFileSync(new URL(file, root), "utf8")));
 
-const read = (root, file) => {
+const read = (root: URL, file: string) => {
   const text = textOf(root, file);
   const [, title, body] = text.match(/^# (.+)\n([\s\S]*)$/) ?? [];
-  if (!title) throw new Error(`${file}: the first line is no heading`);
+  if (!title || body === undefined) throw new Error(`${file}: the first line is no heading`);
   if (file === allCommands) return { title: "All commands", body: body.trim() };
   return { title: spoken(title), body: isCommand(file) ? withExamplesFirst(body) : body.trim() };
 };
 
 /** All pages: `body` for the site, and `plain` with full addresses for the same page as Markdown. */
-export const pages = (root, site) => {
+export const pages = (root: URL, site: string) => {
   const known = new Set(files(root));
   const { pathname } = new URL(site);
   return [...known].map((file) => {
@@ -112,18 +123,24 @@ export const pages = (root, site) => {
 };
 
 /** The parts of the README, each by its heading. Its recordings are for GitHub, the website has pictures of its own. */
-export const partsOfReadme = (root, site) => {
+export const partsOfReadme = (root: URL, site: string) => {
   const { pathname } = new URL(site);
   const [, ...parts] = withLinks(textOf(root, "README.md"), { root, file: "README.md", known: new Set(files(root)), site: pathname, pageOf: (id) => `${pathname}${id}/` }).split(/^## /m);
   return parts.map((part) => ({ heading: part.slice(0, part.indexOf("\n")), body: part.slice(part.indexOf("\n")).replace(/^<p align="center"><picture>.*\n/gm, "").trim() }));
 };
 
+interface Entry {
+  label: string;
+  slug: string;
+  attrs?: { class: string };
+}
+
 /** Below the first entry, the groups and their order are the ones in docs/README.md. */
-export const menu = (root) => {
+export const menu = (root: URL) => {
   const known = new Set(files(root));
   const listed = new Set([overview]);
-  const entries = (file, text) =>
-    [...text.matchAll(/^- \[(.+?)\]\((.+?\.md)\)/gm)].flatMap(([, label, target]) => {
+  const entries = (file: string, text: string): Entry[] =>
+    [...text.matchAll(/^- \[(.+?)\]\((.+?\.md)\)/gm)].flatMap(([, label = "", target = ""]) => {
       const goal = posix.join(posix.dirname(file), target);
       if (!known.has(goal)) throw new Error(`${file}: there is no page ${target}`);
       listed.add(goal);

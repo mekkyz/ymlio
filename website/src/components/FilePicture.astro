@@ -1,5 +1,8 @@
 ---
 // One file on paper: whole with one changed line, or cut into its parts.
+interface Props {
+  isCut?: boolean;
+}
 const { isCut = false } = Astro.props;
 const command = "confq set compose.yml services.web.image nginx:1.29";
 const answer = "changed compose.yml (1 line changed, 16 stay exactly as they are)";
@@ -21,7 +24,7 @@ services:
 
 volumes:
   data: {}`;
-const cut = [
+const cut: [name: string, text: string][] = [
   ["compose.yml", "# The shop\nservices:"],
   ["web.yml", '  web:\n    image: nginx:1.29   # the page\n    ports: ["80:80"]\n    environment:\n      TZ: Europe/Berlin\n      DEBUG: no'],
   ["db.yml", "  # the nightly backup needs this name\n  db:\n    image: 'postgres:18'\n    volumes:\n      - data:/var/lib/postgresql/data"],
@@ -29,16 +32,18 @@ const cut = [
 ];
 const kinds = /(?<comment>#.*$)|(?<key>[\w-]+(?=:( |$)))|(?<text>["'][^"']*["']|(?<=(: |- ))[^\s"'[{].*?(?= {3}#|$))/g;
 /** The coloured words of a line and the text between them. */
-const wordsOf = (line) => {
-  const words = [];
+const wordsOf = (line: string) => {
+  const words: [word: string, kind?: string][] = [];
   let end = 0;
-  for (const { index, 0: text, groups } of line.matchAll(kinds)) {
-    words.push([line.slice(end, index)], [text, Object.keys(groups).find((kind) => groups[kind])]);
+  for (const { index, 0: text, groups = {} } of line.matchAll(kinds)) {
+    const [kind = ""] = Object.entries(groups).find(([, part]) => part) ?? [];
+    words.push([line.slice(end, index)], [text, kind]);
     end = index + text.length;
   }
-  return [...words, [line.slice(end)]];
+  words.push([line.slice(end)]);
+  return words;
 };
-const parts = isCut ? cut : [["compose.yml", whole]];
+const parts: typeof cut = isCut ? cut : [["compose.yml", whole]];
 const label = isCut
   ? "compose.yml is cut into its parts: web.yml, db.yml with one changed line, and the rest."
   : `The command ${command} changes one line of compose.yml, the image nginx:1.27 to nginx:1.29. Every other line and all comments stay.`;
