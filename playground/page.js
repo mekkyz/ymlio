@@ -273,12 +273,13 @@ const showWhole = (answer) => {
 /** Goes to the next place after the cursor, and from the last one to the first. */
 const goToNext = (places) => whole.select(...(places.find(([start]) => start > whole.field.selectionStart) ?? places[0]));
 on("changes", "click", () => {
+  if (!view.change) return;
   const lines = [...view.change.new, ...view.change.old].map(([line]) => whole.startOf(line));
   goToNext(lines.sort((one, two) => one - two).map((start) => [start]));
 });
 on("traps", "click", () => {
   const { findings, remark } = view;
-  goToNext(findings.length ? findings.map(({ start, end }) => [start, end]) : [[whole.startOf(remark.line ?? 1)]]);
+  goToNext(findings.length ? findings.map(({ start, end }) => [start, end]) : [[whole.startOf(remark?.line ?? 1)]]);
 });
 
 const partAt = (line) => (whole.isBroken ? undefined : view.parts.find((made) => holds(made, line)));
@@ -579,7 +580,8 @@ const openLink = async (link) => {
   showLink(file.link);
   notify("This link is not complete. Ask for it again.");
 };
-addEventListener("hashchange", () => openLink(location.hash.slice(1)));
+// before there is a file, the start looks at the address
+addEventListener("hashchange", () => file && openLink(location.hash.slice(1)));
 
 /** What this page has read or written last. The start page has a playground too, and its files are the same ones. */
 let stored = null;
@@ -670,7 +672,6 @@ const start = async () => {
   showBusy(true);
   const library = load("confq.wasm").then((answer) => answer.arrayBuffer());
   startWorker();
-  const link = location.hash.slice(1);
   const [number, before] = kept() ?? [0];
   if (before) files.push(...before);
   else {
@@ -679,6 +680,7 @@ const start = async () => {
     names.forEach((name, number) => add({ name, text: texts[number], known: texts[number] }));
     files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
   }
+  const link = location.hash.slice(1);
   show(files[number]);
   if (link !== file.link) await openLink(link);
   document.querySelector("main").classList.add("ready");
