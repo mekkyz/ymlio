@@ -1,4 +1,20 @@
 // A text field with transparent letters, and the coloured text behind it.
+import type { Change, Finding, Lines, Note, Placed } from "./library.ts";
+
+type Range = [start: number, end: number];
+/** A part of the text with a class, or with the words that were there before. */
+type Piece = [start: number, end: number, name: string];
+type Noted = [name: "p" | "del", text: string];
+
+/** What the library said about the text, and what else stands beside it. */
+export interface Shown {
+  colours?: number[];
+  traps?: Finding[];
+  mistake?: Placed | null | undefined;
+  notes?: Note[];
+  names?: [line: number, name: string][];
+  change?: Change | null;
+}
 
 const classes = ["is-key", "is-text", "is-number", "is-word", "is-alias", "is-comment", "is-template"];
 const linesAround = 40;
@@ -6,25 +22,27 @@ const linesAround = 40;
 const mostPieces = 500;
 const mostNotes = 20;
 
-export const create = (name, properties = {}, ...content) => {
-  const made = Object.assign(document.createElement(name), properties);
+export const create = <Name extends keyof HTMLElementTagNameMap>(name: Name, properties: Partial<HTMLElementTagNameMap[Name]> = {}, ...content: (Node | string)[]) => {
+  const made = document.createElement(name);
+  Object.assign<HTMLElement, object>(made, properties);
   made.append(...content);
   return made;
 };
-const div = (className, ...content) => create("div", { className }, ...content);
+const div = (className: string, ...content: (Node | string)[]) => create("div", { className }, ...content);
 
-const startsOf = (text) => {
+const startsOf = (text: string) => {
   const starts = [0];
   for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
   return starts;
 };
 
 /** Counts wide letters twice, to find the longest line. */
-const widthOf = (line) => line.length + (line.match(/[\u1100-\uffdc\t]/g)?.length ?? 0);
+const widthOf = (line: string) => line.length + (line.match(/[\u1100-\uffdc\t]/g)?.length ?? 0);
 
 /** The index of the first item for which a test is true. */
-const firstIndex = (length, test) => {
-  let [low, high] = [0, length];
+const firstIndex = (length: number, test: (index: number) => boolean) => {
+  let low = 0;
+  let high = length;
   while (low < high) {
     const middle = (low + high) >> 1;
     if (test(middle)) high = middle;
@@ -34,63 +52,78 @@ const firstIndex = (length, test) => {
 };
 
 /** The right end of the text in a line. */
-const endOf = (line) => {
+const endOf = (line: Node) => {
   const range = document.createRange();
   range.selectNodeContents(line);
   return range.getBoundingClientRect().right;
 };
 
-export const isIn = (lines, line) => Boolean(lines) && line >= lines[0] && line <= lines[1];
+export const isIn = (lines: Lines | null | undefined, line: number) => Boolean(lines && line >= lines[0] && line <= lines[1]);
 
 export class Editor {
+  readonly box: HTMLElement;
+  readonly field: HTMLTextAreaElement;
+  readonly #numbers = div("lines");
+  readonly #longest = div("sizer");
+  readonly #lines = div("lines");
+  readonly #names = div("lines");
+  readonly #note = div("note");
+  readonly #widest = div("sizer");
+  readonly #gutter = div("gutter", this.#widest, this.#numbers);
+  readonly #sheet: HTMLElement;
+
+  /** Before somebody changes the text, with the selection. */
+  onbefore?: (kind: string, selected: Range) => void;
+  /** `replacedBy` is the kind of a change of the whole text at once. */
+  onchange?: (text: string, replacedBy: string | false) => void;
+  onstep?: (isBack: boolean) => void;
+  /** The cursor or a finger is on a line, about which `words` are shown. */
+  onplace?: (line: number, words: string) => void;
+  /** The part to which a line belongs. */
+  linesAt?: (line: number) => Lines | undefined;
+
   #text = "";
   /** Where every line starts. */
   #starts = [0];
   /** Pieces of the text in order, each with start, end and class. */
-  #layers = [[], [], [], []];
+  #layers: Piece[][] = [[], [], [], []];
   /** The words that were there before, by the start of a changed line. */
-  #changed = new Map();
+  #changed = new Map<number, string>();
   /** By the number of the line. Each note is the name of an element and its text. */
-  #notes = new Map();
-  #names = new Map();
-  #gone = new Set();
-  #open = null;
-  #over = null;
+  #notes = new Map<number, Noted[]>();
+  #nameAt = new Map<number, string>();
+  #gone = new Set<number>();
+  #open: Lines | null = null;
+  #over: Lines | null = null;
   #under = 0;
   #drawn = "";
   #first = 0;
   #wanted = 1;
   /** Where the last page key put the cursor, and the column that it had at first. */
-  #paged = {};
+  #paged = { to: -1, column: 0 };
 
-  constructor(box, placeholder = "") {
+  constructor(box: HTMLElement, placeholder = "") {
     this.box = box;
-    this.numbers = div("lines");
-    this.longest = div("sizer");
-    this.lines = div("lines");
-    this.names = div("lines");
-    this.note = div("note");
-    this.note.hidden = true;
+    this.#note.hidden = true;
     this.field = create("textarea", { wrap: "off", spellcheck: false, autocapitalize: "off", autocomplete: "off", placeholder });
     this.field.setAttribute("autocorrect", "off");
-    this.gutter = div("gutter", div("sizer"), this.numbers);
-    const behind = [this.gutter, div("paint", this.longest, this.lines), div("names", this.names)];
+    const behind = [this.#gutter, div("paint", this.#longest, this.#lines), div("names", this.#names)];
     for (const one of behind) one.ariaHidden = "true";
-    this.sheet = div("sheet", ...behind, this.field, this.note);
-    box.append(this.sheet);
+    this.#sheet = div("sheet", ...behind, this.field, this.#note);
+    box.append(this.#sheet);
     this.#listen();
   }
 
   #listen() {
     const { box, field } = this;
-    let selected = [0, 0], isTouch = false, height = 0;
+    let selected: Range = [0, 0], isTouch = false, height = 0;
     field.addEventListener("beforeinput", (event) => {
       selected = [field.selectionStart, field.selectionEnd];
       if (!event.inputType.startsWith("history")) return;
       event.preventDefault();
       this.onstep?.(event.inputType === "historyUndo");
     });
-    field.addEventListener("input", ({ inputType }) => this.#change(field.value, inputType, selected));
+    field.addEventListener("input", (event) => this.#change(field.value, (event as InputEvent).inputType, selected));
     field.addEventListener("pointermove", (event) => event.pointerType === "mouse" && !event.buttons && this.#hover(this.#lineUnder(event)));
     field.addEventListener("pointerleave", () => this.#hover(0));
     field.addEventListener("pointerdown", ({ pointerType }) => (isTouch = pointerType === "touch"));
@@ -134,7 +167,7 @@ export class Editor {
   }
 
   /** Replaces only what is different, so that the cursor stays where it is. */
-  set text(text) {
+  set text(text: string) {
     if (text === this.#text) return;
     const [start, end] = this.#common(text);
     if (this.field.value !== text) this.field.setRangeText(text.slice(start, text.length - end), start, this.#text.length - end, "preserve");
@@ -142,7 +175,7 @@ export class Editor {
   }
 
   /** Somebody has changed the text. */
-  #change(text, kind, selected) {
+  #change(text: string, kind: string, selected: Range) {
     if (text === this.#text) return;
     const isAll = selected[0] === 0 && selected[1] === this.#text.length;
     this.onbefore?.(kind, selected);
@@ -152,7 +185,7 @@ export class Editor {
   }
 
   /** Changes the text like somebody who types, and puts the cursor behind the change. */
-  replace(text) {
+  replace(text: string) {
     const { selectionStart, selectionEnd } = this.field;
     const end = text.length - this.#common(text)[1];
     this.#change(text, "repair", [selectionStart, selectionEnd]);
@@ -169,8 +202,8 @@ export class Editor {
     return this.#lineOf(this.field.selectionStart);
   }
 
-  #lineOf(place) {
-    return firstIndex(this.#starts.length, (line) => this.#starts[line] > place);
+  #lineOf(place: number) {
+    return firstIndex(this.#starts.length, (line) => this.#startAt(line + 1) > place);
   }
 
   /** The end of the selection that the keys move. */
@@ -179,13 +212,18 @@ export class Editor {
     return selectionDirection === "backward" ? selectionStart : selectionEnd;
   }
 
+  /** Behind the last line it counts as if there were one more line break. */
+  #startAt(line: number) {
+    return this.#starts[line - 1] ?? this.#text.length + 1;
+  }
+
   /** The start of a line without its spaces. */
-  startOf(line) {
-    const start = this.#starts[Math.min(line, this.#starts.length) - 1];
+  startOf(line: number) {
+    const start = this.#startAt(Math.min(line, this.#starts.length));
     return start + this.#text.slice(start).search(/\S|$/);
   }
 
-  set label(label) {
+  set label(label: string) {
     this.field.setAttribute("aria-label", label);
   }
 
@@ -193,31 +231,32 @@ export class Editor {
     return this.field.ariaInvalid === "true";
   }
 
-  set isBroken(isBroken) {
+  set isBroken(isBroken: boolean) {
     this.field.ariaInvalid = isBroken ? "true" : null;
   }
 
   /** The first and the last line of the part that is open beside this text, or `null`. */
-  set open(lines) {
+  set open(lines: Lines | null) {
     this.#open = lines;
     this.draw(true);
   }
 
   /** `colours` has start, end and class in turn. A mark has a place and a message, a note only a line. */
-  show({ colours = [], traps = [], mistake, notes = [], names = [], change }) {
+  show({ colours = [], traps = [], mistake, notes = [], names = [], change }: Shown) {
     const { new: changed, old } = change ?? { new: [], old: [] };
-    const words = changed.flatMap(([, pieces]) => pieces.map((piece) => [...piece, "words"]));
+    const words = changed.flatMap(([, pieces]) => pieces.map(([start, end]): Piece => [start, end, "words"]));
     this.#layers = [
-      Array.from({ length: colours.length / 3 }, (_, i) => [colours[3 * i], colours[3 * i + 1], classes[colours[3 * i + 2]]]),
-      traps.map(({ start, end }) => [start, end, "trap"]).sort(([one], [two]) => one - two),
+      Array.from({ length: colours.length / 3 }, (_, i): Piece => [colours[3 * i]!, colours[3 * i + 1]!, classes[colours[3 * i + 2]!]!]),
+      traps.map(({ start, end }): Piece => [start, end, "trap"]).sort(([one], [two]) => one - two),
       words,
       mistake ? [[mistake.start, mistake.end, "mistake"]] : [],
     ];
-    this.#changed = new Map(changed.map(([line, , was]) => [this.#starts[line - 1], was]));
-    this.#names = new Map(names);
+    this.#changed = new Map(changed.map(([line, , was]) => [this.#startAt(line), was]));
+    this.#nameAt = new Map(names);
     this.#notes = new Map();
     this.#gone = new Set();
-    const add = (line, ...note) => {
+    const add = (line: number | null, ...note: Noted) => {
+      if (line === null) return;
       const all = this.#notes.get(line) ?? [];
       if (all.length < mostNotes) all.push(note);
       this.#notes.set(line, all);
@@ -234,14 +273,15 @@ export class Editor {
     this.draw(true);
   }
 
-  markMistake({ start, end }) {
+  markMistake({ start, end }: Placed) {
     this.#layers[3] = [[start, end, "mistake"]];
     this.draw(true);
   }
 
   /** Shows what there is to say about a line. */
-  explain(line) {
-    const { note, box } = this;
+  explain(line: number) {
+    const { box } = this;
+    const note = this.#note;
     const content = this.#notes.get(line);
     note.hidden = !content;
     if (!content) return "";
@@ -253,16 +293,17 @@ export class Editor {
   }
 
   /** Beside the lines that it needs, `undefined` where there is no room. */
-  #putBeside(line) {
-    const { note, box } = this;
+  #putBeside(line: number) {
+    const { box } = this;
+    const note = this.#note;
     const height = this.#lineHeight();
     const { left, right } = box.getBoundingClientRect();
     const at = line - 1 - this.#first;
     note.classList.remove("between");
     for (let count = 1; ; count++) {
-      const near = ({ children }) => [...children].slice(at, at + count);
-      const start = 24 + Math.max(...near(this.lines).map(endOf));
-      const room = Math.min(right, ...near(this.names).map((one) => (one.firstChild ?? one).getBoundingClientRect().left)) - start - 8;
+      const near = ({ children }: HTMLElement) => [...children].slice(at, at + count);
+      const start = 24 + Math.max(...near(this.#lines).map(endOf));
+      const room = Math.min(right, ...near(this.#names).map((one) => (one.firstElementChild ?? one).getBoundingClientRect().left)) - start - 8;
       if (room < 260) return undefined;
       Object.assign(note.style, { left: `${box.scrollLeft + start - left}px`, width: "", maxWidth: `${Math.min(room, 480)}px` });
       if (note.offsetHeight <= count * height) return (line - 1) * height;
@@ -270,8 +311,9 @@ export class Editor {
   }
 
   /** Old lines stand above the line that has taken their place, everything else below its line. */
-  #putBetween(line, isOld) {
-    const { note, box } = this;
+  #putBetween(line: number, isOld: boolean) {
+    const { box } = this;
+    const note = this.#note;
     const height = this.#lineHeight();
     note.classList.add("between");
     const start = this.field.offsetLeft;
@@ -287,7 +329,7 @@ export class Editor {
   }
 
   /** Puts the cursor to a place, but leaves the keyboard of a phone closed. */
-  select(start, end = start) {
+  select(start: number, end = start) {
     if (!matchMedia("(pointer: coarse)").matches) this.field.focus({ preventScroll: true });
     this.field.setSelectionRange(start, end);
     this.reveal(this.line);
@@ -295,7 +337,7 @@ export class Editor {
   }
 
   /** Scrolls a line into the middle if it is not there yet, and to the start of a mistake in it. */
-  reveal(line) {
+  reveal(line: number) {
     const { box } = this;
     const height = this.#lineHeight();
     const top = (line - 1) * height;
@@ -304,14 +346,14 @@ export class Editor {
       box.scrollTo(0, Math.max(0, top - box.clientHeight / 2 + height));
     }
     this.draw();
-    const mistake = this.lines.children[line - 1 - this.#first]?.querySelector(".mistake");
+    const mistake = this.#lines.children[line - 1 - this.#first]?.querySelector(".mistake");
     if (!mistake) return;
     const { left, width } = mistake.getBoundingClientRect();
     box.scrollLeft += left + Math.min(width, 160) - box.getBoundingClientRect().right;
   }
 
   /** Moves the cursor and the text by one screen, and one line stays. */
-  #turnPage(isDown, isSelecting) {
+  #turnPage(isDown: boolean, isSelecting: boolean) {
     const { box, field } = this;
     const { selectionStart, selectionEnd } = field;
     const cursor = this.#cursor;
@@ -319,10 +361,10 @@ export class Editor {
     const by = Math.max(1, Math.floor(box.clientHeight / height) - 1) * (isDown ? 1 : -1);
     const from = this.#lineOf(cursor);
     const line = Math.min(Math.max(from + by, 1), this.#starts.length);
-    const start = this.#starts[line - 1];
-    const end = (this.#starts[line] ?? this.#text.length + 1) - 1;
+    const start = this.#startAt(line);
+    const end = this.#startAt(line + 1) - 1;
     // a short line on the way does not change the column
-    const column = this.#paged.to === cursor ? this.#paged.column : cursor - this.#starts[from - 1];
+    const column = this.#paged.to === cursor ? this.#paged.column : cursor - this.#startAt(from);
     const before = this.#text.slice(start, Math.min(start + column, end));
     // not into the middle of an emoji
     const to = start + before.replace(/[\ud800-\udbff]$/, "").length;
@@ -340,20 +382,20 @@ export class Editor {
     const line = this.#lineOf(this.#cursor);
     const top = (line - 1) * height;
     box.scrollTop = Math.min(Math.max(box.scrollTop, top + 2 * height - box.clientHeight), top - height);
-    const before = div("line", `${this.#text.slice(this.#starts[line - 1], this.#cursor)}|`);
-    this.lines.append(before);
-    const left = endOf(before) - this.sheet.getBoundingClientRect().left;
+    const before = div("line", `${this.#text.slice(this.#startAt(line), this.#cursor)}|`);
+    this.#lines.append(before);
+    const left = endOf(before) - this.#sheet.getBoundingClientRect().left;
     before.remove();
-    box.scrollLeft = Math.min(Math.max(box.scrollLeft, left + 24 - box.clientWidth), left - this.gutter.offsetWidth - 24);
+    box.scrollLeft = Math.min(Math.max(box.scrollLeft, left + 24 - box.clientWidth), left - this.#gutter.offsetWidth - 24);
   }
 
   /** The last line if the mouse is below the text. */
-  #lineUnder({ clientY }) {
-    const line = Math.floor((clientY - this.sheet.getBoundingClientRect().top) / this.#lineHeight()) + 1;
+  #lineUnder({ clientY }: MouseEvent) {
+    const line = Math.floor((clientY - this.#sheet.getBoundingClientRect().top) / this.#lineHeight()) + 1;
     return Math.min(Math.max(line, 1), this.lineCount);
   }
 
-  #hover(line) {
+  #hover(line: number) {
     const over = this.linesAt?.(line) ?? null;
     if (over !== this.#over) {
       this.#over = over;
@@ -367,7 +409,7 @@ export class Editor {
   }
 
   /** How many letters two texts have in common at the start and at the end. */
-  #common(text) {
+  #common(text: string): Range {
     const old = this.#text;
     const most = Math.min(old.length, text.length);
     let start = 0;
@@ -378,12 +420,12 @@ export class Editor {
   }
 
   /** Until the new colours are there, the old ones move with the text. */
-  #take(text, start, sameEnd) {
+  #take(text: string, start: number, sameEnd: number) {
     const end = this.#text.length - sameEnd;
     const by = text.length - this.#text.length;
-    const move = (pieces) =>
+    const move = (pieces: Piece[]) =>
       pieces
-        .map(([from, to, name]) => [from <= start ? from : from >= end ? from + by : start, to < start ? to : to >= end ? to + by : start, name])
+        .map(([from, to, name]): Piece => [from <= start ? from : from >= end ? from + by : start, to < start ? to : to >= end ? to + by : start, name])
         .filter(([from, to]) => from < to);
     this.#layers = this.#layers.map(move);
     this.#changed = new Map(move([...this.#changed].map(([at, was]) => [at, at + 1, was])).map(([at, , was]) => [at, was]));
@@ -397,15 +439,18 @@ export class Editor {
   }
 
   #measure() {
-    let [longest, most] = ["", -1];
+    let longest = "";
+    let most = -1;
     for (const line of this.#text.split("\n")) {
       if (line.length * 2 <= most) continue;
       const width = widthOf(line);
-      if (width > most) [longest, most] = [line, width];
+      if (width <= most) continue;
+      longest = line;
+      most = width;
     }
-    this.longest.textContent = longest;
-    this.gutter.firstChild.textContent = String(Math.max(10, this.#starts.length));
-    this.sheet.style.setProperty("--count", this.#starts.length);
+    this.#longest.textContent = longest;
+    this.#widest.textContent = String(Math.max(10, this.#starts.length));
+    this.#sheet.style.setProperty("--count", String(this.#starts.length));
     this.field.scrollTo(0, 0);
   }
 
@@ -422,51 +467,54 @@ export class Editor {
     if (!isNew && this.#drawn === `${first} ${last}`) return;
     this.#drawn = `${first} ${last}`;
     this.#first = first;
-    const [numbers, lines, names] = [[], [], []];
+    const numbers: HTMLElement[] = [];
+    const lines: HTMLElement[] = [];
+    const names: HTMLElement[] = [];
     for (let line = first + 1; line <= last; line++) {
       const kind = this.#kindOf(line);
-      const name = this.#names.get(line);
-      numbers.push(div(`number${kind}`, line));
+      const name = this.#nameAt.get(line);
+      numbers.push(div(`number${kind}`, String(line)));
       lines.push(this.#line(line, kind));
       names.push(div(`name${kind}`, ...(name ? [create("span", {}, name)] : [])));
     }
-    this.sheet.style.setProperty("--first", first);
-    this.sheet.style.setProperty("--ratio", devicePixelRatio);
-    this.numbers.replaceChildren(...numbers);
-    this.lines.replaceChildren(...lines);
-    this.names.replaceChildren(...names);
+    this.#sheet.style.setProperty("--first", String(first));
+    this.#sheet.style.setProperty("--ratio", String(devicePixelRatio));
+    this.#numbers.replaceChildren(...numbers);
+    this.#lines.replaceChildren(...lines);
+    this.#names.replaceChildren(...names);
     // a name must not cover the text
-    names.forEach(({ firstChild: name }, i) => {
-      if (name && endOf(lines[i]) + this.box.scrollLeft > name.getBoundingClientRect().left) name.style.visibility = "hidden";
+    names.forEach(({ firstChild }, i) => {
+      const name = firstChild as HTMLElement | null;
+      if (name && endOf(lines[i]!) + this.box.scrollLeft > name.getBoundingClientRect().left) name.style.visibility = "hidden";
     });
   }
 
-  #kindOf(line) {
+  #kindOf(line: number) {
     let kind = "";
     if (isIn(this.#open, line)) {
       kind = " open";
-      if (line === this.#open[0]) kind += " first";
-      if (line === this.#open[1]) kind += " last";
+      if (line === this.#open?.[0]) kind += " first";
+      if (line === this.#open?.[1]) kind += " last";
     } else if (isIn(this.#over, line)) kind = " over";
-    if (this.#changed.has(this.#starts[line - 1])) kind += " changed";
+    if (this.#changed.has(this.#startAt(line))) kind += " changed";
     if (this.#gone.has(line)) kind += " gone";
     return kind;
   }
 
-  #line(line, kind) {
-    const start = this.#starts[line - 1];
-    const end = (this.#starts[line] ?? this.#text.length + 1) - 1;
+  #line(line: number, kind: string) {
+    const start = this.#startAt(line);
+    const end = this.#startAt(line + 1) - 1;
     const pieces = this.#layers.flatMap((layer) => {
-      const first = firstIndex(layer.length, (piece) => layer[piece][1] > start);
+      const first = firstIndex(layer.length, (piece) => layer[piece]![1] > start);
       let last = first;
-      while (layer[last]?.[0] < end) last++;
+      while (last < layer.length && layer[last]![0] < end) last++;
       return last - first > mostPieces ? [] : layer.slice(first, last);
     });
     const cuts = new Set([start, end, ...pieces.flatMap(([from, to]) => [Math.max(from, start), Math.min(to, end)])]);
     const places = [...cuts].sort((one, two) => one - two);
     const shown = div(`line${kind}`);
     for (let i = 1; i < places.length; i++) {
-      const [from, to] = [places[i - 1], places[i]];
+      const [from, to] = [places[i - 1]!, places[i]!];
       const names = pieces.filter((piece) => piece[0] <= from && piece[1] >= to).map((piece) => piece[2]);
       const text = this.#text.slice(from, to);
       shown.append(names.length ? create("span", { className: names.join(" ") }, text) : text);

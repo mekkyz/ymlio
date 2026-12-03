@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { deflateRawSync } from "node:zlib";
-import { pack, unpack } from "../link.js";
-import { axe, folder, launch, open, serve, servePage } from "./browser.js";
+import { axe, folder, launch, open, script, serve, servePage } from "./browser.js";
+
+const { pack, unpack } = await script("link.js");
 
 const server = await servePage();
 after(() => server.stop());

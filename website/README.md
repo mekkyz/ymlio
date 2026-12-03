@@ -23,6 +23,7 @@ This needs Node.js 22.23.4 or newer, and Rust for the [playground](../playground
 
 <!-- not run: needs Node.js and loads its packages -->
 ```sh
+npm ci --prefix playground --ignore-scripts
 playground/build.sh
 npm ci --prefix website --ignore-scripts
 npm run build --prefix website
@@ -36,7 +37,6 @@ The tests use the browser and the axe-core of the playground, and Firefox. `FIRE
 
 <!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
-npm ci --prefix playground
 npm test --prefix website
 ```
 

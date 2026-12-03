@@ -12,13 +12,18 @@ Each pull request tests both, and every push to `main` puts them online ([pages.
 
 ## Build it
 
-This needs Rust with the target `wasm32-unknown-unknown`. Any web server can show the folder `dist`:
+This needs Rust with the target `wasm32-unknown-unknown`, and Node.js for the compiler of TypeScript. Any web server can show the folder
+`dist`:
 
 <!-- not run: needs the target for wasm, and the server runs until somebody stops it -->
 ```sh
+npm ci --prefix playground --ignore-scripts
 playground/build.sh
 python3 -m http.server --directory playground/dist
 ```
+
+`build.sh` checks the types and makes one `.js` file from each `.ts` file, with nothing from other packages in it. `library.ts` has the types
+of the answers, which `crates/confq-wasm` writes.
 
 A visitor downloads about 500 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
 
@@ -30,6 +35,5 @@ one than `/usr/bin/firefox`. With `CONFQ`, the tests also run the commands from 
 
 <!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
-npm ci --prefix playground
 CONFQ=$PWD/target/debug/confq npm test --prefix playground
 ```
