@@ -1,4 +1,5 @@
-// Installs target/debug/confq with its module from the npm packages. Usage: cargo build && node --test packaging/npm/cli.test.js
+// Installs target/debug/confq with its module from the npm packages.
+// Usage: cargo build && npm ci --prefix packaging/npm --ignore-scripts && node --test packaging/npm/cli.test.js
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -487,6 +488,8 @@ import whole, { Config, MissingError, ConfqError, open } from "@confq/cli";
 import * as confq from "@confq/cli";
 assert.deepEqual({ Config, MissingError, ConfqError, open }, whole);
 assert.equal(createRequire(import.meta.url)("@confq/cli"), whole);
+// newer versions of Node add "module.exports"
+assert.deepEqual(Object.keys(confq).filter((name) => name !== "module.exports"), ["Config", "ConfqError", "MissingError", "default", "open"]);
 const doc = confq.open(new URL("a.yml", import.meta.url));
 doc.delete("a");
 doc.save();
@@ -568,13 +571,13 @@ test("another version of the program", () => {
 
 test("the types name everything that is there", () => {
   const types = fs.readFileSync(path.join(MODULES, "@confq/cli/index.d.ts"), "utf8");
-  const exported = [...types.matchAll(/^export (?:class|function) (\w+)/gm)].map(([, name]) => name);
+  const exported = [...types.matchAll(/^export declare (?:class|function) (\w+)/gm)].map(([, name]) => name);
   assert.deepEqual(exported.sort(), Object.keys(confq).sort());
-  const inside = /^export class Config \{$.*?^\}$/ms.exec(types)[0];
-  const members = [...inside.matchAll(/^  (?:readonly )?(\w+)[(:]/gm)].map(([, name]) => name);
+  const inside = /^export declare class Config \{$.*?^\}$/ms.exec(types)[0];
+  const members = new Set([...inside.matchAll(/^    (?:get )?(\w+)[(:]/gm)].map(([, name]) => name));
   const real = [...Object.getOwnPropertyNames(confq.Config.prototype), ...Object.keys(new confq.Config(""))];
-  assert.deepEqual(members.sort(), real.sort());
-  const options = [...types.matchAll(/^  (\w+)\?:/gm)].map(([, name]) => name);
+  assert.deepEqual([...members].sort(), real.sort());
+  const options = [...types.matchAll(/^    (\w+)\?:/gm)].map(([, name]) => name);
   const known = ["get", "set"].flatMap((method) => {
     const { message } = stops(TypeError, () => new confq.Config("")[method]("a", ...(method === "set" ? [1, 1] : [1])));
     return /names: (.*), such/.exec(message)[1].split(", ");
@@ -582,19 +585,66 @@ test("the types name everything that is there", () => {
   assert.deepEqual(options.sort(), [...new Set(known)].sort());
 });
 
+test("the types allow what works, and nothing that always stops", () => {
+  installed();
+  write(
+    "script.mts",
+    `import whole, * as confq from "@confq/cli";
+import { Config, open, type Entry, type Path, type SetOptions, type Value } from "@confq/cli";
+declare const url: { href: string; protocol: string; origin: string; hostname: string; pathname: string; searchParams: object };
+declare const options: SetOptions;
+declare const value: Value;
+const doc: Config = whole.open("a.yml");
+open(url);
+doc.set("a", "[1]", { parse: true });
+doc.set(["a", 0], { b: [1, 2n, null] }, { create: true, document: 1 });
+doc.set("a", "b", options);
+doc.assign("", { a: 1 }, { changeType: true });
+const entries: Entry[] = doc.paths();
+const texts: string[] = [doc.text, doc.source("a"), String(entries[0]?.value)];
+new confq.ConfqError();
+const { line, code } = new confq.MissingError("text", 3, "missing");
+/** Stands in for a document in the tests of somebody. */
+const other: Config = { text: "", notes: [], toString: () => "", get: (path: Path) => path, source: () => "", paths: () => [], set() {}, assign() {}, delete() {}, save() {} };
+export { code, line, other, texts };
+
+// @ts-expect-error
+open({ href: "file:///a.yml" });
+// @ts-expect-error
+["a.yml"].map(open);
+// @ts-expect-error
+new confq.ConfqError("text", { cause: 1 });
+// @ts-expect-error
+doc.set("a", 1, { parse: true });
+// @ts-expect-error
+doc.set("a", value, options);
+// @ts-expect-error
+new Config("a: 1", "a.yml");
+// @ts-expect-error
+doc.save("b.yml");
+`,
+  );
+  // no types of Node.js or of a browser, so the module has to do without them
+  const compiler = path.join(ROOT, "packaging/npm/node_modules/typescript/bin/tsc");
+  const more = ["--strict", "--exactOptionalPropertyTypes", "--module", "node18", "--lib", "es2022"];
+  const ran = spawnSync(process.execPath, [compiler, "--noEmit", ...more, "script.mts"], { encoding: "utf8" });
+  assert.deepEqual([ran.stdout, ran.stderr, ran.status], ["", "", 0]);
+});
+
 test("the page and the types have every code", () => {
   assert.equal(stops(confq.MissingError, () => new confq.Config(COMPOSE).get("x")).code, "missing");
   assert.equal(stops(confq.ConfqError, () => new confq.Config(Buffer.from([0xff]))).code, "not-valid");
   assert.equal(stops(confq.ConfqError, () => new confq.Config("a: 1").save()).code, "no-file");
   const types = fs.readFileSync(path.join(MODULES, "@confq/cli/index.d.ts"), "utf8");
-  const codes = [...types.matchAll(/^  \| "([a-z-]+)"/gm)].map(([, name]) => name);
+  const codes = [.../^export type Code = (.*);$/m.exec(types)[1].matchAll(/"([a-z-]+)"/g)].map(([, name]) => name);
   const [, table] = fs.readFileSync(path.join(ROOT, "docs/javascript.md"), "utf8").split("| `code` |");
   const listed = [...table.split("\n\n")[0].matchAll(/^\| `([a-z-]+)`/gm)].map(([, name]) => name);
   assert.deepEqual(listed.sort(), codes.sort());
 });
 
 test("the package has every file of the module", () => {
-  const files = fs.readdirSync(path.join(ROOT, "packaging/npm/cli"), { recursive: true }).map((name) => name.replaceAll("\\", "/"));
+  const sources = fs.readdirSync(path.join(ROOT, "packaging/npm/cli"), { recursive: true }).map((name) => name.replaceAll("\\", "/"));
+  const files = ["index.d.ts", ...sources.map((name) => name.replace(/\.ts$/, ".js"))];
   const data = require(path.join(MODULES, "@confq/cli/package.json"));
   assert.deepEqual(data.files.sort(), files.filter((name) => name !== "bin").sort());
   assert.deepEqual([data.main, data.types, data.version], ["index.js", "index.d.ts", VERSION]);

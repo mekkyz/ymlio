@@ -7,11 +7,16 @@ updates:
     groups:
       crates: { patterns: ["*"] }
   - package-ecosystem: npm
-    directories: [/playground, /website]
+    directories: [/packaging/npm, /playground, /website]
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups:
       website: { patterns: ["*"] }
+    ignore:
+      # the module works with Node 18, so it is checked with the types of this version
+      - { dependency-name: "@types/node", update-types: ["version-update:semver-major"] }
+      # @astrojs/check takes only TypeScript 5 and 6
+      - { dependency-name: typescript, update-types: ["version-update:semver-major"] }
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }

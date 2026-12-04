@@ -1,0 +1,8 @@
+{
+  "name": "confq-npm",
+  "private": true,
+  "devDependencies": {
+    "@types/node": "18.19.130",
+    "typescript": "6.0.3"
+  }
+}

@@ -33,6 +33,10 @@ cargo build -p confq-core --target wasm32-unknown-unknown
 | `packaging/python`, `packaging/npm` | the modules for [Python](docs/python.md) and [JavaScript](docs/javascript.md) with their tests. They ask the program, and `crates/confq/src/commands/library.rs` answers |
 | `skills` | instructions for AI agents, whose commands a test runs ([SKILL.md](skills/confq/SKILL.md)) |
 
+The website, the playground and the module for JavaScript are written in TypeScript, and their tests in JavaScript. Each of them has its own
+`package.json` with the compiler. How to build them is in the README of the [website](website/README.md#build-it), of the
+[playground](playground/README.md#build-it) and of [packaging](packaging/README.md#the-modules-for-python-and-javascript).
+
 ## Rules
 
 - A change may never damage a file or change something that nobody asked for. If confq is not sure, it stops and says why.
@@ -58,7 +62,8 @@ It needs one thread, because two tests write the same files. A comment `file: NA
 not run and need a comment `not run: REASON`.
 
 The examples in `docs/python.md` are run by `python3 packaging/python/test_confq.py`, and the ones in `docs/javascript.md` by
-`node --test packaging/npm/cli.test.js`, both after `cargo build`. A comment `now: NAME` above a block compares the file with it.
+`node --test packaging/npm/cli.test.js`, both after `cargo build`. The second one also needs `npm ci --prefix packaging/npm --ignore-scripts`
+once. A comment `now: NAME` above a block compares the file with it.
 
 In `docs/commands`, you only write the part between "Examples" and "Flags". The rest comes from the help of the command, so change it
 there and run the line above. Each example of the help has to be on its page, with its real output or in an `sh` block.
