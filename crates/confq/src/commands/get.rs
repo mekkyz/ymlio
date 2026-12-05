@@ -1,6 +1,7 @@
 //! `confq get`: print values.
 
 use super::json_values::{Entries, answer_as_json};
+use super::own_comments::Hidden;
 use super::questions::{Answered, Answers, Question};
 use super::{Entry, Group, json_format, language, path_word, switch, wants_json, yaml_files};
 use crate::command_line::{Call, shell_word};
@@ -45,7 +46,6 @@ template (Helm, Jinja), only values without a template action can be printed.",
   confq get --path compose.yml:7   # the path of the value on line 7
   confq get config.yml '\"database.yml\".port'
   confq get k8s '[**].image'   # all images in the folder k8s
-  confq get --path compose.yml 'services[*]' --without 'services[*].restart'
   confq get compose.yml 'services[*].image' --format json   # for a script
   confq get post.md title   # from the YAML at the top of a Markdown file
   kubectl get service web -o yaml | confq get - spec.clusterIP",
@@ -58,6 +58,7 @@ fn define(command: Command) -> Command {
         .arg(yaml_files())
         .arg(path_word())
         .arg(switch("path", "Print the path and not the value").id("path-only"))
+        .arg(switch("comments", "Print the comments at a value too, in front of it"))
         .arg(json_format("How to show the values"))
         .arg(language());
     Choice::flags_for_questions(command)
@@ -71,10 +72,17 @@ fn run(call: &Call) -> Result<Answer> {
         let message = "--path is not needed with --format json, because each value has its path there";
         return Err(Failure::wrong_use(message));
     }
+    let has_comments = call.has("comments");
+    if has_comments && call.has("path-only") {
+        return Err(Failure::wrong_use(
+            "--comments prints the comments with a value, and --path prints no value",
+        ));
+    }
     if let Some(question) = Question::of(call, &named, true)? {
         return question.answer(|question| {
             if has_json {
                 answer_as_json(question, false, |entries, file| {
+                    entries.with_comments(has_comments);
                     add_as_json(entries, file.name, file.tree, &file.found)
                 })
             } else {
@@ -99,16 +107,24 @@ fn run(call: &Call) -> Result<Answer> {
             say_doubts(&found);
             let mut entries = Entries::default();
             entries.only_one();
+            entries.with_comments(has_comments);
             add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
             return Ok(entries.into_text());
         }
         if !call.has("path-only") {
             let shown = tree.get(document, &path).map_err(wrong)?;
             say_notes(source.shown_name(), &shown.notes);
+            let mut hidden = Hidden::default();
+            let comments = if has_comments {
+                lines_of(&hidden.shown(source.shown_name(), &tree, document, &path))
+            } else {
+                String::new()
+            };
+            hidden.say();
             if let Ok(found) = tree.find(document, &path) {
                 say_doubts(&[Answered { document, path, found }]);
             }
-            return Ok(with_line_break(shown.single.unwrap_or(shown.text)));
+            return Ok(comments + &with_line_break(shown.single.unwrap_or(shown.text)));
         }
         tree.find(document, &path).map_err(wrong)?;
         let others = tree.documents_with(&path).map_err(wrong)?;
@@ -162,6 +178,10 @@ fn add_as_json(entries: &mut Entries, name: &str, tree: &Tree, found: &[Answered
     entries.add(name, tree, found)
 }
 
+fn lines_of(comments: &[String]) -> String {
+    comments.iter().map(|comment| format!("{comment}\n")).collect()
+}
+
 fn with_line_break(mut text: String) -> String {
     if !text.ends_with('\n') {
         text.push('\n');
@@ -171,6 +191,11 @@ fn with_line_break(mut text: String) -> String {
 
 fn print_several(call: &Call, question: &Question) -> Result<Answer> {
     let (mut text, mut left_out, mut doubts) = (String::new(), LeftOut::default(), Doubts::default());
+    let mut hidden = Hidden::default();
+    let mut comments = |file: &Answers, found: &Answered| match call.has("comments") {
+        true => lines_of(&hidden.shown(file.name, file.tree, found.document, &found.path)),
+        false => String::new(),
+    };
     let mut rest = question.ask(|file| {
         if !call.has("path-only") {
             doubts.add(file.name, file.tree, &file.found);
@@ -187,6 +212,7 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
             let shown = file.tree.get(found.document, &found.path);
             let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
             say_notes(file.name, &shown.notes);
+            text += &comments(file, found);
             text += &with_line_break(shown.single.unwrap_or(shown.text));
             return Ok(());
         }
@@ -198,7 +224,9 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
                 Kind::Map => left_out.maps += 1,
                 Kind::List => left_out.lists += 1,
                 Kind::Scalar | Kind::Alias => {
-                    text += &one_line(file, found, value, question)?;
+                    let line = one_line(file, found, value, question)?;
+                    text += &comments(file, found);
+                    text += &line;
                     continue;
                 }
             }
@@ -208,6 +236,7 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
         Ok(())
     })?;
     doubts.say();
+    hidden.say();
     print_text(&text)?;
     match left_out.first.take() {
         Some(failure) if text.is_empty() => rest.add(failure),

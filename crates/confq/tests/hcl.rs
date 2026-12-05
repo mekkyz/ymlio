@@ -229,11 +229,11 @@ fn a_block_goes_through_json_and_back() {
         "[{\"ami\": \"ami-1\", \"count\": \"${var.count}\", \"ingress\": [{\"from_port\": 80}, {\"from_port\": 443}]}]";
     let line = format!(
         "[\n  {{\"file\": \"main.tf\", \"document\": null, \"path\": \"{web}\", \"line\": 2, \"type\": \"seq\", \"value\": null, \
-         \"data\": {data}}}\n]\n"
+         \"comments\": [{{\"line\": 1, \"text\": \"# web\"}}], \"data\": {data}}}\n]\n"
     );
     shown.expect(0, &line, &[]);
     let item = place.run(&["get", "main.tf", &format!("{web}[0]"), "--format", "json"]);
-    let line = line.replace("web\"", "web[0]\"").replace("seq", "map");
+    let line = line.replacen("web\"", "web[0]\"", 1).replace("seq", "map");
     let line = line.replace("[{\"ami", "{\"ami").replace("}]}]}", "}]}}");
     item.expect(0, &line, &[]);
     let count = format!("{web}.count");

@@ -106,7 +106,7 @@ error: compose.yml: there is nothing at services.wbe: the keys are web, db. The 
   tip: did you mean confq set compose.yml services.web.image nginx:1.30
 $ confq get compose.yml services.web.image --format json
 [
-  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 4, "type": "str", "value": "nginx:1.29", "data": "nginx:1.29"}
+  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 4, "type": "str", "value": "nginx:1.29", "comments": [{"line": 4, "text": "# the page"}], "data": "nginx:1.29"}
 ]
 ```
 

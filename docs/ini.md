@@ -188,7 +188,8 @@ In all of them but the files of git, a line without `=` only counts as a name if
 could be a token behind a forgotten `=`, so `lint` finds the line, and no message repeats it.
 
 With `--stdin`, a new token is [not in your command](env.md#a-password-that-is-not-in-your-command) either. In all other INI files, values
-are shown as in YAML, also in `paths`, `diff` and `log`.
+are shown as in YAML, also in `paths`, `diff` and `log`. Comments are only shown with
+[`--comments`](scripts-and-agents.md#comments-at-a-value).
 
 ## Which files are INI
 

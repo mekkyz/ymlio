@@ -327,7 +327,7 @@ fn a_page_changes_like_its_yaml_alone() {
 fn json_has_only_what_is_at_the_top() {
     let place = Workplace::new(&[("a.md", &post()), ("README.md", "# Title\n\na: b: c\n")]);
     let title = r#"[
-  {"file": "a.md", "document": null, "path": "title", "line": 2, "type": "str", "value": "Our first post", "data": "Our first post"}
+  {"file": "a.md", "document": null, "path": "title", "line": 2, "type": "str", "value": "Our first post", "comments": [{"line": 2, "text": null}], "data": "Our first post"}
 ]
 "#;
     for arguments in [

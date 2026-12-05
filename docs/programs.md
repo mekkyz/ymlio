@@ -170,7 +170,8 @@ confq get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, `timestamp` for a date in TOML, `expression` in [Terraform](terraform.md), or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
-| `entries` | only with `paths --depth`, in place of `data`: the number of entries in a map or list that is not opened |
+| `entries` | only with `paths --depth` and `paths --comments`, in place of `data`: the number of entries in a map or list |
+| `comments` | [the comments at the value](scripts-and-agents.md#comments-at-a-value), if there are some, each with its `line` and its `text`. `text` is null if the comment is not shown. For `.env` and INI files, only with `--comments` |
 
 | In the file | `value` | `data` |
 |---|---|---|
