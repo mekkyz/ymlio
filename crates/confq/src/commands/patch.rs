@@ -2,6 +2,7 @@
 
 use super::changes::{After, finish, still_there};
 use super::json_changes::{Report, wants_json_of_changes};
+use super::own_comments::warnings;
 use super::{Entry, Group, dry_run, file_word, json_format, language, yaml_file};
 use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
@@ -92,8 +93,12 @@ fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice, has_js
         report.add_patch(source.shown_name(), &tree, &changed, document);
         report
     });
+    // an operation can move the places of the others
+    let old = super::patched::patched(&tree, document, &changed.changes);
+    let warnings = warnings(&tree, old.iter().filter_map(|one| Some((document, one.old.as_ref()?))));
     Ok(After {
         report,
+        warnings,
         ..After::new(source, &tree, changed)?
     })
 }

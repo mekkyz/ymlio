@@ -6,6 +6,7 @@ use super::generated::{is_generated, say_generated};
 use super::json_changes::Report;
 use super::new_keys::{self, NewKeys, UnknownKey};
 use super::one_file::{Count, FileChange, Lacking};
+use super::own_comments::say_warnings;
 use super::questions::{none_has, none_has_document};
 use super::schema_files::from_disk;
 use super::targets::needs_create;
@@ -132,6 +133,11 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     let generated = changes.iter().filter(|change| is_generated(&change.before));
     say_generated(&generated.map(|change| change.place.clone()).collect::<Vec<_>>());
+    let warnings = changes.iter().map(|change| {
+        let warnings = change.after.warnings.as_slice();
+        (change.place.as_str(), warnings, change.hides_values)
+    });
+    say_warnings(warnings);
     if !request.has_tag() {
         say_lacking(&count.lacking, request);
     }

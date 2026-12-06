@@ -75,7 +75,7 @@ fn shown(finding: &Json) -> String {
 
 /// Without what only one of the two lists has. Where a new entry stands, only the command knows.
 fn changes(list: &Json) -> Vec<Vec<(String, String)>> {
-    let is_in_both = |name: &str| !["file", "document", "new", "new_line", "type"].contains(&name);
+    let is_in_both = |name: &str| !["file", "document", "new", "new_line", "type", "comments"].contains(&name);
     let fields = |change: &Json| match change {
         Json::Map(fields) => {
             let fields = fields.iter().filter(|(name, _)| is_in_both(name));

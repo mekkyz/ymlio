@@ -7,6 +7,7 @@ use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::new_keys::{self, NewKeys};
 use super::one_file::Count;
+use super::own_comments::{say_warnings, warnings_of};
 use super::schema_files::from_disk;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
@@ -20,9 +21,9 @@ use crate::writing::{save, save_unseen};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use confq_core::{
-    Action, Address, Change, Changed, Editor, Kind, Language, NodeId, Note, Path, Problem, ReadAs, SetOptions,
-    Settings, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml,
-    is_text_with_lines, json, parse, shown_action, still_named,
+    Action, Address, Change, Changed, Editor, Kind, Language, NodeId, Note, OwnComment, Path, Problem, ReadAs,
+    SetOptions, Settings, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action,
+    is_package_in_toml, is_text_with_lines, json, parse, shown_action, still_named,
 };
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -305,11 +306,14 @@ pub(super) struct After {
     pub(super) hides_values: bool,
     /// What `--dry-run` lists then.
     pub(super) names: String,
+    /// The comments at changed places that ask for care.
+    pub(super) warnings: Vec<OwnComment>,
 }
 
 impl After {
     pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
         Ok(After {
+            warnings: warnings_of(tree, &changed),
             text: source.with_yaml(&changed.text)?,
             changes: changed.changes,
             notes: plain_notes(tree, changed.notes),
@@ -323,6 +327,7 @@ impl After {
 /// Saves the new text, prints it for standard input, or only shows what would change.
 pub(super) fn finish(call: &Call, source: &Source, mut after: After, is_trial: bool) -> Result<Answer> {
     say_notes(source.shown_name(), &after.notes);
+    say_warnings([(source.shown_name(), after.warnings.as_slice(), after.hides_values)]);
     source.note_change_below(&after.text);
     // a text that comes through a pipe is a copy
     if source.name != STANDARD_INPUT && after.text != source.text && is_generated(&source.text) {

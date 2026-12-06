@@ -44,7 +44,8 @@ confq delete k8s/shop.yml --document Service/web --whole                 # one o
 - `confq set --dry-run FILE PATH VALUE` only shows the change. Put `--dry-run` first, as rules for permissions often read only the start.
 - `lint --repair` writes the first repair that `lint` shows, `--repair=2` the second. Look first, their data is different.
 - Of `.env`, `.npmrc` and others that often have a password, only `get` shows a value. `git diff` shows them too, so do not use it there.
-- Comments often say why a value is as it is. Read them with `--comments` before a change that somebody could have a reason against.
+- Comments often say why a value is as it is. Read them with `--comments` before a change that somebody could have a reason against. If a
+  change gives a note with "looks like a warning", such as `# never less than 3`, check if the change is still right, and tell the user.
 - A note such as `Compose does not know services.db.restrat, did you mean restart` is about a key that you have just written. Correct it.
 - A folder means hidden folders such as `.github` too, a pattern with `**` does not.
 - `-` is standard input. If it is not YAML or JSON, say what it is: `confq get - package.version --language toml < Cargo.toml`.

@@ -160,6 +160,29 @@ $ confq get deploy.yml spec.replicas --format json
 
 In `paths`, the comments are the last column, and a map or a list has a line too if it has some. In JSON, they are always there.
 
+If you change something and a comment there looks like a warning, a note shows it, also with `--dry-run`. That is a comment with words such
+as `do not`, `never`, `must`, `generated` or `in sync`. One that forbids a change, such as `do not edit`, also counts for everything in the
+map below it:
+
+```console
+$ confq set deploy.yml spec.replicas 2 --dry-run
+note: deploy.yml: line 2: this comment looks like a warning: # never less than 3
+--- deploy.yml
++++ deploy.yml (changed)
+@@ -1,5 +1,5 @@
+ spec:
+-  replicas: 5  # never less than 3
++  replicas: 2  # never less than 3
+   # image: ghcr.io/shop/web:1.8
+   image: ghcr.io/shop/web:1.9
+ # made by the release script, do not edit
+dry run, nothing was written (1 line changed, 6 stay exactly as they are)
+$ confq set deploy.yml labels.version 2.0
+note: deploy.yml: line 7: the old value is a text, so 2.0 is written as a text too, use --yaml if it is something else
+note: deploy.yml: line 5: this comment looks like a warning: # made by the release script, do not edit
+changed deploy.yml (1 line changed, 6 stay exactly as they are)
+```
+
 A comment can have a password in it, for example an old value that somebody switched off. So these are not shown:
 
 - a comment that could be a line of a file, such as `# image: web`, `# PORT=80` or `# - web`, and the lines that belong to it
@@ -169,6 +192,8 @@ A comment can have a password in it, for example an old value that somebody swit
 
 In all others, `...` stands for each word that could be a password, such as `hunter2`. A note names the lines of the comments that are not
 shown. This is a good guess and no promise: a password that looks like an everyday word in the middle of a sentence is shown.
+
+A comment in the first line of a file is most often about the whole file, so it gives no note.
 
 ## Tell an agent about it
 

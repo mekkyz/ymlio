@@ -20,6 +20,8 @@ What changed for users of confq, the newest version first.
   [`comments`](docs/programs.md#json).
 - A comment that could be an old value or a password, such as `# port: 80`, is not shown there. In `.env` and INI files, no comment is shown
   without `--comments`.
+- If `set`, `delete`, `rename`, `move`, `sort` or `patch` changes something and a comment there looks like a warning, such as `do not edit`
+  or `keep in sync`, a note shows it with its line. With `--format json`, each change has its comments too.
 
 ### Changed
 

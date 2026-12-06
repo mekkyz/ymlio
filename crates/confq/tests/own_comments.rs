@@ -1,4 +1,4 @@
-//! The comments at a value: `--comments` and the field in JSON.
+//! The comments at a value: `--comments`, the field in JSON, and the notes about warnings.
 
 #[cfg(test)]
 mod workplace;
@@ -136,4 +136,115 @@ fn json_has_the_comments_of_a_value() {
         assert_eq!(of(&["paths", file, path]), Vec::<String>::new());
         assert_eq!(of(&["get", file, path, "--comments"]), [comment]);
     }
+}
+
+#[test]
+fn a_change_has_its_comments_in_json() {
+    let place = place();
+    let of = |arguments: &[&str]| {
+        let ran = place.run(&[arguments, &["-n", "--format", "json"]].concat());
+        comments(read_json(&ran.output).get("changes"))
+    };
+    let replicas = ["9 # never less than 3"];
+    assert_eq!(of(&["set", "shop.yml", "spec.replicas", "2"]), replicas);
+    assert_eq!(of(&["delete", "shop.yml", "spec.replicas"]), replicas);
+    assert_eq!(of(&["rename", "shop.yml", "spec.replicas", "count"]), replicas);
+    assert_eq!(of(&["move", "shop.yml", "spec.replicas", "replicas"]), replicas);
+    assert_eq!(of(&["set", "shop.yml", "spec.env[0].value", "y"]), ["17 null"]);
+    // who changes the tag has to know what stands above the image
+    assert_eq!(
+        of(&["set", "shop.yml", "image.tag", "2"]),
+        ["4 # made by the release script, do not edit"]
+    );
+    assert_eq!(of(&["set", "shop.yml", "spec.new", "1"]), Vec::<String>::new());
+    assert_eq!(of(&["set", ".env", "PORT", "81"]), Vec::<String>::new());
+    // the new place has them too, with its own line
+    let moved = place.run(&["move", "shop.yml", "spec.replicas", "replicas", "--format", "json"]);
+    let changes = read_json(&moved.output);
+    let last = Json::List(changes.get("changes").list().iter().skip(1).cloned().collect());
+    assert_eq!(comments(&last), ["18 # never less than 3"]);
+    assert_eq!(
+        place.read("shop.yml").lines().nth(17),
+        Some("replicas: 5  # never less than 3")
+    );
+}
+
+#[test]
+fn a_change_has_a_note_only_for_a_warning() {
+    let place = place();
+    let note = |line: usize, text: &str| format!("shop.yml: line {line}: this comment looks like a warning: {text}");
+    let (replicas, image) = (
+        note(9, "# never less than 3"),
+        note(4, "# made by the release script, do not edit"),
+    );
+    for (arguments, notes) in [
+        (vec!["set", "shop.yml", "spec.replicas", "2"], vec![&replicas]),
+        (vec!["set", "shop.yml", "image.tag", "2"], vec![&image]),
+        (vec!["set", "shop.yml", "[**].replicas", "2"], vec![&replicas]),
+        (
+            vec!["delete", "shop.yml", "image", "spec.replicas"],
+            vec![&image, &replicas],
+        ),
+        (vec!["rename", "shop.yml", "spec.replicas", "count"], vec![&replicas]),
+        (vec!["move", "shop.yml", "spec.replicas", "replicas"], vec![&replicas]),
+        (vec!["set", "shop.yml", "spec.pool", "10"], vec![]),
+        (vec!["set", "shop.yml", "name", "x"], vec![]),
+        // nothing changes
+        (vec!["set", "shop.yml", "spec.replicas", "5"], vec![]),
+    ] {
+        let ran = place.run(&[&arguments[..], &["-n"]].concat());
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        let found: Vec<&str> = ran.messages.lines().filter(|line| line.contains("warning")).collect();
+        let expected: Vec<String> = notes.iter().map(|note| format!("note: {note}")).collect();
+        assert_eq!(found, expected, "{arguments:?}");
+    }
+    let hidden = "this comment looks like a warning, but it is not shown, because it could have a password in it";
+    for (file, path, line) in [
+        ("shop.yml", "spec.env[0].value", 17),
+        (".env", "PORT", 3),
+        ("app.ini", "web.port", 2),
+    ] {
+        let ran = place.run(&["set", file, path, "9"]);
+        ran.says(0, &[&format!("note: {file}: line {line}: {hidden}")]);
+        assert!(!ran.messages.contains("swordfish"), "{}", ran.messages);
+    }
+    // the value of --stdin is a password, whatever its name is
+    let ran = place.run_with("y", &["set", "shop.yml", "spec.replicas", "--stdin"]);
+    ran.says(0, &[&format!("line 9: {hidden}")]);
+}
+
+#[test]
+fn many_files_have_only_a_few_notes() {
+    let files: Vec<String> = (1..=8).map(|number| format!("k/{number}.yml")).collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|name| (name.as_str(), "a: 1 # never above 9\n"))
+        .collect();
+    let place = Workplace::new(&files);
+    let ran = place.run(&["set", "k", "a", "2"]);
+    let count = ran
+        .messages
+        .matches("this comment looks like a warning: # never above 9")
+        .count();
+    assert_eq!(count, 5, "{}", ran.messages);
+    ran.says(0, &["note: 3 more comments at changed values look like a warning"]);
+}
+
+#[test]
+fn a_generated_file_has_one_note_for_the_comment_at_its_top() {
+    let text = "---\n# Made by a script\n\n# DO NOT EDIT\na: 1 # never above 9\nb:\n  # do not edit\n  c: 1\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let ran = place.run(&["set", "a.yml", "a", "2", "b.c", "3", "-n"]);
+    let notes: Vec<&str> = ran.messages.lines().filter(|line| line.starts_with("note: ")).collect();
+    let warning =
+        |line: usize, text: &str| format!("note: a.yml: line {line}: this comment looks like a warning: {text}");
+    assert_eq!(notes.len(), 3, "{}", ran.messages);
+    ran.says(
+        0,
+        &[
+            &warning(5, "# never above 9"),
+            &warning(7, "# do not edit"),
+            "note: a.yml: the comment at the top says that this file is generated or not to be edited",
+        ],
+    );
 }

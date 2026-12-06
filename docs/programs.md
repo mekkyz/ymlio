@@ -216,6 +216,7 @@ $ confq set compose.yml services.web.image nginx:1.29 services.db.restart always
 | `change` | `changed`, `added` or `removed` |
 | `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
 | `object` | kind and name of the object that has the value, such as `Deployment/mail`, if it has both |
+| `comments` | [the comments at this place](scripts-and-agents.md#comments-at-a-value), if there are some, with their lines in the file that has the value. Not for `.env` and INI files |
 | `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
 | `skipped` | files in a folder that were left out: `reason` is `template`, `link` or, for a Markdown file, `no-yaml` |
 
