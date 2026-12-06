@@ -996,6 +996,24 @@ fn json_that_git_joined_is_looked_at() {
 }
 
 #[test]
+fn json_with_a_mistake_from_before_is_left_to_git() {
+    let read = |id: &str, a: u8, b: u8| format!("{{\n  \"id\": {id},\n  \"a\": {a},\n  \"x\": 0,\n  \"b\": {b}\n}}\n");
+    let found = |base: &str, ours: &str, theirs: &str| {
+        let texts = [read(base, 1, 1), read(ours, 2, 1), read(theirs, 1, 2)];
+        let [base_text, ours_text, theirs_text] = texts.each_ref().map(String::as_str);
+        let joined = read(if ours == base { theirs } else { ours }, 2, 2);
+        match judge_as(base_text, ours_text, theirs_text, &joined, Json::Expected) {
+            Err(problem) => problem.message,
+            other => panic!("{other:?}"),
+        }
+    };
+    let (good, bad) = ("1", "@integer@");
+    assert_eq!(found(bad, bad, bad), "in ours, line 2 cannot be read");
+    assert_eq!(found(good, bad, good), "in ours, line 2 cannot be read");
+    assert_eq!(found(good, good, bad), "in theirs, line 2 cannot be read");
+}
+
+#[test]
 fn a_comment_behind_a_bracket_stays_there() {
     let base = "{
   \"a\": {

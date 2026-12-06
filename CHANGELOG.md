@@ -50,6 +50,8 @@ What changed for users of confq, the newest version first.
 - The types of the [module for JavaScript](docs/javascript.md) promised four things that do not work. Now an editor marks them: `open` with
   an object that is no `URL`, `names.map(confq.open)`, `set` with `{ parse: true }` and a value that is no string, and `new ConfqError(text,
   { cause })`. The module itself works as before.
+- `confq merge` stopped with "the result cannot be used" if a `.json` file was no real JSON before either, such as a pattern with
+  `"id": @integer@`. Now it takes what git joined and says in one line that it did not check it, as in a YAML file with a mistake.
 
 ## 1.6.0, 2026-12-25
 
