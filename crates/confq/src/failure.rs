@@ -200,13 +200,23 @@ impl From<Problem> for Failure {
     fn from(problem: Problem) -> Failure {
         let cause = Cause::from(&problem);
         // a message that names a line already says enough
-        let place = cause.line.filter(|_| !problem.message.contains("line "));
+        let place = cause.line.filter(|_| !names_a_line(&problem.message));
         let text = match place {
             Some(line) if line > 1 => format!("{} (line {line})", problem.message),
             _ => problem.message,
         };
         Failure::new(text).tip(problem.hint).because(cause)
     }
+}
+
+/// True for `on line 12` and `lines 3 and 7`, and not for a name such as `pipeline` or `line 2.yml`.
+fn names_a_line(message: &str) -> bool {
+    let words = message.split(' ');
+    words.clone().zip(words.skip(1)).any(|(word, number)| {
+        let number = number.trim_end_matches([',', ':', ')']);
+        let is_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+        is_number && matches!(word.trim_start_matches('('), "line" | "lines")
+    })
 }
 
 impl From<Broken> for Failure {
@@ -259,6 +269,16 @@ mod tests {
             ("the list has 2 items", 9, "the list has 2 items (line 9)"),
             ("line 2 uses the anchor &x", 1, "line 2 uses the anchor &x"),
             ("the map is empty", 1, "the map is empty"),
+            ("a is there (lines 3 and 7)", 7, "a is there (lines 3 and 7)"),
+            ("a is there on line 3, and b", 7, "a is there on line 3, and b"),
+            // a name can have the word too
+            ("pipeline is a number", 4, "pipeline is a number (line 4)"),
+            (
+                "the file line 2.yml is empty",
+                4,
+                "the file line 2.yml is empty (line 4)",
+            ),
+            ("\"line 2\" is a number", 4, "\"line 2\" is a number (line 4)"),
         ] {
             let failure = Failure::from(Problem::new("code", message, "").at(place(line)));
             assert_eq!(failure.messages[0].text, expected);

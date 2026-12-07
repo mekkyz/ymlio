@@ -52,6 +52,7 @@ What changed for users of confq, the newest version first.
   { cause })`. The module itself works as before.
 - `confq merge` stopped with "the result cannot be used" if a `.json` file was no real JSON before either, such as a pattern with
   `"id": @integer@`. Now it takes what git joined and says in one line that it did not check it, as in a YAML file with a mistake.
+- A message about a name such as `pipeline`, which has the word "line" in it, names its line too, as in `pipeline is a number (line 4)`.
 
 ## 1.6.0, 2026-12-25
 

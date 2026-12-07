@@ -499,6 +499,9 @@ fn get_gives_values_and_source_gives_the_text() {
         "2",
         false,
     );
+    // the name of the key has the word "line" in it
+    let message = "a.yml: pipeline is a number and the new value is a text, so pass a number, or a text with change_type=True (line 2)";
+    change("a: 1\npipeline: 1\n", &[set_text("pipeline", "2")], "").fails(message, "2", false);
     get("", "g").fails("a.yml: the file is empty", "null", true);
     get("# nothing\n", "g").fails("a.yml: the file has no keys and no values", "null", true);
 }
