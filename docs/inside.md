@@ -70,6 +70,9 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 - `confq-core/tests/found.rs` has every text that once broke something. A new one belongs there first, and then comes the repair.
 - Random tests change everyday YAML, JSON with comments and pages of Markdown. They compare the text around the change, and a second
   parser reads the result. They use the same files in every run, and `CONFQ_SEED=1 cargo test` takes others.
+- `official_suite.rs`, `toml_suite.rs`, `schema_suite.rs` and `json_patch_suite.rs` in `confq-core/tests` run the tests that other people wrote
+  for every program that reads YAML, TOML, JSON Schema and JSON Patch. On your computer, they only run if a variable names the folder with
+  these tests, as in `TOML_TESTS=~/toml-test cargo test`. [test.yml](../.github/workflows/test.yml) brings all four.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
 - The fuzz tests in `confq-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
   [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):

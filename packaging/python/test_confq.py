@@ -559,8 +559,11 @@ class Wheels(Case):
                 self.assertEqual([line.split(",")[0] for line in record.splitlines()], names)
                 self.assertIn(f'VERSION = "{VERSION}"', wheel.read("confq/_program.py").decode())
 
-    @unittest.skipUnless(shutil.which("mypy"), "mypy is not installed")
     def test_the_types_are_complete(self):
+        if not shutil.which("mypy"):
+            # nobody would see in GitHub that it was left out
+            stop = self.fail if "GITHUB_ACTIONS" in os.environ else self.skipTest
+            stop("mypy is not installed")
         script = 'import confq\nenv = {"LANG": "C"}\ndoc = confq.open("a.yml")\ndoc.set("env", env)\ndoc.update("env", env)\n'
         files = [str(SITE / "confq"), str(self.write("script.py", script))]
         environment = {**os.environ, "MYPYPATH": str(SITE)}

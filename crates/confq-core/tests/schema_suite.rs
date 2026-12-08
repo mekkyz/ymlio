@@ -1,10 +1,12 @@
 //! Runs <https://github.com/json-schema-org/JSON-Schema-Test-Suite> if `JSON_SCHEMA_TESTS` names its folder.
+#![cfg(feature = "second-opinion")]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
+
+mod suite;
 
 use confq_core::schema::{Draft, Schema};
 use confq_core::{Kind, NodeId, Options, Templates, Tree, parse_with};
 use std::collections::BTreeMap;
-use std::path::Path as Folder;
 
 const DRAFTS: [(usize, Draft); 5] = [
     (4, Draft::Four),
@@ -142,10 +144,10 @@ fn run(case: &Case, file: &str, draft: (usize, Draft), wrong: &mut Vec<String>) 
 
 #[test]
 fn every_case_gives_its_answer() {
-    let Ok(folder) = std::env::var("JSON_SCHEMA_TESTS") else {
+    let Some(folder) = suite::folder("JSON_SCHEMA_TESTS") else {
         return;
     };
-    let folder = Folder::new(&folder).join("validation/tests");
+    let folder = folder.join("validation/tests");
     let (mut right, mut left_out, mut wrong) = (BTreeMap::new(), BTreeMap::new(), Vec::new());
     for folder in [folder.clone(), folder.join("optional")] {
         let mut files: Vec<_> = std::fs::read_dir(folder)
@@ -177,4 +179,8 @@ fn every_case_gives_its_answer() {
     }
     println!("right {right:?}, left out {left_out:?}, wrong {}", wrong.len());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        right.len() == DRAFTS.len() && right.values().all(|count| *count > 700),
+        "{right:?}"
+    );
 }

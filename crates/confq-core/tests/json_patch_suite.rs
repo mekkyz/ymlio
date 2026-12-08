@@ -1,5 +1,8 @@
 //! Runs <https://github.com/json-patch/json-patch-tests> if `JSON_PATCH_TESTS` names its folder.
+#![cfg(feature = "second-opinion")]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
+
+mod suite;
 
 use confq_core::compare::{Data, compare};
 use confq_core::{Editor, Kind, Path, Step, Tree, parse};
@@ -19,12 +22,12 @@ fn differences(one: &str, two: &str) -> Vec<String> {
 
 #[test]
 fn every_case_gives_its_result_or_is_refused() {
-    let Ok(folder) = std::env::var("JSON_PATCH_TESTS") else {
+    let Some(folder) = suite::folder("JSON_PATCH_TESTS") else {
         return;
     };
     let (mut right, mut refused) = (0, 0);
     for file in ["spec_tests.json", "tests.json"] {
-        let text = std::fs::read_to_string(std::path::Path::new(&folder).join(file)).unwrap();
+        let text = std::fs::read_to_string(folder.join(file)).unwrap();
         let tree = parse(&text).valid().unwrap();
         let root = tree.documents()[0].root.unwrap();
         assert_eq!(tree.node(root).kind, Kind::List);

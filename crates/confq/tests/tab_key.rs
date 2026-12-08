@@ -135,7 +135,9 @@ fn the_tab_key_of_powershell_never_runs_the_line() {
         .env("LINES_TO_TRY", lines.map(|(line, _)| line).join("|"))
         .output();
     let Ok(ran) = ran else {
-        eprintln!("not tested, PowerShell is not installed");
+        let message = "not tested, PowerShell is not installed";
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_none(), "{message}");
+        eprintln!("{message}");
         return;
     };
     let answer = String::from_utf8_lossy(&ran.stdout);
