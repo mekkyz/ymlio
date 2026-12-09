@@ -114,7 +114,10 @@ jobs:
       - name: The library for browsers
         run: cargo build --locked --package confq-core --target wasm32-unknown-unknown
       - name: The fuzz targets compile
-        run: cargo check --locked --manifest-path crates/confq-core/fuzz/Cargo.toml --all-targets
+        run: |
+          cargo check --locked --manifest-path crates/confq-core/fuzz/Cargo.toml --all-targets
+          # the code for these targets is only there in a build for cargo fuzz
+          RUSTFLAGS="--cfg fuzzing" cargo check --locked --manifest-path crates/confq/fuzz/Cargo.toml --all-targets
       - name: What libyaml is known to read differently
         run: cargo test --locked --manifest-path crates/confq-core/fuzz/Cargo.toml --lib
       - name: The oldest supported Rust

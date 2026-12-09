@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directories: [/, /crates/confq-core/fuzz]
+    directories: [/, /crates/confq-core/fuzz, /crates/confq/fuzz]
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups:
