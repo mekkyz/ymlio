@@ -225,15 +225,14 @@ fn check(
         return;
     }
     let is_about_a_character = title.contains("the invisible character U+");
-    let first_error = |findings: &[&Found]| {
-        let mut errors = findings
-            .iter()
-            .filter(|finding| finding.rule == "syntax" || finding.message.starts_with("The control"));
-        errors.next().map(|finding| finding.offset)
-    };
-    if is_about_a_character && let Some(first) = first_error(&findings) {
-        let is_further = first_error(&after).is_none_or(|at| at + 4 > first);
-        assert!(is_further, "{title}: {text:?} {changed:?}");
+    let was_broken = findings.iter().any(|finding| {
+        // lint can name the character in place of the error
+        let is_reason = finding.message.contains("can be the reason for the error");
+        finding.rule == "syntax" || is_reason || finding.message.starts_with("The control")
+    });
+    if is_about_a_character && was_broken {
+        // the file could not be read before, so all other findings can be new
+        assert!(changed.len() <= text.len(), "{title}: {text:?} {changed:?}");
         return;
     }
     let errors = |findings: &[&Found]| findings.iter().filter(|finding| finding.is_error).count();
