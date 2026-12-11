@@ -249,7 +249,8 @@ try {
 true compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
 ```
 
-If somebody else has changed the file since `open`, `save` gives a `ConfqError` too and writes nothing.
+If somebody else has changed the file since `open`, `save` gives a `ConfqError` too and writes nothing. Only the same change does not count
+as one: if two scripts read 5 at the same moment and both save 6, both succeed, and one count is lost.
 
 Each problem has a `code`, one word that stays also when a message changes:
 

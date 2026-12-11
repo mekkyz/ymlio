@@ -33,6 +33,8 @@ What changed for users of confq, the newest version first.
   comments. Before, all of it was written on one line.
 - The instructions for agents say when not to use confq, how to delete an item by its value, and that `git diff` shows the passwords of a
   `.env` file.
+- In [Python](docs/python.md) and [JavaScript](docs/javascript.md), `confq.Config("compose.yml")` is an error that names `confq.open`. Before,
+  it read the name itself as a YAML text. The error for a date says how to write one.
 
 ### Fixed
 

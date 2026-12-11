@@ -62,6 +62,8 @@ class Config:
     def __init__(self, text: Union[str, bytes], _file: Optional[str] = None) -> None:
         if not isinstance(text, (str, bytes)):
             raise TypeError("a text is a str or bytes, and confq.open reads a file")
+        if _file is None and _is_name(text):
+            raise TypeError("Config takes a text, and confq.open('compose.yml') reads a file")
         if isinstance(text, bytes):
             try:
                 text = text.decode()
@@ -184,6 +186,13 @@ class Config:
         self.notes += [Note(**note) for note in answer["notes"]]
 
 
+def _is_name(text: Union[str, bytes]) -> bool:
+    """True for `compose.yml`, which YAML would read as a text. With a line break behind it, it is one."""
+    if not isinstance(text, str) or "\n" in text or ": " in text or text.startswith(("-", "#", "?", "&", "!")):
+        return False
+    return text.endswith((".yml", ".yaml", ".json", ".toml"))
+
+
 def _checked(path: Path) -> Union[str, List[Union[str, int]]]:
     if isinstance(path, str):
         return path
@@ -210,4 +219,7 @@ def _check(value: object, around: Tuple[int, ...] = ()) -> None:
     elif value is not None and not isinstance(value, (str, int, float)):
         kind = type(value)
         name = kind.__name__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__name__}"
+        # datetime is slow to import
+        if any(base.__module__ == "datetime" and base.__name__ == "date" for base in kind.__mro__):
+            raise TypeError(f"a value of the type {name} is not possible, set with parse=True writes a date from str(value)")
         raise TypeError(f"a value of the type {name} is not possible, turn it into a str, int, float, bool, list or dict first")
