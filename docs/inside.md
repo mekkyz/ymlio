@@ -74,13 +74,14 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
   for every program that reads YAML, TOML, JSON Schema and JSON Patch. On your computer, they only run if a variable names the folder with
   these tests, as in `TOML_TESTS=~/toml-test cargo test`. [test.yml](../.github/workflows/test.yml) brings all four.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
-- The fuzz tests in `confq-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
-  [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
+- The fuzz tests in `confq-core/fuzz` and `confq/fuzz` make their own texts and also compare with libyaml. Each night,
+  [random-tests.yml](../.github/workflows/random-tests.yml) runs them for about 20 minutes, and the random tests above with other
+  files. On your computer, they need [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 
-<!-- not run: needs nightly Rust and runs until it is stopped -->
+<!-- not run: needs cargo-fuzz and takes minutes -->
 ```sh
-cd crates/confq-core
-cargo +nightly fuzz run set
+crates/fuzz.sh 60                                                         # a minute for each, without set
+cargo fuzz run --sanitizer none --fuzz-dir crates/confq-core/fuzz set     # one, until it is stopped
 ```
 
 Not sure where something belongs? [Ask](https://github.com/mekkyz/confq/discussions) before you write much code.
