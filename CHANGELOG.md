@@ -55,6 +55,8 @@ What changed for users of confq, the newest version first.
 - `confq merge` stopped with "the result cannot be used" if a `.json` file was no real JSON before either, such as a pattern with
   `"id": @integer@`. Now it takes what git joined and says in one line that it did not check it, as in a YAML file with a mistake.
 - A message about a name such as `pipeline`, which has the word "line" in it, names its line too, as in `pipeline is a number (line 4)`.
+- `set` could lose the new text without a message, in all versions up to 1.6. This happened if the old value had an anchor, as in `a: &x 1`,
+  and the new one was a comment, then `---`, and then a text that starts with `---` or `...` itself. Only the comment was written.
 
 ## 1.6.0, 2026-12-25
 

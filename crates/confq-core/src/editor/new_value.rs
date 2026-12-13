@@ -592,7 +592,12 @@ fn without_marks(tree: &Tree) -> String {
         );
         let is_gap = is_behind_mark && matches!(token.kind, TokenKind::Space | TokenKind::Break);
         if !is_mark && !is_gap {
-            text.push_str(tree.raw(token.span));
+            let raw = tree.raw(token.span);
+            // at the start of a line, a text such as `--- x` would be a mark
+            if is_behind_mark && crate::lines::is_mark(raw) && !text.trim().is_empty() {
+                text.push(' ');
+            }
+            text.push_str(raw);
         }
         is_behind_mark = is_mark || is_gap && token.kind == TokenKind::Space;
     }
