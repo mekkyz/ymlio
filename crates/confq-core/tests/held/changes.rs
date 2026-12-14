@@ -168,6 +168,16 @@ fn is_json(text: &str) -> bool {
     all.all(has_json_style)
 }
 
+/// `{"port": {{ port }}}` is a template of JSON. Nobody can tell where an action with an open quote ends, so it may be one too.
+fn may_be_json_template(text: &str) -> bool {
+    templates::actions(text).is_none_or(|actions| {
+        let without_actions = actions.iter().fold(text.to_string(), |text, action| {
+            text.replacen(action, if action.starts_with("{{") { "0" } else { "" }, 1)
+        });
+        is_json(&without_actions)
+    })
+}
+
 /// The same data with quotes around every word that YAML 1.2 reads as text.
 fn with_quotes(value: &Value) -> Value {
     let is_word = value.kind == Kind::Scalar
@@ -207,7 +217,12 @@ fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: 
     });
     let mut all = match read_as {
         ReadAs::LikeBefore if old_is_text && !quoted => vec![as_text],
-        ReadAs::LikeBefore => vec![as_yaml?, as_text],
+        // a byte order mark in front of the value is no part of it
+        ReadAs::LikeBefore => vec![
+            as_yaml?,
+            as_text,
+            text_data(value.strip_prefix('\u{FEFF}').unwrap_or(value)),
+        ],
         _ => vec![as_yaml?],
     };
     if read_as == ReadAs::LikeBefore
@@ -215,7 +230,7 @@ fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: 
     {
         all.extend(documents.first().map(Value::data));
     }
-    if is_json(text) {
+    if is_json(text) || may_be_json_template(text) {
         let read = read.iter().flatten().map(with_quotes);
         all.extend(read.map(|value| value.data()));
     }
@@ -239,7 +254,11 @@ fn with_quoted_actions(value: &str) -> String {
             action.starts_with("{{") && action.ends_with("}}"),
             "{action:?} in {value:?}"
         );
-        let letters = action.chars().map(|letter| format!("\\U{:08X}", u32::from(letter)));
+        let is_usual = |letter: char| matches!(letter, ' '..='~') && !matches!(letter, '"' | '\\');
+        let letters = action.chars().map(|letter| match letter {
+            _ if is_usual(letter) => letter.to_string(),
+            _ => format!("\\U{:08X}", u32::from(letter)),
+        });
         written += &format!("{}\"{}\"", &value[at..span.start], letters.collect::<String>());
         at = span.end;
     }

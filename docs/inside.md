@@ -75,12 +75,12 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
   these tests, as in `TOML_TESTS=~/toml-test cargo test`. [test.yml](../.github/workflows/test.yml) brings all four.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
 - The fuzz tests in `confq-core/fuzz` and `confq/fuzz` make their own texts and also compare with libyaml. Each night,
-  [random-tests.yml](../.github/workflows/random-tests.yml) runs them for about 20 minutes, and the random tests above with other
+  [random-tests.yml](../.github/workflows/random-tests.yml) runs all of them for about 20 minutes, and the random tests above with other
   files. On your computer, they need [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 
 <!-- not run: needs cargo-fuzz and takes minutes -->
 ```sh
-crates/fuzz.sh 60                                                         # a minute for each, without set
+crates/fuzz.sh 60                                                         # all of them, a minute for each
 cargo fuzz run --sanitizer none --fuzz-dir crates/confq-core/fuzz set     # one, until it is stopped
 ```
 

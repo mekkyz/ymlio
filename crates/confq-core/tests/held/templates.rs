@@ -4,7 +4,7 @@ use super::*;
 use confq_core::{Editor, ReadAs, SetOptions, SplitOptions, parse};
 
 /// All actions in order, found without the library. `None` if there is a broken one, as no program accepts that.
-fn actions(text: &str) -> Option<Vec<&str>> {
+pub(super) fn actions(text: &str) -> Option<Vec<&str>> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(start) = text[at..].find('{').map(|start| at + start) {

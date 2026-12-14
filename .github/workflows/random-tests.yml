@@ -20,7 +20,7 @@ env:
 defaults: { run: { shell: bash } }
 
 jobs:
-  # 14 targets, four at the same time, so this takes about 20 minutes and the build before it 8.
+  # 15 targets, four at the same time, so this takes about 20 minutes and the build before it 8.
   fuzz:
     runs-on: ubuntu-24.04
     timeout-minutes: 50

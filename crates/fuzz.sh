@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the fuzz targets, four at the same time. Usage: crates/fuzz.sh SECONDS_FOR_EACH
+# Runs every fuzz target, four at the same time. Usage: crates/fuzz.sh SECONDS_FOR_EACH
 # Needs cargo-fuzz. A text that breaks something is in the folder artifacts beside the targets, and what it said in target/fuzz.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,5 +27,4 @@ for folder in crates/confq-core/fuzz crates/confq/fuzz; do
 done
 for folder in crates/confq-core/fuzz crates/confq/fuzz; do
   cargo fuzz list --fuzz-dir "$folder" | sed "s|^|$folder |"
-  # set is left out for now: libyaml cannot read `[a, ? : {b: 1}]`, which is right in YAML 1.2
-done | grep -v ' set$' | xargs -P 4 -L 1 bash -c 'run "$@"' _
+done | xargs -P 4 -L 1 bash -c 'run "$@"' _
