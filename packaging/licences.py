@@ -40,7 +40,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTH
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 START = """\
 The program confq has the work of other people inside. This file names the crates and the parts that come from the compilers, with their
-owners and licences. Some of them are only in the program for one system.
+owners and licences. Some of them are only in the program for one system, or only in the list of crates that it carries for cargo audit.
 """
 
 
@@ -52,14 +52,34 @@ def one_line(text):
     return " ".join(text.split())
 
 
+def metadata(*more):
+    return json.loads(said("cargo", "metadata", "--locked", "--format-version=1", *more))
+
+
+def listed(system):
+    """What cargo auditable writes into the program. It goes by Cargo.lock, so a few of them are not built."""
+    found = metadata(f"--filter-platform={system}")
+    known = {crate["id"]: crate for crate in found["packages"]}
+    needs = {node["id"]: node["deps"] for node in found["resolve"]["nodes"]}
+    seen, todo = set(), [place for place, crate in known.items() if crate["name"] == "confq" and not crate["source"]]
+    while todo:
+        place = todo.pop()
+        if place in seen or any("proc-macro" in target["kind"] for target in known[place]["targets"]):
+            continue
+        seen.add(place)
+        todo += [need["pkg"] for need in needs[place] if any(kind["kind"] is None for kind in need["dep_kinds"])]
+    return {(known[place]["name"], f"v{known[place]['version']}") for place in seen}
+
+
 def crates():
-    """What cargo builds into the program for the systems of a release."""
+    """What cargo builds into the program for the systems of a release, and what the program says about it."""
     systems = re.findall(r"^      - (\w+-\w+-[\w-]+)$", (ROOT / ".goreleaser.yaml").read_text(), re.MULTILINE)
     if len(systems) != 6:
         sys.exit(f"this script finds {len(systems)} systems in .goreleaser.yaml, and a release has 6")
     tree = ["cargo", "tree", "--locked", "--package=confq", "--edges=normal,no-proc-macro", "--prefix=none", "--format={p}"]
     inside = {tuple(line.split()[:2]) for line in said(*tree, *(f"--target={system}" for system in systems)).splitlines()}
-    known = json.loads(said("cargo", "metadata", "--locked", "--format-version=1"))["packages"]
+    inside = inside.union(*map(listed, systems))
+    known = metadata()["packages"]
     # the ones without a source are our own
     return [crate for crate in known if crate["source"] and (crate["name"], f"v{crate['version']}") in inside]
 
