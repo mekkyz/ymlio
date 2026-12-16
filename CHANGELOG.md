@@ -65,6 +65,8 @@ breaks for a text from a Windows file.
 - A message about a name such as `pipeline`, which has the word "line" in it, names its line too, as in `pipeline is a number (line 4)`.
 - `set` could lose the new text without a message, in all versions before. This happened if the old value had an anchor, as in `a: &x 1`,
   and the new one was a comment, then `---`, and then a text that starts with `---` or `...` itself. Only the comment was written.
+- In Terraform files, `--text` and `--stdin` write a text also in place of a long one such as `<<EOT`. Before, `${HOME}` in a new script was
+  left as it is, so Terraform calculated it. It is `$${HOME}` in the file now, which Terraform reads as `${HOME}`.
 
 ## 1.6.0, not published
 

@@ -687,8 +687,9 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
     };
     let mut quoted = 0;
     let text = if as_text {
-        let long = old.and_then(|old| hcl::in_heredoc(old, value, first_break(tree.text())));
-        long.unwrap_or_else(|| hcl::written(value, read_as == ReadAs::Text))
+        let is_literal = read_as == ReadAs::Text;
+        let long = old.and_then(|old| hcl::in_heredoc(old, value, first_break(tree.text()), is_literal));
+        long.unwrap_or_else(|| hcl::written(value, is_literal))
     } else {
         let value = value.trim_matches([' ', '\t', '\r', '\n']);
         let is_guess = read_as == ReadAs::LikeBefore;

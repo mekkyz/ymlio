@@ -1080,6 +1080,30 @@ fn a_long_text_keeps_its_own_margin() {
     }
 }
 
+/// A script with `${HOME}` in it is no template of Terraform.
+#[test]
+fn text_and_stdin_write_a_text_also_in_place_of_a_long_one() {
+    let as_read = |read_as| SetOptions {
+        read_as,
+        creates_path: false,
+    };
+    for (start, margin) in [("<<-EOT", "    "), ("<<EOT", "")] {
+        let text = format!("a = {start}\n{margin}o\n  EOT\n");
+        for (value, written) in [
+            ("echo ${HOME}\n", "echo $${HOME}\n"),
+            ("%{ if x }\n", "%%{ if x }\n"),
+            ("a ${\n", "a $${\n"),
+            ("$${x} $x 5%\n", "$$${x} $x 5%\n"),
+        ] {
+            let (new, _) = set_in(Hcl::Plain, &text, ("a", value), as_read(ReadAs::Text)).unwrap();
+            assert_eq!(new, format!("a = {start}\n{margin}{written}  EOT\n"), "{value:?}");
+        }
+        // without --text, it stays what Terraform reads
+        let (new, _) = set_in(Hcl::Plain, &text, ("a", "a ${var.b}\n"), as_read(ReadAs::LikeBefore)).unwrap();
+        assert_eq!(new, format!("a = {start}\n{margin}a ${{var.b}}\n  EOT\n"));
+    }
+}
+
 #[test]
 fn a_key_with_an_expression_is_found_in_each_form() {
     let creates = SetOptions {
