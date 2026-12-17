@@ -67,6 +67,7 @@ breaks for a text from a Windows file.
   and the new one was a comment, then `---`, and then a text that starts with `---` or `...` itself. Only the comment was written.
 - In Terraform files, `--text` and `--stdin` write a text also in place of a long one such as `<<EOT`. Before, `${HOME}` in a new script was
   left as it is, so Terraform calculated it. It is `$${HOME}` in the file now, which Terraform reads as `${HOME}`.
+- A line with only blanks in a long text of Terraform stays as it is given. Before, it got the margin of the lines beside it.
 
 ## 1.6.0, not published
 

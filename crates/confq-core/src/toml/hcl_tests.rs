@@ -1104,6 +1104,23 @@ fn text_and_stdin_write_a_text_also_in_place_of_a_long_one() {
     }
 }
 
+/// Terraform leaves a line with only blanks as it is.
+#[test]
+fn a_line_with_only_blanks_gets_no_margin() {
+    let text = "a = <<-EOT\n    o\n  EOT\n";
+    for value in ["x\n  \ny\n", "x\n \n", "  \n"] {
+        let (new, _) = set_in(Hcl::Plain, text, ("a", value), SetOptions::default()).unwrap();
+        assert_eq!(
+            new,
+            format!(
+                "a = <<-EOT\n{}  EOT\n",
+                value.replace('x', "    x").replace('y', "    y")
+            )
+        );
+        assert_eq!(self::value(&new, "a"), value);
+    }
+}
+
 #[test]
 fn a_key_with_an_expression_is_found_in_each_form() {
     let creates = SetOptions {

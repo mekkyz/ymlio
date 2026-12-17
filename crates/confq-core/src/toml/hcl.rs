@@ -888,11 +888,8 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str, is_literal: bool)
     };
     let line = |line: &str| {
         let line = line.trim_end_matches('\n');
-        if line.is_empty() {
-            newline.to_string()
-        } else {
-            format!("{margin}{}{newline}", line.replace('\n', newline))
-        }
+        let margin = if line.trim().is_empty() { "" } else { margin };
+        format!("{margin}{}{newline}", line.replace('\n', newline))
     };
     let new: String = text_lines(text).into_iter().map(line).collect();
     Some(format!("{start}{new}{}", slice(old, found.last_line, old.len())))
