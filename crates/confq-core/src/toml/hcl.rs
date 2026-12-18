@@ -865,6 +865,10 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str, is_literal: bool)
     } else {
         text.to_string()
     };
+    let mark = slice(old, found.last_line, found.end).trim();
+    if text_lines(text).iter().any(|line| line.trim() == mark) {
+        return None;
+    }
     let body = slice(old, found.body, found.last_line);
     // Terraform would take a margin of the new text for the one of the file
     let mut filled = text_lines(text)

@@ -1149,6 +1149,19 @@ fn a_key_with_an_expression_is_found_in_each_form() {
 }
 
 #[test]
+fn a_text_with_the_end_mark_in_it_is_written_in_quotes() {
+    for text in ["a = <<-EOT\n    o\n  EOT\n", "a = <<EOT\no\nEOT\n"] {
+        for (value, expected) in [("x\nEOT\ny\n", "x\\nEOT\\ny\\n"), ("  EOT \n", "  EOT \\n")] {
+            let (new, _) = set_in(Hcl::Plain, text, ("a", value), SetOptions::default()).unwrap();
+            assert_eq!(new, format!("a = \"{expected}\"\n"));
+            assert_eq!(self::value(&new, "a"), value);
+        }
+        let (new, _) = set_in(Hcl::Plain, text, ("a", "EOT x\n"), SetOptions::default()).unwrap();
+        assert!(new.contains("EOT x\n"), "{new}");
+    }
+}
+
+#[test]
 fn a_key_with_an_expression_is_written_as_paths_shows_it() {
     let creates = SetOptions {
         read_as: ReadAs::LikeBefore,
