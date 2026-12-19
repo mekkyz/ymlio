@@ -7,7 +7,7 @@ use confq_core::{Action, Change, Changed, Note, OwnComment, Path, Tree, json};
 
 /// For `get` and `paths`. In `.env` and INI files nobody sees comments without asking.
 pub(super) fn field(tree: &Tree, document: usize, path: &Path, is_asked: bool) -> Option<String> {
-    let is_shown = is_asked || !tree.is_settings();
+    let is_shown = is_asked || !tree.is_settings() && !tree.hides_values();
     is_shown.then(|| as_field(&tree.own_comments(document, path))).flatten()
 }
 

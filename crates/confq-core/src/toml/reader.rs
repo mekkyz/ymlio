@@ -63,6 +63,7 @@ pub(super) fn parse_as(text: &str, dialect: Dialect) -> Tree<'_> {
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
         first_line_end: OnceLock::new(),
+        is_quiet: false,
     }
 }
 

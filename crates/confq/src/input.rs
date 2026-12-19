@@ -7,6 +7,7 @@ use crate::fence;
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
 use crate::output::{say_messages, say_note};
+use crate::search::hides_values;
 use confq_core::lint::lint_in;
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
@@ -361,7 +362,10 @@ impl Source {
             note_language(&self.name, &self.text);
         }
         let text = self.yaml();
-        let tree = language.parse(text);
+        let mut tree = language.parse(text);
+        if fence::is_closed() && hides_values(shown) {
+            tree = tree.quiet();
+        }
         match tree.settings() {
             Some(settings) => valid_settings(shown, tree, settings),
             None if tree.is_toml() => valid_toml(shown, tree),

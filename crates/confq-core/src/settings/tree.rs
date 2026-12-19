@@ -55,6 +55,7 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
         first_line_end: OnceLock::new(),
+        is_quiet: false,
     }
 }
 
@@ -163,7 +164,12 @@ impl Tree<'_> {
 
     /// True if no value of this file is shown, unless somebody asks for one.
     pub fn hides_values(&self) -> bool {
-        self.settings().is_some_and(Settings::has_passwords)
+        self.is_quiet || self.settings().is_some_and(Settings::has_passwords)
+    }
+
+    /// For a file with passwords that is written as YAML.
+    pub fn quiet(self) -> Self {
+        Tree { is_quiet: true, ..self }
     }
 
     /// The same text for two values that the usual programs read in the same way, `None` if it is the value.

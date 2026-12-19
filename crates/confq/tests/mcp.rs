@@ -382,6 +382,44 @@ fn a_password_is_only_there_for_its_own_path() {
 }
 
 #[test]
+fn a_file_with_passwords_is_quiet_in_yaml_too() {
+    let text = "# hunter0 is for the shop\nPASSWORD: hunter2\nPORT: 80\n";
+    let place = Workplace::new(&[
+        (".env", text),
+        ("web.env", "PASSWORD: hunter3\n"),
+        ("a.yml", "PORT: 80\n"),
+    ]);
+    let mut app = App::start(&place, &["--write"]);
+    let one = app.call("find", r#"{"file":".env","path":"PASSWORD"}"#);
+    assert_eq!(one.json().list()[0].get("value").text(), "hunter2");
+    assert!(!one.all().contains("hunter0"), "{one:?}");
+    for (tool, arguments) in [
+        ("find", r#"{"file":".env"}"#),
+        ("find", r#"{"file":"*.env","path":"PASSWORD"}"#),
+        (
+            "find",
+            r#"{"file":".env","path":"PASSWORD","where":["PASSWORD=hunter1"]}"#,
+        ),
+        ("compare", r#"{"old":".env","new":"web.env"}"#),
+        ("compare", r#"{"old":"a.yml","new":".env"}"#),
+        (
+            "change",
+            r#"{"file":".env","dry_run":true,"changes":[{"op":"set","path":"PASSWORD","value":"new"}]}"#,
+        ),
+        (
+            "change",
+            r#"{"file":".env","changes":[{"op":"set","path":"PORT","value":81},{"op":"delete","path":"PASSWORD"}]}"#,
+        ),
+    ] {
+        let called = app.call(tool, arguments);
+        let said = called.all().replace("PASSWORD=hunter1", "");
+        assert!(!said.contains("hunter"), "{arguments}: {called:?}");
+        assert!(!called.texts.is_empty(), "{arguments}");
+    }
+    assert_eq!(place.read(".env"), "# hunter0 is for the shop\nPORT: 81\n");
+}
+
+#[test]
 fn nothing_outside_of_the_folder_is_there() {
     let place = Workplace::new(&[
         ("in/a.yml", "a: 1\n"),
