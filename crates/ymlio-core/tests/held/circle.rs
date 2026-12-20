@@ -260,7 +260,15 @@ fn remove_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], opti
     let after = &back.changed.text;
     let what = format!("{} is gone in\n{text:?}\nbecame\n{after:?}", gone.name);
     assert!(yaml(after).problems().is_empty(), "the text is broken, {what}");
-    assert_eq!(back.parts.len(), 1, "{:?}, {what}", back.parts);
+    let (first, folders) = back.parts.split_first().expect("nothing was removed");
+    assert_eq!(first.name, gone.name, "{what}");
+    // a folder goes with its last file
+    let is_around = |name: &str| name.ends_with('/') && gone.name.starts_with(name);
+    assert!(
+        folders.iter().all(|part| is_around(&part.name)),
+        "{:?}, {what}",
+        back.parts
+    );
     for (judge, _) in fair(judges, text) {
         assert!(
             documents(judge, after).is_some(),
