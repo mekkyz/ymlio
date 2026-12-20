@@ -347,14 +347,6 @@ fn every_link_leads_to_a_place_that_is_there() {
 #[test]
 fn the_pages_of_the_commands_are_the_help() {
     let folder = project().join("docs/commands");
-    if is_renewing() {
-        fs::remove_dir_all(&folder).unwrap();
-        let status = Command::new(env!("CARGO_BIN_EXE_ymlio"))
-            .arg("docs")
-            .arg(&folder)
-            .status();
-        assert!(status.unwrap().success());
-    }
     let place = Workplace::new(&[]);
     place.run(&["docs", "pages"]).expect(0, "", &[]);
     let written: BTreeMap<String, String> = place
@@ -363,10 +355,19 @@ fn the_pages_of_the_commands_are_the_help() {
         .filter_map(|(name, text)| Some((name.strip_prefix("pages/")?.to_owned(), text)))
         .filter(|(name, _)| !name.is_empty())
         .collect();
+    if is_renewing() {
+        for (name, text) in &written {
+            fs::write(folder.join(name), text).unwrap();
+        }
+    }
     let mut kept = BTreeMap::new();
     for entry in fs::read_dir(&folder).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if is_renewing() && !written.contains_key(&name) {
+            fs::remove_file(path).unwrap();
+            continue;
+        }
         kept.insert(name, fs::read_to_string(path).unwrap());
     }
     for (name, text) in &written {
