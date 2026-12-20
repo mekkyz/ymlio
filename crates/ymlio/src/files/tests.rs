@@ -527,7 +527,7 @@ fn a_file_of_somebody_else_with_the_same_content_stays() {
 }
 
 /// Leaves everything as a killed run would, after so many steps.
-fn kill(folder: &Path, planned: Vec<Planned>, state: State, steps: usize) {
+pub(super) fn kill(folder: &Path, planned: Vec<Planned>, state: State, steps: usize) {
     Session::open(folder, &FORCE)
         .unwrap()
         .die(names(planned, 0o644, false).unwrap(), state, steps);
