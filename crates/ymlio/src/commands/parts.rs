@@ -3,6 +3,7 @@
 use super::option;
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
+use crate::files::folded;
 use crate::input::{
     STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, settle, settle_folder,
     shown_name, similar_name,
@@ -11,7 +12,7 @@ use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
 use crate::search::find_files;
 use clap::Command;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
@@ -211,6 +212,8 @@ pub(super) struct PartFiles {
     pub(super) folders: Vec<String>,
     /// The names of the new files.
     pub(super) added: Vec<String>,
+    /// Files whose name is the one of a part in other letters, with the name of the part.
+    pub(super) twins: Vec<(String, String)>,
     /// Files without an entry that cannot be parts.
     left_out: Vec<String>,
     /// The folder also holds the combined file, so other files in it are no parts.
@@ -221,9 +224,9 @@ impl PartFiles {
     /// Reads the files of a plan, and all others in the folder that could be new parts.
     pub(super) fn read(call: &Call, plan: &Plan, name: &str, folder: &str) -> Result<PartFiles> {
         let mut result = PartFiles::default();
-        let mut known = HashSet::new();
+        let mut known: HashMap<String, &str> = HashMap::new();
         for planned in plan.files() {
-            known.insert(planned.name.to_lowercase());
+            known.insert(folded(&planned.name), &planned.name);
             let Some(text) = read_part(folder, &planned.name)? else {
                 continue;
             };
@@ -238,7 +241,14 @@ impl PartFiles {
         let is_whole = |place: &str| name != STANDARD_INPUT && is_same_file(place, name);
         result.is_mixed = others.iter().any(|other| is_whole(&other.place));
         for other in others {
-            if known.contains(&other.name.to_lowercase()) || is_whole(&other.place) {
+            if is_whole(&other.place) {
+                continue;
+            }
+            if let Some(part) = known.get(&folded(&other.name)) {
+                // some systems take both names for one file
+                if *part != other.name && !is_same_file(&other.place, joined(folder, part)) {
+                    result.twins.push((other.place, joined(folder, part)));
+                }
                 continue;
             }
             let part = File {
@@ -270,6 +280,10 @@ impl PartFiles {
             format!("files that are not YAML have no place in {name} and are left out: {names}")
         });
     }
+}
+
+pub(super) fn about_twin(place: &str, part: &str) -> String {
+    format!("{place}: differs from {part} only in capital letters, rename it")
 }
 
 /// The text of a part, `None` if its file is missing.

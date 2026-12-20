@@ -1,6 +1,6 @@
 //! `ymlio combine DIR --into FILE`: the way back from the parts to the file.
 
-use super::parts::{PartFiles, PartOptions, open_folder};
+use super::parts::{PartFiles, PartOptions, about_twin, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, broken_one, joined, settle, without_old_header};
@@ -38,6 +38,12 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     open_folder(call, folder)?;
     let parts = PartFiles::read(call, &plan, &source.name, folder)?;
     parts.say_left_out(&source.name);
+    let twins = parts.twins.iter();
+    Failure::all(
+        twins
+            .map(|(place, part)| Failure::new(about_twin(place, part)))
+            .collect(),
+    )?;
     let back = options.with(&source.name, place.as_ref(), &[], |split| {
         tree.put_back(
             &parts.files,

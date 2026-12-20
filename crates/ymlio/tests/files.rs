@@ -277,6 +277,99 @@ fn the_circle_of_split_change_and_combine() {
 }
 
 #[test]
+fn check_says_how_to_go_on() {
+    let compose = "services:\n  web: {a: 1}\n  db: {a: 1}\n";
+    let place = Workplace::new(&[("compose.yml", compose)]);
+    place
+        .run(&["split", "compose.yml", "--at", "services", "-o", "parts"])
+        .expect(0, "", &[]);
+    place
+        .run(&["check", "compose.yml", "parts"])
+        .expect(1, "parts/services.yml: the file is missing\nparts/db.yml: the file has no entry in compose.yml\nparts/web.yml: the file has no entry in compose.yml\n", &["tip: use the same --at, --by and --name as for the split"]);
+    place.write("parts/web.yml", "{a: 2}\n");
+    let said = [
+        "tip: ymlio combine parts --into compose.yml --at services puts the parts into compose.yml",
+        "tip: ymlio split compose.yml -o parts --force --at services writes the parts anew",
+    ];
+    place
+        .run(&["check", "compose.yml", "parts", "--at", "services"])
+        .expect(1, "parts/web.yml: ~ a: 1 -> 2\n", &said);
+    place
+        .run(&["split", "compose.yml", "-o", "parts", "--force", "--at", "services"])
+        .expect(0, "", &[]);
+    place
+        .run(&["check", "compose.yml", "parts", "--at", "services"])
+        .expect(0, "", &["compose.yml fits, 2 parts checked"]);
+}
+
+/// Only Linux has two files whose names differ in capital letters.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_part_with_another_capital_letter_is_never_ignored() {
+    let place = Workplace::new(&[("c.yml", "s:\n  web:\n    image: a\n")]);
+    place
+        .run(&["split", "c.yml", "--at", "s", "-o", "q"])
+        .expect(0, "", &[]);
+    place.write("q/WEB.yml", "image: BIG\n");
+    let said = "q/WEB.yml: differs from q/web.yml only in capital letters, rename it";
+    place
+        .run(&["check", "c.yml", "q", "--at", "s"])
+        .expect(1, &format!("{said}\n"), &["1 file in q is new"]);
+    place
+        .run(&["combine", "q", "--into", "c.yml", "--at", "s"])
+        .expect(2, "", &[said]);
+    assert_eq!(place.read("c.yml"), "s:\n  web:\n    image: a\n");
+    // the part itself has another name now
+    std::fs::remove_file(place.path("q/web.yml")).unwrap();
+    place.run(&["check", "c.yml", "q", "--at", "s"]).expect(
+        1,
+        "q/web.yml: the file is missing\nq/WEB.yml: differs from q/web.yml only in capital letters, rename it\n",
+        &[],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_away_is_named() {
+    use std::os::unix::fs::symlink;
+    let place = Workplace::new(&[
+        ("project/a.yml", "x: 1\ny: 2\n"),
+        ("out/b.yml", "p: 1\n"),
+        ("project/in/c.yml", "p: 1\n"),
+    ]);
+    symlink("../out", place.path("project/services")).unwrap();
+    symlink("../out/b.yml", place.path("project/b.yml")).unwrap();
+    symlink("in", place.path("project/inside")).unwrap();
+    let run = |arguments: &[&str]| {
+        let output = place
+            .command(arguments)
+            .current_dir(place.path("project"))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let out = place.path("out").canonicalize().unwrap();
+    let said = run(&["split", "a.yml", "-o", "services"]);
+    assert!(
+        said.contains(&format!(
+            "note: services leads through a link to {}, the files are there",
+            out.display()
+        )),
+        "{said}"
+    );
+    let said = run(&["set", "b.yml", "p", "2"]);
+    assert!(
+        said.contains(&format!(
+            "note: b.yml leads through a link to {}/b.yml, the file is there",
+            out.display()
+        )),
+        "{said}"
+    );
+    assert!(!run(&["set", "inside/c.yml", "p", "2"]).contains("leads through a link"));
+}
+
+#[test]
 fn combine_overwrites_only_its_own_results() {
     let place = Workplace::new(&[
         ("conf/dev.yml", "port: 1\n"),

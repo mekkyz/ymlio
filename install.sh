@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs ymlio into ~/.local/bin, without sudo. For Linux, macOS and Git Bash on Windows.
 #
-#   curl -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | sh
+#   curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | sh
 #
 # YMLIO_VERSION=1.2.3 takes a certain version, YMLIO_FOLDER=/some/folder another folder.
 set -eu
@@ -13,11 +13,17 @@ fail() {
   exit 1
 }
 
+# An address with https never leads to one without it.
 load() { # ADDRESS FILE
+  protocols='=http,https'
+  case $1 in https://*) protocols='=https' ;; esac
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1" || fail "could not load $1"
+    curl --proto "$protocols" -fsSL --retry 3 -o "$2" "$1" || fail "could not load $1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1" || fail "could not load $1"
+    wget -S -O "$2" "$1" 2>"$2.answer" || fail "could not load $1"
+    if [ "$protocols" = =https ] && grep -qi '^ *location: *http:' "$2.answer"; then
+      fail "could not load $1, it leads to an address without https"
+    fi
   else
     fail "curl or wget is needed"
   fi
@@ -54,6 +60,8 @@ main() {
   if [ "$system" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
     processor=aarch64
   fi
+
+  [ ! -d "$folder/$program" ] || fail "$folder/$program is a folder, remove it or choose another place with YMLIO_FOLDER"
 
   temporary=$(mktemp -d)
   trap 'rm -rf "$temporary"' EXIT

@@ -1,6 +1,6 @@
 //! `ymlio check`: do a file and its parts still say the same?
 
-use super::parts::{PartFiles, PartOptions, open_folder, parts_of, read_part};
+use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, read_part};
 use super::{Entry, Group, json_format, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -67,6 +67,8 @@ enum Misfit {
     },
     New {
         place: String,
+        /// The part with the same name in other letters.
+        twin: Option<String>,
     },
 }
 
@@ -102,6 +104,11 @@ fn run(call: &Call) -> Result<Answer> {
         found.say_left_out(&source.name);
         misfits.extend(found.added.iter().map(|name| Misfit::New {
             place: joined(&folder, name),
+            twin: None,
+        }));
+        misfits.extend(found.twins.into_iter().map(|(place, twin)| Misfit::New {
+            place,
+            twin: Some(twin),
         }));
     }
     let name = source.shown_name();
@@ -182,7 +189,11 @@ fn as_text(misfit: &Misfit, name: &str) -> String {
         Misfit::Missing { place, is_folder: true } => format!("{place}: the folder is missing\n"),
         Misfit::Missing { place, .. } => format!("{place}: the file is missing\n"),
         Misfit::OtherText { place, line } => format!("{place}: the text is different from line {line} on\n"),
-        Misfit::New { place } => format!("{place}: the file has no entry in {name}\n"),
+        Misfit::New {
+            place,
+            twin: Some(twin),
+        } => format!("{}\n", about_twin(place, twin)),
+        Misfit::New { place, twin: None } => format!("{place}: the file has no entry in {name}\n"),
         Misfit::Different {
             place,
             differences,
@@ -205,7 +216,7 @@ fn as_json(misfits: &[Misfit], parts: usize) -> String {
     let object = |misfit: &Misfit| {
         let (place, what, more) = match misfit {
             Misfit::Missing { place, .. } => (place, "missing", String::new()),
-            Misfit::New { place } => (place, "new", String::new()),
+            Misfit::New { place, .. } => (place, "new", String::new()),
             Misfit::OtherText { place, line } => (place, "different", format!(",\n      \"line\": {line}")),
             Misfit::Different { place, differences, .. } => {
                 let list = super::diff::json_list(differences, "        ");

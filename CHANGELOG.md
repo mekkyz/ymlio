@@ -9,8 +9,8 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 - Nothing is decoded and written again any more. Every value, every comment, the order of the keys and big numbers stay
   as they are. Before a file is written, the result is compared with what it should be.
 - `split` does not overwrite a file with other content. `--force` does.
-- `split --only a.yml b.yml` and `combine a.yml b.yml all.yml` work as before. If the last name is a file that does not
-  come from ymlio, `combine` stops and asks for `--force`, because it could be an input.
+- `split --only a.yml b.yml` and `combine a.yml b.yml all.yml` work as before. If the output is a file that does not come
+  from ymlio, `combine` stops and asks for `--force`, with `-o` too. `--dry-run` shows the changed lines before.
 - Messages go to standard error and data to standard output. The exit code is 0 if everything is fine, 1 for a
   difference or a finding and 2 for an error.
 - A name or a key never leads out of the target folder, and `__IMPORT` reads only below the folder of the file, unless
@@ -52,10 +52,16 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
   right place in 42 and exactly what was meant in 29, so look at it. A text that is no YAML at all, such as a log or program
   code, gets only one sentence that says so, also from `lint`.
 - `--format json` works for `diff`, `check` and `split --dry-run`.
+- `lint` leaves out files and folders with `--exclude vendor,node_modules`. `{{ name }}` without quotes is a finding, and a template
+  of Helm, Jinja or Ruby on Rails is named and not checked.
 - `lint --format sarif` gives each finding the number by which GitHub code scanning knows a line again, so old findings do
   not come back as new ones after lines above them have changed.
 - If a changed part holds an anchor, `combine --into` names the aliases outside of the parts that get the new value too.
-- The tab key completes commands, flags, files and the keys of the file.
+- The tab key completes commands, flags, files and the keys of the file. A name from a file is written so that the shell never runs
+  it.
+- If a run is killed while it writes many files, every command says so, and the next change takes back what was half done. Only
+  notes that were written on this computer by the same person count, so a repository cannot bring some along.
+- A file keeps its extended attributes when it is changed.
 - Messages write `/` between folders on Windows too, and patterns there can have both signs.
 - `ymlio version` also names the system that the program was built for.
 
