@@ -162,6 +162,15 @@ fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_al
         return found;
     };
     let is_flow = places.is_flow(entry.owner);
+    let found = if is_flow {
+        // what stands outside of the brackets is about all entries
+        places.comments_between(
+            (range.start as usize).max(places.start(entry.owner)),
+            (range.end as usize).min(places.end(entry.owner)),
+        )
+    } else {
+        found
+    };
     let start = |comment: &Comment| comment.span.start as usize;
     let top = end_of_top_comment(places, entry);
     let above = found.partition_point(|comment| start(comment) < entry.start);
@@ -433,6 +442,19 @@ mod tests {
                 "a: |+\n  x\nc: 3\n",
             ),
             ("no line break at the end", "a: 1\nb: 2", "b", "a: 1\n"),
+            (
+                "above brackets",
+                "# top\n{a: 1, b: 2} # side\n# end\n",
+                "a",
+                "# top\n{b: 2} # side\n# end\n",
+            ),
+            (
+                "beside brackets",
+                "a:\n  # above\n  [1, 2] # side\n  # below\nb: 1\n",
+                "a[1]",
+                "a:\n  # above\n  [1] # side\n  # below\nb: 1\n",
+            ),
+            ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
             (
                 "windows line endings",
                 "a: 1\r\n\r\nb: 2\r\n\r\nc: 3\r\n",
