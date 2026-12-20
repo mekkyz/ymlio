@@ -100,6 +100,10 @@ pub enum Form {
     Commas,
     /// `yEs`
     OddCase,
+    /// `0XF`, `-_1` and `1_0e3`
+    OddNumber,
+    /// A text with U+0085, U+2028 or U+2029, which are line breaks in YAML 1.1.
+    OldBreak,
     /// Everything else.
     Text,
 }
@@ -117,6 +121,8 @@ enum Type {
     Default,
     /// The same word in small letters.
     AsSmall,
+    /// Whole or with a fraction, depending on the word.
+    Number,
 }
 
 /// One row of the [`TABLE`].
@@ -126,7 +132,7 @@ pub struct Row {
     pub form: Form,
     /// Words of this form.
     pub examples: &'static [&'static str],
-    /// Only some of the programs with YAML 1.1 read it in this way, the others read it as text.
+    /// Only some of the programs read it in this way, the others read it as text.
     pub is_rare: bool,
     yaml11: Type,
     yaml12: Type,
@@ -160,8 +166,10 @@ pub const TABLE: &[Row] = &[
     row(Form::NotANumber,          &[".nan", ".NaN"],                Type::Float,   Type::Float,   is_not_a_number),
     row(Form::Date,                &["2001-12-14", "2001-12-14 21:59:43.1 Z"], Type::Date, Type::Text, is_date),
     rare(Form::ShortDate,          &["2001-1-1"],                    Type::Date,    Type::Text,    is_short_date),
-    rare(Form::Commas,             &["1,000", "12,345.5", "0_9"],    Type::Float,   Type::Text,    is_commas),
+    rare(Form::Commas,             &["1,000", "12,345.5", "0_9"],    Type::Number,  Type::Text,    is_commas),
     rare(Form::OddCase,            &["yEs", "tRUE", "nULL", ".iNf"], Type::AsSmall, Type::Text,    is_odd_case),
+    rare(Form::OddNumber,          &["0XF", "-_1", "1_0e3", "0O7"],  Type::Number,  Type::Text,    is_odd_number),
+    rare(Form::OldBreak,           &["a\u{85}b", "\u{2028}"],        Type::Text,    Type::Text,    has_old_break),
 ];
 
 const fn row(
@@ -207,11 +215,18 @@ pub struct Reading {
     pub yaml11: Meaning,
     /// What programs with YAML 1.2 read, such as the npm library `yaml`.
     pub yaml12: Meaning,
-    /// Only some of the programs with YAML 1.1 read it in this way, the others read it as text.
+    /// Only some of the programs read it in this way, the others read it as text.
     pub is_rare: bool,
 }
 
 impl Reading {
+    /// A text with a line break that only YAML 1.1 knows.
+    pub(crate) const OLD_BREAK: Reading = Reading {
+        form: Form::OldBreak,
+        is_rare: true,
+        ..Reading::TEXT
+    };
+
     /// A text that every program reads as it is, such as everything in quotes.
     pub const TEXT: Reading = Reading {
         form: Form::Text,
@@ -246,7 +261,7 @@ pub fn read(word: &str) -> Reading {
         None => true,
         Some(b'0'..=b'9' | b'+' | b'-' | b'.' | b'~' | b'<' | b'=') => true,
         // the longest word with letters is false
-        Some(first) => word.len() <= 5 && b"nNtTfFyYoO".contains(first),
+        Some(first) => word.len() <= 5 && b"nNtTfFyYoO".contains(first) || !word.is_ascii(),
     };
     let Some(row) = TABLE.iter().find(|row| may_match && (row.is_match)(word)) else {
         return Reading::TEXT;
@@ -268,11 +283,8 @@ fn meaning(word: &str, row: &Row, kind: Type, is_yaml11: bool) -> Meaning {
             "true" | "yes" | "on" | "y"
         )),
         Type::Integer => Meaning::Integer(integer(word, is_yaml11 && row.form != Form::Base60LeadingZero)),
-        Type::Float if row.form == Form::Commas && !word.contains('.') => {
-            let number = word.replace(',', "");
-            Meaning::Integer(integer(&number, !number.contains(['8', '9'])))
-        }
-        Type::Float => Meaning::Float(float(word)),
+        Type::Number if is_whole(word) => Meaning::Integer(integer(word, !word.contains(['8', '9']))),
+        Type::Float | Type::Number => Meaning::Float(float(word)),
         Type::Date => Meaning::Date,
         Type::Merge => Meaning::Merge,
         Type::Default => Meaning::Default,
@@ -448,18 +460,55 @@ fn is_not_a_number(word: &str) -> bool {
 /// Ruby allows commas in numbers, and the npm library allows underscores in numbers such as `0_9`.
 fn is_commas(word: &str) -> bool {
     let digits = unsigned(word);
+    if !digits.contains(',') {
+        return starts_with_digit(digits) && digits.bytes().all(is_digit_or_underscore);
+    }
+    if let Some((whole, part)) = digits.split_once('.') {
+        let is_whole =
+            starts_with_digit(whole) && whole.bytes().all(|byte| is_digit_or_underscore(byte) || byte == b',');
+        return is_whole && is_old_fraction(&format!("0.{part}"), is_digit);
+    }
+    let is_grouped = digits.split([',', '_']).all(|group| consists_of(group, is_digit));
     let without_commas = digits.replace(',', "");
-    if is_old_hexadecimal(&without_commas) || is_binary(&without_commas) {
-        return digits.contains(',');
+    let has_prefix = digits.starts_with("0x") && is_old_hexadecimal(&without_commas)
+        || digits.starts_with("0b") && is_binary(&without_commas);
+    let is_octal = digits.starts_with('0') && digits.bytes().all(|byte| matches!(byte, b'0'..=b'7' | b'_' | b','));
+    has_prefix || is_octal || is_grouped && !digits.starts_with('0')
+}
+
+/// Numbers that only the Go library reads: it ignores every underscore after the first character and takes `0X`, `0O`
+/// and `0B` too.
+fn is_odd_number(word: &str) -> bool {
+    let plain = word.replace('_', "").to_ascii_lowercase();
+    let digits = unsigned(&plain);
+    if word.starts_with('_') || !digits.starts_with(|first: char| first.is_ascii_digit() || first == '.') {
+        return false;
     }
-    let is_kind = |byte: u8| is_digit_or_underscore(byte) || byte == b',';
-    if let Some((_, part)) = digits.split_once('.') {
-        let is_fraction = is_old_fraction(&without_commas, is_digit_or_underscore);
-        return starts_with_digit(digits) && !part.contains(',') && is_fraction;
-    }
-    let is_octal = digits.starts_with('0') && !digits.contains(['8', '9']);
-    let is_grouped = digits.split(',').all(starts_with_digit) && !digits.starts_with("0,");
-    starts_with_digit(digits) && digits.bytes().all(is_kind) && (is_octal || is_grouped)
+    is_whole(digits) && (is_integer(digits) || is_leading_zero_decimal(digits) || has_base(digits))
+        || is_exponent(digits)
+        || is_fraction(digits)
+}
+
+/// Digits after `0x`, `0o` or `0b`.
+fn has_base(digits: &str) -> bool {
+    is_hexadecimal(digits) || is_octal(digits) || is_binary(digits)
+}
+
+/// True for numbers without a fraction and without an exponent.
+fn is_whole(word: &str) -> bool {
+    let is_hexadecimal = matches!(unsigned(word).as_bytes(), [b'0', b'x' | b'X', ..]);
+    is_hexadecimal || !word.contains(['.', 'e', 'E'])
+}
+
+/// The line breaks that only YAML 1.1 knows: U+0085, U+2028 and U+2029. In a value or a comment, programs with YAML 1.1
+/// start a new line there.
+pub fn is_old_break(character: char) -> bool {
+    matches!(character, '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// True if a text has a line break that only YAML 1.1 knows.
+pub fn has_old_break(text: &str) -> bool {
+    !text.is_ascii() && text.contains(is_old_break)
 }
 
 /// Takes so many digits from the start, as many as possible up to the second number.
@@ -548,12 +597,13 @@ fn integer(word: &str, zero_means_octal: bool) -> Option<i128> {
             Some(number)
         };
     }
-    let (base, digits) = match digits.get(..2) {
-        Some("0x") => (16, digits.trim_start_matches("0x")),
-        Some("0o") => (8, digits.trim_start_matches("0o")),
-        Some("0b") => (2, digits.trim_start_matches("0b")),
-        _ if zero_means_octal && digits.starts_with('0') => (8, digits),
-        _ => (10, digits),
+    let digits = digits.replace(['_', ','], "").to_ascii_lowercase();
+    let (base, digits) = match digits.split_at_checked(2) {
+        Some(("0x", digits)) => (16, digits),
+        Some(("0o", digits)) => (8, digits),
+        Some(("0b", digits)) => (2, digits),
+        _ if zero_means_octal && digits.starts_with('0') => (8, digits.as_str()),
+        _ => (10, digits.as_str()),
     };
     digits_to_number(digits, base, is_negative)
 }
@@ -586,7 +636,7 @@ mod tests {
         }
     }
 
-    /// The answers of PyYAML 6.0.3, Ruby (Psych 5.1.2) and the npm library yaml 2.9.1.
+    /// The answers of PyYAML 6.0.3, Ruby (Psych 5.1.2), the npm library yaml 2.9.1 and the Go library yaml 4.0.0.
     #[test]
     fn words_are_read_as_other_programs_read_them() {
         use Meaning::{Boolean, Date, Default, Float, Integer, Merge, Null, Text};
@@ -631,6 +681,14 @@ mod tests {
             ("1,000", whole(1000), Text),
             ("1,000.5", Float(1000.5), Text),
             ("0,17", whole(15), Text),
+            ("0x1,f", whole(31), Text),
+            ("0XF", whole(15), Text),
+            ("-0O17", whole(-15), Text),
+            ("0B1_1", whole(3), Text),
+            ("-_1", whole(-1), Text),
+            ("1_0e3", Float(10_000.0), Text),
+            ("2_.5E1", Float(25.0), Text),
+            ("a\u{2028}b", Text, Text),
             ("2001-12-14 21:59:43.10 +0530", Date, Text),
             (
                 "123456789012345678901234567890123456789012",
@@ -647,7 +705,8 @@ mod tests {
     #[test]
     fn other_words_are_text_for_everybody() {
         let words = "hello nothing a:b v1.2 1.2.0 192.168.1.1 -x + - . +. -+1 1-2 1+2 8080:80 1:60 12:3x 1: 0o8 0x 0b 0b2 0xg \
-            1e 1e+ 1e+3.5 inf nan -.nan === <<< ~~ null0 20-12-14 2001-12 2001/12/14 12001-12-14 2001-12-14x ,1 3, 2001-12-14T21:59 _1 e3 größe ja";
+            1e 1e+ 1e+3.5 inf nan -.nan === <<< ~~ null0 20-12-14 2001-12 2001/12/14 12001-12-14 2001-12-14x ,1 3, 2001-12-14T21:59 _1 e3 größe ja \
+            1,_0 09,2 1,5_ 4,._ --1 _0XF 0X 0Xg -_ +_x 1_e 0_x ½ １２";
         for word in words.split(' ') {
             assert!(
                 !read(word).needs_quotes() && !read(word).is_ambiguous(),
