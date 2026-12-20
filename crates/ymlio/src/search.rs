@@ -19,6 +19,9 @@ pub(crate) struct FoundFile {
     pub(crate) is_named: bool,
 }
 
+/// The signs between folders in a pattern. Windows has two, and neither can be part of a name there.
+const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
 pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
 }
@@ -147,7 +150,7 @@ pub(crate) fn stored_name(place: &str) -> String {
 
 /// The folder in front of the first part with a sign of a pattern, `.` without one.
 pub(crate) fn fixed_folder(pattern: &str) -> String {
-    let parts: Vec<&str> = pattern.split('/').collect();
+    let parts: Vec<&str> = pattern.split(BETWEEN_FOLDERS).collect();
     let fixed: Vec<&str> = parts.iter().copied().take_while(|part| !is_pattern(part)).collect();
     let fixed = if fixed.len() == parts.len() {
         fixed.get(..fixed.len() - 1).unwrap_or_default()
@@ -163,9 +166,9 @@ pub(crate) fn fixed_folder(pattern: &str) -> String {
 
 /// All files and folders that fit a pattern, sorted by name.
 fn matches(pattern: &str) -> Vec<String> {
-    let mut parts = pattern.split('/').peekable();
+    let mut parts = pattern.split(BETWEEN_FOLDERS).peekable();
     let mut found = vec![String::new()];
-    if pattern.starts_with('/') {
+    if pattern.starts_with(BETWEEN_FOLDERS) {
         parts.next();
         found = vec!["/".to_string()];
     }

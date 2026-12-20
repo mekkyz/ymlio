@@ -3,10 +3,9 @@
 use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
-use std::borrow::Cow;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use ymlio_core::suggest::closest;
 use ymlio_core::{Tree, is_yaml_name, parse, text};
 
@@ -201,7 +200,7 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
     }
 }
 
-/// A file below a folder, without `./` in front.
+/// A file below a folder, without `./` in front. Always with `/`, which Windows understands too.
 pub(crate) fn joined(folder: &str, name: &str) -> String {
     let folder = folder
         .strip_prefix("./")
@@ -210,9 +209,7 @@ pub(crate) fn joined(folder: &str, name: &str) -> String {
     if folder == "." || folder.is_empty() {
         return name.to_string();
     }
-    let path: PathBuf = [folder, name].iter().collect();
-    let shown: Cow<str> = path.to_string_lossy();
-    shown.into_owned()
+    format!("{folder}/{name}")
 }
 
 #[cfg(test)]
@@ -259,7 +256,7 @@ mod tests {
             ("/", "a.yml"),
         ] {
             if folder != "/" {
-                assert_eq!(joined(folder, "a.yml").replace('\\', "/"), expected, "{folder}");
+                assert_eq!(joined(folder, "a.yml"), expected, "{folder}");
             }
         }
     }
