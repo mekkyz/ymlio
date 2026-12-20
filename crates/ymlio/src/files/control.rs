@@ -35,14 +35,16 @@ impl Control {
     pub(super) fn take(folder: &Folder, path: &Path, options: &Options) -> Result<Control, Refused> {
         let start = Instant::now();
         let mut pause = Duration::from_millis(1);
+        // only refusals in a row count, not the time spent waiting for others
+        let mut refused_since = None;
         loop {
             if options.is_stopped() {
                 return Err(Refused::Problem(stopped()));
             }
             match Control::try_to_take(folder) {
                 Ok(Some(control)) => return Ok(control),
-                Ok(None) => {}
-                Err(error) if is_passing(&error, start.elapsed()) => {}
+                Ok(None) => refused_since = None,
+                Err(error) if is_passing(&error, refused_since.get_or_insert_with(Instant::now).elapsed()) => {}
                 Err(error)
                     if matches!(
                         error.kind(),
