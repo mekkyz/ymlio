@@ -350,6 +350,8 @@ struct Side {
     parent: Option<CommitId>,
     /// Nothing happened to the file on this side.
     is_left_out: bool,
+    /// Versions in between that could not be read, with the reason.
+    broken: Vec<(CommitId, String)>,
 }
 
 impl Side {
@@ -362,6 +364,7 @@ impl Side {
             older_name: None,
             parent: None,
             is_left_out: false,
+            broken: Vec::new(),
         }
     }
 
@@ -745,8 +748,17 @@ impl<'run> Walk<'run> {
 
     /// Goes on with a strand on one side.
     fn send_back(&mut self, side: &Side, strand: Strand) {
+        if !strand.is_empty() && !strand.is_name_only {
+            self.note_broken(side);
+        }
         let strand = strand.with_older_numbers(&side.numbering, self.names);
         self.send(side.file, side.commit, strand);
+    }
+
+    fn note_broken(&mut self, side: &Side) {
+        let broken = side.broken.iter().cloned();
+        self.skipped
+            .extend(broken.map(|(commit, reason)| ((side.file, commit), reason)));
     }
 
     /// Entries of lists without a name are the same ones if they have the same contents, whatever their numbers are.
@@ -909,23 +921,41 @@ impl<'run> Walk<'run> {
             _ => None,
         };
         let parents = self.repository.parents(file, commit).to_vec();
-        let (versions, is_cut) = self.readable(file, parents)?;
+        let mut sides: Vec<Side> = Vec::new();
+        let mut is_cut = false;
+        for parent in parents {
+            let back = self.read_back(file, vec![parent])?;
+            is_cut |= !back.missing.is_empty();
+            self.missing
+                .extend(back.missing.into_iter().map(|commit| (file, commit)));
+            if back.found.is_empty() {
+                let broken = back.broken.iter().cloned();
+                self.skipped
+                    .extend(broken.map(|(commit, reason)| ((file, commit), reason)));
+            }
+            for (commit, version) in back.found {
+                let version = match version {
+                    Version::Readable(snapshot) => Some(snapshot),
+                    _ => None,
+                };
+                if sides.iter().all(|side| side.commit != Some(commit)) {
+                    sides.push(Side {
+                        broken: back.broken.clone(),
+                        ..Side::new(file, Some(commit), version)
+                    });
+                }
+            }
+        }
         self.versions.remove(&(file, commit));
         if self.versions.len() > MOST_VERSIONS {
             let waiting = &self.waiting;
-            let near: HashSet<_> = versions.iter().map(|(commit, _)| (file, *commit)).collect();
+            let commits = sides.iter().filter_map(|side| side.commit);
+            let near: HashSet<_> = commits.map(|commit| (file, commit)).collect();
             self.versions
                 .retain(|place, _| waiting.contains_key(place) || near.contains(place));
         }
         let scene = Scene { commit, file, new };
-        let mut sides = Vec::new();
-        for (commit, version) in versions {
-            let version = match version {
-                Version::Readable(snapshot) => Some(snapshot),
-                _ => None,
-            };
-            sides.push(self.with_numbers(&scene, Side::new(file, Some(commit), version)));
-        }
+        let sides: Vec<_> = sides.into_iter().map(|side| self.with_numbers(&scene, side)).collect();
         self.note_numbers(&scene, &sides);
         let compared: Vec<_> = sides
             .iter()
@@ -1002,7 +1032,12 @@ impl<'run> Walk<'run> {
             side.parent = *parent;
         }
         let mut is_renamed = false;
-        for parent in parents.iter().filter(|parent| !known.contains(&Some(**parent))) {
+        for parent in parents {
+            // without a version it may have had another name there
+            let is_known = |side: &Side| side.parent == Some(*parent) && side.version.is_some();
+            if found.iter().any(is_known) {
+                continue;
+            }
             let start = if parents.len() > 1 && self.repository.has_file(scene.file, *parent)? {
                 self.repository.newest(scene.file, *parent)?
             } else {
@@ -1444,6 +1479,9 @@ impl<'run> Walk<'run> {
         parents: &[CommitId],
     ) -> Result<()> {
         let Trace { origins, lost } = trace;
+        if !concerning.is_empty() {
+            self.note_broken(side);
+        }
         let empty = Rc::new(Snapshot::empty());
         let new = scene.new.clone().unwrap_or_else(|| Rc::clone(&empty));
         let old = side.version.clone().unwrap_or(empty);
