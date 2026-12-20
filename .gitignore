@@ -1,3 +1,1 @@
-dist/
-testing/docker-compose.yml
-testing/test.sh
+target/

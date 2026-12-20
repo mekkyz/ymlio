@@ -1,0 +1,15 @@
+[package]
+name = "ymlio-core"
+description = "Reads YAML with a place for every byte, to cut and change it without touching the rest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+keywords = ["yaml", "parser", "lossless"]
+categories = ["parser-implementations", "text-processing"]
+
+[lints]
+workspace = true
