@@ -58,6 +58,13 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
   not come back as new ones after lines above them have changed.
 - If a changed part holds an anchor, `combine --into` names the aliases outside of the parts that get the new value too.
 - The tab key completes commands, flags, files and the keys of the file.
+- Messages write `/` between folders on Windows too, and patterns there can have both signs.
+- `ymlio version` also names the system that the program was built for.
+
+### A page to try it
+
+`playground/` is a page that takes a YAML file apart in the browser and puts changed parts back. Nothing is sent anywhere. It is
+built by hand and has no address yet, see [its page](playground/README.md).
 
 ### Tests of the Go version that were changed
 
