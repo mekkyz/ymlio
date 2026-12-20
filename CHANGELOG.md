@@ -34,6 +34,8 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 ### Good to know
 
 - `FILE:LINE` and `FILE:LINE:COLUMN` work wherever a path works: `ymlio get compose.yml:14`. `get --path` prints the path.
+- A key in double quotes in a path can have `\n`, `\t`, `\x1b` and `\u2028`, and messages write such a key in the same way. So
+  a text from a file can never look like a line of ymlio.
 - `ports.0` is the same as `ports[0]`, and `containers[name=web]` is the item with this name.
 - `set` and `delete` take a folder or a pattern in quotes and change all files or none. `--where kind=Deployment` chooses
   documents.
@@ -42,8 +44,11 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 - If a file cannot be read, every command and the view name the cause and show a possible repair that was tried. It is never
   written by itself. With 50 broken files from real questions that were kept aside until the end, the best repair was at the
   right place in 42 and exactly what was meant in 29, so look at it. A text that is no YAML at all, such as a log or program
-  code, gets only one sentence that says so.
+  code, gets only one sentence that says so, also from `lint`.
 - `--format json` works for `diff`, `check` and `split --dry-run`.
+- `lint --format sarif` gives each finding the number by which GitHub code scanning knows a line again, so old findings do
+  not come back as new ones after lines above them have changed.
+- If a changed part holds an anchor, `combine --into` names the aliases outside of the parts that get the new value too.
 - The tab key completes commands, flags, files and the keys of the file.
 
 ### Tests of the Go version that were changed
@@ -66,4 +71,4 @@ contradicted each other in some places, so not all of them could stay. These are
 | `TestOldCalls` (branch with templates) | `combine` asks for `--force` before it overwrites a file that is not from ymlio | The rule of the other branch. The last input is not lost if somebody forgets the output |
 | `TestCheckCommand`, `TestSplitAtPath` (branch with templates) | `check` also names files without an entry | The rule of the other branch. A new part that nobody put back is noticed |
 | `TestMessagesShowHiddenCharacters` (branch with templates) | The calls of the other branch, with `EDITOR=false` | `set` can add keys now, so this test opened a real editor |
-| `TestPagesShowWhatHappens` | The pages have the new outputs: `error:` and `tip:`, the number of changed lines, a note for templates that only one of the two parsers could check, the new sentence for a colon in a value, and the possible repair below a `syntax` finding | One can see that nothing else was changed, and the sentence says what to do |
+| `TestPagesShowWhatHappens` | The pages have the new outputs: `error:` and `tip:`, the number of changed lines, a note for templates that only one of the two parsers could check, the new sentence for a colon in a value, and the possible repair below a `syntax` finding, without the cause again | One can see that nothing else was changed, and the sentence says what to do, once |

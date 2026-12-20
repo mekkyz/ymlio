@@ -75,7 +75,8 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
 }
 
 pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &str) -> Result<Done> {
-    let edited = with_breaks(edited.strip_prefix(BYTE_ORDER_MARK).unwrap_or(edited), places.newline);
+    let given = edited.strip_prefix(BYTE_ORDER_MARK).unwrap_or(edited);
+    let edited = with_breaks(given, places.newline);
     let found = template::target(places, document, path)?;
     let area = area(places, document, path, &found)?;
     let old = found.value;
@@ -87,7 +88,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         changes: Vec::new(),
         notes: Vec::new(),
     };
-    if edited == area.text {
+    if given == area.text || edited == area.text {
         return Ok(unchanged());
     }
     template::check_new_text(places, &edited)?;
@@ -164,7 +165,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
 
 #[cfg(test)]
 mod tests {
-    use crate::{Editor, Result, parse};
+    use crate::{Editor, Path, Result, parse};
 
     fn replace(text: &str, path: &str, edited: &str) -> Result<String> {
         let tree = parse(text).valid().unwrap();
@@ -367,6 +368,18 @@ mod tests {
         ] {
             let found = replace(text, path, edited).unwrap_or_else(|problem| problem.to_string());
             assert_eq!(found, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_text_with_two_kinds_of_line_breaks_comes_back() {
+        for text in ["a: 1\r\nb:\n  - 2\n", " |\na\r b\n", "a:\r  b: 1\n  c: 2\r\n"] {
+            let tree = parse(text);
+            for path in ["", "a", "b"].map(|path| path.parse::<Path>().unwrap()) {
+                let Ok(shown) = tree.edit_text(0, &path) else { continue };
+                let mut editor = Editor::new(&tree).unwrap();
+                assert_eq!(editor.replace(0, &path, &shown).unwrap().text(), text, "{path}");
+            }
         }
     }
 

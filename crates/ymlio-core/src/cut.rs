@@ -11,7 +11,7 @@ use crate::lines::{
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, edit};
-use crate::text::{Span, break_length, excerpt};
+use crate::text::{Span, break_length, excerpt, on_one_line};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{independent_tag, parse_plain};
 use std::borrow::Cow;
@@ -858,10 +858,12 @@ impl<'p, 't> Cutter<'p, 't> {
             let Some(anchor) = places.node(node).anchor else {
                 continue;
             };
-            let is_alone = places.node(node).outer() == anchor;
-            let is_in_brackets = places.tree.parent(node).is_some_and(|parent| places.is_flow(parent));
-            edits.push(if is_alone && is_in_brackets {
-                // without any text the item would be gone
+            let is_alone = places.node(node).style == Style::Empty && places.node(node).tag.is_none();
+            let around = places.tree.parent(node);
+            let is_in_brackets = around.is_some_and(|around| places.is_flow(around));
+            let is_key = around.is_some_and(|around| places.tree.entries(around).any(|(key, _)| key == node));
+            edits.push(if is_alone && (is_in_brackets || is_key) {
+                // without any text the item would be gone, and many programs cannot read a key without one
                 edit(anchor.start as usize, anchor.end as usize, "null")
             } else {
                 places.removal(anchor, start)
@@ -1053,7 +1055,8 @@ pub(crate) fn steps_in_words(count: usize) -> String {
 /// A list of names for a message.
 pub(crate) fn short_list(names: &[String]) -> String {
     const MOST_SHOWN: usize = 8;
-    let shown = names.iter().take(MOST_SHOWN).cloned().collect::<Vec<_>>().join(", ");
+    let shown = names.iter().take(MOST_SHOWN).map(|name| on_one_line(name));
+    let shown = shown.collect::<Vec<_>>().join(", ");
     if names.len() > MOST_SHOWN {
         format!("{shown} and {} more", names.len() - MOST_SHOWN)
     } else {
@@ -1367,6 +1370,12 @@ mod tests {
                 "a: &a\n  : 1\nb:\n  - [*a]\n",
                 "b",
                 "- [{null: 1}]\n",
+            ),
+            (
+                "empty keys with an anchor",
+                "a: &a\n  -\n    &x : 1\n  - ? &y\nb:\n  c: *a\n",
+                "b",
+                "c:\n  -\n    null : 1\n  - ? null\n",
             ),
             (
                 "empty item with an anchor",

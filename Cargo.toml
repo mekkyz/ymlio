@@ -16,6 +16,7 @@ ymlio-core = { path = "crates/ymlio-core", version = "1.0.0-dev" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 unreachable_pub = "warn"
 
 # A file must never make the program panic, so each exception needs its reason: #[expect(..., reason = "...")]

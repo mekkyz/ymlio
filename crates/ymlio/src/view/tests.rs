@@ -3,13 +3,10 @@
 use super::app::{Mode, View};
 use super::past::{Past, PastChange, PastCommit, PastQuestion};
 use super::session::Session;
-use super::terminal::Surface;
 use super::theme::Theme;
+use super::wild::{Paper, key_named, play};
 use super::{Options, plain};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui_core::backend::TestBackend;
-use ratatui_core::terminal::{Frame, Terminal};
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,39 +38,6 @@ services:
 
 volumes:
 ";
-
-struct Paper {
-    terminal: Terminal<TestBackend>,
-    copied: Vec<String>,
-    /// What an editor was given, and what it makes of it.
-    edited: Vec<(String, usize)>,
-    editor: fn(&str) -> Result<String>,
-}
-
-impl Paper {
-    fn new(width: u16, height: u16) -> Paper {
-        Paper {
-            terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
-            copied: Vec::new(),
-            edited: Vec::new(),
-            editor: |text| Ok(text.into()),
-        }
-    }
-}
-
-impl Surface for Paper {
-    fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()> {
-        self.terminal.draw(draw).map(|_| ()).map_err(io::Error::other)
-    }
-    fn edit(&mut self, text: &str, line: usize) -> Result<String> {
-        self.edited.push((text.into(), line));
-        (self.editor)(text)
-    }
-    fn copy(&mut self, text: &str) -> io::Result<()> {
-        self.copied.push(text.into());
-        Ok(())
-    }
-}
 
 /// A view of one file in a folder of its own.
 struct Player {
@@ -219,35 +183,6 @@ impl Player {
         self.view.session.look_outside(is_looking);
         self.view.draw().unwrap();
     }
-}
-
-fn key_named(name: &str) -> Option<KeyEvent> {
-    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-    if let Some(letter) = name.strip_prefix("ctrl-") {
-        return Some(KeyEvent::new(
-            KeyCode::Char(letter.chars().next()?),
-            KeyModifiers::CONTROL,
-        ));
-    }
-    Some(match name {
-        "enter" => key(KeyCode::Enter),
-        "esc" => key(KeyCode::Esc),
-        "tab" => key(KeyCode::Tab),
-        "backtab" => key(KeyCode::BackTab),
-        "back" => key(KeyCode::Backspace),
-        "delete" => key(KeyCode::Delete),
-        "up" => key(KeyCode::Up),
-        "down" => key(KeyCode::Down),
-        "left" => key(KeyCode::Left),
-        "right" => key(KeyCode::Right),
-        "home" => key(KeyCode::Home),
-        "end" => key(KeyCode::End),
-        "pageup" => key(KeyCode::PageUp),
-        "pagedown" => key(KeyCode::PageDown),
-        "shift-up" => KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT),
-        "shift-down" => KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT),
-        _ => return None,
-    })
 }
 
 // ---- looking around
@@ -1590,134 +1525,42 @@ impl Dice {
     }
 }
 
-/// Hundreds of keys, clicks and pasted texts in any order. Nothing breaks, a file that can be read stays one, and
-/// everything goes back.
 fn play_wildly(text: &str, seed: u64, count: usize) {
-    const KEYS: [&str; 62] = [
-        "j",
-        "k",
-        "<down>",
-        "<up>",
-        "g",
-        "G",
-        "J",
-        "K",
-        "<tab>",
-        "<right>",
-        "<left>",
-        " ",
-        "+",
-        "-",
-        "<enter>",
-        "<enter>",
-        "<enter>",
-        "<esc>",
-        "<esc>",
-        "/",
-        "n",
-        "N",
-        "w",
-        "c",
-        "i",
-        "e",
-        "a",
-        "d",
-        "t",
-        "u",
-        "U",
-        "s",
-        "p",
-        "h",
-        "y",
-        "Y",
-        "?",
-        "<pagedown>",
-        "<pageup>",
-        "<home>",
-        "<end>",
-        "<ctrl-d>",
-        "<ctrl-u>",
-        "<ctrl-s>",
-        "<ctrl-z>",
-        "<ctrl-k>",
-        "<back>",
-        "<delete>",
-        "<backtab>",
-        "x",
-        "o",
-        "f",
-        ":",
-        ": ",
-        "\"",
-        "#",
-        "[",
-        "{",
-        "&a",
-        "*a",
-        "ä",
-        "7",
-    ];
+    let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let keys: Vec<u8> = (0..count).map(|_| dice.roll(256) as u8).collect();
+    play_in_a_folder(text, &keys);
+}
+
+fn play_in_a_folder(text: &str, keys: &[u8]) {
+    let folder = new_folder();
+    let names_here = || -> Vec<_> {
+        let files = std::fs::read_dir(".").unwrap();
+        files.map(|file| file.unwrap().file_name()).collect()
+    };
+    let before = names_here();
     let options = Options {
         history: Some(stand_in),
         ..Options::default()
     };
-    let mut player = Player::with(text, (80, 24), options);
-    player.view.surface.editor = |text| Ok(text.replacen('a', "b", 1));
-    let names_here = || -> Vec<_> {
-        std::fs::read_dir(".")
-            .unwrap()
-            .map(|file| file.unwrap().file_name())
-            .collect()
-    };
-    let before = names_here();
-    // these two are edited as a whole, and that can stay broken
-    let was_broken = player.view.session.outline.problem.is_some() || text.is_empty();
-    let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    for _ in 0..count {
-        match dice.roll(20) {
-            0 => {
-                let (column, row) = (dice.roll(80), dice.roll(24));
-                let (column, row) = (u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
-                // the last line of this page has the key that writes the files
-                let is_writing = matches!(player.view.mode, Mode::Parts(_)) && row == player.view.layout.foot_row;
-                if !is_writing {
-                    player.click(column, row);
-                }
-            }
-            1 => player.take(Event::Paste("b: 1\n- c\n".into())),
-            2 => {
-                let (width, height) = (dice.roll(120), dice.roll(50));
-                let terminal = &mut player.view.surface.terminal;
-                let size = (u16::try_from(width + 1).unwrap(), u16::try_from(height + 1).unwrap());
-                terminal.backend_mut().resize(size.0, size.1);
-            }
-            _ => {
-                let key = KEYS[dice.roll(KEYS.len())];
-                // the files of these two pages would be written into the folder of the tests
-                let is_writing = matches!(player.view.mode, Mode::Parts(_)) && ["<enter>", "o"].contains(&key);
-                if !is_writing {
-                    player.press(key);
-                }
-            }
-        }
-        player.view.is_over = false;
-        let is_broken = player.view.session.outline.problem.is_some();
-        assert!(
-            was_broken || !is_broken,
-            "seed {seed}: the text is broken now:\n{}",
-            player.text()
-        );
+    play(text, keys, &folder.join("shop.yml"), options);
+    assert_eq!(names_here(), before, "the test has written files where it runs");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Every input with which a random text or a random key broke a promise.
+#[test]
+fn what_broke_the_view_once_is_solved() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/found/view");
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    files.sort();
+    for file in files {
+        println!("{}", file.display());
+        let input = std::fs::read(file).unwrap();
+        super::wild::play_input(&input, play_in_a_folder);
     }
-    player.view.mode = Mode::Look;
-    while player.view.session.has_steps() {
-        player.view.session.undo().unwrap();
-    }
-    assert_eq!(player.text(), text, "seed {seed}: not everything goes back");
-    assert_eq!(
-        names_here(),
-        before,
-        "seed {seed}: the test has written files where it runs"
-    );
 }
 
 #[test]

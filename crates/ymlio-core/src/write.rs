@@ -31,7 +31,8 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
 
 /// True if a text is the same text for every program without quotes.
 pub(crate) fn can_be_plain(text: &str, spot: Spot) -> bool {
-    let looks_like_mark = text.ends_with(':') || text.starts_with('?') || is_mark(text);
+    let is_refused = spot == Spot::Brackets && is_refused_in_brackets(text);
+    let looks_like_mark = text.ends_with(':') || text.starts_with('?') || is_mark(text) || is_refused;
     if text.is_empty() || text.contains(['\n', '\r']) || looks_like_mark || read(text).needs_quotes() {
         return false;
     }
@@ -228,11 +229,16 @@ fn flow_scalar(tree: &Tree, id: NodeId) -> String {
         Style::Empty if node.tag.is_some() => String::new(),
         Style::Empty => "null".into(),
         Style::Single | Style::Double if is_one_line => raw.into(),
-        // some programs refuse a word with a question mark at its start in brackets
-        Style::Plain if raw.starts_with('?') => double_quoted(raw),
+        Style::Plain if is_one_line && is_refused_in_brackets(raw) => double_quoted(raw),
         Style::Plain if is_one_line && stays_plain_in_brackets(raw) => raw.into(),
         _ => double_quoted(&tree.value(id)),
     }
+}
+
+/// True for a word that is fine by the rules, but that libyaml or PyYAML cannot read in brackets, such as a web address with
+/// a question mark.
+pub(crate) fn is_refused_in_brackets(word: &str) -> bool {
+    word.starts_with(':') || word.contains('?')
 }
 
 /// True if a word without quotes can stand in brackets, whatever it means.
@@ -521,6 +527,11 @@ mod tests {
         assert_eq!(
             braces("a: &x\n- on\n- 'q'\n- x, y\n-\n- !t\n- |\n  l\n*x : [b: 12:30]\n"),
             "{a: &x [on, 'q', \"x, y\", null, !t , \"l\\n\"], *x : [{b: 12:30}]}"
+        );
+        // PyYAML and libyaml refuse these words in brackets
+        assert_eq!(
+            braces("- http://x/?a=b\n- :c\n- ?d\n- a:b\n"),
+            "[\"http://x/?a=b\", \":c\", \"?d\", a:b]"
         );
         assert_eq!(
             braces("%TAG !e! t:e,1:\n---\na: !e!b c\nd: !!str 1\n"),

@@ -389,6 +389,44 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     );
 }
 
+/// The finding names the cause already, and a text that was never YAML needs no advice about colons.
+#[test]
+fn lint_says_each_cause_once() {
+    let place = Workplace::new(&[
+        ("tab.yml", "a:\n\tb: 1\n\tc: 2\n"),
+        ("dash.yml", "ports:\n  -name: web\n   port: 80\n"),
+        (
+            "server.log.yml",
+            "2026-12-20 07:00:01 [INFO] server started on port 80\n2026-12-20 07:00:02 [WARN] slow answer: 3 s\n\
+             2026-12-20 07:00:03 [ERROR] gone\n",
+        ),
+    ]);
+    let tab = place.run(&["lint", "tab.yml"]);
+    let finding = "tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)\n";
+    let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: 1\n  - 3 | \tc: 2\n  + 2 |   b: 1\n  + 3 |   c: 2\n\n  \
+                  With this change the file can be read. Nothing was written.\n\n1 finding in 1 file\n";
+    tab.expect(1, finding, &[]);
+    assert_eq!(tab.messages, repair);
+    let log = place.run(&["lint", "server.log.yml"]);
+    let finding = "server.log.yml:1:1: This is no YAML, it looks like a log or the output of a program. Check the name of the file, or \
+                   leave it out. (syntax)\n";
+    log.expect(1, finding, &[]);
+    assert_eq!(log.messages, "1 finding in 1 file\n");
+    // the finding names another line, so here the cause is new
+    let dash = place.run(&["lint", "dash.yml"]);
+    assert!(dash.output.starts_with("dash.yml:3:"), "{}", dash.output);
+    dash.expect(
+        1,
+        &dash.output,
+        &["dash.yml:2: a space is missing after the dash of \"-name: web\"\n  possible repair: "],
+    );
+    assert!(!dash.messages.contains("Reading stopped"), "{}", dash.messages);
+    for format in ["json", "sarif", "github"] {
+        let ran = place.run(&["lint", "server.log.yml", "--format", format]);
+        assert_eq!(ran.output.matches("it looks like a log").count(), 1, "{}", ran.output);
+    }
+}
+
 /// Git calls the program with seven words, and a difference must not stop it.
 #[cfg(unix)]
 #[test]

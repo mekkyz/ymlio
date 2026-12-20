@@ -1,6 +1,14 @@
 //! What must hold for every text, and libyaml as a judge.
+//!
+//! `cargo fuzz run set -- -dict=yaml.dict -max_len=700` tries random texts for one promise. An input that breaks it goes into
+//! `tests/found`, where the usual tests try it again every time.
 
+#[path = "../../tests/held/mod.rs"]
+pub mod held;
 pub mod libyaml;
+
+/// Both parsers have to say that a promise holds.
+pub const JUDGES: &[held::Judge] = &[held::OURSELVES, libyaml::JUDGE];
 
 use ymlio_core::{Kind, NodeId, Options, Style, TokenKind, Tree, Visit, parse_with};
 

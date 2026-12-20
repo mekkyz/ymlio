@@ -1,0 +1,543 @@
+//! Setting, editing and deleting: the data is the old data with exactly this change, and all other lines stay.
+
+use super::*;
+use ymlio_core::{Editor, ReadAs, SetOptions};
+
+/// What a change may touch, in the old text.
+struct Around<'t> {
+    before: &'t str,
+    behind: &'t str,
+}
+
+impl Around<'_> {
+    fn check(&self, after: &str, what: &str) {
+        let is_kept = after.starts_with(self.before)
+            && after.ends_with(self.behind)
+            && after.len() >= self.before.len() + self.behind.len();
+        assert!(is_kept, "another line changed, {what}");
+    }
+}
+
+/// The end of the last leaf that comes before a node, also before its key and its dash.
+fn end_before(tree: &Tree, node_id: NodeId) -> usize {
+    let mut first = node_id;
+    if let Some(around) = tree.parent(node_id)
+        && tree.node(around).kind == Kind::Map
+    {
+        let key = tree
+            .entries(around)
+            .find(|(_, value)| *value == node_id)
+            .map(|(key, _)| key);
+        first = key.unwrap_or(node_id);
+    }
+    let start = tree.node(first).outer_start as usize;
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let inside: Vec<NodeId> = tree.below(node_id).chain([first]).collect();
+    let leaves = roots.flat_map(|root| tree.below(root)).filter(|id| {
+        let node = tree.node(*id);
+        !node.is_collection() && (node.span.end as usize) <= start && !inside.contains(id)
+    });
+    leaves.map(|id| tree.node(id).span.end as usize).max().unwrap_or(0)
+}
+
+/// Where the first leaf behind a node starts.
+fn start_behind(tree: &Tree, node: NodeId) -> Option<usize> {
+    let end = tree.node(node).span.end as usize;
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let all: Vec<NodeId> = roots.flat_map(|root| tree.below(root)).collect();
+    let number = all.iter().position(|id| *id == node)?;
+    let inside = tree.below(node).count();
+    let next = all.get(number + inside)?;
+    Some((tree.node(*next).outer_start as usize).max(end))
+}
+
+/// The same in everything but one place. `other` gets the two nodes there.
+fn same(old: &Value, new: &Value, at: Option<&[usize]>, what: &str, other: &mut dyn FnMut(&Value, &Value)) {
+    if at.is_some_and(<[usize]>::is_empty) {
+        return other(old, new);
+    }
+    let is_same = old.kind == new.kind
+        && old.text == new.text
+        && old.style == new.style
+        && old.anchor == new.anchor
+        && old.tag == new.tag
+        && old.below.len() == new.below.len();
+    assert!(is_same, "another value changed: {old:?} became {new:?}, {what}");
+    for (number, (old, new)) in old.below.iter().zip(&new.below).enumerate() {
+        let at = at
+            .and_then(|at| at.split_first())
+            .filter(|(first, _)| **first == number);
+        same(old, new, at.map(|(_, rest)| rest), what, other);
+    }
+}
+
+/// The places that the aliases of a document lead to.
+fn alias_targets(document: &Value) -> Vec<(Vec<usize>, Option<Vec<usize>>)> {
+    fn go(
+        value: &Value,
+        place: &mut Vec<usize>,
+        anchors: &mut HashMap<String, Vec<usize>>,
+        found: &mut Vec<(Vec<usize>, Option<Vec<usize>>)>,
+    ) {
+        if let Some(anchor) = &value.anchor {
+            anchors.insert(anchor.clone(), place.clone());
+        }
+        if value.kind == Kind::Alias {
+            found.push((place.clone(), anchors.get(&value.text).cloned()));
+        }
+        for (number, below) in value.below.iter().enumerate() {
+            place.push(number);
+            go(below, place, anchors, found);
+            place.pop();
+        }
+    }
+    let mut found = Vec::new();
+    go(document, &mut Vec::new(), &mut HashMap::new(), &mut found);
+    found
+}
+
+/// The place of a node after the children with some numbers are gone from one collection.
+fn moved(place: &[usize], around: &[usize], gone: std::ops::Range<usize>) -> Option<Vec<usize>> {
+    let mut place = place.to_vec();
+    if place.len() > around.len()
+        && place.starts_with(around)
+        && let Some(number) = place.get_mut(around.len())
+    {
+        if gone.contains(number) {
+            return None;
+        }
+        if *number >= gone.end {
+            *number -= gone.len();
+        }
+    }
+    Some(place)
+}
+
+/// Aliases outside of the changed place lead to the same places as before.
+fn aliases_stay(old: &Value, new: &Value, translate: impl Fn(&[usize]) -> Option<Vec<usize>>, what: &str) {
+    let found = alias_targets(new);
+    for (place, target) in alias_targets(old) {
+        let (Some(place), Some(target)) = (translate(&place), target) else {
+            continue;
+        };
+        let now = found.iter().find(|(other, _)| *other == place);
+        // the place can be in the new value, which is compared on its own
+        let Some((_, now)) = now else { continue };
+        assert_eq!(
+            *now,
+            translate(&target),
+            "the alias at {place:?} leads to another place, {what}"
+        );
+    }
+}
+
+/// The judges that have a say about a text with a new value in it.
+fn fair_for(judges: &[Judge], text: &str, value: &str, read_as: ReadAs) -> Vec<(Judge, Vec<Value>)> {
+    let mut fair = fair(judges, text);
+    fair.retain(|(judge, _)| read_as == ReadAs::Text || !(judge.has_other_rules)(value));
+    fair
+}
+
+/// How the data of a new value may be read.
+struct Wanted {
+    all: Vec<String>,
+}
+
+fn text_data(text: &str) -> String {
+    format!("Text {text:?}")
+}
+
+fn without_tag(data: &str) -> &str {
+    match data.split_once("> ") {
+        Some((tag, rest)) if tag.starts_with("!<") => rest,
+        _ => data,
+    }
+}
+
+fn wanted(old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Option<Wanted> {
+    let as_text = text_data(value);
+    if read_as == ReadAs::Text {
+        return Some(Wanted { all: vec![as_text] });
+    }
+    if (judge.has_other_rules)(value) {
+        return None;
+    }
+    let read = documents(judge, value).filter(|documents| documents.len() < 2);
+    let as_yaml = read.map(|documents| documents.first().map_or("null".into(), Value::data));
+    let old_is_text =
+        old.is_some_and(|old| old.kind == Kind::Scalar && old.tag.is_none() && old.data().starts_with("Text "));
+    let quoted = documents(OURSELVES, value).is_some_and(|documents| {
+        let root = documents.first();
+        root.is_some_and(|root| matches!(root.style, Style::Single | Style::Double))
+    });
+    let all = match read_as {
+        ReadAs::LikeBefore if old_is_text && !quoted => vec![as_text],
+        ReadAs::LikeBefore => vec![as_yaml?, as_text],
+        _ => vec![as_yaml?],
+    };
+    Some(Wanted { all })
+}
+
+fn can_read(judge: Judge, value: &str, read_as: ReadAs) -> bool {
+    read_as == ReadAs::Text || !(judge.has_other_rules)(value) && documents(judge, value).is_some()
+}
+
+impl Wanted {
+    fn check(&self, found: &Value, what: &str) {
+        let data = found.data();
+        let is_wanted = |wanted: &String| *wanted == data || Some(wanted.as_str()) == text_behind_tag(&data).as_deref();
+        assert!(
+            self.all.iter().any(is_wanted),
+            "{data} is not one of {:?}, {what}",
+            self.all
+        );
+    }
+}
+
+/// A text keeps the tag of the value that was there, such as `!Sub`.
+fn text_behind_tag(data: &str) -> Option<String> {
+    data.starts_with("!<").then(|| format!("Text {}", without_tag(data)))
+}
+
+fn describe(judge_number: usize, text: &str, target: &Target, value: &str, after: &str) -> String {
+    format!(
+        "{} set to {value:?} in\n{text:?}\nbecame\n{after:?}\njudge {judge_number}",
+        target.path
+    )
+}
+
+/// One value is set, a new entry is added, or a part is edited.
+pub fn set(judges: &[Judge], input: &[u8]) {
+    let Some(([which, how], [value, text])) = parts::<2, 2>(input) else {
+        return;
+    };
+    let tree = yaml(text);
+    let Ok(mut editor) = Editor::new(&tree) else { return };
+    let all = targets(&tree);
+    let Some(target) = all.get(which % all.len().max(1)) else {
+        // an empty file gets its first entry
+        let path = Path::default().join(PathStep::Key("new".into()));
+        if editor.set(0, &path, value, SetOptions::default()).is_ok() {
+            let after = parse_whole(editor.text(), text);
+            assert_eq!(after.documents().len(), 1, "{text:?} {value:?}");
+            none_is_lost(&comments(&tree), &comments(&after), text);
+        }
+        return;
+    };
+    let read_as = [ReadAs::LikeBefore, ReadAs::Text, ReadAs::Yaml][how % 3];
+    match (how / 3) % 3 {
+        0 => set_value(judges, text, &tree, target, value, read_as),
+        1 => add_entry(judges, text, &tree, target, value, read_as),
+        _ => edit_part(judges, text, &tree, target, value),
+    }
+}
+
+fn parse_whole<'t>(after: &'t str, before: &str) -> Tree<'t> {
+    let tree = yaml(after);
+    assert!(
+        tree.problems().is_empty(),
+        "{before:?}\nbecame broken\n{after:?}: {:?}",
+        tree.problems()
+    );
+    tree
+}
+
+fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs) {
+    let mut editor = Editor::new(tree).unwrap();
+    let options = SetOptions {
+        read_as,
+        creates_path: false,
+    };
+    if editor.set(target.document, &target.path, value, options).is_err() {
+        assert_eq!(editor.text(), text, "a refused step has changed something");
+        return;
+    }
+    let after = editor
+        .finish()
+        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
+        .text;
+    check_value(judges, text, tree, target, value, read_as, &after);
+    let node = tree.node(target.node);
+    let (before, behind) = lines_around(text, end_before(tree, target.node), node.span.end as usize);
+    // in place of nothing at all a value can stand before or behind the empty lines
+    let behind = if node.outer().is_empty() {
+        behind.trim_start_matches(['\n', '\r', ' ', '\t'])
+    } else {
+        behind
+    };
+    Around { before, behind }.check(&after, &describe(0, text, target, value, &after));
+}
+
+fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs, after: &str) {
+    let after_tree = parse_whole(after, text);
+    for (number, (judge, old)) in fair_for(judges, text, value, read_as).into_iter().enumerate() {
+        let what = describe(number, text, target, value, after);
+        let Some(new) = documents(judge, after) else {
+            // a value that this judge cannot read makes a text that it cannot read
+            assert!(
+                !can_read(judge, value, read_as),
+                "a judge cannot read the new text, {what}"
+            );
+            continue;
+        };
+        assert_eq!(old.len(), new.len(), "{what}");
+        for (document, (old, new)) in old.iter().zip(&new).enumerate() {
+            let at = (document == target.document).then_some(target.place.as_slice());
+            let mut seen = false;
+            same(old, new, at, &what, &mut |before, now| {
+                seen = true;
+                if let Some(wanted) = wanted(Some(before), value, read_as, judge) {
+                    wanted.check(now, &what);
+                }
+            });
+            assert_eq!(seen, at.is_some(), "{what}");
+            aliases_stay(old, new, |place| Some(place.to_vec()), &what);
+        }
+    }
+    let span = tree.node(target.node).outer();
+    let outside: Vec<String> = tree
+        .comments()
+        .filter(|comment| !span.contains(comment.span))
+        .map(|comment| tree.raw(comment.span).trim_end().to_string())
+        .collect();
+    none_is_lost(
+        &outside,
+        &comments(&after_tree),
+        &describe(0, text, target, value, after),
+    );
+}
+
+fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs) {
+    let node = tree.node(target.node);
+    let is_list = node.kind == Kind::List;
+    let key = ["new", "no", "a b", "1.10"][value.len() % 4];
+    let step = if is_list {
+        PathStep::NewItem
+    } else {
+        PathStep::Key(key.into())
+    };
+    if tree.entries(target.node).any(|(one, _)| tree.value(one) == key) {
+        return;
+    }
+    let path = target.path.join(step);
+    let mut editor = Editor::new(tree).unwrap();
+    let options = SetOptions {
+        read_as,
+        creates_path: false,
+    };
+    if editor.set(target.document, &path, value, options).is_err() {
+        assert_eq!(editor.text(), text, "a refused step has changed something");
+        return;
+    }
+    let after = editor
+        .finish()
+        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
+        .text;
+    let after_tree = parse_whole(&after, text);
+    let added = if is_list { 1 } else { 2 };
+    for (number, (judge, old)) in fair_for(judges, text, value, read_as).into_iter().enumerate() {
+        let what = format!("{path} is new, {}", describe(number, text, target, value, &after));
+        let Some(mut new) = documents(judge, &after) else {
+            assert!(
+                !can_read(judge, value, read_as),
+                "a judge cannot read the new text, {what}"
+            );
+            continue;
+        };
+        assert_eq!(old.len(), new.len(), "{what}");
+        for (document, old) in old.iter().enumerate() {
+            let at = (document == target.document).then_some(target.place.as_slice());
+            same(old, &new[document], at, &what, &mut |before, now| {
+                let left = now.below.len() - added;
+                assert_eq!(before.below.len(), left, "{what}");
+                assert_eq!((&before.anchor, &before.tag), (&now.anchor, &now.tag), "{what}");
+                before
+                    .below
+                    .iter()
+                    .zip(&now.below)
+                    .for_each(|(old, new)| same(old, new, None, &what, &mut |_, _| {}));
+                if !is_list {
+                    assert_eq!(now.below[left].data(), text_data(key), "{what}");
+                }
+                if let Some(wanted) = wanted(None, value, read_as, judge) {
+                    wanted.check(now.below.last().unwrap(), &what);
+                }
+            });
+            aliases_stay(old, &new[document], |place| Some(place.to_vec()), &what);
+        }
+        new.clear();
+    }
+    none_is_lost(
+        &comments(tree),
+        &comments(&after_tree),
+        &format!("{path} is new in {text:?}, {after:?}"),
+    );
+    // everything up to the last line of the collection stays, only a | at the end of the file can need another mark
+    let start = if tree.children(target.node).next().is_some() && node.style == Style::Block {
+        tree.children(target.node)
+            .last()
+            .map_or(0, |last| tree.node(last).outer_start as usize)
+    } else {
+        end_before(tree, target.node)
+    };
+    let (before, _) = lines_around(text, start, start);
+    let behind = match start_behind(tree, target.node) {
+        Some(next) => {
+            let line = text[..next].rfind(['\n', '\r']).map_or(0, |at| at + 1);
+            let is_first = text[line..next].trim_matches([' ', '\t', '-', '?', ':']).is_empty();
+            if is_first && line >= node.span.end as usize {
+                &text[line..]
+            } else {
+                lines_around(text, next, next).1
+            }
+        }
+        None => "",
+    };
+    let around = Around { before, behind };
+    around.check(&after, &format!("{path} is new in {text:?}, {after:?}"));
+}
+
+fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str) {
+    let Ok(shown) = tree.edit_text(target.document, &target.path) else {
+        return;
+    };
+    let mut editor = Editor::new(tree).unwrap();
+    editor
+        .replace(target.document, &target.path, &shown)
+        .unwrap_or_else(|problem| panic!("the same text does not go back: {problem}, {} in {text:?}", target.path));
+    assert_eq!(
+        editor.text(),
+        text,
+        "an edit without a change has changed something: {}",
+        target.path
+    );
+    // a value in front of the shown text is a small change, and anything else a large one
+    let edited = match value.strip_prefix('+') {
+        Some(more) => format!("{shown}{more}"),
+        None => value.to_string(),
+    };
+    if editor.replace(target.document, &target.path, &edited).is_err() {
+        assert_eq!(editor.text(), text, "a refused step has changed something");
+        return;
+    }
+    let after = editor
+        .finish()
+        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {edited:?}"))
+        .text;
+    let after_tree = parse_whole(&after, text);
+    for (number, (judge, old)) in fair_for(judges, text, &edited, ReadAs::Yaml).into_iter().enumerate() {
+        let what = format!("edited, {}", describe(number, text, target, &edited, &after));
+        let Some(new) = documents(judge, &after) else {
+            assert!(
+                !can_read(judge, &edited, ReadAs::Yaml),
+                "a judge cannot read the new text, {what}"
+            );
+            continue;
+        };
+        assert_eq!(old.len(), new.len(), "{what}");
+        for (document, (old, new)) in old.iter().zip(&new).enumerate() {
+            let at = (document == target.document).then_some(target.place.as_slice());
+            same(old, new, at, &what, &mut |_, now| {
+                if let Some(wanted) = wanted(None, &edited, ReadAs::Yaml, judge) {
+                    wanted.check(now, &what);
+                }
+            });
+        }
+    }
+    none_is_lost(
+        &comments(&yaml(&edited)),
+        &comments(&after_tree),
+        &format!("{edited:?} in {text:?}, {after:?}"),
+    );
+}
+
+/// One entry goes with its comments.
+pub fn delete(judges: &[Judge], input: &[u8]) {
+    let Some(([which], [text])) = parts::<1, 1>(input) else {
+        return;
+    };
+    let tree = yaml(text);
+    let Ok(mut editor) = Editor::new(&tree) else { return };
+    let all: Vec<Target> = targets(&tree)
+        .into_iter()
+        .filter(|target| !target.place.is_empty())
+        .collect();
+    let Some(target) = all.get(which % all.len().max(1)) else {
+        return;
+    };
+    if editor.delete(target.document, &target.path).is_err() {
+        assert_eq!(editor.text(), text, "a refused step has changed something");
+        return;
+    }
+    let after = editor
+        .finish()
+        .unwrap_or_else(|problem| panic!("{problem} in {text:?}"))
+        .text;
+    let after_tree = parse_whole(&after, text);
+    let around = tree.parent(target.node).unwrap();
+    let is_map = tree.node(around).kind == Kind::Map;
+    let (last, place) = target.place.split_last().unwrap();
+    let gone = if is_map { last - 1..last + 1 } else { *last..last + 1 };
+    let what = |number: usize| {
+        format!(
+            "{} deleted in\n{text:?}\nbecame\n{after:?}\njudge {number}",
+            target.path
+        )
+    };
+    for (number, (judge, mut old)) in fair(judges, text).into_iter().enumerate() {
+        let what = what(number);
+        let new = documents(judge, &after).unwrap_or_else(|| panic!("a judge cannot read the new text, {what}"));
+        assert_eq!(old.len(), new.len(), "{what}");
+        aliases_stay(
+            &old[target.document],
+            &new[target.document],
+            |other| moved(other, place, gone.clone()),
+            &what,
+        );
+        let mut collection = &mut old[target.document];
+        for number in place {
+            collection = &mut collection.below[*number];
+        }
+        collection.below.drain(gone.clone());
+        let is_empty = collection.below.is_empty();
+        for (document, (old, new)) in old.iter().zip(&new).enumerate() {
+            let at = (document == target.document && is_empty).then_some(place);
+            same(old, new, at, &what, &mut |old, now| {
+                assert_eq!(
+                    (old.kind, &old.anchor, &old.tag),
+                    (now.kind, &now.anchor, &now.tag),
+                    "{what}"
+                );
+                assert!(now.below.is_empty(), "{what}");
+            });
+        }
+    }
+    // what stands around brackets is about all entries in them
+    let owner = tree.node(around);
+    if owner.style == Style::Flow {
+        let outside = tree.comments().filter(|comment| !owner.span.contains(comment.span));
+        let outside: Vec<String> = outside
+            .map(|comment| tree.raw(comment.span).trim_end().to_string())
+            .collect();
+        none_is_lost(&outside, &comments(&after_tree), &what(0));
+    }
+    // comments in other entries stay
+    let others: Vec<String> = tree
+        .children(around)
+        .enumerate()
+        .filter(|(number, _)| !gone.contains(number))
+        .flat_map(|(_, id)| {
+            let outer = tree.node(id).outer();
+            let inside = tree.comments().filter(move |comment| outer.contains(comment.span));
+            inside.map(|comment| tree.raw(comment.span).trim_end().to_string())
+        })
+        .collect();
+    none_is_lost(&others, &comments(&after_tree), &what(0));
+    let start = end_before(&tree, target.node);
+    let (before, _) = lines_around(text, start, start);
+    let behind = match start_behind(&tree, target.node) {
+        Some(next) => lines_around(text, next, next).1,
+        None => "",
+    };
+    Around { before, behind }.check(&after, &what(0));
+}

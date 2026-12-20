@@ -9,7 +9,7 @@ use crate::lines::{
 use crate::problem::{Problem, Result};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, Tree};
-use crate::write::{Braces, double_quoted, ending_of, in_braces, parse_plain};
+use crate::write::{Braces, double_quoted, ending_of, in_braces, is_refused_in_brackets, parse_plain};
 use std::borrow::Cow;
 
 /// The ways to write a value into another text, from the nicest to the safest.
@@ -339,6 +339,15 @@ impl<'t> Put<'t> {
         if !places.is_absent(self.old) {
             return Ok(self.change(start, end, text));
         }
+        let key = entry.key.filter(|_| entry.mark.is_none());
+        let is_long_key = |key: &NodeId| count_breaks(slice(places.text, places.start(*key), places.end(*key))) > 0;
+        if let Some(key) = key.filter(is_long_key) {
+            // many programs read a key over several lines only behind a question mark
+            let start = places.start(key);
+            let is_marked = slice(places.text, 0, start).trim_end().ends_with('?');
+            let mark = if is_marked { "" } else { "? " };
+            return Ok(vec![edit(start, start, mark), edit(end, end, format!(" : {text}"))]);
+        }
         let before = match entry.mark {
             None if entry.key.is_some_and(|key| places.is_absent(key)) => " : ",
             None if entry.key.is_some() => ": ",
@@ -562,14 +571,17 @@ pub(crate) fn text_in_brackets(value: &Value) -> Result<String> {
         return Err(comment_in_brackets());
     }
     let text = slice(value.places.text, start, end);
-    Ok(
-        if value.places.node(root).style == Style::Empty && value.places.node(root).tag.is_none() {
-            // without any text the item would be gone
-            format!("{text} null")
-        } else {
-            text.into()
-        },
-    )
+    let node = value.places.node(root);
+    let word = value.places.tree.value(root);
+    Ok(if node.style == Style::Empty && node.tag.is_none() {
+        // without any text the item would be gone
+        format!("{text} null")
+    } else if node.style == Style::Plain && node.kind == Kind::Scalar && is_refused_in_brackets(&word) {
+        let properties = slice(value.places.text, start, node.span.start as usize);
+        format!("{properties}{}", double_quoted(&word))
+    } else {
+        text.into()
+    })
 }
 
 /// Writes a value into a document that has none.
@@ -636,6 +648,23 @@ mod tests {
             ("a: | # c\n  one\n  two\nb: 2\n", "a", "5", "a: 5 # c\nb: 2\n"),
             ("a: 1\nb: 2\n", "a", "|\n  x", "a: |-\n  x\nb: 2\n"),
             ("a:\n  b: 1\n", "a.b", "|2\n    x\n", "a:\n  b: |2\n      x\n"),
+            // many programs cannot read these words in brackets without quotes
+            ("[1]\n", "[0]", "http://x/?a=b", "[\"http://x/?a=b\"]\n"),
+            ("{a: 1}\n", "a", "&x :b", "{a: &x \":b\"}\n"),
+            ("a: 1\n", "a", "http://x/?a=b", "a: http://x/?a=b\n"),
+            // libyaml reads a key over two lines only behind a question mark
+            (
+                "{multi\n  line, a: b}\n",
+                "\"multi line\"",
+                "5",
+                "{? multi\n  line : 5, a: b}\n",
+            ),
+            (
+                "{? multi\n  line, a: b}\n",
+                "\"multi line\"",
+                "5",
+                "{? multi\n  line : 5, a: b}\n",
+            ),
             (
                 "a: {b: 1, c: [2, 3]} # x\n",
                 "a.c[1]",

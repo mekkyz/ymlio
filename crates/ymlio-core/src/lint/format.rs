@@ -179,10 +179,17 @@ fn sarif_result(name: &str, finding: &Finding) -> String {
     // brackets with a link behind them would become a link
     let message = format!("{} {}", finding.message, finding.fix).replace("](", "] (");
     let (start, end) = (finding.place, finding.end);
+    let fingerprint = match finding.line_hash.as_str() {
+        "" => String::new(),
+        hash => format!(
+            ", \"partialFingerprints\": {{\"primaryLocationLineHash\": {}}}",
+            json::string(hash)
+        ),
+    };
     format!(
         "        {{\"ruleId\": \"{rule}\", \"ruleIndex\": {index}, \"level\": \"{}\", \"message\": {{\"text\": {}}}, \
          \"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": {}}}, \"region\": {{\"startLine\": {}, \
-         \"startColumn\": {}, \"endLine\": {}, \"endColumn\": {}}}}}}}]}}",
+         \"startColumn\": {}, \"endLine\": {}, \"endColumn\": {}}}}}}}]{fingerprint}}}",
         sarif_level(rule),
         json::string(&message),
         json::string(&address(name)),
