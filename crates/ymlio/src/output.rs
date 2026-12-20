@@ -33,7 +33,7 @@ impl Colour {
     }
 }
 
-/// Colours for people at a terminal, and none for everybody else.
+/// Colours, but only for a person at a terminal.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ink {
     is_on: bool,
@@ -52,7 +52,6 @@ impl Ink {
         }
     }
 
-    /// No colours at all.
     pub(crate) fn off() -> Ink {
         Ink { is_on: false }
     }
@@ -85,12 +84,10 @@ fn has_colours() -> bool {
     !is_unwanted && !is_dumb && !is_build_server()
 }
 
-/// True if standard output is a terminal and no file, no pipe and no build server.
 pub(crate) fn is_person_reading() -> bool {
     std::io::stdout().is_terminal() && !is_build_server()
 }
 
-/// Passes data to standard output, byte for byte.
 pub(crate) fn print_bytes(content: &[u8]) -> Result<()> {
     let mut output = std::io::stdout().lock();
     match output.write_all(content).and_then(|()| output.flush()) {
@@ -103,7 +100,7 @@ pub(crate) fn print_bytes(content: &[u8]) -> Result<()> {
     }
 }
 
-/// Passes a text to standard output. In a terminal, characters that could change it are made visible.
+/// Like `print_bytes`, but nothing in the text can change the terminal.
 pub(crate) fn print_text(text: &str) -> Result<()> {
     if std::io::stdout().is_terminal() {
         print_bytes(visible(text).as_bytes())
@@ -112,37 +109,35 @@ pub(crate) fn print_text(text: &str) -> Result<()> {
     }
 }
 
-/// Writes lines that may hold colours to standard error. Names and texts from files have to be visible already.
+/// For lines with colours. Anything from a file has to go through `visible` before.
 pub(crate) fn say_line(line: &str) {
     // without standard error there is nobody to tell
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
 
-/// Writes a message for people to standard error.
 pub(crate) fn say(text: impl AsRef<str>) {
     say_line(&visible(text.as_ref()));
 }
 
 pub(crate) fn say_note(text: impl AsRef<str>) {
-    let ink = Ink::for_messages();
-    say_line(&format!(
-        "{} {}",
-        ink.paint(Colour::Yellow, "note:"),
-        visible(text.as_ref())
-    ));
+    let word = Ink::for_messages().paint(Colour::Yellow, "note:");
+    say_line(&format!("{word} {}", visible(text.as_ref())));
 }
 
-/// What helps, in the same form as below an error.
+/// Notes that name their file themselves.
+pub(crate) fn say_messages(notes: &[Note]) {
+    notes.iter().for_each(|note| say_note(&note.message));
+}
+
 pub(crate) fn say_tip(text: impl AsRef<str>) {
-    let ink = Ink::for_messages();
-    say_line(&format!(
-        "  {} {}",
-        ink.paint(Colour::Green, "tip:"),
-        visible(text.as_ref())
-    ));
+    say_line(&tip_line(text.as_ref(), Ink::for_messages()));
 }
 
-/// Notes about a file, each with its line and with the flag that gives the other result.
+pub(crate) fn tip_line(text: &str, ink: Ink) -> String {
+    format!("  {} {}", ink.paint(Colour::Green, "tip:"), visible(text))
+}
+
+/// Notes about a file, with their line and the flag that gives the other result.
 pub(crate) fn say_notes<'note>(name: &str, notes: impl IntoIterator<Item = &'note Note>) {
     for note in notes {
         say_note(format!("{name}: {}", note_text(note)));
@@ -160,7 +155,7 @@ fn note_text(note: &Note) -> String {
     format!("{}{}{advice}", place.unwrap_or_default(), note.message)
 }
 
-/// A number with its word, such as `1 file` and `2 files`.
+/// Such as `1 file` and `2 files`.
 pub(crate) fn plural(count: usize, word: &str) -> String {
     if count == 1 {
         format!("1 {word}")
@@ -177,7 +172,7 @@ pub(crate) fn some_of(names: &[String], most: usize) -> String {
     }
 }
 
-/// A text on one short line.
+/// The text on one line, cut if it is too long.
 pub(crate) fn one_line(text: &str, longest: usize) -> String {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.chars().count() > longest {

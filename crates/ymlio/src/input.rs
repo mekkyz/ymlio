@@ -4,7 +4,7 @@ use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
-use crate::output::say_note;
+use crate::output::say_messages;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
@@ -21,7 +21,7 @@ pub(crate) fn shown_name(name: &str) -> &str {
 
 static STOPPED_RUNS: Mutex<StoppedRuns> = Mutex::new(StoppedRuns::new());
 
-/// The content of a file that the person named, or of standard input.
+/// The content of a named file or of standard input.
 pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     if name != STANDARD_INPUT {
         note_stopped(name);
@@ -36,33 +36,30 @@ pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     Ok(content)
 }
 
-/// Says if a run was stopped in the middle that has this file in its notes.
+/// Says if a run was stopped while it wrote this file.
 pub(crate) fn note_stopped(name: &str) {
-    let notes = stopped_runs().notes(Path::new(name));
-    notes.iter().for_each(|note| say_note(&note.message));
+    say_messages(&stopped_runs().notes(Path::new(name)));
 }
 
-/// The same for a folder with parts.
+/// Says if a run was stopped while it wrote into this folder.
 pub(crate) fn note_stopped_in(folder: &str) {
-    let note = stopped_runs().note_in(Path::new(folder));
-    note.iter().for_each(|note| say_note(&note.message));
+    say_messages(stopped_runs().note_in(Path::new(folder)).as_slice());
 }
 
-/// Takes back what a stopped run did to a file, before it is read to be changed. True if there was something.
+/// Takes back what a stopped run did to a file. True if there was something.
 pub(crate) fn settle(name: &str) -> Result<bool> {
     if name == STANDARD_INPUT {
         return Ok(false);
     }
     let notes = stopped_runs().take_back(Path::new(name), &Options::default())?;
-    notes.iter().for_each(|note| say_note(&note.message));
+    say_messages(&notes);
     Ok(!notes.is_empty())
 }
 
-/// The same for everything in a folder.
+/// Takes back what a stopped run did in a folder.
 pub(crate) fn settle_folder(folder: &str) -> Result<()> {
     if unfinished(Path::new(folder)).is_some() {
-        let notes = repair(Path::new(folder), &Options::default())?;
-        notes.iter().for_each(|note| say_note(&note.message));
+        say_messages(&repair(Path::new(folder), &Options::default())?);
     }
     Ok(())
 }
@@ -71,7 +68,7 @@ fn stopped_runs() -> MutexGuard<'static, StoppedRuns> {
     STOPPED_RUNS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Nobody types a whole file, so without a pipe the program would only seem to hang.
+/// Without a pipe the program would wait for somebody to type a file, and seem to hang.
 pub(crate) fn check_input(call: &Call) -> Result<()> {
     if !std::io::stdin().is_terminal() {
         return Ok(());
@@ -89,7 +86,7 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {name}"));
-            match similar_file(name) {
+            match similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }
@@ -99,12 +96,7 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     }
 }
 
-/// A file in the same folder whose name is close to a wrong one.
-fn similar_file(name: &str) -> Option<String> {
-    similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name))
-}
-
-/// Something else in the same folder whose name is close to a wrong one.
+/// The name in the same folder that was probably meant.
 pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Option<String> {
     let path = Path::new(name);
     let wrong = path.file_name()?.to_str()?;
@@ -124,7 +116,6 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     })
 }
 
-/// A file with its text.
 pub(crate) struct Source {
     /// The name as it was typed.
     pub(crate) name: String,
@@ -159,7 +150,7 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
     })
 }
 
-/// Reads a text as YAML or as a template. Every command explains a broken file in this way.
+/// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
     let tree = parse(text);
     match broken::explain(name, &tree) {
@@ -168,12 +159,12 @@ pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> 
     }
 }
 
-/// The first broken file of some, if one of them is the reason for a problem.
+/// The explanation of the first broken file, if there is one.
 pub(crate) fn broken_one<'file>(files: impl IntoIterator<Item = (&'file str, &'file str)>) -> Option<Failure> {
     files.into_iter().find_map(|(name, text)| valid(name, text).err())
 }
 
-/// The line that versions before 1.0 wrote at the top. It says nothing about the first part.
+/// Leaves out the line that versions before 1.0 wrote at the top.
 pub(crate) fn without_old_header(text: &str) -> &str {
     let is_header = |line: &str| {
         let version = line
@@ -193,7 +184,6 @@ pub(crate) fn without_old_header(text: &str) -> &str {
     }
 }
 
-/// True if both names lead to the same file.
 pub(crate) fn is_same_file(one: impl AsRef<Path>, two: impl AsRef<Path>) -> bool {
     #[cfg(unix)]
     {
@@ -208,7 +198,7 @@ pub(crate) fn is_same_file(one: impl AsRef<Path>, two: impl AsRef<Path>) -> bool
     }
 }
 
-/// True for a name that never leads out of the folder it starts in.
+/// True if the name never leads out of the folder where it starts.
 pub(crate) fn is_inside(name: &Path) -> bool {
     let mut depth = 0_usize;
     let mut parts = name.components();
@@ -241,7 +231,7 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
     }
 }
 
-/// A file below a folder, without `./` in front. Always with `/`, which Windows understands too.
+/// Joins with `/`, which Windows understands too, and without `./` in front.
 pub(crate) fn joined(folder: &str, name: &str) -> String {
     let short = folder.strip_prefix("./").unwrap_or(folder);
     let folder = short.trim_end_matches(['/', '\\']);
