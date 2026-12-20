@@ -412,7 +412,8 @@ fn broken_files_name_their_line() {
     );
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod editing {
     use super::*;
     use std::fs;

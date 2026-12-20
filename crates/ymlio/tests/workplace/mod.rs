@@ -8,24 +8,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const COMPOSE: &str = "# demo\nservices:\n  web:\n    image: 'nginx:1.25' # the page\n    ports: [\"80:80\", 443]\n\n    \
+pub(crate) const COMPOSE: &str = "# demo\nservices:\n  web:\n    image: 'nginx:1.25' # the page\n    ports: [\"80:80\", 443]\n\n    \
                            environment:\n      DEBUG: no\n  db:\n    image: postgres\n";
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-pub struct Workplace {
+pub(crate) struct Workplace {
     root: PathBuf,
     environment: Vec<(String, String)>,
 }
 
-pub struct Ran {
-    pub code: i32,
-    pub output: String,
-    pub messages: String,
+pub(crate) struct Ran {
+    pub(crate) code: i32,
+    pub(crate) output: String,
+    pub(crate) messages: String,
 }
 
 impl Workplace {
-    pub fn new(files: &[(&str, &str)]) -> Workplace {
+    pub(crate) fn new(files: &[(&str, &str)]) -> Workplace {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("commands-{}-{number}", std::process::id());
         let place = Workplace {
@@ -41,26 +41,26 @@ impl Workplace {
         place
     }
 
-    pub fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.root.join("files").join(name)
     }
 
-    pub fn write(&self, name: &str, content: &str) {
+    pub(crate) fn write(&self, name: &str, content: &str) {
         let path = self.path(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
 
-    pub fn read(&self, name: &str) -> String {
+    pub(crate) fn read(&self, name: &str) -> String {
         fs::read_to_string(self.path(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
     }
 
     /// Sets a variable for all runs after this.
-    pub fn set(&mut self, name: &str, value: &str) {
+    pub(crate) fn set(&mut self, name: &str, value: &str) {
         self.environment.push((name.into(), value.into()));
     }
 
-    pub fn command(&self, arguments: &[&str]) -> Command {
+    pub(crate) fn command(&self, arguments: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ymlio"));
         command.args(arguments).current_dir(self.path("")).stdin(Stdio::null());
         for variable in ["CI", "NO_COLOR", "VISUAL", "YMLIO_COMPLETE"] {
@@ -73,11 +73,11 @@ impl Workplace {
         command
     }
 
-    pub fn run(&self, arguments: &[&str]) -> Ran {
+    pub(crate) fn run(&self, arguments: &[&str]) -> Ran {
         self.finish(self.command(arguments).output().unwrap())
     }
 
-    pub fn run_with(&self, input: &str, arguments: &[&str]) -> Ran {
+    pub(crate) fn run_with(&self, input: &str, arguments: &[&str]) -> Ran {
         let mut command = self.command(arguments);
         command
             .stdin(Stdio::piped())
@@ -101,7 +101,7 @@ impl Workplace {
     }
 
     /// Every file with its content, and every folder.
-    pub fn all(&self) -> BTreeMap<String, String> {
+    pub(crate) fn all(&self) -> BTreeMap<String, String> {
         let mut found = BTreeMap::new();
         let mut open = vec![self.path("")];
         while let Some(folder) = open.pop() {
@@ -123,7 +123,7 @@ impl Workplace {
         found
     }
 
-    pub fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         self.all().into_keys().collect()
     }
 }
@@ -137,7 +137,7 @@ impl Drop for Workplace {
 impl Ran {
     /// Checks the exit code, the exact output and parts of the messages.
     #[track_caller]
-    pub fn expect(&self, code: i32, output: &str, messages: &[&str]) -> &Ran {
+    pub(crate) fn expect(&self, code: i32, output: &str, messages: &[&str]) -> &Ran {
         assert_eq!(self.code, code, "the exit code, with the messages: {}", self.messages);
         assert_eq!(self.output, output, "the output");
         for message in messages {
