@@ -189,7 +189,7 @@ fn read(file: &mut File) -> IoResult<Vec<u8>> {
     Ok(content)
 }
 
-fn is_passing(error: &Error, waited: Duration) -> bool {
+pub(super) fn is_passing(error: &Error, waited: Duration) -> bool {
     const ACCESS_DENIED: i32 = 5;
     const USED_BY_ANOTHER_PROCESS: i32 = 32;
     match error.raw_os_error() {
