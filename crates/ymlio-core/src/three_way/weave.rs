@@ -4,7 +4,7 @@
 use super::align::{Name, fill, in_order, pair_items, pair_once};
 use super::outline::{Element, Region, content_end};
 use super::proof::DEEPEST;
-use super::side::{Side, Source, Three};
+use super::side::{Key, Side, Source, Three};
 use super::steps::{Pairs, Step, divide, steps};
 use super::writer::{Piece, Writer};
 use crate::lines::{line_start_of_text, lines, move_left, move_lines, next_line, slice, spaces, without_break};
@@ -36,7 +36,7 @@ enum Word<'a> {
 /// An entry with the lines above it, as places in the elements of a region.
 #[derive(Clone, Debug)]
 struct Unit {
-    key: usize,
+    key: Key,
     lead: Range<usize>,
     entry: usize,
 }
@@ -81,9 +81,8 @@ impl<'a> Place<'_, 'a> {
             .collect()
     }
 
-    fn key(&self, index: usize) -> Option<usize> {
-        let key = self.region.elements.get(index)?.entry?.key?;
-        Some(self.source.meaning(key))
+    fn key(&self, index: usize) -> Option<Key> {
+        self.region.elements.get(index)?.key
     }
 
     fn span(&self, range: Range<usize>) -> Span {
@@ -169,13 +168,11 @@ impl<'s, 'a> Weaver<'s, 'a> {
     fn map(&self, regions: Three<&Region>, column: usize, writer: &mut Writer, depth: usize) -> Result {
         let places = self.places(regions);
         let keys = places.map(|place| {
-            let keys: Vec<_> = (0..place.region.elements.len()).map(|index| place.key(index)).collect();
-            let number = keys.iter().flatten().count();
-            let pairs = pair_once(keys.iter().copied(), keys.iter().copied());
-            (pairs.len() == number).then_some(keys)
+            (0..place.region.elements.len())
+                .map(|index| place.key(index))
+                .collect::<Vec<_>>()
         });
-        let keys = keys.all().ok_or(Unclear)?;
-        let pairs = |one: &[Option<usize>], two: &[Option<usize>]| pair_once(one.iter().copied(), two.iter().copied());
+        let pairs = |one: &[Option<Key>], two: &[Option<Key>]| pair_once(one.iter().copied(), two.iter().copied());
         let (ours, theirs) = (pairs(&keys.base, &keys.ours), pairs(&keys.base, &keys.theirs));
         let is_sorted = |pairs: &Pairs| in_order(pairs).len() == pairs.len();
         let all = places.map(|place| 0..place.region.elements.len());
@@ -727,13 +724,13 @@ impl<'s, 'a> Weaver<'s, 'a> {
         let tails = units.as_ref().map(|(_, tail)| tail.clone());
         let units = units.map(|(units, _)| units);
         let find =
-            |units: &Vec<Unit>| -> HashMap<usize, Unit> { units.iter().map(|unit| (unit.key, unit.clone())).collect() };
+            |units: &Vec<Unit>| -> HashMap<Key, Unit> { units.iter().map(|unit| (unit.key, unit.clone())).collect() };
         let known = units.as_ref().map(find);
         let is_same = |one: Place, first: &Unit, two: Place, second: &Unit| {
             one.normal(first.range(), false) == two.normal(second.range(), false)
         };
         // what only the other side has comes before the next entry that both have
-        let mut waiting: Vec<(Option<usize>, &Unit)> = Vec::new();
+        let mut waiting: Vec<(Option<Key>, &Unit)> = Vec::new();
         let mut next = None;
         for unit in units.theirs.iter().rev() {
             if known.ours.contains_key(&unit.key) {
@@ -743,7 +740,7 @@ impl<'s, 'a> Weaver<'s, 'a> {
             }
         }
         waiting.reverse();
-        let add_waiting = |next: Option<usize>, writer: &mut Writer| -> Result {
+        let add_waiting = |next: Option<Key>, writer: &mut Writer| -> Result {
             for (_, unit) in waiting.iter().filter(|(before, _)| *before == next) {
                 match known.base.get(&unit.key) {
                     None => self.take(places.theirs, unit.range(), column, writer)?,
@@ -826,10 +823,10 @@ impl<'s, 'a> Weaver<'s, 'a> {
 }
 
 /// True if both sides have the same new key, but between different entries.
-fn has_same_new_key(keys: &Three<Vec<Option<usize>>>, ours: &Pairs, theirs: &Pairs) -> bool {
-    let is_old: HashSet<usize> = keys.base.iter().flatten().copied().collect();
+fn has_same_new_key(keys: &Three<Vec<Option<Key>>>, ours: &Pairs, theirs: &Pairs) -> bool {
+    let is_old: HashSet<Key> = keys.base.iter().flatten().copied().collect();
     // the key of the last entry before it that all three have
-    let places = |side: &[Option<usize>], own: &Pairs, other: &Pairs| {
+    let places = |side: &[Option<Key>], own: &Pairs, other: &Pairs| {
         let in_all: HashSet<usize> = own
             .iter()
             .filter(|(base, _)| other.binary_search_by_key(base, |(base, _)| *base).is_ok())

@@ -2,7 +2,7 @@
 //! and knows nothing about how the result was made.
 
 use super::align::{Name, pair_documents, pair_items};
-use super::side::{Side, Source, Three};
+use super::side::{Key, Side, Source, Three};
 use super::steps::{Pairs, Step, divide, steps};
 use crate::entries::Entry;
 use crate::expected::Checked;
@@ -211,26 +211,19 @@ impl<'a> Merge<'a> {
         Err(wrong(format!("this value is not the one of {side:?}").to_lowercase()).at(place))
     }
 
-    /// The entries of one map by the meaning of their keys. A key that is there twice proves nothing.
-    fn entries_of(source: &Source, map: NodeId) -> Result<HashMap<usize, (NodeId, NodeId)>> {
-        let mut found = HashMap::new();
-        for (key, value) in source.tree.entries(map) {
-            if found.insert(source.meaning(key), (key, value)).is_some() {
-                let message = format!("the key {} is there twice", excerpt(&source.tree.value(key)));
-                return Err(wrong(message).at(source.tree.place(source.tree.node(key).span.start)));
-            }
-        }
-        Ok(found)
+    /// The entries of one map by their keys.
+    fn entries_of(source: &Source, map: NodeId) -> HashMap<Key, (NodeId, NodeId)> {
+        let entries = source.entries(map).into_iter();
+        entries.map(|(key, name, value)| (key, (name, value))).collect()
     }
 
     fn entries(&self, maps: Three<NodeId>, after: NodeId, depth: usize) -> Result<()> {
-        let Three { base, ours, theirs } = self
+        let all = self
             .sources
             .zip(maps)
             .map(|(source, map)| Self::entries_of(source, map));
-        let all = Three::new(base?, ours?, theirs?);
-        let found = Self::entries_of(self.after, after)?;
-        let keys: HashSet<usize> = all.as_ref().into_iter().flat_map(HashMap::keys).copied().collect();
+        let found = Self::entries_of(self.after, after);
+        let keys: HashSet<Key> = all.as_ref().into_iter().flat_map(HashMap::keys).copied().collect();
         let mut expected = 0;
         let mut undecided = HashSet::new();
         for key in keys {
@@ -283,7 +276,7 @@ impl<'a> Merge<'a> {
         self.order(maps, after, &undecided)
     }
 
-    fn lost(&self, key: usize, all: &Three<HashMap<usize, (NodeId, NodeId)>>) -> Problem {
+    fn lost(&self, key: Key, all: &Three<HashMap<Key, (NodeId, NodeId)>>) -> Problem {
         let names = self.sources.zip(all.as_ref()).map(|(source, entries)| {
             let (key, _) = entries.get(&key)?;
             Some(excerpt(&source.tree.value(*key)))
@@ -293,14 +286,14 @@ impl<'a> Merge<'a> {
     }
 
     /// The keys have to stand in the order of the side that changed it.
-    fn order(&self, maps: Three<NodeId>, after: NodeId, undecided: &HashSet<usize>) -> Result<()> {
-        let keys = |source: &Source, map: NodeId| -> Vec<usize> {
-            let keys = source.tree.entries(map).map(|(key, _)| source.meaning(key));
+    fn order(&self, maps: Three<NodeId>, after: NodeId, undecided: &HashSet<Key>) -> Result<()> {
+        let keys = |source: &Source, map: NodeId| -> Vec<Key> {
+            let keys = source.entries(map).into_iter().map(|(key, ..)| key);
             keys.filter(|key| !undecided.contains(key)).collect()
         };
         let all = self.sources.zip(maps).map(|(source, map)| keys(source, map));
         let new = keys(self.after, after);
-        let is_like = |one: &[usize], two: &[usize]| {
+        let is_like = |one: &[Key], two: &[Key]| {
             let [first, second] = [one, two].map(|keys| keys.iter().copied().collect::<HashSet<_>>());
             let one = one.iter().filter(|key| second.contains(key));
             one.eq(two.iter().filter(|key| first.contains(key)))
@@ -723,14 +716,10 @@ fn partners(old: &Source, new: &Source) -> HashMap<NodeId, NodeId> {
             let items = |source: &Source, list| source.tree.children(list).collect::<Vec<_>>();
             open.extend(pair_lists(old, &items(old, one), new, &items(new, two)));
         } else {
-            let entries = new
-                .tree
-                .entries(two)
-                .map(|(key, value)| (new.meaning(key), (key, value)));
-            let entries: HashMap<_, _> = entries.collect();
-            for (key, value) in old.tree.entries(one) {
-                if let Some((new_key, new_value)) = entries.get(&old.meaning(key)) {
-                    open.extend([(key, *new_key), (value, *new_value)]);
+            let entries = Merge::entries_of(new, two);
+            for (key, name, value) in old.entries(one) {
+                if let Some((new_key, new_value)) = entries.get(&key) {
+                    open.extend([(name, *new_key), (value, *new_value)]);
                 }
             }
         }
@@ -812,7 +801,7 @@ mod tests {
             ("  - x\n", "", "not the one of"),
             ("  - x\n  - y\n", "  - y\n  - x\n", "not the one of"),
             ("  e: 3\n", "  e: 3\ng: 1\n", "none of the two sides"),
-            ("  e: 3\n", "  e: 3\na: 2\n", "twice"),
+            ("  e: 3\n", "  e: 3\na: 2\n", "none of the two sides"),
             (
                 "b:\n  - x\n  - y\nc:\n  d: 1\n  e: 3\n",
                 "c:\n  d: 1\n  e: 3\nb:\n  - x\n  - y\n",
@@ -877,7 +866,7 @@ mod tests {
         assert!(problem.message.contains("twice"), "{problem}");
         let (ours, theirs) = ("k: 1\na: 1\nb: 2\n", "a: 1\nb: 2\nk: 2\n");
         let problem = check("a: 1\nb: 2\n", ours, theirs, "k: 1\na: 1\nb: 2\nk: 2\n").unwrap_err();
-        assert!(problem.message.contains("twice"), "{problem}");
+        assert!(problem.message.contains("one side changed an entry"), "{problem}");
     }
 
     #[test]

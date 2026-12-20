@@ -1,6 +1,6 @@
 //! The lines of a map or a list: its entries, and the comments and empty lines between them.
 
-use super::side::Source;
+use super::side::{Key, Source};
 use crate::entries::Entry;
 use crate::lines::{is_line_start, move_left, next_line, skip_blanks, slice, without_break};
 use crate::tree::{Kind, NodeId, Style};
@@ -11,6 +11,8 @@ use std::borrow::Cow;
 pub(super) struct Element {
     /// `None` for a comment or an empty line.
     pub(super) entry: Option<Entry>,
+    /// The key of an entry of a map.
+    pub(super) key: Option<Key>,
     /// The start of the key or the dash, or the start of the line.
     pub(super) start: usize,
     /// The start of the next element.
@@ -47,6 +49,7 @@ impl Region {
             return None;
         }
         let mut elements = Vec::new();
+        let keys = source.entries(owner);
         let mut at = start;
         for (index, entry) in entries.iter().enumerate() {
             let is_simple = entry.mark.is_some() && !slice(text, entry.start, end).starts_with('?');
@@ -64,6 +67,7 @@ impl Region {
             at = end_of_deeper_comments(source, content, next, column);
             elements.push(Element {
                 entry: Some(*entry),
+                key: keys.get(index).map(|(key, ..)| *key),
                 start: entry.start,
                 end: at,
             });
@@ -104,6 +108,7 @@ fn add_lines(text: &str, start: usize, end: usize, elements: &mut Vec<Element>) 
         }
         elements.push(Element {
             entry: None,
+            key: None,
             start: at,
             end: next,
         });

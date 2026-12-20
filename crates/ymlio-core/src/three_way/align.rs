@@ -45,17 +45,24 @@ impl Source<'_> {
         (self.tree.node(value).kind == Kind::Scalar && !text.is_empty()).then(|| text.into_owned())
     }
 
-    /// True for two maps without other names that have at least half of their entries in common.
+    /// True for two items without other names that have at least half of their values in common.
     fn is_alike(&self, item: NodeId, other: &Source, new: NodeId) -> bool {
-        if self.name(item) != other.name(new) {
+        if self.tree.node(item).kind != other.tree.node(new).kind || self.name(item) != other.name(new) {
             return false;
         }
-        let entries = |source: &Source, map: NodeId| -> Vec<(usize, usize)> {
-            let numbers = |(key, value)| (source.meaning(key), source.meaning(value));
-            source.tree.entries(map).map(numbers).collect()
-        };
-        let (old, new) = (entries(self, item), entries(other, new));
-        let same = old.iter().filter(|entry| new.contains(entry)).count();
+        let (old, new) = (self.parts(item), other.parts(new));
+        let (mut first, mut second) = (old.iter().peekable(), new.iter().peekable());
+        let mut same = 0;
+        while let (Some(one), Some(two)) = (first.peek(), second.peek()) {
+            let order = one.cmp(two);
+            same += usize::from(order.is_eq());
+            if order.is_le() {
+                first.next();
+            }
+            if order.is_ge() {
+                second.next();
+            }
+        }
         same > 0 && same * 2 >= old.len().max(new.len())
     }
 }
@@ -220,7 +227,10 @@ mod tests {
             ),
             ("[{uses: x, with: 1}]", "[{run: y}, {uses: z, with: 1}]", vec![(0, 1)]),
             ("[{uses: x}]", "[{uses: y}]", vec![]),
-            ("[[1, 2]]", "[[1, 3]]", vec![]),
+            ("[[1, 2]]", "[[1, 3]]", vec![(0, 0)]),
+            ("[{a: {b: 1, c: 2}}]", "[{a: {b: 1, c: 3}}]", vec![(0, 0)]),
+            ("[{a: {b: 1}}]", "[{c: {b: 2}}]", vec![]),
+            ("- |\n  x\n  y\n", "- z\n- |\n  x\n  z\n", vec![(0, 1)]),
             (
                 "[{kind: A, metadata: {name: x}}, {kind: B, metadata: {name: x}}]",
                 "[{kind: B, metadata: {name: x}, spec: 1}]",
