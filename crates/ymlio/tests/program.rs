@@ -460,6 +460,30 @@ fn bash_completes_the_keys_of_the_file() {
 }
 
 /// A name from a file or a folder must stay a name after the tab key, and no command.
+#[test]
+fn two_stars_stand_for_no_folder_too() {
+    let place = Workplace::new(&[
+        ("a.yml", "x: no\n"),
+        ("v/b.yml", "x: no\n"),
+        ("v/sub/c.yml", "x: no\n"),
+        (".hidden/d.yml", "x: no\n"),
+    ]);
+    let all = ["a.yml", "v/b.yml", "v/sub/c.yml"];
+    for (pattern, files) in [
+        ("**/*.yml", &all[..]),
+        ("**", &all[..]),
+        ("v/**/*.yml", &all[1..]),
+        ("v/**", &all[1..]),
+    ] {
+        let output = place.run(&["lint", "--format", "github", pattern]).output;
+        let found: Vec<_> = output
+            .lines()
+            .map(|line| line.split("file=").nth(1).unwrap().split(',').next().unwrap())
+            .collect();
+        assert_eq!(found, files, "{pattern}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn bash_never_runs_a_completed_name() {
@@ -500,7 +524,7 @@ fn bash_never_runs_a_completed_name() {
             assert!(ran.stderr.is_empty(), "{line}: {ran:?}");
             String::from_utf8(ran.stdout).unwrap()
         };
-        let complete = "source <(ymlio completion bash); COMP_WORDS=(ymlio); COMP_LINE=$1; COMP_POINT=${#COMP_LINE}; \
+        let complete = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio); COMP_LINE=$1; COMP_POINT=${#COMP_LINE}; \
                         _ymlio ymlio \"$2\" x 2> /dev/null; printf '%s' \"${COMPREPLY[0]}\"";
         let mut completed = line.strip_suffix(piece).unwrap().to_string();
         let quote = completed.chars().rev().find(|letter| "'\"".contains(*letter));

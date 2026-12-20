@@ -503,7 +503,7 @@ fn the_editor_of_the_person_gets_the_part_and_the_terminal() {
     };
     let mut terminal = Terminal::with(&wish);
     // ctrl-c in an editor is sent to every program of the terminal
-    terminal.write_editor("cp \"$1\" seen; ls -l \"$1\" > rights; kill -INT $PPID; sed -i s/1.27/1.28/ \"$1\"");
+    terminal.write_editor("cp \"$1\" seen; ls -l \"$1\" > rights; kill -INT $PPID; perl -pi -e s/1.27/1.28/ \"$1\"");
     terminal
         .wait_for("› name")
         .type_keys("/web\r\x1be")
@@ -549,7 +549,7 @@ fn a_change_by_another_program_is_noticed() {
 #[test]
 fn the_older_values_come_from_git() {
     let wish = Wish {
-        shell: Some("git init -q; git add -A; git commit -q -m first; sed -i s/1.27/1.28/ shop.yml; VIEW"),
+        shell: Some("git init -q; git add -A; git commit -q -m first; perl -pi -e s/1.27/1.28/ shop.yml; VIEW"),
         variables: &[
             ("GIT_AUTHOR_NAME", "Alice"),
             ("GIT_AUTHOR_EMAIL", "alice@example.org"),

@@ -512,7 +512,7 @@ mod editing {
     /// As after `:w` and `:cq` in vi, or if the editor crashes.
     #[test]
     fn a_saved_text_is_kept_if_the_editor_fails() {
-        let place = editing("sed -i s/nginx/caddy/ \"$1\"; exit 1");
+        let place = editing("perl -pi -e s/nginx/caddy/ \"$1\"; exit 1");
         let said = [
             "ended with an error (exit status 1), compose.yml stays as it is, your text is in compose.yml.edited",
             "tip: EDITOR='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
