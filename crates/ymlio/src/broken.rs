@@ -175,3 +175,85 @@ impl fmt::Display for Broken {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ymlio_core::parse;
+
+    fn said(text: &str) -> String {
+        explain("web.yml", &parse(text)).unwrap().to_string()
+    }
+
+    #[test]
+    fn the_cause_comes_first_and_the_repair_is_only_possible() {
+        let text = "steps:\n  - task: Publish\n    inputs:\n      path: \"webpart.sppkg\n      name: Apps\n  - task: \"Scripts\"\n";
+        assert_eq!(
+            said(text),
+            "web.yml:4: the quote \" that opens here is never closed\n\
+             \n  possible repair: write \" at the end of the value\
+             \n  - 4 |       path: \"webpart.sppkg\
+             \n  + 4 |       path: \"webpart.sppkg\"\
+             \n\
+             \n  With this change the file can be read. Nothing was written."
+        );
+    }
+
+    #[test]
+    fn several_mistakes_and_other_repairs_are_listed() {
+        let said = said("a: \"x\nb: 1\nc: - 80\n");
+        assert!(
+            said.contains("possible repair of 2 mistakes:\n  line 1, the quote"),
+            "{said}"
+        );
+        assert!(
+            said.contains("\n  line 3, a list cannot start on the line of its key: start the list"),
+            "{said}"
+        );
+        let said = super::tests::said("web:\n  image: nginx\n   port: 80\n  name: web\n");
+        assert!(
+            said.starts_with("web.yml:3: this line has 1 space too many at the start\n"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_line_that_goes_is_not_shown_as_a_new_one() {
+        let said = said("web:\n  image: nginx\n  ...\n  port: 80\n");
+        assert!(said.contains("  - 3 |   ...\n\n"), "{said}");
+    }
+
+    #[test]
+    fn many_lines_and_places_are_cut() {
+        let keys: String = (0..10).map(|number| format!("  key-{number}: 1\n")).collect();
+        let text = format!("version: 1\n{keys}");
+        let said = said(&text);
+        assert!(said.contains("  and 8 more below in the same way"), "{said}");
+        let long = format!("a: {}: {}\n", "x".repeat(300), "y".repeat(300));
+        assert!(super::tests::said(&long).lines().all(|line| line.chars().count() < 120));
+    }
+
+    #[test]
+    fn without_a_repair_the_parser_has_the_word() {
+        let said = said("a: [{]}\n  b: ?x\n c\n- d: ]\n");
+        assert!(said.starts_with("web.yml:1: this is not valid YAML: "), "{said}");
+        assert!(
+            said.contains("\n  tip: ") && !said.contains("possible repair"),
+            "{said}"
+        );
+        let template = "{{ if x }}\na: [{]}\n  b: ?x\n c\n- d: ]\n{{ end }}\n";
+        let broken = explain("web.yml", &parse(template)).unwrap();
+        assert!(broken.message.contains("this template cannot be read: "), "{broken}");
+    }
+
+    #[test]
+    fn nothing_from_a_file_reaches_the_terminal_as_it_is() {
+        let broken = explain("a\u{1b}[31m.yml", &parse("a: \"\u{1b}[31mred\nb: 1\n")).unwrap();
+        assert!(!broken.to_string().contains('\u{1b}'), "{broken}");
+    }
+
+    #[test]
+    fn a_valid_file_needs_no_explanation() {
+        assert_eq!(explain("web.yml", &parse("a: 1\n")), None);
+    }
+}
