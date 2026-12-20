@@ -1,6 +1,7 @@
 //! Everything the screen needs to know about one text: its lines, its entries with their places, and its colours.
 //! It owns the text, so it can go from the thread that reads it to the one that draws it.
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use ymlio_core::reader::{Meaning, read};
@@ -65,6 +66,8 @@ pub(super) struct Entry {
     /// The value as programs read it, empty for a map and a list.
     pub(super) text: Box<str>,
     pub(super) anchor: Box<str>,
+    /// The entry with the anchor of an alias.
+    target: Option<EntryId>,
     pub(super) is_block_text: bool,
     pub(super) is_quoted: bool,
     /// Only the template knows the value.
@@ -123,6 +126,8 @@ pub(super) struct Outline {
     pub(super) documents: usize,
     pub(super) problem: Option<Problem>,
     pub(super) is_template: bool,
+    /// The values with an anchor, to find them from an alias.
+    anchored: HashMap<NodeId, EntryId>,
     /// Takes the place of an entry that is not there.
     nothing: Entry,
 }
@@ -216,7 +221,12 @@ impl Outline {
         } else {
             tree.value(value).into_owned()
         };
+        if node.anchor.is_some() {
+            self.anchored.insert(value, self.entries.len());
+        }
+        let target = tree.anchors().target(value);
         self.entries.push(Entry {
+            target: target.and_then(|target| self.anchored.get(&target).copied()),
             parent,
             document: node.document as usize,
             depth: above.map_or(0, |above| above.depth + 1),
@@ -491,12 +501,7 @@ impl Outline {
 
     /// The anchor that an alias leads to.
     pub(super) fn target(&self, alias: EntryId) -> Option<EntryId> {
-        let entry = self.entry(alias);
-        let name = entry.text.strip_prefix('*')?;
-        let before = self.entries.get(..alias).unwrap_or_default();
-        before
-            .iter()
-            .rposition(|other| *other.anchor == *name && other.document == entry.document)
+        self.entry(alias).target
     }
 
     /// All aliases that lead to the anchor of an entry.
@@ -504,8 +509,11 @@ impl Outline {
         if self.entry(id).anchor.is_empty() {
             return Vec::new();
         }
-        let aliases = (id + 1..self.entries.len()).filter(|other| self.entry(*other).holds == Holds::Alias);
-        aliases.filter(|alias| self.target(*alias) == Some(id)).collect()
+        let aliases = self.entries.iter().enumerate().skip(id);
+        aliases
+            .filter(|(_, entry)| entry.target == Some(id))
+            .map(|(alias, _)| alias)
+            .collect()
     }
 
     /// The name of an entry in the tree.
@@ -825,10 +833,19 @@ mod tests {
 
     #[test]
     fn aliases_lead_to_their_anchor_and_back() {
-        let outline = outline("a: &x {b: 1}\nc: *x\nd: &x 2\ne: *x\n---\nf: 1\n");
+        let outline = outline("a: &x {b: 1}\nc: *x\nd: &x 2\ne: *x\nf: *unknown\n---\ng: *x\n");
         let [a, c, d, e] = ["a", "c", "d", "e"].map(|path| find(&outline, path));
         assert_eq!((outline.target(c), outline.target(e)), (Some(a), Some(d)));
-        assert_eq!(outline.users(a), [c]);
+        assert_eq!(
+            (outline.users(a), outline.users(d), outline.users(c)),
+            (vec![c], vec![e], vec![])
+        );
+        // an anchor only counts in its own document
+        let others = [
+            outline.find(0, &"f".parse().unwrap()),
+            outline.find(1, &"g".parse().unwrap()),
+        ];
+        assert!(others.iter().all(|alias| outline.target(alias.unwrap()).is_none()));
     }
 
     #[test]
