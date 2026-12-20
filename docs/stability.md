@@ -29,8 +29,8 @@ A mistake that damages or loses data is repaired at once, also if somebody could
 
 ## Before something goes away
 
-It keeps working for at least six months and one minor version. In this time ymlio says on standard error what to use in its
-place, and the [changelog](../CHANGELOG.md) names it under "Goes away".
+A minor version announces it: ymlio says on standard error what to use in its place, and the [changelog](../CHANGELOG.md) names it
+under "Goes away". It keeps working until the next major version.
 
 ## Standards
 
