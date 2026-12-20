@@ -265,16 +265,14 @@ impl Parts {
         let what = format!("{} › {}", session.name, self.what);
         pen.put(x, 0, width, &clean(&what), theme.base.patch(theme.bar));
         let mut cursor = None;
+        let usual_names = if self.wish.by_document {
+            "from kind and name, or such as {namespace}/{name}.yml"
+        } else {
+            "from the keys, or such as {key}-part.yml"
+        };
         for (y, typing, key, title, field, usual) in [
             (1, Typing::Folder, "f", "folder", &self.folder, "this folder"),
-            (
-                2,
-                Typing::Names,
-                "n",
-                "names",
-                &self.names,
-                "from the keys, or such as {kind}-{name}.yml",
-            ),
+            (2, Typing::Names, "n", "names", &self.names, usual_names),
         ] {
             let x = pen.put(1, y, width, key, theme.accent);
             pen.put(x + 2, y, width, title, theme.faint);
