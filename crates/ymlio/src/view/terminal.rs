@@ -1,5 +1,4 @@
-//! The real terminal: it is taken over when the view starts and always given back, also after a mistake, when somebody
-//! closes it or stops the program.
+//! The real terminal. It is always given back, also after a panic, a signal or when somebody closes it.
 
 use super::theme::Rgb;
 use crate::editor::{self, PrivateFile};
@@ -28,17 +27,16 @@ use ymlio_core::{Problem, Result};
 /// The saved text, and why the editor ended if it ended with an error.
 pub(super) type Edited = Result<(String, Option<Problem>)>;
 
-/// Where the view is drawn. The tests have one without a terminal.
+/// The tests have one without a terminal.
 pub(super) trait Surface {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()>;
-    /// Lets somebody edit a text in another program, which gets the terminal for this time. The saved text also comes back
-    /// if the program ended with an error.
+    /// The saved text also comes back if the program ended with an error.
     fn edit(&mut self, text: &str, line: usize) -> Edited;
-    /// Sends a text to the clipboard of the terminal. Nobody can know if it is allowed there.
+    /// Nobody can know if the terminal allows it.
     fn copy(&mut self, text: &str) -> io::Result<()>;
     /// Moves the hidden cursor.
     fn rest(&mut self, place: (u16, u16)) -> io::Result<()>;
-    /// Draws everything again the next time, because another program has written into the terminal.
+    /// Draws everything again the next time.
     fn forget(&mut self) -> io::Result<()>;
 }
 
@@ -132,7 +130,7 @@ fn enter(has_mouse: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Gives the terminal back as it was. A terminal that is gone already is no problem.
+/// A terminal that is gone already is no problem.
 fn give_back() {
     if !IS_TAKEN.swap(false, Ordering::SeqCst) {
         return;
@@ -143,7 +141,7 @@ fn give_back() {
     let _ = terminal::disable_raw_mode();
 }
 
-/// Runs something that must not be cut off when somebody stops the program.
+/// Nothing ends in the middle of this.
 pub(super) fn undisturbed<Value>(work: impl FnOnce() -> Value) -> Value {
     let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
     work()
@@ -162,7 +160,7 @@ fn lend<Value>(folder: &Path, work: impl FnOnce() -> Value) -> Value {
     value
 }
 
-/// A ctrl-c that was meant for the other program must not be taken for one of our own, only because it is seen too late.
+/// A ctrl-c for the other program must not count as our own because it is seen too late.
 #[cfg(unix)]
 fn wait_for_a_look() {
     const LONGEST: Duration = Duration::from_secs(1);
@@ -189,8 +187,7 @@ fn prepare_for_the_end() {
     });
 }
 
-/// Without this a closed terminal would leave a program behind that nobody can reach, and a stopped program would leave a
-/// terminal behind that does not work.
+/// Without this a closed terminal would leave a program behind that nobody can reach.
 #[cfg(unix)]
 fn wait_for_signals() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
@@ -198,7 +195,7 @@ fn wait_for_signals() {
         return;
     };
     for signal in [SIGINT, SIGQUIT] {
-        // without it only the look at a ctrl-c can come too late
+        // without it a ctrl-c can only be seen too late
         let _ = signal_hook::flag::register(signal, Arc::clone(&IS_UNSEEN));
     }
     std::thread::spawn(move || {
@@ -219,7 +216,6 @@ fn wait_for_signals() {
 
 // ---- drawing
 
-/// Turns cells into what the terminal understands.
 #[derive(Default)]
 struct Painter {
     waiting: String,
@@ -246,7 +242,7 @@ impl Backend for Painter {
             }
             next = Some((x + 1, y));
             if cell.modifier != pen.modifier {
-                // nothing switches only one of them off on every terminal
+                // not every terminal can switch off a single one
                 self.add(SetAttribute(Attribute::Reset))?;
                 (pen.fg, pen.bg) = (Color::Reset, Color::Reset);
                 for (modifier, attribute) in ATTRIBUTES {

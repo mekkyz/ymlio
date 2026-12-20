@@ -1,8 +1,8 @@
-//! Finds the place of an own change in a text that somebody else has changed meanwhile.
+//! Finds the place of an own change in a text that another program has changed.
 
 use ymlio_core::{Kind, NodeId, Path, Step, Tree, same_value};
 
-/// The same place in the new text. `None` if it is not certain, for example because an item of a list is like another one.
+/// `None` if it is not certain, for example because two items of a list are alike.
 pub(super) fn place_in_new(old: &Tree, new: &Tree, document: usize, path: &Path) -> Option<(usize, Path)> {
     let in_new = document_in_new(old, new, document)?;
     let (mut old_path, mut new_path) = (Path::default(), Path::default());
@@ -75,7 +75,7 @@ fn name_of(tree: &Tree, item: NodeId, key: &str) -> Option<String> {
     (tree.node(value).kind == Kind::Scalar).then(|| tree.value(value).into_owned())
 }
 
-/// Where the only one with this name is now, if it was the only one before too.
+/// `None` if it is or was there more than once.
 fn same_place<Name: PartialEq>(old: &[Name], new: &[Name], name: &Name) -> Option<usize> {
     let is_single = old.iter().filter(|other| *other == name).count() == 1;
     let mut found = new.iter().enumerate().filter(|(_, other)| *other == name);
@@ -83,7 +83,7 @@ fn same_place<Name: PartialEq>(old: &[Name], new: &[Name], name: &Name) -> Optio
     found.next().is_none().then_some(place)
 }
 
-/// The only one with the same content. If nothing else has moved, also the one at the same place.
+/// If nothing else has moved, also the one at the same place.
 fn by_content(old: usize, new: usize, wanted: usize, is_same: impl Fn(usize, usize) -> bool) -> Option<usize> {
     let has_stayed = old == new && (0..old).all(|number| number == wanted || is_same(number, number));
     if has_stayed {

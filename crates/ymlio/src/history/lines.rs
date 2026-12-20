@@ -1,19 +1,17 @@
 //! The difference between two pieces of text, line by line.
 
-/// A line and whether it is old, new or the same on both sides.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Line<'text> {
     Old(&'text str),
     New(&'text str),
     Same(&'text str),
-    /// So many lines that are the same were left out.
+    /// How many equal lines were left out.
     Skipped(usize),
 }
 
-/// Lines around a change that help to find it.
 const AROUND: usize = 1;
 
-/// Above this number of compared pairs the whole old text and the whole new text are shown.
+/// Above this number of pairs the whole old and the whole new text are shown.
 const MOST_PAIRS: usize = 4_000_000;
 
 pub(super) fn compare<'text>(old: &'text str, new: &'text str) -> Vec<Line<'text>> {
@@ -78,7 +76,6 @@ fn compare_middle<'text>(old: &[&'text str], new: &[&'text str]) -> Vec<Line<'te
     }
 }
 
-/// Leaves out lines that are far from every change.
 fn shorten(lines: Vec<Line>) -> Vec<Line> {
     let changes: Vec<_> = lines
         .iter()

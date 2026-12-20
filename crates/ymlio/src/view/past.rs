@@ -1,5 +1,4 @@
-//! The page with the older values of an entry. Where they come from is the business of somebody else: the program gives the
-//! view a [`History`], which reads them from git.
+//! The page with the older values of an entry.
 
 use super::app::{Mode, SENT, View};
 use super::look::{Key, Layout, cover, first_row, foot, tone_style};
@@ -13,56 +12,42 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use ymlio_core::{Problem, Result};
 
-/// Finds the older values of an entry. It runs in a thread of its own and may take its time.
-pub type History = fn(&PastQuestion) -> Result<Past>;
+/// It runs in a thread of its own and may take its time.
+pub(super) type History = fn(&PastQuestion) -> Result<Past>;
 
-/// Which entry somebody asks about.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PastQuestion {
-    /// The file as it was named.
-    pub file: PathBuf,
+pub(super) struct PastQuestion {
+    pub(super) file: PathBuf,
     /// The number of the document, the first one is 0. `None` if there is only one.
-    pub document: Option<usize>,
-    /// The path of the entry.
-    pub path: String,
+    pub(super) document: Option<usize>,
+    pub(super) path: String,
 }
 
-/// The commit that made a change.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct PastCommit {
-    /// Its id.
-    pub id: String,
-    /// Who made it.
-    pub author: String,
-    /// The day, such as `2026-12-20`, also with a time behind it.
-    pub date: String,
-    /// The first line of its message.
-    pub subject: String,
+pub(super) struct PastCommit {
+    pub(super) id: String,
+    pub(super) author: String,
+    /// The day, perhaps with a time behind it.
+    pub(super) date: String,
+    pub(super) subject: String,
 }
 
-/// One change of the entry.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct PastChange {
+pub(super) struct PastChange {
     /// `None` for a change that is not committed yet.
-    pub commit: Option<PastCommit>,
+    pub(super) commit: Option<PastCommit>,
     /// One word such as "changed" or "added".
-    pub kind: String,
-    /// The value before, as it is written.
-    pub old: Option<String>,
-    /// The value after.
-    pub new: Option<String>,
-    /// Where it happened, if that is another place than the one somebody asks about: an entry below it, an older key or
-    /// another file.
-    pub place: Option<String>,
+    pub(super) kind: String,
+    pub(super) old: Option<String>,
+    pub(super) new: Option<String>,
+    /// Only if it is another place than the one that somebody asks about.
+    pub(super) place: Option<String>,
 }
 
-/// The changes of an entry, the newest one first.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Past {
-    /// The changes.
-    pub changes: Vec<PastChange>,
-    /// What else is worth knowing, in whole sentences.
-    pub notes: Vec<String>,
+pub(super) struct Past {
+    pub(super) changes: Vec<PastChange>,
+    pub(super) notes: Vec<String>,
 }
 
 pub(super) struct PastPage {
@@ -104,7 +89,7 @@ impl PastPage {
         self.open.is_some()
     }
 
-    /// Takes the answer if it is there. True if there is something new to draw.
+    /// True if there is something new to draw.
     pub(super) fn take_answer(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         match open.try_recv() {
@@ -249,7 +234,6 @@ impl PastPage {
         }
     }
 
-    /// Everything about the chosen change.
     fn draw_change(&self, pen: &mut Pen, theme: &Theme, rows: std::ops::Range<u16>, right: u16) {
         const NAMES: u16 = 10;
         let Some(change) = self.past.changes.get(self.row).filter(|_| !rows.is_empty()) else {

@@ -4,7 +4,6 @@ use super::past::{Past, PastChange, PastCommit, PastQuestion};
 use crate::history::{Change, Commit, Piece, Place, Request, history};
 use ymlio_core::Result;
 
-/// Finds the older values in the repository of the file.
 pub(super) fn from_git(question: &PastQuestion) -> Result<Past> {
     let request = Request {
         file: question.file.to_string_lossy().into_owned(),

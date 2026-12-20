@@ -29,14 +29,13 @@ impl Field {
         self.text.get(self.at..).unwrap_or_default()
     }
 
-    /// Puts a text in. A line break becomes a space, because this is one line.
+    /// A line break becomes a space, because this is one line.
     pub(super) fn insert(&mut self, text: &str) {
         let text = text.replace("\r\n", " ").replace(['\n', '\r'], " ");
         self.text.insert_str(self.at, &text);
         self.at += text.len();
     }
 
-    /// Does what a key means in a field. False if it means nothing here.
     pub(super) fn press(&mut self, key: &KeyEvent) -> bool {
         let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let has_alt = key.modifiers.contains(KeyModifiers::ALT);
