@@ -20,17 +20,21 @@ Run it again to update. To remove ymlio, delete the program.
 
 ## macOS
 
-The programs are not notarised by Apple, so macOS probably blocks one that you downloaded with a browser. The script, Homebrew, pip and
-npm do not have this problem.
+The programs are not notarised by Apple, so macOS probably blocks one that you downloaded with a browser. The script does not
+have this problem.
 
 ## Windows
 
-`winget install mekkyz.ymlio` works as soon as Microsoft has accepted the package. Scoop, npm, pip and the `.zip` file of the release
-work right away.
+Unpack the `.zip` file of the release and put `ymlio.exe` into a folder of your `PATH`.
 
 ## Debian and Ubuntu
 
-The apt source works from Debian 12 and Ubuntu 22.04 on. The `.deb` file of a release works without it, but gets no updates.
+<!-- not run: changes the system -->
+```sh
+sudo apt install ./ymlio_1.0.0_amd64.deb
+```
+
+It works from Debian 12 and Ubuntu 22.04 on, and does not update itself.
 
 ## Fedora, openSUSE and Alpine
 
@@ -43,18 +47,13 @@ sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.0-1.x86_64.rpm
 sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 ```
 
-## npm and pip
-
-Both packages contain the program and download nothing during the installation. With npm, each start goes through Node.js and takes
-about 40 milliseconds longer.
-
 ## Cargo
 
-`cargo binstall ymlio` downloads the program. `cargo install ymlio` compiles it, with Rust 1.95 or newer.
+`cargo install` compiles the program, with Rust 1.95 or newer.
 
 ## Tab completion
 
-The `.deb`, `.rpm`, `.apk` and Homebrew packages set it up, together with the manual pages. Otherwise add a line to the settings of your
+The `.deb`, `.rpm` and `.apk` packages set it up, together with the manual pages. Otherwise add a line to the settings of your
 shell:
 
 | Shell | Line |
@@ -68,7 +67,7 @@ It also completes the keys of a file: press tab after `ymlio get compose.yml ser
 
 ## Check a download
 
-`install.sh` and the package managers compare the checksum for you. For a file that you downloaded yourself, put `checksums.txt` of the
+`install.sh` compares the checksum for you. For a file that you downloaded yourself, put `checksums.txt` of the
 release next to it:
 
 <!-- not run: needs the files of a release -->
