@@ -284,3 +284,13 @@ fn damaged_texts_keep_every_byte() {
         }
     }
 }
+
+#[test]
+fn an_action_above_an_item_is_not_in_it() {
+    let tree = parse("a:\n  {{- if x }}\n  - -u\n  - {{ y }}\n  {{- end }}\n  - z\n")
+        .valid()
+        .unwrap();
+    let (_, list) = tree.entries(tree.documents()[0].root.unwrap()).next().unwrap();
+    let found: Vec<_> = tree.children(list).map(|item| tree.node(item).has_action).collect();
+    assert_eq!(found, [false, true, false]);
+}
