@@ -23,6 +23,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod widgets;
 #[cfg(any(test, fuzzing))]
 mod wild;
 

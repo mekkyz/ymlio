@@ -2,12 +2,13 @@
 
 use super::Options;
 use super::field::Field;
-use super::look::{FileLine, Key, Layout, first_row, foot, row_background};
+use super::look::Layout;
 use super::outline::Outline;
 use super::pen::{Pen, clean, width, width16};
 use super::search::{has, words_of};
 use super::terminal::{LateAnswer, Screen, Surface};
 use super::theme::Theme;
+use super::widgets::{FileLine, Key, first_row, foot, row_background};
 use crate::output::plural;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui_core::terminal::Frame;

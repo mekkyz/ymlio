@@ -1,10 +1,11 @@
 //! The page that shows every changed line before anything is written.
 
-use super::look::{Key, Layout, cover, foot, tone_style};
+use super::look::Layout;
 use super::outline::Outline;
 use super::pen::{Pen, clean, columns, width16};
 use super::session::Session;
 use super::theme::Theme;
+use super::widgets::{Key, cover, foot, tone_style};
 use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui_core::style::{Modifier, Style};
