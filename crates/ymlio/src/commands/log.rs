@@ -9,6 +9,7 @@ use crate::output::{Ink, is_person_reading, print_bytes, say, say_note};
 use crate::places::{Choice, Named, Wanted};
 use clap::Command;
 use std::io::{Error, ErrorKind};
+use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::Problem;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -95,6 +96,7 @@ fn run(call: &Call) -> Result<Answer> {
         width: is_person_reading().then(width),
         has_colour: Ink::for_data().is_on(),
         has_lines: request.has_lines,
+        now: now(),
     };
     print_bytes(to_text(&report, &layout).as_bytes())?;
     if report.changes.is_empty() {
@@ -114,6 +116,12 @@ fn is_resolved_today(wanted: &Wanted) -> bool {
         Wanted::Line { .. } => true,
         Wanted::Path { typed, .. } => typed.starts_with('/'),
     }
+}
+
+/// In seconds since 1970.
+fn now() -> Option<i64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(now.as_secs()).ok()
 }
 
 /// The columns of the terminal.

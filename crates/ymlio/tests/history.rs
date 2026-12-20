@@ -115,6 +115,7 @@ fn table(report: &Report) -> String {
         width: Some(80),
         has_colour: false,
         has_lines: false,
+        now: None,
     };
     to_text(report, &layout)
 }
@@ -2084,6 +2085,7 @@ fn the_table_fits_into_80_columns() {
             width: None,
             has_colour: false,
             has_lines: false,
+            now: None,
         };
         let text = to_text(&report, &layout);
         assert!(!text.contains("...") || text.contains("word ... (2 lines)"), "{text}");
@@ -2130,6 +2132,7 @@ fn a_table_for_a_narrow_terminal_and_one_for_a_pipe() {
             width,
             has_colour: false,
             has_lines: false,
+            now: None,
         };
         repository.hide_ids(&to_text(&history(&asked).unwrap(), &layout))
     };
@@ -2184,6 +2187,7 @@ fn the_lines_of_a_change_are_shown() {
         width: Some(80),
         has_colour: false,
         has_lines: true,
+        now: None,
     };
     let report = history(&asked).unwrap();
     let text = repository.hide_ids(&to_text(&report, &layout));
@@ -2244,6 +2248,7 @@ fn nothing_from_a_file_reaches_the_terminal_as_it_is() {
             width: Some(80),
             has_colour: false,
             has_lines: true,
+            now: None,
         };
         for text in [to_text(&report, &layout), to_json(&report)] {
             assert!(!text.contains(['\x1b', '\u{202e}']), "{text}");
@@ -3217,6 +3222,7 @@ fn a_line_with_an_alias_means_its_place() {
         width: None,
         has_colour: false,
         has_lines: true,
+        now: None,
     };
     let request = Request {
         file: repository.path("a.yml"),
@@ -3284,6 +3290,7 @@ fn characters_that_nobody_can_see_are_shown() {
         width: None,
         has_colour: false,
         has_lines: false,
+        now: None,
     };
     let shown = to_text(&report, &layout);
     for expected in [
@@ -4300,6 +4307,58 @@ fn the_search_ends_with_the_answer() {
     // whether something new was there before is only known at the end
     repository.commit("Bob", "new", &[("a.yml", "a: 4\nb: 1\nc: 1\n")]);
     assert_eq!(ask(Some("c"), Some(1), None), (1, 1));
+}
+
+#[test]
+fn recent_changes_have_a_time_of_day() {
+    let repository = Repository::new("time-of-day");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: 1\n")]);
+    repository.commit("Bob", "written earlier", &[("a.yml", "a: 2\nb: 1\n")]);
+    // the same as a rebase: another time of the commit, the old one of the author
+    repository.git(&[
+        "-c",
+        "user.name=x",
+        "-c",
+        "user.email=x",
+        "commit",
+        "--amend",
+        "-q",
+        "--no-edit",
+    ]);
+    let made = repository.git(&["show", "-s", "--date=format-local:%Y-%m-%d %H:%M", "--format=%cd"]);
+    let now = repository
+        .git(&["show", "-s", "--format=%ct"])
+        .trim()
+        .parse::<i64>()
+        .unwrap();
+    let report = ask(&repository, "a.yml", "a");
+    let text = |now: Option<i64>| {
+        let layout = Layout {
+            width: Some(80),
+            has_colour: false,
+            has_lines: false,
+            now,
+        };
+        repository.hide_ids(&to_text(&report, &layout))
+    };
+    let (made, day) = (made.trim(), made.split_once(' ').unwrap().0);
+    let recent = format!(
+        "{made}  ID  Bob    changed  1 -> 2  written earlier\n2026-01-02        ID  Alice  added    1       first\n"
+    );
+    assert_eq!(text(Some(now + 60)), recent);
+    let later =
+        format!("{day}  ID  Bob    changed  1 -> 2  written earlier\n2026-01-02  ID  Alice  added    1       first\n");
+    for now in [Some(now + 8 * 86_400), None] {
+        assert_eq!(text(now), later);
+    }
+    let json = read_json(&to_json(&report));
+    let change = &json.get("changes").list()[0];
+    assert!(
+        change.get("date").text().starts_with("2026-01-03T10:00:00"),
+        "{change:?}"
+    );
+    let committed = repository.git(&["show", "-s", "--format=%cI"]);
+    assert_eq!(change.get("committed").text(), committed.trim());
 }
 
 #[test]

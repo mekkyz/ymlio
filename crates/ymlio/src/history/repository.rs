@@ -22,10 +22,14 @@ pub struct Commit {
     pub author: Option<String>,
     /// The address of the author.
     pub email: Option<String>,
-    /// The date of the author with time and time zone, such as `2026-08-01T10:00:00+02:00`.
+    /// When the change was written, with time and time zone, such as `2026-08-01T10:00:00+02:00`.
     pub date: Option<String>,
+    /// When the commit was made, in the same form. After a rebase it is later.
+    pub committed: Option<String>,
     /// The first line of the message.
     pub subject: String,
+    /// The day and the time of the commit on this computer, such as `2026-08-01 10:00`.
+    pub(super) local: Option<String>,
     /// When the commit was made, in seconds since 1970.
     pub(super) time: i64,
 }
@@ -283,7 +287,9 @@ impl Repository {
             author: None,
             email: None,
             date: None,
+            committed: None,
             subject: String::new(),
+            local: None,
             time: i64::MAX,
         });
         if let Some((_, history)) = self.file_list.get_mut(file.0 as usize) {
@@ -550,8 +556,9 @@ impl Repository {
 
     /// Commits with author and subject, and with the ids behind each one.
     fn read_commits(&mut self, options: &[&str]) -> Result<Vec<(ReadCommit, Vec<CommitId>)>> {
-        const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
-        let mut arguments = vec!["rev-list", "--encoding=UTF-8", FORMAT];
+        const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%cI%x00%cd%x00%aN%x00%aE%x00%s";
+        const LOCAL: &str = "--date=format-local:%Y-%m-%d %H:%M";
+        let mut arguments = vec!["rev-list", "--encoding=UTF-8", LOCAL, FORMAT];
         arguments.extend(options);
         let arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
         let answer = self.git.run(&arguments)?;
@@ -570,6 +577,8 @@ impl Repository {
                 id: id.to_string(),
                 time,
                 date: known(field(), "%aI"),
+                committed: known(field(), "%cI"),
+                local: known(field(), "%cd"),
                 author: known(field(), "%aN"),
                 email: known(field(), "%aE"),
                 subject: field().to_string(),
