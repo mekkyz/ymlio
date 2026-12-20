@@ -3,8 +3,9 @@
 use super::*;
 use ymlio_core::{Editor, ReadAs, SetOptions, SplitOptions, parse};
 
-/// The pieces `{{ }}`, `{% %}` and `{# #}` in their order, found without the library.
-fn actions(text: &str) -> Vec<&str> {
+/// The pieces `{{ }}`, `{% %}` and `{# #}` in their order, found without the library. `None` if one of them is never closed,
+/// because no program can use such a template.
+fn actions(text: &str) -> Option<Vec<&str>> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(start) = text[at..].find(['{']).map(|start| at + start) {
@@ -22,15 +23,10 @@ fn actions(text: &str) -> Vec<&str> {
         let length = text[start..]
             .find(end)
             .filter(|length| !text[start + 2..start + length].contains(opener));
-        let Some(length) = length else {
-            // it is never closed, so it is no action
-            at = start + 2;
-            continue;
-        };
-        at = start + length + 2;
+        at = start + length? + 2;
         found.push(&text[start..at]);
     }
-    found
+    Some(found)
 }
 
 /// One value of a template is set or deleted, or a part is edited.
@@ -39,7 +35,8 @@ pub fn templates(input: &[u8]) {
         return;
     };
     let tree = parse(text);
-    if !tree.is_template() || !tree.problems().is_empty() {
+    let before = actions(text);
+    if !tree.is_template() || !tree.problems().is_empty() || before.is_none() {
         return;
     }
     assert!(
@@ -73,7 +70,7 @@ pub fn templates(input: &[u8]) {
         .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
         .text;
     let what = format!("{path} of\n{text:?}\nwith {value:?}\nbecame\n{after:?}");
-    assert_eq!(actions(&after), actions(text), "{what}");
+    assert_eq!(actions(&after), before, "{what}");
     let node = tree.node(target.node);
     assert!(
         !node.has_action || (how / 3) % 4 == 1,
