@@ -4,10 +4,15 @@ use super::page::{Line, Page};
 use crate::change::Edit;
 use crate::find::plural;
 use crate::lines::spaces;
+use crate::problem::Problem;
 use crate::text::Span;
+use std::rc::Rc;
+
+/// Finds a mistake in one line and repairs it.
+type Repair = Rc<dyn Fn(&Line) -> Option<Attempt>>;
 
 /// A small change with the mistake that it would repair.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Attempt {
     /// The place of the mistake.
     pub at: usize,
@@ -19,6 +24,8 @@ pub(super) struct Attempt {
     pub cost: u32,
     changes: Vec<Edit>,
     moves: Vec<Move>,
+    /// The same mistake is repaired on all lines.
+    everywhere: Option<Repair>,
 }
 
 /// Lines that go from one column to another one. Their edits are only made when somebody tries them.
@@ -46,6 +53,7 @@ impl Attempt {
             cost,
             changes: Vec::new(),
             moves: Vec::new(),
+            everywhere: None,
         }
     }
 
@@ -54,8 +62,13 @@ impl Attempt {
         self
     }
 
-    /// All changes to the text.
+    /// All changes to the text of a page.
     pub(super) fn edits(&self, page: &Page) -> Vec<Edit> {
+        if let Some(repair) = &self.everywhere {
+            return same_mistakes(page, repair, self.code)
+                .flat_map(|same| same.changes)
+                .collect();
+        }
         let mut edits = self.changes.clone();
         for Move { first, last, from, to } in &self.moves {
             let lines = page.lines.get(*first..=*last).unwrap_or_default();
@@ -65,6 +78,20 @@ impl Attempt {
             }));
         }
         edits
+    }
+
+    /// True if lines far away have to be repaired too.
+    pub(super) fn is_everywhere(&self) -> bool {
+        self.everywhere.is_some()
+    }
+
+    /// What is wrong, for a repair with so many changes.
+    pub(super) fn cause(&self, count: usize) -> Problem {
+        let mut message = self.message.clone();
+        if self.is_everywhere() && count > 1 {
+            message.push_str(&format!(", here and on {}", plural(count - 1, "more line")));
+        }
+        Problem::new(self.code, message, self.hint.clone())
     }
 
     /// Takes a piece of the text out and puts another one there.
@@ -93,29 +120,29 @@ impl<'text> Attempts<'_, 'text> {
     }
 
     /// Adds the attempt for one line, and another one that repairs the same mistake on all lines.
-    pub(super) fn add_everywhere(&mut self, number: usize, repair: impl Fn(&Line<'text>) -> Option<Attempt>) {
-        const MOST_LINES: usize = 5000;
+    pub(super) fn add_everywhere(&mut self, number: usize, repair: impl Fn(&Line) -> Option<Attempt> + 'static) {
         let Some(line) = self.page.line(number) else { return };
         let Some(attempt) = repair(&line) else { return };
-        let mut all = attempt.clone();
-        all.changes.clear();
-        let lines = self.page.lines.iter().filter(|line| !line.is_block_text);
-        let mut count = 0;
-        for same in lines.filter_map(&repair).filter(|same| same.code == attempt.code) {
-            if count == 0 {
-                all.at = same.at;
-                all.message = same.message;
-                all.hint = same.hint;
-            }
-            all.changes.extend(same.changes);
-            count += 1;
+        let repair: Repair = Rc::new(repair);
+        let mut same = same_mistakes(self.page, &repair, attempt.code);
+        if let (Some(first), Some(_)) = (same.next(), same.next()) {
+            self.list.push(Attempt {
+                cost: attempt.cost + 2,
+                everywhere: Some(Rc::clone(&repair)),
+                ..first
+            });
         }
         self.list.push(attempt);
-        if (2..=MOST_LINES).contains(&count) {
-            let others = plural(count - 1, "more line");
-            all.message.push_str(&format!(", here and on {others}"));
-            all.cost += 2;
-            self.list.push(all);
-        }
     }
+}
+
+fn same_mistakes<'page>(
+    page: &'page Page,
+    repair: &'page Repair,
+    code: &'static str,
+) -> impl Iterator<Item = Attempt> + 'page {
+    let lines = page.lines.iter().filter(|line| !line.is_block_text);
+    lines
+        .filter_map(|line| repair(line))
+        .filter(move |same| same.code == code)
 }

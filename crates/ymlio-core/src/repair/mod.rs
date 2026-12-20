@@ -10,16 +10,15 @@ mod no_yaml;
 mod oddness;
 mod page;
 mod quotes;
+mod search;
+mod window;
 
-use crate::change::{Edit, apply};
 use crate::parser::{Options, parse_with};
 use crate::problem::Problem;
-use crate::second_opinion::{SecondOpinion, ask};
-use crate::text::Lines;
 use crate::tree::{TokenKind, Tree};
 use attempt::{Attempt, Attempts};
-use oddness::oddness;
 use page::Page;
+use search::Search;
 
 /// A small change after which the whole text can be read. It is only a guess.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -30,23 +29,6 @@ pub struct Repair {
     /// The whole text after the repair.
     pub text: String,
 }
-
-/// At most so many repairs are shown.
-const MOST_REPAIRS: usize = 3;
-/// At most so many mistakes are repaired, one after the other.
-const MOST_STEPS: usize = 5;
-/// So many unfinished repairs are followed at the same time.
-const MOST_PATHS: usize = 3;
-/// At most so many changes are tried for one text.
-const MOST_TRIES: usize = 1500;
-/// At most so many of them for one mistake.
-const MOST_TRIES_OF_ONE: usize = 450;
-/// At most so many bytes are read for one text, so that large files do not take long.
-const MOST_BYTES: usize = 48 << 20;
-/// A repair that is so much less likely than the best one is not shown.
-const MOST_DISTANCE: u32 = 90;
-/// Above this cost it is worth looking for a better repair with one step more.
-const DOUBTFUL: u32 = 190;
 
 impl Tree<'_> {
     /// At most three repairs of a text with a mistake, the best one first. Empty if the text has no mistake, if no small
@@ -93,187 +75,6 @@ fn first_mistake(tree: &Tree) -> Option<Mistake> {
         code: problem.code,
         stop: unread.map_or(at, |token| token.span.start as usize).max(at),
     })
-}
-
-/// A text after some steps.
-#[derive(Clone)]
-struct Path {
-    text: String,
-    steps: Vec<Step>,
-    cost: u32,
-}
-
-#[derive(Clone)]
-struct Step {
-    cause: Problem,
-    /// The place in the text before this step.
-    at: usize,
-    edits: Vec<Edit>,
-}
-
-struct Search<'text> {
-    original: &'text str,
-    tries: usize,
-    bytes: usize,
-    done: Vec<Path>,
-}
-
-impl<'text> Search<'text> {
-    fn new(original: &'text str) -> Search<'text> {
-        Search {
-            original,
-            tries: MOST_TRIES,
-            bytes: MOST_BYTES,
-            done: Vec::new(),
-        }
-    }
-
-    fn run(mut self) -> Vec<Repair> {
-        let mut paths = vec![Path {
-            text: self.original.to_string(),
-            steps: Vec::new(),
-            cost: 0,
-        }];
-        for _ in 0..MOST_STEPS {
-            let mut next = Vec::new();
-            for path in &paths {
-                next.append(&mut self.go_on(path));
-            }
-            let best = self.done.iter().map(|path| path.cost).min();
-            if best.is_some_and(|best| best < DOUBTFUL + self.usual_oddness()) {
-                break;
-            }
-            next.sort_by_key(|(order, _)| *order);
-            next.dedup_by(|one, two| one.1.text == two.1.text);
-            paths = next.into_iter().map(|(_, path)| path).take(MOST_PATHS).collect();
-            if paths.is_empty() {
-                break;
-            }
-        }
-        self.finish()
-    }
-
-    /// What every repair of this text has in common.
-    fn usual_oddness(&self) -> u32 {
-        self.done
-            .iter()
-            .map(|path| oddness(&read(&path.text)))
-            .min()
-            .unwrap_or(0)
-    }
-
-    /// Tries all changes for the next mistake. Complete repairs go to the others, the rest is returned with an order.
-    fn go_on(&mut self, path: &Path) -> Vec<(i64, Path)> {
-        let tree = read(&path.text);
-        let Some(mistake) = first_mistake(&tree) else {
-            return Vec::new();
-        };
-        let page = Page::new(&tree);
-        let (line, stop) = (page.line_of(mistake.at) + 1, page.line_of(mistake.stop) + 1);
-        let mut next = Vec::new();
-        for attempt in attempts(&page, &mistake).into_iter().take(MOST_TRIES_OF_ONE) {
-            if self.tries == 0 || self.bytes < path.text.len() {
-                break;
-            }
-            let edits = attempt.edits(&page);
-            let Ok(text) = apply(&path.text, &edits) else { continue };
-            self.tries -= 1;
-            self.bytes -= path.text.len();
-            if text == path.text {
-                continue;
-            }
-            let tree = read(&text);
-            let mut step = Step {
-                cause: Problem::new(attempt.code, attempt.message, attempt.hint),
-                at: attempt.at,
-                edits,
-            };
-            step.edits.sort_by_key(|edit| edit.span);
-            let step_at = step.at;
-            let steps = path.steps.iter().cloned().chain([step]).collect();
-            let cost = path.cost + attempt.cost;
-            let Some(new) = first_mistake(&tree) else {
-                let cost = cost + oddness(&tree);
-                self.done.push(Path { text, steps, cost });
-                continue;
-            };
-            let lines = Lines::new(&text);
-            let (new_line, new_stop) = (lines.line(new.at), lines.line(new.stop));
-            let is_further = new_line > line && new_stop >= stop && new_line > lines.line(step_at);
-            if is_further || new_stop > stop + 1 {
-                let gain = (new_line.saturating_sub(line) + new_stop.saturating_sub(stop)).min(80);
-                next.push((
-                    i64::from(cost) - i64::try_from(gain).unwrap_or(0),
-                    Path { text, steps, cost },
-                ));
-            }
-        }
-        next
-    }
-
-    fn finish(mut self) -> Vec<Repair> {
-        self.done.sort_by_key(|path| path.cost);
-        let mut repairs: Vec<Repair> = Vec::new();
-        let mut best = None;
-        for path in self.done {
-            if repairs.len() == MOST_REPAIRS || best.is_some_and(|best| path.cost > best + MOST_DISTANCE) {
-                break;
-            }
-            let causes = causes(self.original, path.steps);
-            let is_known = repairs
-                .iter()
-                .any(|known| known.text == path.text || causes.len() > 1 && known.causes.first() == causes.first());
-            if is_known || !is_read_by_others(&path.text) {
-                continue;
-            }
-            best.get_or_insert(path.cost);
-            repairs.push(Repair {
-                causes,
-                text: path.text,
-            });
-        }
-        repairs
-    }
-}
-
-/// Other programs have to read the repaired text too. Templates are no YAML for them.
-fn is_read_by_others(text: &str) -> bool {
-    let tree = read(text);
-    tree.is_template() || matches!(ask(&tree), Ok(SecondOpinion::Agrees | SecondOpinion::NotAsked))
-}
-
-/// The mistakes with their places in the original text.
-fn causes(original: &str, steps: Vec<Step>) -> Vec<Problem> {
-    let lines = Lines::new(original);
-    let mut earlier: Vec<Vec<Edit>> = Vec::new();
-    let mut causes = Vec::new();
-    for step in steps {
-        let at = earlier.iter().rev().fold(step.at, |at, edits| before_edits(edits, at));
-        causes.push(step.cause.at(lines.place(original, at)));
-        earlier.push(step.edits);
-    }
-    causes.sort_by_key(|cause| cause.place.map(|place| place.offset));
-    causes
-}
-
-/// Where a place was before some edits, which are in the order of the text.
-fn before_edits(edits: &[Edit], at: usize) -> usize {
-    let mut place = at;
-    for edit in edits {
-        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-        if place < start {
-            break;
-        }
-        place = if place < start + edit.text.len() {
-            start
-        } else {
-            place - edit.text.len() + (end - start)
-        };
-        if place < end {
-            break;
-        }
-    }
-    place
 }
 
 /// All changes that are worth a try for one mistake, the most likely one first.
