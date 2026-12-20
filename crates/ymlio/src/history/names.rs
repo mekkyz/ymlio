@@ -231,7 +231,7 @@ impl Names {
                 Step::Entry(field, name) => shown.push_str(&show_entry(field, self.text(name))),
                 Step::Number(number) => shown.push_str(&format!("[{number}]")),
                 Step::Missing(..) => shown.push_str("[?]"),
-                Step::Again(number) => shown.push_str(&format!(" (key number {number})")),
+                Step::Again(number) => shown.push_str(&format!("{AGAIN}{number})")),
                 Step::Comment => {}
             }
         }
@@ -266,6 +266,14 @@ fn quote_if_needed(name: &str) -> String {
     }
 }
 
+/// Stands behind a key that is there again.
+const AGAIN: &str = " (key number ";
+
+/// Only the history knows such a path.
+pub(crate) fn has_key_number(path: &str) -> bool {
+    matches!(find_entry(path, path), Ok(Some(_))) && path.contains(AGAIN)
+}
+
 /// One step of a path that somebody typed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Wanted {
@@ -273,6 +281,8 @@ pub(super) enum Wanted {
     /// A position in a list.
     Number(usize),
     Entry(Field, String),
+    /// One of several same keys, but not the last one.
+    Again(u32),
 }
 
 impl Wanted {
@@ -281,7 +291,7 @@ impl Wanted {
         match self {
             Wanted::Key(key) => key.parse::<usize>().is_ok(),
             Wanted::Number(_) => true,
-            Wanted::Entry(..) => false,
+            Wanted::Entry(..) | Wanted::Again(_) => false,
         }
     }
 }
@@ -331,7 +341,7 @@ struct FoundEntry {
     wanted: Wanted,
 }
 
-/// The next `[name=...]`, `[id=...]` or `[NAME=]` outside of quotes, in the rest of a path.
+/// The next `[name=...]`, `[id=...]`, `[NAME=]` or ` (key number 1)` outside of quotes, in the rest of a path.
 fn find_entry(path: &str, text: &str) -> Result<Option<FoundEntry>> {
     let mut is_quoted = false;
     let mut characters = text.char_indices();
@@ -341,6 +351,19 @@ fn find_entry(path: &str, text: &str) -> Result<Option<FoundEntry>> {
                 characters.next();
             }
             '"' => is_quoted = !is_quoted,
+            ' ' if !is_quoted => {
+                let behind = text.get(start..).and_then(|text| text.strip_prefix(AGAIN));
+                let number = behind
+                    .and_then(|behind| behind.split_once(')'))
+                    .map(|(number, _)| number);
+                if let Some((digits, number)) = number.and_then(|digits| Some((digits, digits.parse().ok()?))) {
+                    return Ok(Some(FoundEntry {
+                        start,
+                        end: start + AGAIN.len() + digits.len() + 1,
+                        wanted: Wanted::Again(number),
+                    }));
+                }
+            }
             '[' if !is_quoted => {
                 let inside = text.get(start + 1..).unwrap_or_default();
                 if let Some((wanted, length)) = read_entry(inside) {
@@ -459,6 +482,11 @@ mod tests {
                 vec![key("a"), entry(Field::Name, "x ] \"y\""), key("b")],
             ),
             (r#""a[name=b]".c"#, vec![key("a[name=b]"), key("c")]),
+            (
+                r#"web."a b" (key number 2).c"#,
+                vec![key("web"), key("a b"), Wanted::Again(2), key("c")],
+            ),
+            ("a (key number x)", vec![key("a (key number x)")]),
         ] {
             assert_eq!(read_path(text).unwrap(), expected, "{text}");
         }

@@ -3,7 +3,7 @@
 use super::{Entry, Group, json_format, option, path_word, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::history::{Layout, Request, history, to_json, to_text};
+use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
 use crate::output::{Ink, is_person_reading, print_bytes, say, say_note};
 use crate::places::{Choice, Named, Wanted};
@@ -23,7 +23,9 @@ newest one first. Commits that only sorted, indented or quoted in another way ar
 left out. It goes on if a key or the file had another name before, and if the
 value came from another YAML file. These steps are guesses, and each one says so.
 
-Without PATH, each value of the file is listed with its last change.
+Without PATH, each value of the file is listed with its last change. A value that
+was removed is not in this list. With '' as PATH, every change of the whole file
+is listed.
 
 The history is read with the program git. Nothing is changed.",
     usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
@@ -31,7 +33,8 @@ The history is read with the program git. Nothing is changed.",
   ymlio log compose.yml services.web.image
   ymlio log compose.yml:4
   ymlio log compose.yml
-  ymlio log compose.yml services --since '2 weeks ago' --patch",
+  ymlio log compose.yml services --since '2 weeks ago' --patch
+  ymlio log compose.yml '' --since yesterday",
     define,
     run,
 };
@@ -63,6 +66,7 @@ fn run(call: &Call) -> Result<Answer> {
     let path = call.value("path");
     let wanted = match (named.line, &path) {
         (None, None) => None,
+        (None, Some(path)) if has_key_number(path) => None,
         _ => Some(Wanted::of(call, &word, &named)?),
     };
     let mut request = Request {
@@ -87,7 +91,9 @@ fn run(call: &Call) -> Result<Answer> {
             request.document = Some((document + 1).to_string());
         }
     }
-    let report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    let mut report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    let removed = explain_removed(call, &report);
+    report.notes.extend(removed);
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);
@@ -104,6 +110,18 @@ fn run(call: &Call) -> Result<Answer> {
     }
     report.notes.iter().for_each(say_note);
     Ok(Answer::Fine)
+}
+
+fn explain_removed(call: &Call, report: &Report) -> Option<String> {
+    let (values, them) = match report.removed {
+        0 => return None,
+        1 => ("1 value was".to_string(), "it"),
+        count => (format!("{count} values were"), "them"),
+    };
+    Some(format!(
+        "{values} removed in this time, {} shows {them}",
+        call.with("''")
+    ))
 }
 
 fn read_number(number: &str) -> Result<usize> {

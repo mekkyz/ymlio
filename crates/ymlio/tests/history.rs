@@ -4362,6 +4362,75 @@ fn recent_changes_have_a_time_of_day() {
 }
 
 #[test]
+fn the_list_says_that_values_were_removed() {
+    let repository = Repository::new("removed-note");
+    let text = "web:\n  memory: 64Mi\n  env:\n    MODE: live\n    LEVEL: info\nold: 1\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    repository.commit("Bob", "no old", &[("a.yml", &text.replace("old: 1\n", ""))]);
+    repository.commit(
+        "Cora",
+        "less",
+        &[(
+            "a.yml",
+            "web:\n  memory: 32Mi\n  env:\n    MODE: live\n    LEVEL: info\n",
+        )],
+    );
+    repository.commit("Dora", "tidy up", &[("a.yml", "web:\n  memory: 32Mi\n")]);
+    let removed = |since: Option<&str>, path: Option<&str>| {
+        let asked = Request {
+            file: repository.path("a.yml"),
+            path: path.map(str::to_string),
+            since: since.map(str::to_string),
+            ..Request::default()
+        };
+        history(&asked).unwrap().removed
+    };
+    assert_eq!(removed(Some("2026-01-04"), None), 2);
+    assert_eq!(removed(Some("2026-01-03"), None), 3);
+    assert_eq!(removed(Some("2026-01-06"), None), 0);
+    assert_eq!((removed(None, None), removed(Some("2026-01-04"), Some("web"))), (0, 0));
+    let file = repository.path("a.yml");
+    let output = log_program().args([&file, "--since", "2026-01-04"]).output().unwrap();
+    let note = String::from_utf8_lossy(&output.stderr).into_owned();
+    let command = format!("ymlio log {file} --since 2026-01-04 ''");
+    let expected = format!("note: 2 values were removed in this time, {command} shows them\n");
+    assert_eq!(note, expected);
+    let output = log_program()
+        .args([&file, "--since", "2026-01-04", ""])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("web.env  a map with 2 values"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn a_shown_path_can_be_typed() {
+    let repository = Repository::new("typed-again");
+    let text = |one: &str| format!("\"my web\":\n  image: {one}\n  port: 80\n  image: nginx:2\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("nginx:1"))]);
+    repository.commit("Bob", "second", &[("a.yml", &text("nginx:3"))]);
+    let shown = history(&Request {
+        file: repository.path("a.yml"),
+        ..Request::default()
+    });
+    let shown = shown.unwrap().changes;
+    let path = r#""my web".image (key number 1)"#;
+    assert_eq!(shown[0].place.path, path);
+    let expected = [
+        format!("Bob changed {path}: nginx:1 -> nginx:3"),
+        format!("Alice added {path}: nginx:1"),
+    ];
+    assert_eq!(lines(&ask(&repository, "a.yml", path)), expected);
+    let output = log_program().arg(repository.path("a.yml")).arg(path).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let wrong = history(&request(&repository, "a.yml", "\"my web\".port (key number 1)")).unwrap_err();
+    assert_eq!(wrong.code, "no-such-key");
+    assert!(wrong.message.contains("no other key with the number 1"), "{wrong}");
+}
+
+#[test]
 fn another_spelling_of_the_same_value_is_no_change() {
     let repository = Repository::new("spelling");
     let first = "a: False\nb: ~\nc: 1.0\nd: 0x1F\ne: yes\nf: 1\ng: 1_000\n";
@@ -4383,6 +4452,50 @@ fn another_spelling_of_the_same_value_is_no_change() {
     let report = ask(&repository, "a.yml", "c");
     let new = report.changes[0].new.as_ref().unwrap();
     assert_eq!((new.value.as_deref(), new.type_name.as_str()), (Some("1.0"), "float"));
+}
+
+#[test]
+fn a_typing_mistake_gets_the_similar_key_as_a_tip() {
+    let repository = Repository::new("mistyped");
+    let names = [
+        "init",
+        "api",
+        "worker",
+        "beat",
+        "web",
+        "cache",
+        "proxy",
+        "queue",
+        "db_postgres",
+    ];
+    let services = names.map(|name| format!("  {name}:\n    image: {name}:1\n"));
+    let text = format!(
+        "services:\n{}steps:\n  - name: build\n    run: make\n",
+        services.concat()
+    );
+    repository.commit("Alice", "first", &[("a.yml", &text)]);
+    let hint = |path: &str| history(&request(&repository, "a.yml", path)).unwrap_err().hint;
+    for (typed, meant) in [
+        ("services.db_postgress.image", "services.db_postgres.image"),
+        ("services.db_postgress", "services.db_postgres"),
+        ("services.worker.imgae", "services.worker.image"),
+        ("services.workr.ports", "services.worker"),
+        ("steps[name=biuld].run", "steps[name=build].run"),
+    ] {
+        assert_eq!(hint(typed), format!("did you mean {meant}"), "{typed}");
+    }
+    assert!(
+        hint("services.something").starts_with("there is services.init"),
+        "{}",
+        hint("services.something")
+    );
+    // today there is no file that another part of the program could look at
+    repository.delete("a.yml");
+    repository.commit("Bob", "away", &[]);
+    assert_eq!(
+        hint("services.db_postgress.image"),
+        "did you mean services.db_postgres.image"
+    );
 }
 
 #[test]
@@ -4495,4 +4608,27 @@ fn the_main_line_is_followed_also_if_it_is_merged_into_a_branch() {
     ];
     assert_eq!(overview(&repository, "a.yml"), expected);
     expect_list_like_paths(&repository, "a.yml");
+}
+
+/// The part around a value got another name, but at the place of the value is something else now.
+#[test]
+fn a_removed_value_did_not_go_where_something_else_is() {
+    let repository = Repository::new("went-nowhere");
+    let text = |name: &str, step: &str| {
+        let keys = ["image", "host", "user", "mail"].map(|key| format!("  {key}: {key}-1\n"));
+        format!(
+            "{name}:\n{}  steps:\n    - first one\n    - {step}\n    - third one\n",
+            keys.concat()
+        )
+    };
+    repository.commit("Alice", "first", &[("a.yml", &text("web", "second one"))]);
+    repository.commit(
+        "Bob",
+        "new name",
+        &[("a.yml", &text("front", "{run: make, with: care}"))],
+    );
+    let step = ask(&repository, "a.yml", "web.steps[1]");
+    assert_eq!(lines(&step)[0], "Bob removed web.steps[1]: second one");
+    let image = ask(&repository, "a.yml", "web.image");
+    assert_eq!(lines(&image)[0], "Bob removed web.image: image-1 to a.yml front.image");
 }
