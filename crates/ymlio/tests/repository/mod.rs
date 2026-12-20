@@ -89,6 +89,11 @@ impl Repository {
         check(arguments, self.try_git(arguments))
     }
 
+    /// The last commit as the notes name it.
+    pub(crate) fn newest(&self) -> String {
+        self.git(&["rev-parse", "--short=8", "HEAD"]).trim().to_string()
+    }
+
     pub(crate) fn set_day(&self, day: u32) {
         self.day.set(day);
     }
@@ -224,6 +229,18 @@ impl Repository {
     pub(crate) fn remove_object(&self, id: &str) {
         let (folder, name) = id.split_at(2);
         std::fs::remove_file(self.folder.join(".git/objects").join(folder).join(name)).unwrap();
+    }
+
+    /// `ymlio log` in a folder of the repository: its exit code, its output and its messages.
+    pub(crate) fn log(&self, folder: &str, arguments: &[&str]) -> (Option<i32>, String, String) {
+        let mut command = log_program();
+        let output = command
+            .args(arguments)
+            .current_dir(self.folder.join(folder))
+            .output()
+            .unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (output.status.code(), text(output.stdout), text(output.stderr))
     }
 
     /// The ids are other ones in each run of a changed test.
