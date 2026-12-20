@@ -2,22 +2,9 @@
 
 use std::ffi::CStr;
 use std::mem::MaybeUninit;
+use crate::held::{Judge, LEAVE, Step, steps, yaml as read_yaml};
 use unsafe_libyaml as yaml;
-use ymlio_core::{Kind, Style, Tree, Visit};
-
-/// What a node or the end of a collection holds.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Step {
-    pub kind: Option<Kind>,
-    pub value: String,
-    pub style: Option<Style>,
-    pub anchor: Option<String>,
-    pub tag: Option<String>,
-    /// The first byte, with anchor and tag.
-    pub start: usize,
-}
-
-const LEAVE: Step = Step { kind: None, value: String::new(), style: None, anchor: None, tag: None, start: 0 };
+use ymlio_core::{Kind, Style, Tree};
 
 /// All documents as libyaml reads them, or `None` if it refuses the text.
 pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
@@ -32,7 +19,6 @@ pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
         let parser = parser.assume_init_mut();
         // without an encoding it skips the mark at the start, but does not count it
         yaml::yaml_parser_set_input_string(parser, text.as_ptr(), text.len() as u64);
-        
         let mut is_fine = true;
         loop {
             let mut event = MaybeUninit::<yaml::yaml_event_t>::uninit();
@@ -118,27 +104,28 @@ fn collection(kind: Kind, is_flow: bool, anchor: Option<String>, tag: Option<Str
     Step { kind: Some(kind), value: String::new(), style, anchor, tag, start }
 }
 
-/// The documents as our parser reads them, in the form of libyaml.
-pub fn ours(tree: &Tree) -> Vec<Vec<Step>> {
-    let steps = |root| tree.walk(root).map(|visit| {
-        let Visit::Enter(id) = visit else { return LEAVE };
-        let node = tree.node(id);
-        Step {
-            kind: Some(node.kind),
-            value: tree.value(id).into_owned(),
-            style: Some(if node.style == Style::Empty { Style::Plain } else { node.style }),
-            anchor: tree.anchor(id).map(String::from),
-            tag: tree.explicit_tag(id),
-            start: node.outer_start as usize,
-        }
-    });
-    tree.documents().iter().map(|document| document.root.into_iter().flat_map(steps).collect()).collect()
+const OTHER_IN_YAML11: [&str; 6] =
+    ["old-line-break", "unusual-anchor-name", "mark-in-brackets", "empty-key-in-brackets", "late-byte-order-mark", "text-without-indentation"];
+
+/// True if the rules of libyaml are known to be others for this text.
+pub fn has_other_rules(tree: &Tree) -> bool {
+    let has_remark = tree.remarks().iter().any(|remark| OTHER_IN_YAML11.contains(&remark.code));
+    // the official test suite wants something else than libyaml for blanks at the very end of a block of text
+    let is_disputed = tree.text().ends_with([' ', '\t']);
+    // a text of C ends at a zero byte, which a tag can have as %00
+    // behind anything but a plain value it refuses an empty line with a tab
+    let mut lines = tree.text().split(['\n', '\r']);
+    let has_tab = lines.any(|line| line.contains('\t') && line.trim_matches([' ', '\t']).is_empty());
+    has_remark || is_disputed || has_tab || tree.text().contains("%00")
 }
+
+/// libyaml as a judge.
+pub const JUDGE: Judge = Judge { read, has_other_rules: |text| has_other_rules(&read_yaml(text)) };
 
 /// The first thing that both read differently, `None` if libyaml refuses the text.
 pub fn difference(tree: &Tree) -> Option<String> {
     let theirs = read(tree.text())?;
-    let ours = ours(tree);
+    let ours = steps(tree);
     if ours.len() != theirs.len() {
         return Some(format!("{} documents, libyaml has {}", ours.len(), theirs.len()));
     }

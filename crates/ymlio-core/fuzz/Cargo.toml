@@ -1,6 +1,6 @@
 [package]
 name = "ymlio-core-fuzz"
-description = "Random texts for the parser, with two other parsers as judges"
+description = "Random texts for every promise, with two other parsers as judges"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -48,6 +48,48 @@ bench = false
 [[bin]]
 name = "repairs"
 path = "fuzz_targets/repairs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "data"
+path = "fuzz_targets/data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "circle"
+path = "fuzz_targets/circle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "set"
+path = "fuzz_targets/set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "delete"
+path = "fuzz_targets/delete.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "changed_templates"
+path = "fuzz_targets/changed_templates.rs"
 test = false
 doc = false
 bench = false

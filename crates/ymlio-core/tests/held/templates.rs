@@ -1,0 +1,100 @@
+//! The code of a template stays as it is, whatever is changed around it.
+
+use super::*;
+use ymlio_core::{Editor, ReadAs, SetOptions, SplitOptions, parse};
+
+/// The pieces `{{ }}`, `{% %}` and `{# #}` in their order, found without the library.
+fn actions(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find(['{']).map(|start| at + start) {
+        let end = match text.as_bytes().get(start + 1) {
+            Some(b'{') => "}}",
+            Some(b'%') => "%}",
+            // only Jinja has comments like this, in a Helm chart it is a usual text
+            Some(b'#') if text.contains("{%") => "#}",
+            _ => {
+                at = start + 1;
+                continue;
+            }
+        };
+        let opener = &text[start..start + 2];
+        let length = text[start..]
+            .find(end)
+            .filter(|length| !text[start + 2..start + length].contains(opener));
+        let Some(length) = length else {
+            // it is never closed, so it is no action
+            at = start + 2;
+            continue;
+        };
+        at = start + length + 2;
+        found.push(&text[start..at]);
+    }
+    found
+}
+
+/// One value of a template is set or deleted, or a part is edited.
+pub fn templates(input: &[u8]) {
+    let Some(([which, how], [value, text])) = parts::<2, 2>(input) else {
+        return;
+    };
+    let tree = parse(text);
+    if !tree.is_template() || !tree.problems().is_empty() {
+        return;
+    }
+    assert!(
+        tree.plan_split(&SplitOptions::default()).is_err(),
+        "a template was split: {text:?}"
+    );
+    let Ok(mut editor) = Editor::new(&tree) else { return };
+    let all = targets(&tree);
+    let Some(target) = all.get(which % all.len().max(1)) else {
+        return;
+    };
+    let read_as = [ReadAs::LikeBefore, ReadAs::Text, ReadAs::Yaml][how % 3];
+    let options = SetOptions {
+        read_as,
+        creates_path: how / 12 > 0,
+    };
+    let path = &target.path;
+    let is_done = match (how / 3) % 4 {
+        0 => editor.set(target.document, path, value, options),
+        1 => editor.set(target.document, &path.join(PathStep::Key("new".into())), value, options),
+        2 => editor.delete(target.document, path),
+        _ => editor.replace(target.document, path, value),
+    }
+    .is_ok();
+    if !is_done {
+        assert_eq!(editor.text(), text, "a refused step has changed something");
+        return;
+    }
+    let after = editor
+        .finish()
+        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
+        .text;
+    let what = format!("{path} of\n{text:?}\nwith {value:?}\nbecame\n{after:?}");
+    assert_eq!(actions(&after), actions(text), "{what}");
+    let node = tree.node(target.node);
+    assert!(
+        !node.has_action || (how / 3) % 4 == 1,
+        "code in a value was changed, {what}"
+    );
+    let after_tree = parse(&after);
+    assert!(after_tree.problems().is_empty(), "{what}");
+    none_is_lost(&lines_with_actions(text), &lines_with_actions(&after), &what);
+    if (how / 3) % 4 == 0 {
+        let (before, behind) = lines_around(text, 0, node.span.end as usize);
+        let is_kept = after.starts_with(before) && after.ends_with(behind);
+        assert!(is_kept, "another line changed, {what}");
+    }
+}
+
+/// Lines that are only code stay whole, with the spaces in front of them.
+fn lines_with_actions(text: &str) -> Vec<String> {
+    let lines = text.split(['\n', '\r']);
+    let is_code = |line: &&str| {
+        let line = line.trim();
+        line.starts_with("{{") && line.ends_with("}}") && !line[2..line.len() - 2].contains("}}")
+    };
+    lines.filter(is_code).map(str::to_string).collect()
+}
