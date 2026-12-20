@@ -212,19 +212,23 @@ impl WrittenOut {
     /// The data of a value with all aliases written out, in the order of the text. `None` if it becomes very large or if an
     /// alias leads nowhere.
     pub fn read(&mut self, value: &Value) -> Option<String> {
+        self.read_all(value, &mut Vec::new(), &mut Vec::new())
+    }
+
+    /// The same for every value in it. Each one is read once, because an anchor can be there again further down.
+    fn read_all(&mut self, value: &Value, place: &mut Vec<usize>, all: &mut AllData) -> Option<String> {
         let tag = value.tag.as_ref().map_or(String::new(), |tag| format!("!<{tag}> "));
+        let mut parts = Vec::new();
+        for (number, below) in value.below.iter().enumerate() {
+            place.push(number);
+            parts.push(self.read_all(below, place, all)?);
+            place.pop();
+        }
         let data = match value.kind {
             Kind::Alias => self.anchors.get(&value.text)?.clone(),
             Kind::Scalar => value.meaning(),
-            kind => {
-                let below = value.below.iter().map(|below| self.read(below));
-                let below = below.collect::<Option<Vec<_>>>()?.join(", ");
-                if kind == Kind::Map {
-                    format!("{tag}{{{below}}}")
-                } else {
-                    format!("{tag}[{below}]")
-                }
-            }
+            Kind::Map => format!("{tag}{{{}}}", parts.join(", ")),
+            Kind::List => format!("{tag}[{}]", parts.join(", ")),
         };
         self.size += data.len();
         if self.size > Self::LARGEST {
@@ -233,6 +237,7 @@ impl WrittenOut {
         if let Some(anchor) = &value.anchor {
             self.anchors.insert(anchor.clone(), data.clone());
         }
+        all.push((place.clone(), data.clone()));
         Some(data)
     }
 }
@@ -242,19 +247,8 @@ pub type AllData = Vec<(Vec<usize>, String)>;
 
 /// Each node of a document with its place and its data, aliases written out.
 pub fn all_data(document: &Value) -> Option<AllData> {
-    fn go(value: &Value, place: &mut Vec<usize>, known: &mut WrittenOut, all: &mut AllData) -> Option<()> {
-        for (number, below) in value.below.iter().enumerate() {
-            place.push(number);
-            go(below, place, known, all)?;
-            place.pop();
-        }
-        // a collection is read again after its values, so the anchors in it are known and stay the same
-        let data = known.read(value)?;
-        all.push((place.clone(), data));
-        Some(())
-    }
     let mut all = Vec::new();
-    go(document, &mut Vec::new(), &mut WrittenOut::default(), &mut all)?;
+    WrittenOut::default().read_all(document, &mut Vec::new(), &mut all)?;
     Some(all)
 }
 
