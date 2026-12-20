@@ -1,0 +1,31 @@
+[workspace]
+members = ["crates/ymlio", "crates/ymlio-core"]
+resolver = "3"
+
+[workspace.package]
+version = "1.0.0-dev"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+authors = ["Mostafa Mekky"]
+repository = "https://github.com/mekkyz/ymlio"
+publish = false
+
+[workspace.dependencies]
+ymlio-core = { path = "crates/ymlio-core", version = "1.0.0-dev" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+# A file must never make the program panic, so each exception needs its reason: #[expect(..., reason = "...")]
+[workspace.lints.clippy]
+expect_used = "warn"
+indexing_slicing = "warn"
+panic = "warn"
+string_slice = "warn"
+unreachable = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+overflow-checks = true

@@ -1,0 +1,18 @@
+[package]
+name = "ymlio"
+description = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+keywords = ["yaml", "split", "combine", "cli"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+ymlio-core.workspace = true
+
+[lints]
+workspace = true
