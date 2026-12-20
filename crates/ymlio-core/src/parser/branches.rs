@@ -97,7 +97,7 @@ impl Parser<'_> {
         else {
             return Ok(false);
         };
-        let is_dash = self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
+        let is_dash = self.is_dash(at);
         let around = start.depth.checked_sub(1).and_then(|index| self.frames.get(index));
         let around = around.copied().unwrap_or(Frame::DOCUMENT);
         let is_below_key = is_dash && around.around == Around::BlockMap && margin.spaces == around.column;
@@ -111,7 +111,7 @@ impl Parser<'_> {
             Kind::Scalar | Kind::Alias => false,
         };
         if node.style == Style::Block && is_same_kind {
-            self.go_on_in_column(start, margin.spaces);
+            self.go_on_in_column(start, value, margin.spaces);
             return Ok(false);
         }
         let end = self.actions.get(next).map_or(at, |action| action.start as usize);
@@ -119,9 +119,20 @@ impl Parser<'_> {
     }
 
     /// The open map or list takes its next entries from another column.
-    fn go_on_in_column(&mut self, start: Start, spaces: i64) {
+    fn go_on_in_column(&mut self, start: Start, value: NodeId, spaces: i64) {
         while self.frames.len() > start.depth + 1 {
             self.close_block();
+        }
+        if self.frames.len() == start.depth {
+            // a branch with another shape has closed it
+            let is_map = self.nodes[value].kind == Kind::Map;
+            let around = if is_map { Around::BlockMap } else { Around::BlockList };
+            self.frames.push(Frame {
+                around,
+                node: Some(value),
+                line: self.line,
+                ..Frame::DOCUMENT
+            });
         }
         if self.frame().next == Next::Value {
             self.attach_empty();
@@ -279,6 +290,11 @@ mod tests {
         assert_eq!(leaves(include), [".ports!", ".ports[0]=80"]);
         let text = "a:\n{{- if .x }}\n  one\n{{- else }}\n  b:\n    c: 2 # why\n{{- end }}\nd: 1\n";
         assert_eq!(leaves(text), [".a=one!", ".d=1"]);
+        let three =
+            "a:\n{{ if .x }}\n  b: 1\n{{ else if .y }}\n  []\n{{ else }}\n    c: 2\n    d: 3\n{{ end }}\ne: 4\n";
+        assert_eq!(leaves(three), [".a!", ".a.b=1", ".a.c=2", ".a.d=3", ".e=4"]);
+        let root = "{{ if .x }}\n- 1\n{{ else if .y }}\n{}\n{{ else }}\n- 2\n{{ end }}\n";
+        assert_eq!(leaves(root), ["!", "[0]=1", "[1]=2"]);
         let item = "- {{ if .x }}\n  a: 1\n  {{ else }}\n  [b]\n  {{ end }}\n- c\n";
         assert_eq!(leaves(item), ["[0]!", "[0].a=1", "[1]=c"]);
     }

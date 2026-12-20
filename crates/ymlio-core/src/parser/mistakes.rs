@@ -1,6 +1,6 @@
 //! Typical mistakes of people: what is wrong in words, and how to go on reading.
 
-use super::{Around, Expected, Finding, Frame, Next, Parsed, Parser, Slot, State, is_break, is_space};
+use super::{Around, Expected, Finding, Frame, Next, Parsed, Parser, Slot, State, is_break};
 use crate::find::plural;
 use crate::text::{Span, excerpt, line_start, offset};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
@@ -69,15 +69,13 @@ impl Parser<'_> {
 
     /// Takes tokens back, to read from this place again.
     pub(super) fn go_back(&mut self, at: usize, tokens: usize) {
-        let end = self.position;
         self.tokens.truncate(tokens);
-        self.line -= self.slice(at, end).matches('\n').count().min(self.line - 1);
-        self.line -= self
-            .slice(at, end)
-            .replace("\r\n", "")
-            .matches('\r')
-            .count()
-            .min(self.line - 1);
+        let mut place = at;
+        while place < self.position {
+            let length = self.break_length(place);
+            self.line -= usize::from(length > 0);
+            place += length.max(1);
+        }
         self.position = at;
         self.line_start = line_start(self.text, at);
     }
@@ -141,7 +139,7 @@ impl Parser<'_> {
         let below = self.next_content(end);
         let has_value_below = below.is_some_and(|below| {
             let column = super::column(self.spaces(line_start(self.text, below)));
-            let is_dash = self.byte(below) == Some(b'-') && is_space(self.byte(below + 1));
+            let is_dash = self.is_dash(below);
             column > slot.column || column == slot.column && is_dash && !self.is_below_item(start)
         });
         let finding = match self.why_no_key(start).filter(|_| is_plain) {
@@ -177,7 +175,7 @@ impl Parser<'_> {
         let line = line_start(self.text, start);
         let before = line_start(self.text, self.slice(0, line).trim_end_matches(WHITE).len());
         let spaces = self.spaces(before);
-        let is_dash = self.byte(before + spaces) == Some(b'-') && is_space(self.byte(before + spaces + 1));
+        let is_dash = self.is_dash(before + spaces);
         before < line && spaces == start - line && is_dash
     }
 
@@ -186,7 +184,7 @@ impl Parser<'_> {
         if self.byte(start) != Some(b'-') || self.byte(start + 1) == Some(b'-') {
             return false;
         }
-        let is_item = |at: usize| self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
+        let is_item = |at: usize| self.is_dash(at);
         let before = self.slice(0, line_start(self.text, start)).trim_end_matches(WHITE);
         let before = line_start(self.text, before.len());
         let after = self.next_content(self.line_end(start));
@@ -217,22 +215,19 @@ impl Parser<'_> {
             let hint = "write it on one line, or write \"? \" before it";
             return super::fault(start, "key-over-lines", message, hint);
         }
-        if slot.expected.may_open || slot.expected.is_key {
-            let finding = self.why_no_key(start);
-            if let Some(finding) = finding.filter(|_| slot.expected.is_fresh) {
-                return self.missing_colon_or(node, slot, finding);
-            }
-            let is_item = self.frame().around == Around::BlockList;
-            let finding = self.why_no_key(start);
-            if let Some(finding) = finding.filter(|finding| is_item && finding.code == "no-space-after-colon") {
-                return self.read_as_key(node, slot, finding);
-            }
+        let is_for_key = slot.expected.may_open || slot.expected.is_key;
+        let is_item = self.frame().around == Around::BlockList;
+        let is_cause = |finding: &Finding| {
+            is_for_key && (slot.expected.is_fresh || is_item && finding.code == "no-space-after-colon")
+        };
+        if let Some(finding) = self.why_no_key(start).filter(is_cause) {
+            return self.go_on_after(node, slot, finding);
         }
         let is_further_left = !slot.expected.is_key && super::column(self.spaces(self.line_start)) < slot.column;
         if slot.expected.is_fresh && !is_further_left {
             let message = format!("{first} has no colon, so it and the next line are read as one key");
             let hint = "add a colon after it, or put the whole text in quotes";
-            return self.missing_colon_or(node, slot, Finding::new(start, "key-over-lines", message, hint));
+            return self.go_on_after(node, slot, Finding::new(start, "key-over-lines", message, hint));
         }
         // the value ends on the line before, then this line is wrong by its indentation
         let line = self.slice(start, self.line_start).trim_end_matches(WHITE);
@@ -243,7 +238,7 @@ impl Parser<'_> {
         self.complete_value(node, slot)
     }
 
-    fn missing_colon_or(&mut self, node: NodeId, slot: Slot, finding: Finding) -> Parsed {
+    fn go_on_after(&mut self, node: NodeId, slot: Slot, finding: Finding) -> Parsed {
         if matches!(finding.code, "no-space-after-colon" | "key-over-lines") {
             return self.read_as_key(node, slot, finding);
         }
@@ -285,7 +280,7 @@ impl Parser<'_> {
 
     /// A line starts between the columns of the open maps and lists, or deeper than all of them.
     pub(super) fn wrong_column(&mut self, at: usize, spaces: i64) -> Parsed {
-        let is_dash = self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
+        let is_dash = self.is_dash(at);
         let fits = |frame: &Frame| match frame.around {
             Around::BlockList => is_dash,
             Around::BlockMap => !is_dash && self.starts_with_key(at),
@@ -541,7 +536,7 @@ impl Parser<'_> {
 
     /// How many maps and lists stay open for a line with a tab. The line below tells which of them it belongs to.
     fn depth_of_tab(&self, at: usize) -> Option<usize> {
-        let is_dash = self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
+        let is_dash = self.is_dash(at);
         let wanted = match (is_dash, self.starts_with_key(at)) {
             (true, _) => Around::BlockList,
             (_, true) => Around::BlockMap,

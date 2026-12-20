@@ -16,7 +16,7 @@ pub enum TokenKind {
     Break,
     /// A comment from its `#` to the end of the line.
     Comment,
-    /// Template actions that are no part of a value.
+    /// Template actions that are no part of a value, and branches that are not read.
     Template,
     /// The mark at the start of some files from Windows.
     ByteOrderMark,
