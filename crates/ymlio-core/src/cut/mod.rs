@@ -15,7 +15,7 @@ use crate::lines::{
 };
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::put::{Put, WAYS, edit};
+use crate::put::{Put, WAYS, Way, edit};
 use crate::template;
 use crate::text::{Span, break_length};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
@@ -234,12 +234,12 @@ impl<'p, 't> Cutter<'p, 't> {
                 .map(|(_, target, new)| {
                     let value = self.values.get(target).map_or("", String::as_str);
                     let first = Put::new(&places, *new).edits(value, way);
-                    // not every value can be written this way, braces or the value as it is can still fit
+                    // not every value can be written this way
                     first.or_else(|problem| {
                         if problem.code == "no-way" {
                             Put::new(&places, *new)
-                                .edits(value, WAYS[3])
-                                .or_else(|_| Put::new(&places, *new).edits(value, WAYS[0]))
+                                .edits(value, Way::InBraces)
+                                .or_else(|_| Put::new(&places, *new).edits(value, Way::AsItIs))
                         } else {
                             Err(problem)
                         }

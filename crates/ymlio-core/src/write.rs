@@ -274,8 +274,6 @@ pub(crate) fn independent_tag(tag: &str) -> String {
     written
 }
 
-// ---- JSON
-
 /// In a JSON file new values have to be JSON too.
 pub(crate) fn is_json(places: &Places) -> bool {
     let tree = places.tree;
@@ -337,8 +335,6 @@ fn is_json_number(text: &str) -> bool {
         && part.is_none_or(digits)
         && exponent.is_none_or(|text| digits(text.strip_prefix(['-', '+']).unwrap_or(text)))
 }
-
-// ---- lines
 
 /// Writes a value with one line per entry. `None` if it is nested so deeply that indentation would explode.
 pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {

@@ -136,8 +136,6 @@ struct Work<'w> {
 }
 
 impl Work<'_> {
-    // ---- changed parts
-
     fn replace_parts(&mut self, places: &Places, planned: &Planned) -> Result<()> {
         let mut changed = Vec::new();
         for (index, (file, cut)) in planned.plan.files().iter().zip(&planned.cuts).enumerate() {
@@ -214,8 +212,6 @@ impl Work<'_> {
         }
         Ok(())
     }
-
-    // ---- missing parts
 
     fn remove_parts(&mut self) -> Result<()> {
         let gone = |file: &&PlannedFile| !self.given.contains_key(&file.name);
@@ -320,8 +316,6 @@ impl Work<'_> {
         }
         Ok(())
     }
-
-    // ---- new parts
 
     /// In natural order, so `document-2.yml` before `document-10.yml`.
     fn add_parts(&mut self) -> Result<()> {
@@ -439,8 +433,6 @@ impl Work<'_> {
         self.checked += checked;
         Ok(())
     }
-
-    // ---- the names afterwards
 
     /// Splits the result again and compares the names.
     fn check_names(&mut self) -> Result<()> {
