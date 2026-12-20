@@ -1,13 +1,11 @@
 //! `ymlio patch`: apply a JSON Patch.
 
+use super::changes::finish;
 use super::{Entry, Group, dry_run, file_word, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{print_text, say_notes};
 use crate::places::{Choice, Wanted};
-use crate::preview::Changes;
-use crate::writing::save;
 use clap::Command;
 use ymlio_core::Editor;
 
@@ -49,7 +47,7 @@ fn run(call: &Call) -> Result<Answer> {
     let source = Source::read(call, &name)?;
     let patch = Source::read(call, &patch)?;
     let tree = source.tree()?;
-    // a broken patch is explained as every other file
+    // a broken patch is explained like any other file
     drop(patch.tree()?);
     let (document, _) = choice.one(call, &source, &tree, &Wanted::path(call, "")?)?;
     let mut editor = Editor::new(&tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
@@ -70,16 +68,5 @@ fn run(call: &Call) -> Result<Answer> {
             ..Failure::from(problem).in_file(name)
         }
     })?;
-    say_notes(
-        source.shown_name(),
-        &super::changes::plain_notes(&tree, changed.notes.clone()),
-    );
-    if call.has("dry-run") {
-        Changes::new(&source.text, &changed.text).print(source.shown_name())?;
-    } else if name == STANDARD_INPUT {
-        print_text(&changed.text)?;
-    } else {
-        save(&name, &source.text, &changed.text)?;
-    }
-    Ok(Answer::Fine)
+    finish(&source, &tree, changed, call.has("dry-run"))
 }

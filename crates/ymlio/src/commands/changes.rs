@@ -1,5 +1,6 @@
-//! Changes of values in one file, for `set` and `delete`.
+//! Changes of values, for `set` and `delete`.
 
+use super::many;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
@@ -13,7 +14,6 @@ use ymlio_core::{
     is_go_action, parse,
 };
 
-/// What happens to a value.
 pub(super) enum Work {
     Set { wanted: Wanted, value: String },
     Delete { wanted: Wanted },
@@ -26,7 +26,7 @@ impl Work {
     }
 }
 
-/// Everything that one call wants to change.
+/// What a call wants to change.
 pub(super) struct Request {
     pub(super) steps: Vec<Work>,
     pub(super) choice: Choice,
@@ -34,7 +34,7 @@ pub(super) struct Request {
     pub(super) is_trial: bool,
 }
 
-/// One value that is different now, for the list of `--dry-run` over many files.
+/// One line in the list of changes in many files.
 pub(super) struct ChangedValue {
     /// Its line in the old text, or in the new one if it is new.
     pub(super) line: usize,
@@ -43,26 +43,39 @@ pub(super) struct ChangedValue {
     pub(super) new: Option<String>,
 }
 
-/// Makes all changes in one file, or none of them.
-pub(super) fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
+/// Changes one file, or all files of a folder or a pattern.
+pub(super) fn change(call: &Call, word: &str, request: &Request) -> Result<Answer> {
+    if many::is_several(word) {
+        many::change_files(call, word, request)
+    } else {
+        change_file(call, word, request)
+    }
+}
+
+fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     if !request.is_trial {
         settle(name)?;
     }
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
     let changed = apply(call, &source, &tree, request)?;
-    say_notes(source.shown_name(), &plain_notes(&tree, changed.notes.clone()));
-    if request.is_trial {
+    finish(&source, &tree, changed, request.is_trial)
+}
+
+/// Saves the new text, prints it for standard input, or only shows what would change.
+pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
+    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
+    if is_trial {
         Changes::new(&source.text, &changed.text).print(source.shown_name())?;
-    } else if name == STANDARD_INPUT {
+    } else if source.name == STANDARD_INPUT {
         print_text(&changed.text)?;
     } else {
-        save(name, &source.text, &changed.text)?;
+        save(&source.name, &source.text, &changed.text)?;
     }
     Ok(Answer::Fine)
 }
 
-/// The second parser reads no templates at all, so its reason says nothing about this one.
+/// The second parser reads no templates, so its own reason would only confuse.
 pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
     for note in notes
         .iter_mut()
@@ -98,7 +111,7 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
                     })?;
                 }
             }
-            // all paths are the ones of the file as it is now
+            // paths to delete are the ones of the old text
             Work::Delete { wanted } => {
                 let found = request.choice.several(call, source, tree, wanted, false)?;
                 for (document, path) in found {
@@ -113,7 +126,7 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
     editor.finish().map_err(in_file)
 }
 
-/// Deletes values so that the numbers of list items stay right.
+/// Deletes from the end, so that the numbers of the other list items stay right.
 pub(super) fn delete_all(editor: &mut Editor, mut deleted: Vec<(usize, Path)>) -> ymlio_core::Result<()> {
     deleted.sort();
     while let Some((document, _)) = deleted.last().cloned() {
@@ -157,7 +170,7 @@ fn explain(
     request.choice.explain(call, source, tree, wanted, problem)
 }
 
-/// Says that the new value itself is broken, and not the file.
+/// The failure if the new value itself is broken, and not the file.
 fn broken_value(source: &Source, value: &str, problem: &Problem) -> Option<Failure> {
     let tree = parse(value);
     let first = tree.problems().first()?;
@@ -166,7 +179,7 @@ fn broken_value(source: &Source, value: &str, problem: &Problem) -> Option<Failu
     is_it.then(|| Failure::new(message).in_file(source.shown_name()).tip(&first.hint))
 }
 
-/// Refuses a new key that looks like a typing mistake, and a single value in place of a whole map.
+/// Refuses what is probably a mistake: a new key with a typo, or a single value in place of a whole map.
 pub(super) fn check_value(
     call: &Call,
     source: &Source,
@@ -243,7 +256,7 @@ pub(super) fn check_value(
         .tip("--create adds it as a new key"))
 }
 
-/// The key next to a new one that was probably meant, and the new one.
+/// The existing key that was probably meant, and the new one.
 pub(super) fn similar_key(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let (around, last) = path.split_last()?;
     let key = last.as_key()?;
@@ -267,7 +280,6 @@ fn entries(tree: &Tree, value: NodeId) -> usize {
     }
 }
 
-/// True for the text of one value that is no map, no list, no alias and not empty.
 fn is_single(value: &str) -> bool {
     let tree = parse(value);
     let root = tree.documents().first().and_then(|document| document.root);

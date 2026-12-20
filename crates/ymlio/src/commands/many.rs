@@ -1,4 +1,4 @@
-//! The same changes in many files, all of them or none.
+//! The same change in many files, in all of them or in none.
 
 use super::changes::{ChangedValue, Request, Work, check_value, delete_all, similar_key};
 use crate::command_line::Call;
@@ -19,7 +19,6 @@ pub(super) fn is_several(word: &str) -> bool {
     place.is_dir() || is_pattern(word) && !place.exists()
 }
 
-/// One file with its changes.
 struct FileChange {
     place: String,
     before: String,
@@ -28,7 +27,7 @@ struct FileChange {
     notes: Vec<Note>,
 }
 
-/// A document that is meant and does not have the value.
+/// A document that `--where` chose and that does not have the value.
 struct Lacking {
     file: String,
     document: usize,
@@ -40,7 +39,7 @@ struct Lacking {
 struct Count {
     /// Files without a document that is meant.
     other_files: usize,
-    /// Values that are already as they should be.
+    /// Values that are already right.
     same: usize,
     lacking: Vec<Lacking>,
     templates: Vec<String>,
@@ -126,7 +125,6 @@ fn say_templates(templates: &[String]) {
     }
 }
 
-/// Names documents that `--where` chose and that do not have the value.
 fn say_lacking(documents: &[Lacking], advice: &str) {
     const MOST_SHOWN: usize = 5;
     for lacking in documents.iter().take(MOST_SHOWN) {
@@ -139,7 +137,7 @@ fn say_lacking(documents: &[Lacking], advice: &str) {
     }
 }
 
-/// Works out the new text of one file. `None` if nothing in it changes.
+/// Prepares the changes of one file. `None` if nothing in it changes.
 fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) -> Result<Option<FileChange>> {
     let source = Source::read(call, &file.place)?;
     let tree = source.tree()?;
@@ -159,7 +157,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         let Wanted::Path { typed, address } = work.wanted() else {
             continue;
         };
-        // an earlier step may have added the place of this one, but deleted paths are the ones of the old text
+        // an earlier step may have added the place of this one, but paths to delete are the ones of the old text
         let text = editor.text().to_string();
         let again = (number > 0 && matches!(work, Work::Set { .. })).then(|| parse(&text));
         let now = again.as_ref().unwrap_or(&tree);
@@ -217,7 +215,6 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         }
     }
     count.other_files += usize::from(!is_meant);
-    // a file without a change needs no proof
     if values.is_empty() {
         return Ok(None);
     }
@@ -233,7 +230,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
     }))
 }
 
-/// The documents that are meant, with and without the value.
+/// The documents that are meant.
 struct Meant {
     having: Vec<(usize, Path)>,
     lacking: Vec<usize>,
@@ -302,7 +299,6 @@ fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) ->
     }
 }
 
-/// Looks into one of the files for a path that was probably meant.
 fn similar_path(lacking: &Lacking, wanted: &str) -> Option<String> {
     let text = std::fs::read_to_string(&lacking.file).ok()?;
     let tree = parse(&text);
@@ -376,7 +372,7 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request) -> String {
     parts.join(", ") + end
 }
 
-/// True if a run that was stopped in a folder above had changed one of the files.
+/// Takes back what a stopped run did to these files. True if there was something.
 fn settle_all(files: &[FoundFile]) -> Result<bool> {
     files
         .iter()
@@ -384,7 +380,7 @@ fn settle_all(files: &[FoundFile]) -> Result<bool> {
 }
 
 fn write(folder: &str, changes: &[FileChange]) -> Result<()> {
-    // the same folder can be written in several ways, such as "k8s//a" and "k8s/a"
+    // "k8s//a" and "k8s/a" are the same
     let name = |place: &str| {
         let place = Folder::new(place);
         stored_name(&place.strip_prefix(folder).unwrap_or(place).to_string_lossy())
