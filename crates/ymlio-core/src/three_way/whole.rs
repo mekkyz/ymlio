@@ -158,6 +158,10 @@ impl Weaver<'_, '_> {
         let starts = documents.map(|document| document.span.start as usize);
         lines(starts, documents.map(|document| document.head_end), writer);
         let columns = regions.as_ref().map(|region| region.column);
+        if columns.decide().is_none() {
+            let from = documents.map(|document| document.span);
+            writer.lost_columns.push((from, Side::Theirs));
+        }
         let column = columns.of(columns.decide().unwrap_or(Side::Ours));
         self.region(regions.as_ref(), column, writer, 0)?;
         let ends = documents.map(|document| document.span.end as usize);

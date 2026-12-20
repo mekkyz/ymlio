@@ -517,9 +517,33 @@ fn a_name_is_only_followed_if_the_place_leaves_no_doubt() {
             "web:\n  a: 1\n  b: 1\n  c: 5\nz: 1\n",
         ),
         ("a: 1\nz: 1\n", "b: 2\nz: 1\n", "a: 3\nz: 1\n"),
+        // the same values, but one level deeper
+        (
+            "jobs:\n  - job: a\n    run: 1\n  - job: b\n    run: 2\nz: 1\n",
+            "stages:\n  - jobs:\n      - job: a\n        run: 1\n      - job: b\n        run: 2\nz: 1\n",
+            "jobs:\n  - job: a\n    run: 1\n  - job: b\n    run: 3\nz: 1\n",
+        ),
     ] {
         has_conflict(base, ours, theirs);
     }
+}
+
+/// A block that one side moved under another key is a conflict only there, and not in the whole file.
+#[test]
+fn a_moved_block_is_a_conflict_only_where_it_was() {
+    let base = "pages:\n  - a: 1\n  - b: 1\n  - c: 1\nx: 1\nend:\n  - e: 1\n";
+    let ours = "end:\n  - e: 1\nx: 1\nnav:\n  - a: 2\n  - b: 1\n  - c: 1\n";
+    let theirs = base
+        .replace("  - c: 1\n", "  - c: 1\n  - d: 1\n")
+        .replace("x: 1", "x: 2");
+    let merged = merge(base, ours, &theirs);
+    assert!(merged.has_conflicts());
+    assert!(merged.decided(Side::Ours).contains("x: 2\n"), "{}", text(&merged));
+    assert!(
+        !notes(&merged).iter().any(|note| note.contains("every difference")),
+        "{:?}",
+        merged.notes
+    );
 }
 
 // ---- both directions
@@ -686,4 +710,32 @@ fn the_reason_of_a_conflict_names_the_value_behind_the_alias() {
         "{:?}",
         merged.notes
     );
+}
+
+#[test]
+fn an_indentation_that_is_not_taken_is_named() {
+    let with = |spaces: usize, value: &str| {
+        let space = " ".repeat(spaces);
+        format!("a:\n{space}b:\n{space}{space}c: {value}\nd: 1\n")
+    };
+    for (ours, theirs) in [(with(4, "1"), with(3, "2")), (with(3, "2"), with(4, "1"))] {
+        let merged = merge(&with(2, "1"), &ours, &theirs);
+        assert_eq!(text(&merged), ours.replace("c: 1", "c: 2"));
+        let notes = notes(&merged);
+        assert!(
+            notes.len() == 1 && notes[0].starts_with("theirs changed the indentation here"),
+            "{notes:?}"
+        );
+    }
+    let text =
+        |spaces: usize, line: &str| format!("t: |\n{}{line}\n{}x\nd: 1\n", " ".repeat(spaces), " ".repeat(spaces));
+    let merged = merge(&text(2, "1"), &text(4, "1"), &text(3, "2"));
+    assert_eq!(merged.decided(Side::Ours), text(4, "2"));
+    assert!(
+        notes(&merged).iter().any(|note| note.contains("indentation")),
+        "{:?}",
+        merged.notes
+    );
+    // one side changed it, and nothing is lost
+    is_clean(&with(2, "1"), &with(4, "1"), &with(2, "2"), &with(4, "2"), false);
 }

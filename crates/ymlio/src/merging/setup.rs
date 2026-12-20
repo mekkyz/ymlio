@@ -219,7 +219,7 @@ pub fn install(place: &Place, dry_run: bool) -> Result<Installed, Problems> {
     }
     if settings.is_some() {
         for (key, value) in SETTINGS {
-            if let Err(problem) = git.ask(&["config", git.scope(), "--replace-all", key, value], None) {
+            if let Err(problem) = change(&git, &["--replace-all", key, value]) {
                 if new != text {
                     store(&file, &new, text)?;
                 }
@@ -229,6 +229,24 @@ pub fn install(place: &Place, dry_run: bool) -> Result<Installed, Problems> {
     }
     check_use(&git, &installed)?;
     Ok(installed)
+}
+
+/// Changes the settings. Another git can hold them for a moment.
+fn change(git: &Git, arguments: &[&str]) -> Result<()> {
+    const TRIES: usize = 40;
+    let arguments: Vec<&str> = ["config", git.scope()]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .collect();
+    for _ in 1..TRIES {
+        match git.ask(&arguments, None) {
+            Err(problem) if problem.message.contains("could not lock") => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            answer => return answer.map(|_| ()),
+        }
+    }
+    git.ask(&arguments, None).map(|_| ())
 }
 
 /// The settings of the whole computer can name a file that nobody but its owner may change.
@@ -324,11 +342,12 @@ pub fn uninstall(place: &Place, dry_run: bool) -> Result<Vec<Report>, Problems> 
         store(&file, &text, others)?;
     }
     if has_settings && is_whole {
-        git.ask(&["config", git.scope(), "--remove-section", "merge.ymlio"], None)?;
+        change(&git, &["--remove-section", "merge.ymlio"])?;
     } else if has_settings {
         for (key, _) in SETTINGS {
-            // 5 means that this one was not there
-            git.ask(&["config", git.scope(), "--unset-all", key], Some(5))?;
+            if !git.own_values(key)?.is_empty() {
+                change(&git, &["--unset-all", key])?;
+            }
         }
     }
     Ok(reports)

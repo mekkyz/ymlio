@@ -78,6 +78,32 @@ impl Source<'_> {
         self.name(item) == other.name(new) && self.has_half_of(item, other, new)
     }
 
+    /// True for two values that can be the same one under different names: they have at least half of their values in
+    /// common, and of the entries or items directly in them too.
+    fn can_be(&self, item: NodeId, other: &Source, new: NodeId) -> bool {
+        let inside = |source: &Source, id: NodeId| -> Vec<usize> {
+            if source.tree.node(id).kind == Kind::Map {
+                source.tree.entries(id).map(|(key, _)| source.meaning(key)).collect()
+            } else {
+                source.tree.children(id).map(|item| source.meaning(item)).collect()
+            }
+        };
+        if !self.has_half_of(item, other, new) {
+            return false;
+        }
+        let (old, new_inside) = (inside(self, item), inside(other, new));
+        if let ([one], [two], Kind::List) = (
+            self.tree.children(item).collect::<Vec<_>>().as_slice(),
+            other.tree.children(new).collect::<Vec<_>>().as_slice(),
+            self.tree.node(item).kind,
+        ) {
+            return self.can_be(*one, other, *two);
+        }
+        let known: HashSet<usize> = old.iter().copied().collect();
+        let same = new_inside.iter().filter(|inside| known.contains(inside)).count();
+        same * 2 >= old.len().max(new_inside.len())
+    }
+
     /// True for two values that have at least half of what is in them in common.
     fn has_half_of(&self, item: NodeId, other: &Source, new: NodeId) -> bool {
         if self.tree.node(item).kind != other.tree.node(new).kind {
@@ -230,7 +256,7 @@ fn complete(
         fill(pairs, (items.base.len(), new_items.len()), |one, two| {
             let found = only_ones(&one, &two).filter(|(one, two)| {
                 let both = items.base.get(*one).zip(new_items.get(*two));
-                both.is_some_and(|(old, new)| sources.base.has_half_of(*old, source, *new))
+                both.is_some_and(|(old, new)| sources.base.can_be(*old, source, *new))
             });
             found.into_iter().collect()
         });
@@ -268,7 +294,7 @@ fn complete(
                 both.is_some_and(|(partner, new)| {
                     let name = other.name(*partner);
                     let is_new = items.base.get(*one).is_some_and(|old| sources.base.name(*old) != name);
-                    is_new && name.is_some() && name == source.name(*new) || other.has_half_of(*partner, source, *new)
+                    is_new && name.is_some() && name == source.name(*new) || other.can_be(*partner, source, *new)
                 })
             });
             found.into_iter().collect()
@@ -418,7 +444,7 @@ pub(super) fn renames(sources: Three<&Source>, entries: Three<&[(Key, NodeId)]>)
                     !is_single || sources.base.meaning(*old_value) == sources.of(side).meaning(*value)
                 })
         };
-        let is_alike = |side: Side, value: NodeId| sources.base.has_half_of(*old_value, sources.of(side), value);
+        let is_alike = |side: Side, value: NodeId| sources.base.can_be(*old_value, sources.of(side), value);
         match (new(Side::Ours), new(Side::Theirs)) {
             (Some((ours, our_value)), Some((theirs, their_value))) if ours == theirs => {
                 if is_alike(Side::Ours, *our_value) || is_alike(Side::Theirs, *their_value) {
