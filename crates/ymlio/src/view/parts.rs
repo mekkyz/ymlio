@@ -1,26 +1,27 @@
 //! The page that takes a map, a list or the documents apart: it shows every file first, and enter writes them.
 
 use super::app::{Mode, SENT, View};
+use super::commands::quoted;
 use super::engine::{Answer, Question, SplitWish};
 use super::field::Field;
-use super::look::{FileLine, Key, Layout, cover, first_row, foot, tone_style};
+use super::look::Layout;
 use super::outline::Outline;
 use super::pen::{Pen, clean, width16};
-use super::session::{Session, Tone, one_problem};
+use super::plural_is;
+use super::session::{Session, Tone, one_problem, with_hint};
 use super::terminal::{Surface, undisturbed};
 use super::theme::Theme;
+use super::widgets::{FileLine, Key, cover, first_row, foot, row_background, tone_style};
 use crate::files::{self, Action, Planned};
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui_core::style::Style;
 use std::path::Path as Folder;
 use std::time::Duration;
 use ymlio_core::{Plan, Problem, Result, parse};
 
-/// The rows for the folder, the names and the line below them.
 const HEAD: u16 = 4;
 const PAGE: isize = 15;
 
-/// What happens to one file, and what it holds.
 struct Part {
     name: String,
     action: Action,
@@ -71,34 +72,25 @@ impl Parts {
         }
     }
 
-    /// The command that writes the same files.
     fn command(&self, session: &Session) -> String {
-        use super::commands::quoted;
-        let mut command = format!("ymlio split {}", quoted(&session.name));
-        if let Some(at) = &self.wish.at {
-            command.push_str(&format!(" --at {}", quoted(&at.to_string())));
-        }
-        if let Some(names) = &self.wish.names {
-            command.push_str(&format!(" --name {}", quoted(names)));
-        }
-        format!("{command} -o {}", quoted(self.folder_name()))
+        let (file, folder) = (quoted(&session.name), quoted(self.folder_name()));
+        format!("ymlio split {file}{} -o {folder}", self.flags())
     }
 
-    /// The command that brings changes of the files back.
     fn command_back(&self, session: &Session) -> String {
-        use super::commands::quoted;
-        let mut command = format!(
-            "ymlio combine {} --into {}",
-            quoted(self.folder_name()),
-            quoted(&session.name)
-        );
+        let (file, folder) = (quoted(&session.name), quoted(self.folder_name()));
+        format!("ymlio combine {folder} --into {file}{}", self.flags())
+    }
+
+    fn flags(&self) -> String {
+        let mut flags = String::new();
         if let Some(at) = &self.wish.at {
-            command.push_str(&format!(" --at {}", quoted(&at.to_string())));
+            flags.push_str(&format!(" --at {}", quoted(&at.to_string())));
         }
         if let Some(names) = &self.wish.names {
-            command.push_str(&format!(" --name {}", quoted(names)));
+            flags.push_str(&format!(" --name {}", quoted(names)));
         }
-        command
+        flags
     }
 
     fn folder_name(&self) -> &str {
@@ -108,7 +100,6 @@ impl Parts {
         }
     }
 
-    /// Works out the files again, without writing anything.
     fn plan(&mut self, session: &mut Session) {
         let names = self.names.text().trim();
         self.wish.names = (!names.is_empty()).then(|| names.to_string());
@@ -141,7 +132,6 @@ impl Parts {
         files.chain(plan.folders().iter().map(Planned::folder)).collect()
     }
 
-    /// Finds out which files are there already.
     fn look_into_folder(&mut self) {
         let Some(plan) = &self.plan else { return };
         let options = files::Options {
@@ -176,15 +166,9 @@ impl Parts {
         self.parts.iter().filter(|part| part.action == action).count()
     }
 
-    /// One sentence about all files together.
     fn summary(&self) -> (String, Tone) {
         if let Some(problem) = &self.problem {
-            let hint = if problem.hint.is_empty() {
-                String::new()
-            } else {
-                format!(", {}", problem.hint)
-            };
-            return (format!("{problem}{hint}"), Tone::Bad);
+            return (with_hint(problem), Tone::Bad);
         }
         let (new, other, same) = (
             self.count(Action::Create),
@@ -205,11 +189,7 @@ impl Parts {
                 Tone::Good,
             );
         }
-        let mut text = if new == 1 {
-            "1 new file".to_string()
-        } else {
-            format!("{new} new files")
-        };
+        let mut text = plural(new, "new file");
         if same > 0 {
             text.push_str(&format!(", {same} are there already"));
         }
@@ -358,11 +338,7 @@ impl Parts {
         }
         for ((number, part), y) in parts.zip(rows) {
             let is_chosen = number == self.row;
-            let background = if is_chosen { theme.chosen } else { Style::new() };
-            if is_chosen {
-                pen.fill(0..right + 1, y, background);
-                pen.set(0, y, '▌', theme.on(theme.accent, background));
-            }
+            let background = row_background(pen, theme, y, right + 1, is_chosen);
             let (word, style) = match part.action {
                 Action::Create => ("new", theme.good),
                 Action::Overwrite => ("other", theme.warning),
@@ -380,19 +356,11 @@ impl Parts {
             return;
         }
         for (line, y) in (self.text_top..part.outline.line_count()).zip(rows) {
-            FileLine {
-                outline: &part.outline,
-                line,
-                background: Style::new(),
-                left: 0,
-                marked: Vec::new(),
-            }
-            .draw(pen, theme, self.list + 2, y, width);
+            FileLine::new(&part.outline, line).draw(pen, theme, self.list + 2, y, width);
         }
     }
 }
 
-/// What the key `p` takes apart: the chosen map or list, or the documents of a file with several.
 fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
     let outline = &session.outline;
     if outline.problem.is_some() {
@@ -534,7 +502,7 @@ impl<S: Surface> View<S> {
         self.mode = Mode::Parts(parts);
     }
 
-    /// Writes the files and says how changes come back. False if nothing was written.
+    /// False if nothing was written.
     fn write_parts(&mut self, parts: &Parts, overwrites: bool) -> bool {
         let others = parts.count(Action::Overwrite);
         if parts.problem.is_some() || others > 0 && !overwrites {
@@ -547,11 +515,7 @@ impl<S: Surface> View<S> {
             .write_files(parts.folder_name(), parts.planned(), overwrites)
         {
             Ok(written) => {
-                let files = match written {
-                    1 => "1 file is".to_string(),
-                    count => format!("{count} files are"),
-                };
-                let back = parts.command_back(&self.session);
+                let (files, back) = (plural_is(written, "file"), parts.command_back(&self.session));
                 let text = format!("{files} in {}, changes come back with {back}", parts.folder_name());
                 self.session.say(Tone::Good, text);
                 true
@@ -568,7 +532,7 @@ impl<S: Surface> View<S> {
 const CAN_BE_NAMED: [&str; 4] = ["same-file", "file-name", "no-name", "wrong-name"];
 
 impl Session {
-    /// Writes new files below a folder, all of them or none. Returns how many there are.
+    /// Returns the number of files.
     pub(super) fn write_files(&self, folder: &str, planned: Vec<Planned>, force: bool) -> Result<usize> {
         let count = planned.len();
         let options = files::Options {
@@ -592,7 +556,7 @@ impl Session {
     }
 }
 
-/// Takes the chosen entry apart for the plain way of working. Returns the number of files and their folder.
+/// For the plain way of working. Returns the number of files and their folder.
 pub(super) fn split_plainly(session: &mut Session, folder: &str) -> Result<(usize, String)> {
     let (wish, what, usual) = wish_for(session)?;
     let around = Folder::new(&session.name).parent().unwrap_or(Folder::new(""));

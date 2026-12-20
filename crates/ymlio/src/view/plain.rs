@@ -1,11 +1,12 @@
-//! The view for screen readers and simple terminals: questions and answers line by line. Nothing is drawn, nothing moves,
-//! and no line depends on the one before it.
+//! The view for screen readers and simple terminals: questions and answers, and no line depends on the one before it.
 
 use super::Options;
 use super::outline::{EntryId, Holds, first_line};
 use super::past::PastQuestion;
 use super::pen::clean;
+use super::plural_is;
 use super::session::{Saved, Session, Tone};
+use crate::output::plural;
 use std::io::{self, BufRead, Write};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::{Path, ReadAs, Result};
@@ -29,9 +30,7 @@ quit ends.
 ";
 const MOST_SHOWN: usize = 30;
 
-/// What somebody does next.
 enum Next {
-    /// Reads out where we are.
     Show,
     Wait,
     End,
@@ -88,7 +87,6 @@ pub(super) fn run(
 
 impl Plain<'_> {
     fn say(&mut self, text: &str) -> io::Result<()> {
-        // the lines of the help are our own, everything else is one line
         writeln!(self.output, "{}", clean(text))
     }
 
@@ -108,9 +106,9 @@ impl Plain<'_> {
         let outline = &self.session.outline;
         let traps = match self.session.trapped.len() {
             0 => String::new(),
-            count => format!(", {}", many(count, "trap", "traps")),
+            count => format!(", {}", plural(count, "trap")),
         };
-        let lines = many(outline.line_count(), "line", "lines");
+        let lines = plural(outline.line_count(), "line");
         let text = format!("{}, {lines}{traps}. Type help for the commands.", self.session.name);
         self.say(&text)?;
         if let Some(problem) = self.session.outline.problem.clone() {
@@ -157,13 +155,12 @@ impl Plain<'_> {
             let text = format!("{name}, line {line}: {}", self.describe(self.at, ""));
             return self.say(&text);
         }
-        let count = many(self.list.len(), "entry", "entries");
+        let count = entries(self.list.len());
         self.say(&format!("{name}, {count}:"))?;
         (self.said, self.is_found) = (0, false);
         self.read_out()
     }
 
-    /// Reads out the next ones of the list with their numbers.
     fn read_out(&mut self) -> io::Result<()> {
         self.session.wait_for_traps();
         let next: Vec<_> = self
@@ -204,7 +201,7 @@ impl Plain<'_> {
         })
     }
 
-    /// Every line of an entry as it stands in the file, with the comments above it.
+    /// With the comments above it.
     fn read_lines(&mut self) -> io::Result<()> {
         const MOST_LINES: usize = 200;
         let outline = &self.session.outline;
@@ -258,7 +255,6 @@ impl Plain<'_> {
         format!("{name}{place}: {value}{}{double}", trap.unwrap_or_default())
     }
 
-    /// Says what the session has said, as a sentence.
     fn say_message(&mut self) -> io::Result<()> {
         let Some((tone, text)) = self.session.message.take() else {
             return Ok(());
@@ -404,7 +400,7 @@ impl Plain<'_> {
     }
 
     fn read_found(&mut self, what: &str) -> io::Result<Next> {
-        let count = many(self.list.len(), "entry", "entries");
+        let count = entries(self.list.len());
         self.say(&format!("{count} {what}."))?;
         (self.said, self.is_found) = (0, true);
         self.read_out()?;
@@ -478,12 +474,7 @@ impl Plain<'_> {
         self.session.choose(self.at);
         match super::parts::split_plainly(&mut self.session, folder.trim()) {
             Ok((count, folder)) => {
-                let files = if count == 1 {
-                    "1 file is".into()
-                } else {
-                    format!("{count} files are")
-                };
-                self.say(&format!("{files} in {folder}."))?;
+                self.say(&format!("{} in {folder}.", plural_is(count, "file")))?;
             }
             Err(problem) => {
                 self.session.say_problem(&problem);
@@ -515,7 +506,7 @@ impl Plain<'_> {
         };
         self.say(&format!(
             "{}, the newest one first.",
-            many(past.changes.len(), "change", "changes")
+            plural(past.changes.len(), "change")
         ))?;
         for change in past.changes.iter().take(MOST_SHOWN) {
             let when = match &change.commit {
@@ -536,6 +527,10 @@ impl Plain<'_> {
     }
 }
 
-fn many(count: usize, one: &str, more: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { more })
+fn entries(count: usize) -> String {
+    if count == 1 {
+        "1 entry".into()
+    } else {
+        format!("{count} entries")
+    }
 }

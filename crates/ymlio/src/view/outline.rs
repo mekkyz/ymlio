@@ -1,5 +1,4 @@
-//! Everything the screen needs to know about one text: its lines, its entries with their places, and its colours.
-//! It owns the text, so it can go from the thread that reads it to the one that draws it.
+//! What the screen needs of one text. It owns the text, so it can go from the thread that reads to the one that draws.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -7,10 +6,8 @@ use std::ops::Range;
 use ymlio_core::reader::{Meaning, read};
 use ymlio_core::{Kind, NodeId, Path, Problem, Step, Style, Tree};
 
-/// The number of an entry in its [`Outline`].
 pub(super) type EntryId = usize;
 
-/// What an entry holds, as a person sees it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum Holds {
     Map,
@@ -24,7 +21,6 @@ pub(super) enum Holds {
     Alias,
 }
 
-/// How a piece of a line is coloured.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Class {
     Key,
@@ -72,7 +68,7 @@ pub(super) struct Entry {
     pub(super) is_quoted: bool,
     /// Only the template knows the value.
     pub(super) has_action: bool,
-    /// The same key is in this map once more. This is only known after a while, see [`Outline::mark_double_keys`].
+    /// The same key is in this map once more. [`Outline::mark_double_keys`] finds out later.
     pub(super) is_double: bool,
     /// Stays the same when something else in the text changes.
     pub(super) identity: u64,
@@ -92,7 +88,6 @@ impl Entry {
         }
     }
 
-    /// True if a step of a path leads here.
     fn is_meant(&self, step: &Step) -> bool {
         match step {
             Step::Key(key) => self.key.is_some() && !self.is_odd_key && *self.name == **key,
@@ -105,7 +100,6 @@ impl Entry {
         self.parent.is_none()
     }
 
-    /// Where it starts, with its key.
     pub(super) fn start(&self) -> usize {
         self.key.as_ref().map_or(self.value.start, |key| key.start)
     }
@@ -117,6 +111,14 @@ impl Entry {
     }
 }
 
+/// A node that becomes an entry.
+struct Open {
+    key: Option<NodeId>,
+    value: NodeId,
+    parent: Option<EntryId>,
+    index: usize,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Outline {
     pub(super) text: String,
@@ -126,7 +128,6 @@ pub(super) struct Outline {
     pub(super) documents: usize,
     pub(super) problem: Option<Problem>,
     pub(super) is_template: bool,
-    /// The values with an anchor, to find them from an alias.
     anchored: HashMap<NodeId, EntryId>,
     /// Takes the place of an entry that is not there.
     nothing: Entry,
@@ -153,12 +154,6 @@ impl Outline {
     }
 
     fn add_document(&mut self, tree: &Tree, number: usize, root: NodeId) {
-        struct Open {
-            key: Option<NodeId>,
-            value: NodeId,
-            parent: Option<EntryId>,
-            index: usize,
-        }
         let mut open = vec![Open {
             key: None,
             value: root,
@@ -166,7 +161,7 @@ impl Outline {
             index: number,
         }];
         while let Some(next) = open.pop() {
-            let id = self.add_entry(tree, next.key, next.value, next.parent, next.index);
+            let id = self.add_entry(tree, &next);
             if is_code(tree, next.value) {
                 self.is_template = true;
                 continue;
@@ -194,14 +189,13 @@ impl Outline {
         }
     }
 
-    fn add_entry(
-        &mut self,
-        tree: &Tree,
-        key: Option<NodeId>,
-        value: NodeId,
-        parent: Option<EntryId>,
-        index: usize,
-    ) -> EntryId {
+    fn add_entry(&mut self, tree: &Tree, from: &Open) -> EntryId {
+        let Open {
+            key,
+            value,
+            parent,
+            index,
+        } = *from;
         let node = tree.node(value);
         let name = key.map(|key| name_of_key(tree, key)).unwrap_or_default();
         let above = parent.and_then(|parent| self.entries.get(parent));
@@ -363,7 +357,12 @@ impl Outline {
         self.line_starts.len()
     }
 
-    /// The line of a place, the first one is 0.
+    /// How many digits a line number has on the screen.
+    pub(super) fn digits(&self) -> usize {
+        self.line_count().to_string().len().max(3)
+    }
+
+    /// The first line is 0.
     pub(super) fn line_of(&self, at: usize) -> usize {
         self.line_starts.partition_point(|start| *start <= at).saturating_sub(1)
     }
@@ -372,14 +371,12 @@ impl Outline {
         self.line_starts.get(line).copied().unwrap_or(self.text.len())
     }
 
-    /// A line without its line break.
     pub(super) fn line(&self, line: usize) -> &str {
         let (start, end) = (self.line_start(line), self.line_start(line + 1));
         let text = self.text.get(start..end).unwrap_or_default();
         text.trim_end_matches(['\n', '\r'])
     }
 
-    /// The coloured pieces that touch a line.
     pub(super) fn runs_of_line(&self, line: usize) -> impl Iterator<Item = &Run> {
         let start = self.line_start(line);
         let end = start + self.line(line).len();
@@ -387,7 +384,6 @@ impl Outline {
         self.runs.iter().skip(first).take_while(move |run| run.start < end)
     }
 
-    /// The comments with their places.
     pub(super) fn comments(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         let comments = self.runs.iter().filter(|run| run.class == Class::Comment);
         comments.map(|run| run.start..run.end)
@@ -395,7 +391,7 @@ impl Outline {
 
     // ---- entries
 
-    /// An entry. A wrong number gives an empty one.
+    /// A wrong number gives an empty entry.
     pub(super) fn entry(&self, id: EntryId) -> &Entry {
         self.entries.get(id).unwrap_or(&self.nothing)
     }
@@ -407,6 +403,12 @@ impl Outline {
     /// A single document is not shown as an entry of its own.
     pub(super) fn is_hidden(&self, id: EntryId) -> bool {
         self.entry(id).is_document() && !self.has_several_documents()
+    }
+
+    /// How far the tree moves an entry in.
+    pub(super) fn level(&self, id: EntryId) -> usize {
+        let hidden = usize::from(!self.has_several_documents());
+        self.entry(id).depth.saturating_sub(hidden)
     }
 
     pub(super) fn children(&self, id: EntryId) -> impl Iterator<Item = EntryId> + '_ {
@@ -432,7 +434,7 @@ impl Outline {
         (first, self.line_of(start + used.saturating_sub(1)).max(first))
     }
 
-    /// The first entry that starts on a line, or the one that goes on there. Lines above all entries belong to the first one.
+    /// The first entry that starts on a line, or the one that goes on there.
     pub(super) fn at_line(&self, line: usize) -> Option<EntryId> {
         let start = self.line_start(line);
         let end = start + self.line(line).len();
@@ -466,7 +468,7 @@ impl Outline {
         }
     }
 
-    /// The path of an entry, `None` if a key on the way is a map or a list.
+    /// `None` if a key on the way is a map or a list.
     pub(super) fn path(&self, id: EntryId) -> Option<Path> {
         let around = self.upwards(id).filter(|id| !self.entry(*id).is_document());
         let mut steps: Vec<Step> = around.map(|id| self.entry(id).step()).collect::<Option<_>>()?;
@@ -474,7 +476,7 @@ impl Outline {
         Some(steps.into_iter().collect())
     }
 
-    /// The path in words, also for an entry that no path can reach.
+    /// Also for an entry that no path can reach.
     pub(super) fn path_for_people(&self, id: EntryId) -> String {
         let path = self.path(id).map(|path| path.to_string());
         let path = path.unwrap_or_else(|| {
@@ -485,12 +487,10 @@ impl Outline {
         if path.is_empty() { self.name(id) } else { path }
     }
 
-    /// The entry with this identity, after something else in the text has changed.
     pub(super) fn with_identity(&self, identity: u64) -> Option<EntryId> {
         self.entries.iter().position(|entry| entry.identity == identity)
     }
 
-    /// The entry that a path leads to.
     pub(super) fn find(&self, document: usize, path: &Path) -> Option<EntryId> {
         let is_root = |entry: &Entry| entry.is_document() && entry.document == document;
         let root = self.entries.iter().position(is_root)?;
@@ -499,12 +499,10 @@ impl Outline {
         })
     }
 
-    /// The anchor that an alias leads to.
     pub(super) fn target(&self, alias: EntryId) -> Option<EntryId> {
         self.entry(alias).target
     }
 
-    /// All aliases that lead to the anchor of an entry.
     pub(super) fn users(&self, id: EntryId) -> Vec<EntryId> {
         if self.entry(id).anchor.is_empty() {
             return Vec::new();
@@ -516,7 +514,6 @@ impl Outline {
             .collect()
     }
 
-    /// The name of an entry in the tree.
     pub(super) fn name(&self, id: EntryId) -> String {
         let entry = self.entry(id);
         if entry.is_document() {
@@ -560,7 +557,6 @@ impl Outline {
         }
     }
 
-    /// What a closed entry holds, in a few words.
     pub(super) fn summary(&self, id: EntryId, room: usize) -> String {
         let entry = self.entry(id);
         match entry.holds {
@@ -591,7 +587,6 @@ impl Outline {
         words
     }
 
-    /// What an entry is, in words.
     pub(super) fn describe(&self, id: EntryId) -> String {
         let entry = self.entry(id);
         match entry.holds {
@@ -639,8 +634,7 @@ fn line_starts(text: &str) -> Vec<usize> {
     std::iter::once(0).chain(starts.filter(behind_the_end)).collect()
 }
 
-/// True for code such as `type: {{ .Values.type }}`. It is valid YAML by accident, a map whose key is a map, but nobody
-/// means that.
+/// Code such as `type: {{ .Values.type }}` is valid YAML by accident, a map whose key is a map.
 fn is_code(tree: &Tree, id: NodeId) -> bool {
     let is_flow_map = |id| tree.node(id).kind == Kind::Map && tree.node(id).style == Style::Flow;
     let first = tree.entries(id).next();

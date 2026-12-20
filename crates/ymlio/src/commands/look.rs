@@ -5,9 +5,9 @@ use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, check_input, explain};
-use crate::output::say;
+use crate::output::{is_person_reading, say};
 use crate::places::Named;
-use crate::view::{Colours, Options, choose, has_person, open};
+use crate::view::{Colours, Options, choose, open};
 use clap::ArgMatches;
 use std::path::Path;
 use ymlio_core::suggest::closest;
@@ -17,7 +17,7 @@ const FLAGS: [&str; 3] = ["--plain", "--no-mouse", "--theme"];
 
 /// `ymlio` alone: a person chooses a file, a script gets the help and the exit code 2.
 pub(crate) fn without_file(options: &Options) -> Result<Answer> {
-    if !has_person() {
+    if !is_person_reading() {
         help::say_front_page();
         if has_pipe() {
             say("\n'ymlio -' reads the file that comes through the pipe.");
@@ -64,7 +64,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     }
     let named = Named::read(name);
     let call = Call::new("", arguments.clone(), ArgMatches::default());
-    if has_person() {
+    if is_person_reading() {
         if named.file == STANDARD_INPUT {
             check_input(&call)?;
         } else if let Err(error) = std::fs::metadata(&named.file) {

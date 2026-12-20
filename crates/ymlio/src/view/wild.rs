@@ -22,9 +22,7 @@ use ymlio_core::parse;
 pub(super) struct Paper {
     pub(super) terminal: Terminal<TestBackend>,
     pub(super) copied: Vec<String>,
-    /// Where the hidden cursor is.
     pub(super) rest: (u16, u16),
-    /// How often everything was drawn again.
     pub(super) forgotten: usize,
     /// What an editor was given, and what it makes of it.
     pub(super) edited: Vec<(String, usize)>,
@@ -66,8 +64,7 @@ impl Surface for Paper {
     }
 }
 
-/// The key with a name such as `enter`.
-pub(super) fn key_named(name: &str) -> Option<KeyEvent> {
+fn key_named(name: &str) -> Option<KeyEvent> {
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
     if let Some(letter) = name.strip_prefix("ctrl-") {
         return Some(KeyEvent::new(
@@ -162,7 +159,6 @@ const KEYS: [&str; 62] = [
     "7",
 ];
 
-/// The bytes that choose what happens.
 struct Bytes<'i>(std::slice::Iter<'i, u8>);
 
 impl Bytes<'_> {
@@ -175,8 +171,7 @@ impl Bytes<'_> {
     }
 }
 
-/// Opens a file and does what the bytes say. Nothing breaks, a text that can be read stays one, what is written is what is
-/// shown, and everything goes back.
+/// A text that can be read stays one, what is written is what is shown, and everything goes back.
 pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
@@ -272,16 +267,27 @@ fn step(view: &mut View<Paper>, bytes: &mut Bytes) {
     take(view, event);
 }
 
-fn keys_of(name: &str) -> Vec<KeyEvent> {
-    let named = name
-        .strip_prefix('<')
-        .and_then(|name| name.strip_suffix('>'))
-        .and_then(key_named);
-    let letter = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE);
-    named.map_or_else(|| name.chars().map(letter).collect(), |key| vec![key])
+/// A name such as <enter> is one key, everything else is typed letter by letter.
+pub(super) fn keys_of(keys: &str) -> Vec<KeyEvent> {
+    let mut found = Vec::new();
+    let mut rest = keys;
+    while let Some(letter) = rest.chars().next() {
+        let named = rest.strip_prefix('<').and_then(|rest| rest.split_once('>'));
+        let (key, behind) = match named.and_then(|(name, behind)| Some((key_named(name)?, behind))) {
+            Some(found) => found,
+            None => {
+                let key = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE);
+                (key, rest.strip_prefix(letter).unwrap())
+            }
+        };
+        found.push(key);
+        rest = behind;
+    }
+    found
 }
 
-fn take(view: &mut View<Paper>, event: Event) {
+/// Waits for every answer and draws the page.
+pub(super) fn take(view: &mut View<Paper>, event: Event) {
     view.take(event);
     while view.session.is_waiting() {
         view.session.take_answers();
