@@ -11,6 +11,7 @@ use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// A changed part in which every alias stands again whose value is still the same.
 pub(crate) struct Folded {
@@ -42,15 +43,9 @@ pub(crate) fn fold(places: &Places, value: NodeId, cut: &Cut, changed: &str) -> 
         written: written_forms(places, value, &old_places),
         edits: Vec::new(),
         found: Vec::new(),
-        anchors: HashMap::new(),
+        anchors: places.anchors(places.node(value).document as usize),
         part_anchors: HashMap::new(),
     };
-    let document = places.root(places.node(value).document as usize);
-    for id in document.into_iter().flat_map(|root| places.tree.below(root)) {
-        if let Some(name) = places.tree.anchor(id) {
-            folder.anchors.entry(name).or_default().push(id);
-        }
-    }
     for id in tree.below(root) {
         if let Some(name) = tree.anchor(id) {
             folder.part_anchors.entry(name).or_insert(id);
@@ -105,7 +100,7 @@ struct Folder<'a, 't, 'p> {
     /// The place, the name and the anchor of each alias.
     found: Vec<(usize, String, NodeId)>,
     /// All anchors of the document with the same name, in their order.
-    anchors: HashMap<&'t str, Vec<NodeId>>,
+    anchors: Rc<HashMap<String, Vec<NodeId>>>,
     /// The first anchor with each name in the part.
     part_anchors: HashMap<&'p str, NodeId>,
 }

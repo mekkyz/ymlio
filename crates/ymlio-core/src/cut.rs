@@ -48,6 +48,8 @@ pub(crate) struct Pieces<'t> {
 /// A part with everything that the way back needs to know.
 #[derive(Clone, Debug)]
 pub(crate) struct Cut<'t> {
+    /// The value in the whole text. `None` for a document that is not in the tree.
+    pub(crate) value: Option<NodeId>,
     pub(crate) pieces: Pieces<'t>,
     /// The text before any alias was written out.
     pub(crate) with_aliases: String,
@@ -558,7 +560,11 @@ impl<'p, 't> Cutter<'p, 't> {
         let range = places.comment_range(entries, index);
         let comments = places.comments_between(range.start as usize, range.end as usize);
         let value = (!places.is_absent(entry.value)).then_some(entry.value);
-        self.part(places.pieces_of_entry(entries, index), value, comments)
+        let cut = self.part(places.pieces_of_entry(entries, index), value, comments)?;
+        Ok(Cut {
+            value: Some(entry.value),
+            ..cut
+        })
     }
 
     /// A whole document with its comments.
@@ -576,7 +582,11 @@ impl<'p, 't> Cutter<'p, 't> {
         let region = places.region(number).span;
         let comments = places.comments_between(region.start as usize, region.end as usize);
         let root = places.root(number).filter(|root| !places.is_absent(*root));
-        self.part(places.pieces_of_document(number, is_for_value), root, comments)
+        let cut = self.part(places.pieces_of_document(number, is_for_value), root, comments)?;
+        Ok(Cut {
+            value: places.root(number),
+            ..cut
+        })
     }
 
     /// The value at a path with its comments, the whole document for an empty path.
@@ -611,6 +621,7 @@ impl<'p, 't> Cutter<'p, 't> {
         let Some(value) = value else {
             let checked = expected.check(&parse_plain(&with_aliases))?;
             return Ok(Cut {
+                value,
                 pieces,
                 text: with_aliases.clone(),
                 with_aliases,
@@ -635,6 +646,7 @@ impl<'p, 't> Cutter<'p, 't> {
             .at(place)
         });
         Ok(Cut {
+            value: Some(value),
             notes: notes.collect(),
             pieces,
             with_aliases,
