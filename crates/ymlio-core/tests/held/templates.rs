@@ -21,7 +21,9 @@ fn actions(text: &str) -> Option<Vec<&str>> {
         };
         let opener = &text[start..start + 2];
         let inside = text[start + 2..].split_once(end)?.0;
-        if inside.contains(opener) {
+        let words = inside.trim_matches(['-', ' ', '\t', '\n', '\r']);
+        let is_open_comment = words.starts_with("/*") && !words.ends_with("*/");
+        if inside.contains(opener) || is_open_comment {
             return None;
         }
         at = start + 2 + inside.len() + 2;
