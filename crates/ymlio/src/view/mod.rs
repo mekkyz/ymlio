@@ -6,6 +6,7 @@
 //! The program opens it with [`open`], and lets somebody choose a file with [`choose()`]. Whether there is a person to talk
 //! to says [`has_person`]: a script never meets the view.
 
+mod again;
 mod app;
 mod area;
 mod choose;

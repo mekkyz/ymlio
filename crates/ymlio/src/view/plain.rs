@@ -12,14 +12,20 @@ use ymlio_core::{Path, ReadAs, Result};
 
 const HELP: &str = "\
 A number opens an entry. back goes up, top goes to the top.
-path PATH goes to a path. find WORD looks in names, values and comments.
-set VALUE changes the open value. text VALUE writes it as a text, yaml VALUE as a number, a list or another kind.
-add KEY: VALUE adds an entry, in a list add VALUE. delete removes the open entry.
+more goes on with a long list. path PATH goes to a path.
+read reads out every line of the open entry, with its comments.
+find WORD looks in names, values and comments.
+set VALUE changes the open value. text VALUE writes it as a text,
+yaml VALUE as a number, a list or another kind.
+add KEY: VALUE adds an entry, in a list add VALUE.
+delete removes the open entry.
 undo takes the last change back, redo makes it again.
 traps lists values that programs read in another way than people.
-apart FOLDER takes the open map apart into files. history reads out the older values.
+apart FOLDER takes the open map apart into files.
+history reads out the older values.
 repair makes the possible repair of a file that cannot be read.
-changes reads out what is changed. save asks and writes the file. quit ends.
+changes reads out what is changed. save asks and writes the file.
+quit ends.
 ";
 const MOST_SHOWN: usize = 30;
 
@@ -37,6 +43,10 @@ struct Plain<'a> {
     at: EntryId,
     /// The entries that a number opens.
     list: Vec<EntryId>,
+    /// How many of them were read out.
+    said: usize,
+    /// They are from different places, so each one says where it is.
+    is_found: bool,
     input: &'a mut dyn BufRead,
     output: &'a mut dyn Write,
 }
@@ -56,6 +66,8 @@ pub(super) fn run(
         session,
         options,
         list: Vec::new(),
+        said: 0,
+        is_found: false,
         input,
         output,
     };
@@ -89,6 +101,10 @@ impl Plain<'_> {
     }
 
     fn welcome(&mut self) -> io::Result<()> {
+        self.session.wait_for_traps();
+        if let Some((_, text)) = self.session.message.take() {
+            self.say(&text)?;
+        }
         let outline = &self.session.outline;
         let traps = match self.session.trapped.len() {
             0 => String::new(),
@@ -113,12 +129,21 @@ impl Plain<'_> {
             }
             return Ok(());
         }
+        if !self.session.can_save() {
+            return self.say("This came from standard input and cannot be saved. changes reads out what is changed.");
+        }
         self.say("Nothing is written before you type save. A closed terminal loses your changes.")
     }
 
     fn show(&mut self) -> io::Result<()> {
         if self.session.outline.entries.is_empty() {
-            return self.say("There is no entry here. add KEY: VALUE adds the first one.");
+            let has_comments = !self.session.outline.text.trim().is_empty();
+            let start = if has_comments {
+                "There are only comments here, read reads them out."
+            } else {
+                "There is no entry here."
+            };
+            return self.say(&format!("{start} add KEY: VALUE adds the first entry."));
         }
         let outline = &self.session.outline;
         let name = if outline.is_hidden(self.at) {
@@ -134,22 +159,77 @@ impl Plain<'_> {
         }
         let count = many(self.list.len(), "entry", "entries");
         self.say(&format!("{name}, {count}:"))?;
-        self.read_out(|_, _| String::new())?;
-        let hidden = self.list.len().saturating_sub(MOST_SHOWN);
-        if hidden > 0 {
-            self.say(&format!("and {hidden} more, find WORD looks for them"))?;
-        }
-        Ok(())
+        (self.said, self.is_found) = (0, false);
+        self.read_out()
     }
 
-    /// Reads out the list with its numbers.
-    fn read_out(&mut self, place: impl Fn(&Session, EntryId) -> String) -> io::Result<()> {
-        for (number, id) in self.list.clone().into_iter().take(MOST_SHOWN).enumerate() {
-            let place = place(&self.session, id);
-            let text = format!("{}. {}", number + 1, self.describe(id, &place));
+    /// Reads out the next ones of the list with their numbers.
+    fn read_out(&mut self) -> io::Result<()> {
+        self.session.wait_for_traps();
+        let next: Vec<_> = self
+            .list
+            .iter()
+            .copied()
+            .enumerate()
+            .skip(self.said)
+            .take(MOST_SHOWN)
+            .collect();
+        for (number, id) in next {
+            let (place, comment) = if self.is_found {
+                (
+                    self.place_of(id),
+                    super::search::comment_of(&self.session.outline, id, &self.session.words),
+                )
+            } else {
+                (String::new(), None)
+            };
+            let comment = comment
+                .map(|comment| format!(", comment {comment}"))
+                .unwrap_or_default();
+            let text = format!("{}. {}{comment}", number + 1, self.describe(id, &place));
             self.say(&text)?;
+            self.said = number + 1;
         }
-        Ok(())
+        match self.list.len().saturating_sub(self.said) {
+            0 => Ok(()),
+            hidden => self.say(&format!("There are {hidden} more, type more to go on.")),
+        }
+    }
+
+    fn place_of(&self, id: EntryId) -> String {
+        let outline = &self.session.outline;
+        let parent = outline.entry(id).parent.filter(|parent| !outline.is_hidden(*parent));
+        parent.map_or(String::new(), |parent| {
+            format!(" in {}", outline.path_for_people(parent))
+        })
+    }
+
+    /// Every line of an entry as it stands in the file, with the comments above it.
+    fn read_lines(&mut self) -> io::Result<()> {
+        const MOST_LINES: usize = 200;
+        let outline = &self.session.outline;
+        if outline.line_count() == 0 {
+            return self.say("There is no line here.");
+        }
+        let (mut first, last) = if outline.entries.is_empty() {
+            (0, outline.line_count() - 1)
+        } else {
+            outline.lines_of(self.at)
+        };
+        while first > 0 && outline.line(first - 1).trim_start().starts_with('#') {
+            first -= 1;
+        }
+        let lines: Vec<String> = (first..=last)
+            .take(MOST_LINES)
+            .map(|line| format!("line {}: {}", line + 1, outline.line(line).trim()))
+            .collect();
+        for line in lines {
+            self.say(&line)?;
+        }
+        match (last + 1 - first).saturating_sub(MOST_LINES) {
+            0 => Ok(()),
+            hidden => self.say(&format!("There are {hidden} more lines, open an entry to read less.")),
+        }
     }
 
     fn describe(&self, id: EntryId, place: &str) -> String {
@@ -168,13 +248,14 @@ impl Plain<'_> {
             Holds::Switch => entry.text.to_string(),
             Holds::Map | Holds::List | Holds::Nothing => outline.describe(id),
         };
-        let trap = self.session.trap(id).map(|trap| format!(" Trap: {}", trap.message));
+        // a full stop would sound like a part of the value
+        let trap = self.session.trap(id).map(|trap| format!(", trap: {}", trap.message));
         let double = if entry.is_double {
-            " This key is there twice."
+            ", this key is there twice"
         } else {
             ""
         };
-        format!("{name}{place}: {value}.{}{double}", trap.unwrap_or_default())
+        format!("{name}{place}: {value}{}{double}", trap.unwrap_or_default())
     }
 
     /// Says what the session has said, as a sentence.
@@ -183,7 +264,7 @@ impl Plain<'_> {
             return Ok(());
         };
         let start = if tone == Tone::Bad { "Not possible: " } else { "" };
-        self.say(&format!("{start}{text}."))
+        self.say(&format!("{start}{text}"))
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Session, EntryId) -> Result<()>) -> io::Result<Next> {
@@ -202,8 +283,12 @@ impl Plain<'_> {
         let line = line.trim();
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         self.session.message = None;
+        self.session.wait_for_traps();
         match word {
             "" => return Ok(Next::Show),
+            "read" => self.read_lines()?,
+            "more" if self.said < self.list.len() => self.read_out()?,
+            "more" => self.say("That was all.")?,
             "repair" => {
                 if let Err(problem) = self.session.repair() {
                     self.session.say_problem(&problem);
@@ -239,6 +324,11 @@ impl Plain<'_> {
             "f" | "find" => {
                 self.session.find(rest);
                 self.list = self.session.found.clone();
+                let lines = self.session.found_lines.clone();
+                for line in lines {
+                    let text = format!("line {}: {}", line + 1, self.session.outline.line(line).trim());
+                    self.say(&text)?;
+                }
                 return self.read_found("found");
             }
             "traps" => {
@@ -316,17 +406,15 @@ impl Plain<'_> {
     fn read_found(&mut self, what: &str) -> io::Result<Next> {
         let count = many(self.list.len(), "entry", "entries");
         self.say(&format!("{count} {what}."))?;
-        self.read_out(|session, id| {
-            let outline = &session.outline;
-            let parent = outline.entry(id).parent.filter(|parent| !outline.is_hidden(*parent));
-            parent.map_or(String::new(), |parent| {
-                format!(" in {}", outline.path_for_people(parent))
-            })
-        })?;
+        (self.said, self.is_found) = (0, true);
+        self.read_out()?;
         Ok(Next::Wait)
     }
 
     fn read_changes(&mut self) -> io::Result<()> {
+        if self.session.is_gone() {
+            return self.say("The file is gone, save writes it again.");
+        }
         if !self.session.is_changed() {
             return self.say("Nothing is changed.");
         }
