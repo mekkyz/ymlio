@@ -135,6 +135,11 @@ impl Folder {
         Ok(())
     }
 
+    /// A new file has the rights of its folder here.
+    pub(crate) fn copy_attributes(&self, _name: &str, _file: &File) -> Vec<String> {
+        Vec::new()
+    }
+
     fn at(&self, name: &str) -> Result<PathBuf> {
         let mut path = self.path.clone();
         let (folder, last) = halves(name);

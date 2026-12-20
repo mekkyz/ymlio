@@ -1,7 +1,7 @@
 //! Everything that can be known about a plan before the first write.
 
 use super::folder::{self, Folder, Found, Kind};
-use super::name::{clean, folded, parents, shown};
+use super::name::{clean, folded, is_git, parents, shown};
 use super::{Action, Expected, Outcome, Planned, Problems, Written, explain};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -109,7 +109,7 @@ pub(super) fn names(planned: Vec<Planned>, new_mode: u32, windows: bool) -> Resu
 }
 
 fn name_of(file: &Planned, windows: bool) -> Result<String, Problem> {
-    if file.is_named && !windows {
+    if file.is_named && !windows && !is_git(&file.name) {
         return Ok(file.name.clone());
     }
     match (&file.what, file.name.strip_suffix('/')) {

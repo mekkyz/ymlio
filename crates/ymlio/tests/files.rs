@@ -532,6 +532,133 @@ fn a_stopped_split_changes_nothing() {
     panic!("the program was always faster than the signal");
 }
 
+/// Kills a run in the middle of writing. The files hold `a: 1`, and the killed run wanted 777 there.
+#[cfg(unix)]
+fn killed_in_the_middle(start: &[&str]) -> Workplace {
+    use std::process::Stdio;
+    for count in [300, 1200, 4800] {
+        let place = Workplace::new(&[]);
+        let name = |number| format!("v/{}f{number:04}.yml", if number % 2 == 1 { "sub/" } else { "" });
+        for number in 0..count {
+            place.write(&name(number), "a: 1 # keep\nb: 2\n");
+        }
+        let first = place.path(&name(0));
+        let mut command = place.command(start);
+        let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        while std::fs::read_to_string(&first).unwrap().starts_with("a: 1") && child.try_wait().unwrap().is_none() {
+            std::thread::yield_now();
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let is_left = place.path("v/.ymlio-unfinished").exists();
+        if is_left && place.all().values().any(|text| text.starts_with("a: 1")) {
+            return place;
+        }
+    }
+    panic!("the program was always faster than the kill");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_same_command_after_a_kill_changes_all_files() {
+    let set = ["set", "v/**/*.yml", "a", "777"];
+    let place = killed_in_the_middle(&set);
+    let ran = place.run(&set);
+    ran.expect(0, "", &["its changes are taken back: v/f0000.yml", " values in "]);
+    assert!(!ran.messages.contains("are so already"), "{}", ran.messages);
+    let all = place.all();
+    let texts: Vec<_> = all.iter().filter(|(name, _)| !name.ends_with('/')).collect();
+    assert!(
+        texts.len() >= 300 && texts.iter().all(|(_, text)| *text == "a: 777 # keep\nb: 2\n"),
+        "{texts:?}"
+    );
+
+    let place = killed_in_the_middle(&set);
+    place.run(&["set", "v/f0000.yml", "a", "777"]).expect(
+        0,
+        "",
+        &["its changes are taken back", "changed v/f0000.yml"],
+    );
+    assert!(!place.path("v/.ymlio-unfinished").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn whoever_reads_after_a_kill_hears_of_it_once() {
+    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
+    let before = place.all();
+    let note = "note: a run of ymlio was stopped in the middle of writing into v, so some files there are new";
+    for arguments in [
+        vec!["get", "v/f0000.yml", "a"],
+        vec!["lint", "v"],
+        vec!["diff", "v/f0000.yml", "v/sub/f0001.yml"],
+        vec!["paths", "v/sub/f0001.yml"],
+        vec!["set", "v/*.yml", "b", "3", "--dry-run"],
+    ] {
+        let ran = place.run(&arguments);
+        assert_eq!(ran.messages.matches(note).count(), 1, "{arguments:?}: {}", ran.messages);
+    }
+    assert_eq!(place.all(), before);
+    // the notes are one folder higher here
+    place.run(&["set", "v/sub/f0001.yml", "b", "3"]).expect(
+        0,
+        "",
+        &["its changes are taken back", "changed v/sub/f0001.yml"],
+    );
+    assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
+}
+
+/// A repository can hold the notes of a stopped run too.
+#[test]
+fn notes_that_come_with_a_repository_change_nothing() {
+    let header = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this \
+                  folder repairs it.\nymlio run 1\nstate back   \nrun 0123456789abcdef\n";
+    // the length and the FNV-1a of "x\n"
+    let notes = format!("{header}file\t0\t-\t2:08f0de07b58d2b17\t.env\nproof 0123456789abcdef\n");
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "x\n"), (".ymlio-unfinished", &notes)]);
+    let before = place.all();
+    for arguments in [vec!["set", "a.yml", "a", "2"], vec!["split", "a.yml", "--name", "{key}.txt.yml"]] {
+        place.run(&arguments).expect(
+            2,
+            "",
+            &["you did not write it on this computer", "remove it and all files"],
+        );
+        assert_eq!(place.all(), before);
+    }
+    place.run(&["get", "a.yml", "a"]).expect(0, "1\n", &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_file_among_many_is_never_called_empty() {
+    let twice = "kind: D\nspec:\n  replicas: 1\nspec:\n  replicas: 2\n";
+    let place = Workplace::new(&[("k/a.yml", "kind: D\nspec:\n  replicas: 1\n"), ("k/b.yml", twice)]);
+    let before = place.all();
+    let said = [
+        "nothing was written, because of 1 file",
+        "error: k/b.yml: the key spec is there twice, on line 2 and on line 4",
+    ];
+    place
+        .run(&["set", "k/*.yml", "spec.replicas", "3"])
+        .expect(2, "", &said);
+    place.run(&["delete", "k", "spec.replicas"]).expect(2, "", &said);
+    place.write("k/b.yml", &twice.replacen("spec", "kind", 1));
+    place
+        .run(&["set", "k", "spec.replicas", "3", "--where", "kind=D"])
+        .expect(
+            2,
+            "",
+            &["error: k/b.yml: the key kind is there twice, on line 1 and on line 2"],
+        );
+    place.write("k/b.yml", twice);
+    assert_eq!(place.all(), before);
+    let items = "l: [{n: w, v: 1}]\n---\nl: [{n: w, v: 1}, {n: w, v: 2}]\n";
+    place.write("k/c.yml", items);
+    place
+        .run(&["set", "k/c.yml", "l[n=w].v", "3", "--all-documents"])
+        .expect(2, "", &["2 items have this n"]);
+}
+
 /// Whoever reads a folder first takes back what a killed run has left there.
 #[cfg(unix)]
 #[test]

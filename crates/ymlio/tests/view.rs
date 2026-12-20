@@ -226,6 +226,7 @@ impl Terminal {
                 (OPENS, "shop.yml"),
             ])
             .env("TMPDIR", &folder)
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .envs(wish.variables.iter().copied())
             .stdin(Stdio::from(other.try_clone().unwrap()))
             .stdout(Stdio::from(other.try_clone().unwrap()))

@@ -3,7 +3,7 @@
 use super::{Entry, Group, dry_run, file_word, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source};
+use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{print_text, say_notes};
 use crate::places::{Choice, Wanted};
 use crate::preview::Changes;
@@ -43,6 +43,9 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::wrong_use("only one of the two files can be standard input"));
     }
     let choice = Choice::of(call)?;
+    if !call.has("dry-run") {
+        settle(&name)?;
+    }
     let source = Source::read(call, &name)?;
     let patch = Source::read(call, &patch)?;
     let tree = source.tree()?;

@@ -728,6 +728,58 @@ fn foreign_files_are_never_removed() {
 }
 
 #[test]
+fn notes_of_a_stranger_change_nothing() {
+    use super::key::{Key, tests::KEY};
+    let own = KEY.get();
+    for stranger in [Some(Key::of_a_test(9)), None] {
+        let folder = TestFolder::new();
+        folder.add("a.yml", "old");
+        KEY.set(stranger);
+        kill(&folder, vec![file("a.yml", "new"), file("b.yml", "b")], State::Ready, 1);
+        KEY.set(own);
+        let before = folder.snapshot();
+        expect(
+            write(&folder, vec![file("c.yml", "c")], &FORCE),
+            &["you did not write it on this computer", "nothing is taken back"],
+        );
+        let mut runs = StoppedRuns::new();
+        assert!(runs.take_back(&folder.join("a.yml"), &FORCE).unwrap().is_empty());
+        let notes = runs.notes(&folder.join("a.yml"));
+        assert!(
+            notes.len() == 1 && notes[0].message.contains("you did not write it"),
+            "{notes:?}"
+        );
+        assert!(runs.notes(&folder.join("a.yml")).is_empty(), "it is said once");
+        assert_eq!(folder.snapshot(), before);
+    }
+}
+
+#[test]
+fn only_files_of_a_stopped_run_are_taken_back_by_name() {
+    let folder = TestFolder::new();
+    for name in ["a.yml", "sub/b.yml", "other.yml"] {
+        folder.add(name, "old");
+    }
+    let planned = vec![file("a.yml", "new"), file("sub/b.yml", "new"), file("sub/c.yml", "c")];
+    kill(&folder, planned, State::Ready, 1);
+    let mut runs = StoppedRuns::new();
+    assert!(runs.notes(&folder.join("other.yml")).is_empty());
+    assert!(runs.take_back(&folder.join("other.yml"), &FORCE).unwrap().is_empty());
+    assert!(
+        runs.notes(&folder.join("sub/b.yml"))[0]
+            .message
+            .contains("some files there are new")
+    );
+    let notes = runs.take_back(&folder.join("sub/b.yml"), &FORCE).unwrap();
+    assert!(
+        notes[0].message.contains("its changes are taken back") && notes[0].message.ends_with("a.yml"),
+        "{notes:?}"
+    );
+    assert_eq!(folder.names(), ["a.yml", "other.yml", "sub", "sub/b.yml"]);
+    assert_eq!(folder.text("a.yml"), "old");
+}
+
+#[test]
 fn notes_of_a_stranger_cannot_reach_out_of_the_folder() {
     let parent = TestFolder::new();
     parent.add("outside.yml", "x");
@@ -1243,6 +1295,33 @@ mod unix {
             &[CONTROL_FILE, "symbolic link"],
         );
         assert_eq!(folder.text("real"), "important");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn extended_attributes_stay_with_the_file() {
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+        let folder = TestFolder::new();
+        let path = folder.add("a.yml", "old");
+        if setxattr(&path, "user.owner", b"team-a", XattrFlags::empty()).is_err() {
+            return; // this disk has none
+        }
+        for without_links in [false, true] {
+            super::super::folder::WITHOUT_LINKS.set(without_links);
+            write(
+                &folder,
+                vec![file("a.yml", if without_links { "2" } else { "1" })],
+                &FORCE,
+            )
+            .unwrap();
+            let mut value = [0_u8; 20];
+            let length = getxattr(&path, "user.owner", &mut value).unwrap();
+            assert_eq!(&value[..length], b"team-a");
+            // also if the old content comes back
+            kill(&folder, vec![file("a.yml", "new")], State::Ready, 1);
+            repair(&folder, &FORCE).unwrap();
+            assert_eq!(getxattr(&path, "user.owner", &mut value), Ok(6));
+        }
     }
 
     #[test]

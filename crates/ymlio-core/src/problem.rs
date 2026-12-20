@@ -30,6 +30,14 @@ impl Problem {
         }
     }
 
+    /// True if a path leads to nothing. False if something is wrong there, such as a key that is there twice.
+    pub fn is_missing(&self) -> bool {
+        matches!(
+            self.code,
+            "no-such-document" | "no-such-key" | "no-such-item" | "not-a-map" | "not-a-list"
+        )
+    }
+
     /// The same problem with a place.
     pub fn at(mut self, place: Place) -> Problem {
         self.place = Some(place);

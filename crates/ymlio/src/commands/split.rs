@@ -5,7 +5,7 @@ use super::{Entry, Group, dry_run, force, json_format, option, switch, wants_jso
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Action, Options, Outcome, Planned, Written};
-use crate::input::{STANDARD_INPUT, Source, is_same_file, joined, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, is_same_file, joined, settle, without_old_header};
 use crate::output::{plural, print_bytes, print_text, say, say_notes};
 use crate::places::Named;
 use crate::writing::{past, private_mode, write_all};
@@ -86,6 +86,9 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let named = Named::read(&word);
     let options = PartOptions::of(call, &word, &named)?;
+    if !is_trial && !call.has("stdout") {
+        settle(&named.file)?;
+    }
     let mut source = Source::read(call, &named.file)?;
     source.text = without_old_header(&source.text).to_string();
     let tree = source.tree()?;

@@ -81,13 +81,17 @@ fn check_part(part: &str) -> Result<(), (String, &'static str)> {
         let what = format!("uses {}, which is a device on Windows and not a file", excerpt(part));
         return Err((what, choose));
     }
-    if part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case("git~1") {
+    if is_git(part) {
         return Err(("leads into the data of git".into(), choose));
     }
     if is_own(&part.to_ascii_lowercase()) {
         return Err(("is used by ymlio itself while it writes".into(), choose));
     }
     Ok(())
+}
+
+pub(super) fn is_git(part: &str) -> bool {
+    part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case("git~1")
 }
 
 fn starts_with_drive_letter(name: &str) -> bool {
@@ -118,7 +122,7 @@ fn is_device(part: &str) -> bool {
 }
 
 /// The same text for names that Windows or macOS take for one file: upper case and the form of `é` do not count.
-pub(super) fn folded(name: &str) -> String {
+pub fn folded(name: &str) -> String {
     name.nfd()
         .map(|letter| single(letter.to_uppercase()).unwrap_or(letter))
         .map(|letter| single(letter.to_lowercase()).unwrap_or(letter))

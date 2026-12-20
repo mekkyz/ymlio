@@ -6,7 +6,7 @@ use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{self, Options};
-use crate::input::{Source, explain, shown_name};
+use crate::input::{Source, explain, settle, shown_name};
 use crate::output::{Ink, say, say_line, say_notes};
 use crate::places::{Choice, Named, Wanted};
 use crate::writing::{check_stopped, listen, say_saved, write_named};
@@ -66,6 +66,7 @@ fn run(call: &Call) -> Result<Answer> {
     needs_file(&named.file)?;
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
+    settle(&named.file)?;
     let source = Source::read(call, &named.file)?;
     let tree = source.tree()?;
     let (document, path) = choice.one(call, &source, &tree, &wanted)?;
