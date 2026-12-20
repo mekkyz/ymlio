@@ -1,8 +1,10 @@
 //! The file that a run keeps open while it works: it is the lock, and it holds the notes for the next run.
 
+use super::check::in_folder;
 use super::folder::{Folder, has_same_owner};
 use super::journal::State;
 use super::name::{CONTROL_FILE, OWNER_TEST};
+use super::run::of_another_user;
 use super::{Options, explain, stopped};
 use std::fs::{File, TryLockError};
 use std::io::{Error, ErrorKind, Read, Result as IoResult, Seek, SeekFrom, Write};
@@ -47,14 +49,14 @@ impl Control {
                         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
                     ) =>
                 {
-                    return Err(Refused::NotWritable(error));
+                    return Err(match folder.look(CONTROL_FILE) {
+                        Ok(Some(_)) => Refused::Problem(of_another_user(&in_folder(path, CONTROL_FILE))),
+                        _ => Refused::NotWritable(error),
+                    });
                 }
                 Err(error) if error.kind() == ErrorKind::NotFound => return Err(Refused::Gone),
                 Err(error) => {
-                    return Err(Refused::Problem(explain(
-                        &path.join(CONTROL_FILE).to_string_lossy(),
-                        error,
-                    )));
+                    return Err(Refused::Problem(explain(&in_folder(path, CONTROL_FILE), error)));
                 }
             }
             if start.elapsed() >= options.wait {
@@ -92,7 +94,7 @@ impl Control {
         if !file.metadata()?.is_file() {
             return Err(Error::new(ErrorKind::InvalidInput, "this is no normal file"));
         }
-        let is_locked = match file.try_lock() {
+        let is_locked = match lock(&file) {
             Ok(()) => true,
             Err(TryLockError::WouldBlock) => false,
             // without locks the one who created the file works, as for git
@@ -162,6 +164,14 @@ pub(super) enum Look {
     Stopped(Vec<u8>),
 }
 
+fn lock(file: &File) -> Result<(), TryLockError> {
+    #[cfg(test)]
+    if tests::WITHOUT_LOCKS.get() {
+        return Err(TryLockError::Error(ErrorKind::Unsupported.into()));
+    }
+    file.try_lock()
+}
+
 fn read(file: &mut File) -> IoResult<Vec<u8>> {
     let mut content = Vec::new();
     file.seek(SeekFrom::Start(0))?;
@@ -190,4 +200,34 @@ fn busy(path: &Path, waited: Duration) -> Problem {
         control.display()
     );
     Problem::new("busy", message, hint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{FORCE, TestFolder, expect, file};
+    use super::super::write;
+    use super::*;
+
+    thread_local! {
+        /// Some network disks know no locks.
+        pub(super) static WITHOUT_LOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn without_locks_the_first_one_works_and_the_others_wait() {
+        WITHOUT_LOCKS.set(true);
+        let folder = TestFolder::new();
+        write(&folder, vec![file("a.yml", "a")], &FORCE).unwrap();
+        assert_eq!(folder.names(), ["a.yml"]);
+        folder.add(CONTROL_FILE, "");
+        let short = Options {
+            wait: Duration::from_millis(30),
+            ..FORCE
+        };
+        expect(
+            write(&folder, vec![file("a.yml", "b")], &short),
+            &["another run", "or remove", CONTROL_FILE],
+        );
+        assert_eq!(folder.text("a.yml"), "a");
+    }
 }
