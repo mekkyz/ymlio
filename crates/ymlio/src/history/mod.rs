@@ -17,6 +17,7 @@ mod address;
 mod git;
 mod lines;
 mod names;
+mod numbering;
 mod origin;
 mod past;
 mod report;
@@ -149,7 +150,8 @@ pub fn history(request: &Request) -> Result<Report> {
     let file = repository.add_file(&name);
     let head = repository.head();
     let Some(newest) = repository.newest(file, head)? else {
-        return Err(address.unknown_to_git());
+        let similar = repository.files_called(&name)?;
+        return Err(address.unknown_to_git(&repository.prefix, &similar));
     };
     let question = Question {
         request,
@@ -222,6 +224,7 @@ impl Question<'_> {
             return Err(no_readable_version(&walk));
         }
         let mut is_single = false;
+        let mut name_after = None;
         let mut notes = Vec::new();
         let mut starts: Vec<_> = versions.iter().map(|(commit, _)| Start::At((file, *commit))).collect();
         let today = versions.iter().find_map(|(_, version)| match version {
@@ -229,19 +232,33 @@ impl Question<'_> {
             _ => None,
         });
         let document = request.document.as_deref();
-        let wanted = names::read_path(request.path.as_deref().unwrap_or_default())?;
+        let typed = request.path.as_deref().unwrap_or_default();
+        let wanted = names::read_path(typed)?;
         let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &wanted, document, names).ok();
         let prefix = match (&request.path, address.line, &today) {
             (Some(_), _, _) => {
                 let found = match &today {
                     Some(today) => address::find_path(today, &wanted, document, walk.names),
-                    None => Err(Problem::new("no-such-key", "the file is deleted", "")),
+                    None => Err(past::explain_deleted(&mut walk, file, typed, &wanted, document)?),
                 };
                 match found {
                     Ok(path) => path,
                     Err(problem) if problem.code == "several-documents" => return Err(problem),
                     Err(problem) => {
-                        let mut past = past::find(&mut walk, file, start, &find)?.ok_or(problem)?;
+                        // git lists only one of the lines on which a file was deleted
+                        let start = if today.is_some() { start } else { walk.repository.head() };
+                        let Some(mut past) = past::find(&mut walk, file, start, &find)? else {
+                            let without = without_merge_keys(&wanted);
+                            let find = |snapshot: &Snapshot, names: &mut Names| {
+                                address::find_path(snapshot, &without, document, names).ok()
+                            };
+                            let is_behind = without.len() < wanted.len();
+                            let found = is_behind.then(|| past::find(&mut walk, file, start, &find));
+                            return Err(match found.transpose()?.flatten() {
+                                Some(found) => explain_merge_key(&walk.names.show(found.path).1),
+                                None => problem,
+                            });
+                        };
                         // the number of an entry can mean another one in each version
                         let has_path =
                             |snapshot: &Snapshot, _: &mut Names| snapshot.has(past.path).then_some(past.path);
@@ -251,6 +268,11 @@ impl Question<'_> {
                             past = past::find(&mut walk, file, start, &has_path)?.unwrap_or(past.clone());
                         }
                         if let Some(start) = past.start {
+                            let (Start::At((file, commit)) | Start::Merge((file, commit))) = start;
+                            name_after = walk.name_after(file, commit, past.path)?;
+                            if name_after.is_none() {
+                                return Err(problem);
+                            }
                             starts = vec![start];
                             notes.extend(past.note);
                         }
@@ -291,10 +313,12 @@ impl Question<'_> {
         }
         if let Some(today) = &today {
             notes.extend(explain_double_keys(today, prefix, walk.names));
+            notes.extend(explain_double_names(today, prefix, walk.names).filter(|_| !is_overview));
         }
+        let followed = name_after.unwrap_or(prefix);
         for start in starts {
             match start {
-                Start::At((file, commit)) => walk.follow(file, commit, prefix, only.clone(), today.as_deref()),
+                Start::At((file, commit)) => walk.follow(file, commit, followed, only.clone(), today.as_deref()),
                 Start::Merge((file, merge)) => walk.follow_left_out(file, merge, prefix)?,
             }
         }
@@ -333,6 +357,49 @@ fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Optio
     Some(format!(
         "of a key that is there twice the last one counts, as for most programs: {shown}"
     ))
+}
+
+/// Says where the other entries are that have the same name as the one that was asked for.
+fn explain_double_names(today: &Snapshot, prefix: PathId, names: &Names) -> Option<String> {
+    let (named, others) = names
+        .upwards(prefix)
+        .find_map(|path| Some((path, today.doubles_of(path)?)))?;
+    let list = names.show(names.parent(named)?).1;
+    let around = if list.is_empty() { "the list at the top" } else { &list };
+    let name = match names.last_step(named)? {
+        Step::Entry(_, name) => names.text(name),
+        _ => return None,
+    };
+    let count = others.len() + 1;
+    let this = format!("{list}[{}]", today.get(named)?.position);
+    let is_or_are = if others.len() == 1 {
+        "other one is"
+    } else {
+        "others are"
+    };
+    let others = list_some(others.iter().map(|path| names.show(*path).1), "entries")?;
+    Some(format!(
+        "{count} entries of {around} are called {name}: this is {this}, the {is_or_are} {others}"
+    ))
+}
+
+/// The path without `<<`. What comes through a merge key has the same path as if it were written directly.
+fn without_merge_keys(wanted: &[Wanted]) -> Vec<Wanted> {
+    let is_merge_key = |wanted: Option<&Wanted>| matches!(wanted, Some(Wanted::Key(key)) if key == "<<");
+    let mut found = Vec::new();
+    for (number, step) in wanted.iter().enumerate() {
+        let before = number.checked_sub(1).and_then(|before| wanted.get(before));
+        // the sources of a merge key can be a list
+        if !is_merge_key(Some(step)) && !(is_merge_key(before) && step.is_number()) {
+            found.push(step.clone());
+        }
+    }
+    found
+}
+
+fn explain_merge_key(path: &str) -> Problem {
+    let message = "a value that comes through << has a path without it";
+    Problem::new("no-such-key", message, format!("did you mean {path}"))
 }
 
 /// The first few names, and how many more there are.
@@ -391,7 +458,7 @@ impl Builder<'_, '_> {
 
     fn guess(&self, before: &Before) -> Guess {
         Guess {
-            place: self.place(before.file, before.path),
+            place: self.place(before.file, before.shown),
             matching: before.matching,
         }
     }
@@ -409,7 +476,7 @@ impl Builder<'_, '_> {
     fn change(&self, event: &Event, is_overview: bool) -> Change {
         let (file, path) = match event.today.filter(|_| is_overview) {
             Some(today) => (self.file, today),
-            None => (event.file, event.path),
+            None => (event.file, event.shown),
         };
         Change {
             commit: self.commit_of(event),
@@ -441,12 +508,13 @@ impl Builder<'_, '_> {
             }
         }
         let mut lists = BTreeSet::new();
-        for path in events.iter().map(|event| event.path).chain([prefix]) {
-            for above in walk.names.upwards(path) {
-                if let (Some(Step::Number(_)), Some(list)) = (walk.names.last_step(above), walk.names.parent(above)) {
-                    lists.insert(walk.names.show(list).1);
-                }
-            }
+        for event in events.iter().filter(|event| event.list.is_some()) {
+            let numbered = |today: PathId| walk.names.upwards(today).find(|above| walk.names.is_numbered(*above));
+            let list = match event.today {
+                Some(today) => numbered(today).and_then(|entry| walk.names.parent(entry)),
+                None => event.list,
+            };
+            lists.extend(list.map(|list| walk.names.show(list).1));
         }
         notes.extend(explain_numbers(&lists));
         if walk.has_open_aliases {
@@ -486,7 +554,7 @@ fn explain_numbers(lists: &BTreeSet<String>) -> Option<String> {
     };
     let shown = list_some(lists.iter().map(name), "lists")?;
     Some(format!(
-        "entries without name or id are known by their number, so a new entry before them looks like a change: {shown}"
+        "entries without name or id are known by their contents, and by their place in the list if these are new: {shown}"
     ))
 }
 

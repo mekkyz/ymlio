@@ -694,7 +694,9 @@ impl Json {
                 '\t' => self.text.push_str("\\t"),
                 '\r' => self.text.push_str("\\r"),
                 _ if visible(character.encode_utf8(&mut [0; 4])).chars().count() > 1 => {
-                    let _ = write!(self.text, "\\u{:04x}", u32::from(character));
+                    for unit in character.encode_utf16(&mut [0; 2]) {
+                        let _ = write!(self.text, "\\u{unit:04x}");
+                    }
                 }
                 _ => self.text.push(character),
             }
