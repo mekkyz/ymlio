@@ -1,4 +1,4 @@
-//! Cutting a part out of a text, so that it stands as a text of its own.
+//! Cuts a part out of a text so that it is valid YAML on its own.
 
 use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places, is_gap};
@@ -17,41 +17,40 @@ use crate::write::{independent_tag, parse_plain};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// One line of a part, and where it comes from.
+/// One line of a part and its origin.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Piece<'t> {
-    /// The whole line with its line break, or only a comment.
+    /// The whole line with its line break, or just a comment.
     pub(crate) source: Span,
-    /// How many bytes at its start are not in the part.
+    /// Bytes at the start of the line that are not in the part.
     pub(crate) indent: usize,
-    /// How it stands in the part, without a line break.
+    /// The line in the part, without its line break.
     pub(crate) line: Cow<'t, str>,
     /// A comment that shares its line with something else.
     pub(crate) is_loose: bool,
-    /// A space in front keeps the line from meaning something else.
+    /// A space was added in front, so that `---` or `...` is not read as a marker.
     pub(crate) is_guarded: bool,
 }
 
-/// All lines of a part.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Pieces<'t> {
     pub(crate) list: Vec<Piece<'t>>,
-    /// The number of lines above the value, and the column where they start.
+    /// The number of lines above the value, and their column.
     pub(crate) head: usize,
     pub(crate) head_column: usize,
-    /// The place for a first comment above the key.
+    /// Where a first comment above the key would go.
     pub(crate) above: Option<usize>,
-    /// The column where the lines of the value start.
+    /// The column of the value in the source.
     pub(crate) column: usize,
 }
 
-/// A part with everything that the way back needs to know.
+/// A part with everything needed to put it back.
 #[derive(Clone, Debug)]
 pub(crate) struct Cut<'t> {
-    /// The value in the whole text. `None` for a document that is not in the tree.
+    /// `None` for a document that is not in the tree.
     pub(crate) value: Option<NodeId>,
     pub(crate) pieces: Pieces<'t>,
-    /// The text before any alias was written out.
+    /// The text before any alias was expanded.
     pub(crate) with_aliases: String,
     pub(crate) text: String,
     pub(crate) notes: Vec<Note>,
@@ -61,16 +60,13 @@ pub(crate) struct Cut<'t> {
 struct Area {
     start: usize,
     end: usize,
-    /// It starts at the start of a line.
     is_full_line: bool,
-    /// How far the lines move to the left.
     column: usize,
 }
 
 impl<'t> Places<'t> {
     // ---- lines
 
-    /// The lines of the value of an entry with all its comments.
     pub(crate) fn pieces_of_entry(&self, entries: &[Entry], index: usize) -> Pieces<'t> {
         let Some(entry) = entries.get(index) else {
             return Pieces::default();
@@ -147,8 +143,7 @@ impl<'t> Places<'t> {
         pieces
     }
 
-    /// The lines of a whole document with all its comments, without the `---` if nothing needs it.
-    /// With `is_for_value`, the lines with `%` are left out too.
+    /// The lines of a document, without a `---` that nothing needs. `is_for_value` drops `%` lines too.
     pub(crate) fn pieces_of_document(&self, document: usize, is_for_value: bool) -> Pieces<'t> {
         let mut region = self.region(document);
         if is_for_value {
@@ -175,7 +170,7 @@ impl<'t> Places<'t> {
             start = next_line(self.text, start);
         }
         if slice(self.text, start, skip_blanks(self.text, start)).contains('\t') {
-            // only allowed below another line, and no map or list starts with a tab
+            // a tab is only allowed below another line, and no map or list starts with one
             start = skip_blanks(self.text, start);
         }
         if last > start {
@@ -194,7 +189,7 @@ impl<'t> Places<'t> {
         pieces
     }
 
-    /// The lines of a value that can be edited, and where they end. Comments that could also belong to a next entry stay.
+    /// The lines to edit and where they end. A comment that could belong to the next entry is left out.
     pub(crate) fn pieces_to_edit(&self, document: usize, found: &Found) -> (Pieces<'t>, usize) {
         let value = found.value;
         let entry = self.entry_of(value);
@@ -252,7 +247,6 @@ impl<'t> Places<'t> {
         (pieces, end)
     }
 
-    /// The text after the colon or the dash up to the last comment before a place.
     fn value_area(&self, value: NodeId, mark: usize, to: usize) -> Area {
         let text = self.text;
         let value_start = self.start(value);
@@ -280,7 +274,7 @@ impl<'t> Places<'t> {
         }
     }
 
-    /// The column that becomes the first one when a value is cut out.
+    /// The column that becomes the first one in the part.
     fn content_column(&self, value: NodeId, start: usize, is_full_line: bool, end: usize) -> usize {
         if self.is_block_collection(value) {
             return self.node(value).indent as usize;
@@ -288,14 +282,14 @@ impl<'t> Places<'t> {
         if self.is_block_text(value) {
             return self.column_around(value);
         }
-        // nothing after the piece counts, and a search in it would be slow if all is on one long line
+        // stop at the end of the part, or files with one very long line get slow
         let text = slice(self.text, 0, end);
         let first = if is_full_line { start } else { next_line(text, start) };
         let full_lines = lines(slice(text, first, end)).filter(|line| !is_blank_line(line, 0));
         full_lines.map(|line| count_spaces(line, 0)).min().unwrap_or(0)
     }
 
-    /// The column of the block map or list around a value, 0 for a whole document.
+    /// 0 for a whole document.
     pub(crate) fn column_around(&self, id: NodeId) -> usize {
         let around = std::iter::successors(self.tree.parent(id), |around| self.tree.parent(*around));
         let mut blocks = around.filter(|around| self.is_block_collection(*around));
@@ -313,7 +307,7 @@ impl<'t> Places<'t> {
             .unwrap_or(0)
     }
 
-    /// Adds comments, each on its own line, with the empty lines after them.
+    /// Puts each comment on a line of its own and keeps the empty lines after it.
     fn add_comments(&self, pieces: &mut Pieces<'t>, start: usize, end: usize, column: usize) {
         let comments = self.comments_between(start, end);
         for (index, comment) in comments.iter().enumerate() {
@@ -398,14 +392,14 @@ impl<'t> Places<'t> {
         }
     }
 
-    /// True if a place is in a value and not in a mark between documents.
+    /// False for the `---` and `...` between documents.
     fn is_in_value(&self, at: usize) -> bool {
         let tokens = self.tree.tokens();
         let token = tokens.get(tokens.partition_point(|token| token.span.end as usize <= at));
         token.is_some_and(|token| token.kind != crate::tree::TokenKind::DocumentStart)
     }
 
-    /// Tags that need a `%TAG` line, with a form that does not.
+    /// Tags that need a `%TAG` line, with a form that works without one.
     fn tags_to_rewrite(&self, start: usize, end: usize) -> Vec<(Span, String)> {
         let Some(root) = self.document_at(start).filter(|number| {
             let document = self.tree.documents().get(*number);
@@ -437,7 +431,6 @@ impl<'t> Places<'t> {
     }
 }
 
-/// A line with other texts for some pieces of it.
 fn rewritten<'t>(line: &'t str, start: usize, changes: &[(Span, String)]) -> Cow<'t, str> {
     let area = Span::new(start, start + line.len());
     let mut edits = changes.iter().filter(|(span, _)| area.contains(*span)).peekable();
@@ -451,7 +444,6 @@ fn rewritten<'t>(line: &'t str, start: usize, changes: &[(Span, String)]) -> Cow
 }
 
 impl<'t> Pieces<'t> {
-    /// Adds the lines below `|`. Each one is there as a piece without its indentation.
     pub(crate) fn add_text_lines(&mut self, places: &Places<'t>, start: usize, end: usize) {
         let mut at = start;
         while at < end {
@@ -468,7 +460,6 @@ impl<'t> Pieces<'t> {
         }
     }
 
-    /// The lines as one text.
     pub(crate) fn text(&self, places: &Places, ends_open: bool) -> String {
         let mut text = String::new();
         for (index, piece) in self.list.iter().enumerate() {
@@ -477,7 +468,7 @@ impl<'t> Pieces<'t> {
             let length = source.len() - crate::lines::without_break(source).len();
             let own_break = source.get(source.len() - length..).unwrap_or_default();
             if length > 0 && !piece.is_loose {
-                // a blank line of two kinds of breaks keeps both
+                // a blank line ending in two kinds of line breaks keeps both
                 text.push_str(
                     own_break
                         .get(own_break.len() - last_break(own_break)..)
@@ -497,10 +488,10 @@ fn last_break(text: &str) -> usize {
 
 // ---- whole parts
 
-/// How many bytes aliases can write out, next to ten times the text itself.
+/// Limit for expanded aliases, on top of ten times the size of the text.
 const MOST_WRITTEN: u64 = 10 << 20;
 
-/// Cuts parts out of a text. Values of anchors that several parts need are worked out only once.
+/// Expands each anchor only once, also when several parts need it.
 pub(crate) struct Cutter<'p, 't> {
     places: &'p Places<'t>,
     values: HashMap<NodeId, String>,
@@ -516,7 +507,7 @@ impl<'p, 't> Cutter<'p, 't> {
         }
     }
 
-    /// Refuses aliases that explode before the first part is cut.
+    /// Refuses exploding aliases before the first part is cut.
     pub(crate) fn check_size(&self, entries: &[Entry]) -> Result<()> {
         let tree = self.places.tree;
         let mut rest = self.budget;
@@ -548,7 +539,6 @@ impl<'p, 't> Cutter<'p, 't> {
         Problem::new("too-large", message, "keep the anchors and their aliases in one part").at(place)
     }
 
-    /// The value of an entry with its comments.
     pub(crate) fn entry(&mut self, entries: &[Entry], index: usize) -> Result<Cut<'t>> {
         let places = self.places;
         let Some(entry) = entries.get(index) else {
@@ -564,12 +554,11 @@ impl<'p, 't> Cutter<'p, 't> {
         })
     }
 
-    /// A whole document with its comments.
     pub(crate) fn document(&mut self, number: usize) -> Result<Cut<'t>> {
         self.document_in(number, false)
     }
 
-    /// The value of a document with its comments, in a form that can stand inside of another text.
+    /// Without `%` lines, so that the value can be placed in another text.
     pub(crate) fn value_of_document(&mut self, number: usize) -> Result<Cut<'t>> {
         self.document_in(number, true)
     }
@@ -586,7 +575,7 @@ impl<'p, 't> Cutter<'p, 't> {
         })
     }
 
-    /// The value at a path with its comments, the whole document for an empty path.
+    /// An empty path means the whole document.
     pub(crate) fn found(&mut self, document: usize, found: &Found) -> Result<Cut<'t>> {
         let Some(owner) = self.places.tree.parent(found.value) else {
             return self.document(document);
@@ -667,7 +656,7 @@ impl<'p, 't> Cutter<'p, 't> {
         }
     }
 
-    /// Writes the aliases of a piece out that lead to the given targets, and proves the result.
+    /// Expands the wanted aliases and proves the result.
     fn written_out(
         &mut self,
         text: &str,
@@ -715,7 +704,7 @@ impl<'p, 't> Cutter<'p, 't> {
                 .map(|(_, target, new)| {
                     let value = self.values.get(target).map_or("", String::as_str);
                     let first = Put::new(&places, *new).edits(value, way);
-                    // a value that has no such way can take the first one
+                    // use the way that fits most values
                     first.or_else(|problem| {
                         if problem.code == "no-way" {
                             Put::new(&places, *new)
@@ -747,7 +736,6 @@ impl<'p, 't> Cutter<'p, 't> {
         Err(first_problem.unwrap_or_else(unknown_part))
     }
 
-    /// Refuses aliases that explode before anything is written.
     fn spend(&mut self, alias: NodeId, target: NodeId) -> Result<()> {
         let size = self.places.tree.anchors().size(target).bytes;
         self.budget = self
@@ -757,7 +745,6 @@ impl<'p, 't> Cutter<'p, 't> {
         Ok(())
     }
 
-    /// The anchors whose texts are still to be worked out, with all anchors in them.
     fn needed_anchors(&self, mut open: Vec<NodeId>) -> Result<HashSet<NodeId>> {
         let tree = self.places.tree;
         let mut wanted = HashSet::new();
@@ -784,14 +771,13 @@ impl<'p, 't> Cutter<'p, 't> {
         Ok(wanted)
     }
 
-    /// Works out the texts of some anchors and of all anchors in them, each of them once.
     fn prepare(&mut self, open: Vec<NodeId>) -> Result<()> {
         let tree = self.places.tree;
         let mut wanted: Vec<_> = self.needed_anchors(open)?.into_iter().collect();
         for target in &wanted {
             self.spend(*target, *target)?;
         }
-        // an anchor always ends before an alias to it starts
+        // an anchor always ends before its aliases start
         wanted.sort_by_key(|target| tree.node(*target).span.end);
         for target in wanted {
             let text = self.copy(target)?;
@@ -800,11 +786,11 @@ impl<'p, 't> Cutter<'p, 't> {
         Ok(())
     }
 
-    /// The text of a value that is written a second time, without its anchors, aliases and comments.
+    /// A second copy of a value: no anchors, aliases or comments.
     pub(crate) fn copy(&mut self, id: NodeId) -> Result<String> {
         let places = self.places;
         if places.node(id).style == Style::Empty && places.node(id).tag.is_none() {
-            // only its anchor was there
+            // the value was only an anchor
             return Ok(String::new());
         }
         let text = self.without(id, true);
@@ -818,7 +804,7 @@ impl<'p, 't> Cutter<'p, 't> {
             .0)
     }
 
-    /// The text of a value without its anchors and aliases, but with the comments in it.
+    /// Like [`Cutter::copy`], but with comments.
     pub(crate) fn shown(&mut self, id: NodeId) -> Result<(String, Checked)> {
         let places = self.places;
         self.budget = MOST_WRITTEN + 10 * places.text.len() as u64;
@@ -863,7 +849,7 @@ impl<'p, 't> Cutter<'p, 't> {
             let is_in_brackets = around.is_some_and(|around| places.is_flow(around));
             let is_key = around.is_some_and(|around| places.tree.entries(around).any(|(key, _)| key == node));
             edits.push(if is_alone && (is_in_brackets || is_key) {
-                // without any text the item would be gone, and many programs cannot read a key without one
+                // an item without any text would vanish, and many programs refuse an empty key
                 edit(anchor.start as usize, anchor.end as usize, "null")
             } else {
                 places.removal(anchor, start)
@@ -905,7 +891,7 @@ impl<'p, 't> Cutter<'p, 't> {
     }
 }
 
-/// Joins pieces that go if they touch, and takes the blanks before them too if nothing else is left on the line.
+/// Merges adjacent removals, and takes trailing blanks along if the rest of the line is empty.
 fn joined_removals(text: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
     edits.sort_by_key(|edit| edit.span);
     let mut joined: Vec<Edit> = Vec::new();
@@ -935,7 +921,7 @@ fn unknown_part() -> Problem {
 }
 
 impl Places<'_> {
-    /// Takes the blanks next to a piece with it, or the whole line if nothing else is on it.
+    /// Takes adjacent blanks along, or the whole line if nothing else is on it.
     pub(crate) fn removal(&self, span: Span, not_before: usize) -> Edit {
         let text = self.text;
         let (start, end) = (span.start as usize, span.end as usize);
@@ -950,8 +936,7 @@ impl Places<'_> {
         edit(before, end, "")
     }
 
-    /// Takes all comments out. A comment ends a block of text, so the empty lines below it go too, otherwise they would
-    /// belong to the text.
+    /// A comment ends block text, so the empty lines below it go too. Otherwise they would join the text.
     fn removals_of_comments(&self, start: usize, end: usize) -> Vec<Edit> {
         let tokens = self.tree.tokens();
         let first = tokens.partition_point(|token| (token.span.start as usize) < start);
@@ -983,24 +968,17 @@ impl Places<'_> {
 
 // ---- what people call
 
-/// A value with the text that shows it.
+/// A value prepared for display.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shown {
-    /// The value as YAML without the comments around it. A value on one line has no line break at its end.
+    /// The YAML without surrounding comments. A one-line value has no trailing line break.
     pub text: String,
-    /// A single value as programs read it, without quotes. `None` for a map or a list.
+    /// The scalar as programs read it, `None` for a map or a list.
     pub single: Option<String>,
 }
 
 impl Tree<'_> {
-    /// The value at a path. It looks through aliases and merge keys, and writes the aliases in the value out.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("base: &base {port: 80}\nweb: *base\n").valid()?;
-    /// let shown = tree.get(0, &"web.port".parse()?)?;
-    /// assert_eq!((shown.text.as_str(), shown.single.as_deref()), ("80", Some("80")));
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// The value at a path, with aliases and merge keys resolved.
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
         let places = Places::new(self);
         let found = places.tree.find(document, path)?;
@@ -1031,7 +1009,6 @@ fn one_line(text: String, places: &Places, id: NodeId) -> String {
     }
 }
 
-/// What has to be cut for each entry of a map or a list.
 pub(crate) fn step_of(places: &Places, entry: &Entry) -> Result<Step> {
     let Some(key) = entry.key else {
         return Ok(Step::Index(entry.index));
@@ -1047,12 +1024,10 @@ pub(crate) fn step_of(places: &Places, entry: &Entry) -> Result<Step> {
     Err(Problem::new("wrong-key", message, "split the text at another place").at(place))
 }
 
-/// A number of steps in words.
 pub(crate) fn steps_in_words(count: usize) -> String {
     plural(count, "step")
 }
 
-/// A list of names for a message.
 pub(crate) fn short_list(names: &[String]) -> String {
     const MOST_SHOWN: usize = 8;
     let shown = names.iter().take(MOST_SHOWN).map(|name| on_one_line(name));
@@ -1064,7 +1039,6 @@ pub(crate) fn short_list(names: &[String]) -> String {
     }
 }
 
-/// A name for a message, with its beginning only if it is long.
 pub(crate) fn named(text: &str) -> String {
     if text.chars().count() > 80 {
         excerpt(text)
@@ -1079,7 +1053,6 @@ mod tests {
     use crate::parse;
 
     fn cut(text: &str, path: &str) -> Result<Cut<'static>> {
-        // a test may keep its texts for ever
         let tree = Box::leak(Box::new(
             parse(Box::leak(text.to_string().into_boxed_str())).valid().unwrap(),
         ));

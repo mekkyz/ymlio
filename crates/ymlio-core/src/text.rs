@@ -1,14 +1,14 @@
-//! Places in a text, and text that is safe to show.
+//! Positions in a text, and text that is safe to print.
 
 use crate::problem::{Problem, Result};
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
-/// The mark at the start of some files from Windows.
+/// The byte order mark, common in files from Windows.
 pub(crate) const BYTE_ORDER_MARK: &str = "\u{FEFF}";
 
-/// A piece of a text, counted in bytes: from the first one to the one after the last.
+/// A byte range of a text.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Span {
     /// The first byte.
@@ -18,7 +18,7 @@ pub struct Span {
 }
 
 impl Span {
-    /// A piece between two places. Texts above 4 GB are refused by the parser, so a place fits into 32 bits.
+    /// The parser refuses texts above 4 GB, so 32 bits are enough.
     pub fn new(start: usize, end: usize) -> Span {
         Span {
             start: offset(start),
@@ -36,12 +36,12 @@ impl Span {
         self.range().len()
     }
 
-    /// True for a place between two bytes.
+    /// True for a range without bytes.
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
 
-    /// True if the other piece is completely inside this one.
+    /// True if `other` is completely inside.
     pub fn contains(self, other: Span) -> bool {
         self.start <= other.start && other.end <= self.end
     }
@@ -51,14 +51,14 @@ pub(crate) fn offset(place: usize) -> u32 {
     u32::try_from(place).unwrap_or(u32::MAX)
 }
 
-/// A place for people: line and column are counted from 1, the column in characters.
+/// A position as people count it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Place {
-    /// The number of bytes before it.
+    /// The byte offset.
     pub offset: usize,
-    /// The line, the first one is 1.
+    /// The line, counted from 1.
     pub line: usize,
-    /// The column in characters, the first one is 1.
+    /// The column in characters, counted from 1.
     pub column: usize,
 }
 
@@ -68,14 +68,14 @@ impl fmt::Display for Place {
     }
 }
 
-/// The starts of all lines, to find line and column of many places quickly.
+/// The line starts of a text, for fast lookups.
 #[derive(Clone, Debug)]
 pub struct Lines {
     starts: Vec<u32>,
 }
 
 impl Lines {
-    /// Reads where the lines start.
+    /// Finds all line starts.
     pub fn new(text: &str) -> Lines {
         let bytes = text.as_bytes();
         let mut starts = vec![0];
@@ -87,12 +87,12 @@ impl Lines {
         Lines { starts }
     }
 
-    /// The line of a place, the first one is 1.
+    /// The line of an offset, counted from 1.
     pub fn line(&self, at: usize) -> usize {
         self.starts.partition_point(|start| *start as usize <= at).max(1)
     }
 
-    /// Line and column of a place in the same text.
+    /// The place of an offset in the same text.
     pub fn place(&self, text: &str, at: usize) -> Place {
         let at = at.min(text.len());
         let line = self.line(at);
@@ -109,7 +109,7 @@ impl Lines {
         }
     }
 
-    /// The same for a place behind one that is known, without counting a very long line from its start again.
+    /// Continues from a known place, so that a very long line is not counted again.
     pub(crate) fn place_behind(&self, text: &str, known: Place, at: usize) -> Place {
         let between = text.get(known.offset..at);
         match between.filter(|_| known.offset > 0 && self.line(at) == known.line) {
@@ -123,7 +123,7 @@ impl Lines {
     }
 }
 
-/// Reads bytes as UTF-8, the only encoding that ymlio takes.
+/// Decodes UTF-8, the only supported encoding.
 pub fn decode(bytes: &[u8]) -> Result<&str> {
     if bytes.starts_with(b"\xFF\xFE") || bytes.starts_with(b"\xFE\xFF") {
         return Err(Problem::new(
@@ -147,8 +147,7 @@ pub fn decode(bytes: &[u8]) -> Result<&str> {
     })
 }
 
-/// Makes characters visible that could change the terminal, hide text or cannot be seen, such as `\x1b`, `\u202e` and
-/// `\u200b`. Every text from a file that people see goes through here.
+/// Escapes control, bidirectional and invisible characters. Use it for all output that comes from a file.
 pub fn visible(text: &str) -> Cow<'_, str> {
     let before = std::iter::once(None).chain(text.chars().map(Some));
     let is_kept = |(before, character): (Option<char>, char)| {
@@ -168,7 +167,7 @@ pub fn visible(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
-/// A text with an escape for everything that could change the terminal or start a new line, for a name in a message.
+/// Like [`visible`], but also escapes line breaks.
 pub fn on_one_line(text: &str) -> Cow<'_, str> {
     if !text.contains(is_dangerous) {
         return Cow::Borrowed(text);
@@ -184,7 +183,7 @@ pub fn on_one_line(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
-/// The beginning of a text in quotes and on one line, for a message.
+/// The start of a text in quotes and on one line.
 pub fn excerpt(text: &str) -> String {
     const LONGEST: usize = 30;
     let mut shown = String::from("\"");
@@ -205,7 +204,7 @@ pub fn excerpt(text: &str) -> String {
     shown
 }
 
-/// Control characters, and characters that turn the direction of a text or cannot be seen.
+/// Characters that are invisible or change how a terminal shows the text.
 pub(crate) fn is_dangerous(character: char) -> bool {
     let turns_direction =
         matches!(character, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
@@ -232,13 +231,13 @@ pub(crate) fn is_dangerous(character: char) -> bool {
     character.is_control() || turns_direction || is_unseen
 }
 
-/// Persian, Hindi and many emoji need these two. Behind a letter such as `a` they only hide.
+/// Persian, Hindi and many emoji need these two, but after a letter such as `a` they only hide.
 fn is_lonely_joiner(before: Option<char>, character: char) -> bool {
     matches!(character, '\u{200C}' | '\u{200D}') && before.is_none_or(|before| before.is_ascii())
 }
 
 pub(crate) fn push_escape(shown: &mut String, character: char) {
-    // writing into a String cannot fail
+    // writing to a String cannot fail
     let _ = match character {
         '\n' => write!(shown, "\\n"),
         '\r' => write!(shown, "\\r"),
@@ -249,7 +248,7 @@ pub(crate) fn push_escape(shown: &mut String, character: char) {
     };
 }
 
-/// The length of the line break at this place, or 0.
+/// The length of the line break at this offset, or 0.
 pub fn break_length(bytes: &[u8], at: usize) -> usize {
     match bytes.get(at) {
         Some(b'\r') if bytes.get(at + 1) == Some(&b'\n') => 2,
@@ -258,7 +257,7 @@ pub fn break_length(bytes: &[u8], at: usize) -> usize {
     }
 }
 
-/// The start of the line around this place.
+/// The start of the line around an offset.
 pub fn line_start(text: &str, at: usize) -> usize {
     let before = text.as_bytes().get(..at).unwrap_or_default();
     before
@@ -331,7 +330,7 @@ mod tests {
             "\\x1b[31mred\\x07\n\tä\\u202e\\u0085"
         );
         assert!(matches!(visible("as it is 🎉"), Cow::Borrowed(_)));
-        // without this two names look the same and are not
+        // without escapes two different names would look the same
         assert_eq!(
             visible("a\u{200b}b c\u{ad}d e\u{2060}f \u{feff}g\u{e0041}"),
             "a\\u200bb c\\u00add e\\u2060f \\ufeffg\\U000e0041"

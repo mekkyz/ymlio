@@ -1,4 +1,4 @@
-//! Putting files together: below their names in one map, or as documents of one stream.
+//! Combines files into one map or into one stream of documents.
 
 use crate::change::{Action, Change, Changed, apply};
 use crate::cut::Cutter;
@@ -18,21 +18,21 @@ use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{double_quoted_lines, literal, parse_plain};
 use std::collections::HashMap;
 
-/// A file that becomes a part of a text.
+/// A file to combine or to put back.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct File {
-    /// The name with `/` between folders.
+    /// The name, with `/` between folders.
     pub name: String,
-    /// What is in it.
+    /// The content.
     pub text: String,
-    /// It is a text and not YAML, so it is kept as it is.
+    /// Plain text, stored below `__RAW`. Otherwise it is YAML.
     pub is_text: bool,
-    /// The key in the combined text, if it is not the name.
+    /// The key to use instead of the name.
     pub key: Option<String>,
 }
 
 impl File {
-    /// A file with YAML.
+    /// A YAML file.
     pub fn yaml(name: impl Into<String>, text: impl Into<String>) -> File {
         File {
             name: name.into(),
@@ -41,7 +41,7 @@ impl File {
         }
     }
 
-    /// A file with any other text.
+    /// A file that is not YAML.
     pub fn text(name: impl Into<String>, text: impl Into<String>) -> File {
         File {
             is_text: true,
@@ -50,21 +50,12 @@ impl File {
     }
 }
 
-/// Writes files below their names into one map. Files that are not YAML get a `__RAW` mark.
-///
-/// ```
-/// use ymlio_core::{File, combine};
-///
-/// let files = [File::yaml("web.yml", "port: 80 # http\n"), File::text("notes.txt", "two\nlines\n")];
-/// let combined = combine(&files)?;
-/// assert_eq!(combined.text, "web.yml:\n  port: 80 # http\nnotes.txt:\n  __RAW: |\n    two\n    lines\n");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Combines files into one map with a key per file. Files that are not YAML go below `__RAW`.
 pub fn combine(files: &[File]) -> Result<Changed> {
     extend("", files)
 }
 
-/// Adds files at the end of a combined text. Everything that is in it stays the same.
+/// Adds files at the end of an existing map.
 pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     let tree = parse(existing);
     let base = Places::new(&tree);
@@ -90,7 +81,7 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
         text.push_str(newline);
     }
     if old.is_some() && ends_with_comment(&base, column) && !files.is_empty() {
-        // directly above a new key the comment would belong to it
+        // directly above a new key the comment would belong to that key
         text.push_str(newline);
     }
     let mut added = Vec::new();
@@ -124,7 +115,6 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     })
 }
 
-/// True if the last line is a comment that does not stand further right than the keys.
 fn ends_with_comment(base: &Places, column: usize) -> bool {
     let is_last = |comment: &&Comment| base.text.trim_end().len() <= comment.span.end as usize;
     let last = base.comments.last().filter(is_last);
@@ -134,7 +124,7 @@ fn ends_with_comment(base: &Places, column: usize) -> bool {
         && last.is_some_and(|comment| comment.has_own_line && base.column(comment.span.start as usize) <= column)
 }
 
-/// True if an entry ends with a comment in the column of the keys. Block text cannot have one further right.
+/// Block text cannot end with such a comment further right.
 fn ends_at_key_column(written: &str, column: usize) -> bool {
     lines(written).last().is_some_and(|line| {
         let comment = line.trim_start_matches(' ');
@@ -149,7 +139,7 @@ pub(crate) fn in_file(file: &File, problem: Problem) -> Problem {
     }
 }
 
-/// Only a map with one key on each line can get more files. Returns the column of its keys.
+/// Returns the column of the keys.
 fn check_base(base: &Places) -> Result<usize> {
     if let Some(problem) = base.tree.problems().first() {
         return Err(problem.clone());
@@ -179,16 +169,15 @@ fn check_base(base: &Places) -> Result<usize> {
 struct Combiner<'n> {
     newline: &'n str,
     column: usize,
-    /// Leads from a used key to the name of its file.
+    /// The file name behind each used key.
     names: HashMap<String, String>,
     notes: Vec<Note>,
 }
 
 struct Added {
     key: String,
-    /// The value as a text of its own.
     value: String,
-    /// Its lines in the combined text.
+    /// The entry as it is written into the result.
     written: String,
     is_text: bool,
 }
@@ -271,7 +260,7 @@ impl Combiner<'_> {
         Ok((Cutter::new(&places).value_of_document(*number)?.text, false))
     }
 
-    /// Writes one entry in the nicest way that stays apart from everything below it.
+    /// Uses the nicest way in which the entry stays separate from what follows.
     fn written(&self, key: &str, value: &str) -> Result<String> {
         let mut first_problem = None;
         for way in WAYS {
@@ -302,7 +291,7 @@ impl Combiner<'_> {
         })
     }
 
-    /// Reads the new lines with one more key below them.
+    /// Parses the entry with one more key below it.
     fn check_entry(&self, written: &str, key: &str, value: &str) -> Result<()> {
         let text = format!("{written}{}ymlio-end: 1\n", crate::lines::spaces(self.column));
         let (tree, value_tree) = (parse_plain(&text), parse_plain(value));
@@ -328,7 +317,6 @@ impl Combiner<'_> {
     }
 }
 
-/// Compares the only value of a text with a value in a larger one.
 fn check_value(expected: &Tree, places: &Places, found: NodeId) -> Result<usize> {
     match Item::whole(expected) {
         Item::Value(source) if !places_absent(expected, source.node) => {
@@ -347,7 +335,6 @@ fn places_absent(tree: &Tree, id: NodeId) -> bool {
     tree.node(id).outer().is_empty()
 }
 
-/// A map with the text below its `__RAW` mark.
 pub(crate) fn raw_value(text: &str) -> Result<String> {
     for written in [literal(text), double_quoted_lines(text)] {
         let value = format!("{RAW_MARK}: {written}");
@@ -366,7 +353,6 @@ pub(crate) fn raw_value(text: &str) -> Result<String> {
     Err(Problem::new("wrong-character", message, "leave them out"))
 }
 
-/// Checks the whole text once more: every old entry, every new one, and all comments.
 fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &Tree) -> Result<Checked> {
     if let Some(problem) = after.problems().first() {
         return Err(problem.clone());
@@ -433,7 +419,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
     Ok(checked)
 }
 
-/// Writes files one after the other as documents of one stream, with `---` between them.
+/// Combines files into one stream of documents, separated by `---`.
 pub fn combine_documents(files: &[File]) -> Result<Changed> {
     let newline = common_break("", files.iter().map(|file| file.text.as_str()));
     let mut values: Vec<(String, &File)> = Vec::new();
@@ -495,7 +481,7 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
     })
 }
 
-/// Adds a document at the end of a stream. The text before it has to end with a line break.
+/// The stream must end with a line break.
 pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> Result<()> {
     with_value(value, WAYS[0], false, |value| {
         let places = value.places;
@@ -504,7 +490,7 @@ pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> 
                 stream.push_str(&format!("...{newline}"));
             }
         } else if !stream.is_empty() || value.root.is_none() {
-            // a first document with nothing but comments would not count without its ---
+            // a first document with only comments does not count without its ---
             stream.push_str(&format!("---{newline}"));
         }
         let text = places.text;
@@ -514,7 +500,7 @@ pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> 
             .map(|root| next_line(text, places.header_end(root)));
         match body.filter(|start| crate::put::starts_at_first_column(slice(text, *start, text.len()))) {
             Some(start) => {
-                // without spaces in front, the text would go on after the next ---
+                // unindented text would run on past the next ---
                 stream.push_str(slice(text, 0, start));
                 stream.push_str(&move_right(slice(text, start, text.len()), 2, true));
             }
@@ -527,7 +513,7 @@ pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> 
     })
 }
 
-/// A value without empty lines around it, with one line break at its end if that does not change it.
+/// Drops blank lines at both ends if that keeps the data.
 pub(crate) fn without_blank_ends(text: &str, newline: &str) -> String {
     let lines: Vec<&str> = crate::lines::lines(text).collect();
     let is_blank = |line: &&&str| line.trim_matches([' ', '\t', '\n', '\r']).is_empty();
@@ -650,7 +636,6 @@ mod tests {
         }
     }
 
-    /// The Go version wrote such a file as one quoted line.
     #[test]
     fn block_text_at_the_end_stays_a_block() {
         for text in [

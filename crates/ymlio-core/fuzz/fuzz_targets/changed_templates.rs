@@ -1,5 +1,5 @@
 #![no_main]
-//! The code of a template stays as it is, whatever is changed around it.
+//! The actions of a template never change, whatever is changed around them.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core_fuzz::held;
 

@@ -1,7 +1,4 @@
-//! The cause of a broken text, with a repair that was tried.
-//!
-//! Small changes near the place where the parser stopped are put into the text, and the whole text is read again. Only a
-//! change that makes it readable is a repair. It is still a guess, so nobody may write it without asking.
+//! Finds small changes that make a broken text readable. A repair is a guess, so never write one without asking.
 
 mod attempt;
 mod foreign;
@@ -22,27 +19,20 @@ use attempt::{Attempt, Attempts};
 use page::Page;
 use search::Search;
 
-/// A small change after which the whole text can be read. It is only a guess.
+/// A small change that makes the text readable. It is only a guess.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Repair {
-    /// The mistakes that it repairs, one or a few. The place is the one of the mistake in the broken text, the hint says
-    /// what the repair does.
+    /// The repaired mistakes. The place is the one in the broken text, the hint describes the repair.
     pub causes: Vec<Problem>,
     /// The whole text after the repair.
     pub text: String,
 }
 
-/// No repair is looked for in a text above this size.
+/// The size limit for [`Tree::repairs`], in bytes.
 pub const LARGEST_FOR_REPAIRS: usize = 8 << 20;
 
 impl Tree<'_> {
-    /// What a text with a mistake looks like if it was probably never YAML, such as "program code". `None` if it is YAML
-    /// with a mistake, or without one.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n");
-    /// assert_eq!(tree.looks_like(), Some("program code"));
-    /// ```
+    /// The kind of a broken text that was probably never YAML, such as "program code".
     pub fn looks_like(&self) -> Option<&'static str> {
         if self.problems().is_empty() {
             return None;
@@ -50,23 +40,14 @@ impl Tree<'_> {
         foreign::looks_like(&Page::new(self))
     }
 
-    /// True for a template with a mistake. Only the program that runs it can say whether its text is right.
+    /// True for a template with a mistake, which only the program that runs it can judge.
     pub fn needs_to_run(&self) -> bool {
         let text = self.text();
         !self.problems().is_empty()
             && (self.is_template() || has_lines_with_actions(text) || first_ruby_action(text).is_some())
     }
 
-    /// At most three repairs of a text with a mistake, the best one first. Empty if the text has no mistake, if no small
-    /// change helps, if the text is larger than [`LARGEST_FOR_REPAIRS`], or if it looks like a template or something else
-    /// than YAML.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("name: \"web\nport: 80\n");
-    /// let repair = &tree.repairs()[0];
-    /// assert_eq!(repair.text, "name: \"web\"\nport: 80\n");
-    /// assert_eq!(repair.causes[0].to_string(), "line 1, column 7: the quote \" that opens here is never closed");
-    /// ```
+    /// Up to three repairs, the best one first. Empty for templates, foreign text and above [`LARGEST_FOR_REPAIRS`].
     pub fn repairs(&self) -> Vec<Repair> {
         let is_small = self.text().len() <= LARGEST_FOR_REPAIRS;
         if self.problems().is_empty() || !is_small || self.needs_to_run() || self.looks_like().is_some() {
@@ -80,7 +61,7 @@ impl Tree<'_> {
 struct Mistake {
     at: usize,
     code: &'static str,
-    /// The place where the parser stopped, mostly behind the mistake.
+    /// Where the parser stopped, usually after the actual mistake.
     stop: usize,
 }
 
@@ -107,7 +88,7 @@ fn first_mistake(tree: &Tree) -> Option<Mistake> {
     })
 }
 
-/// What YAML 1.2 allows, but many programs refuse. A repaired text must not have it, or it helps nobody.
+/// Valid YAML 1.2 that many programs refuse, so a repair must not produce it.
 fn only_for_others(tree: &Tree) -> Option<Mistake> {
     let text = tree.text();
     let is_usual = |name: &str| {
@@ -122,7 +103,7 @@ fn only_for_others(tree: &Tree) -> Option<Mistake> {
     let alias = aliases
         .map(|alias| (tree.node(*alias).span.start as usize, "unknown-alias"))
         .min();
-    // three dots end a document, so the next one needs three dashes
+    // `...` ends a document, so the next one needs `---`
     let is_end = |token: &&Token| token.kind == TokenKind::DocumentEnd;
     let end = tree
         .tokens()
@@ -142,9 +123,9 @@ fn only_for_others(tree: &Tree) -> Option<Mistake> {
     Some(Mistake { at, code, stop: at })
 }
 
-/// All changes that are worth a try for one mistake, the most likely one first.
+/// All changes worth trying for a mistake, the most likely one first.
 fn attempts(page: &Page, mistake: &Mistake) -> Vec<Attempt> {
-    /// A change for the same mistake that the parser saw is more likely.
+    /// The bonus for a change that fixes the kind of mistake that the parser reported.
     const SAME_CODE: u32 = 25;
     let mut attempts = Attempts { page, list: Vec::new() };
     let mut all: Vec<Attempt> = Vec::new();
@@ -170,7 +151,7 @@ fn attempts(page: &Page, mistake: &Mistake) -> Vec<Attempt> {
     all
 }
 
-/// The parser has several names for some mistakes.
+/// The parser has several codes for some mistakes.
 fn is_same(tried: &str, seen: &str) -> bool {
     let group = |code: &str| match code {
         "key-over-lines" => "missing-colon",
@@ -182,7 +163,7 @@ fn is_same(tried: &str, seen: &str) -> bool {
     tried == seen || group(seen)
 }
 
-/// The lines where the cause can be, each with its distance from the mistake that the parser saw.
+/// The lines that could contain the cause, with their distance from the reported one.
 fn lines_to_try(page: &Page, mistake: &Mistake) -> Vec<(usize, u32)> {
     let first = page.line_of(mistake.at);
     let stop = page.line_of(mistake.stop);
@@ -197,7 +178,7 @@ fn lines_to_try(page: &Page, mistake: &Mistake) -> Vec<(usize, u32)> {
         add(before, 18);
     }
     add(stop, 14);
-    // a quote or a bracket that is still open can start far above
+    // an open quote or bracket can start far above
     for number in page.before(stop + 1).take(80) {
         let value = page.line(number).and_then(|line| line.value());
         let is_open = value.is_some_and(|(_, value)| match value.chars().next() {

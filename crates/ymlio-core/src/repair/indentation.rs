@@ -1,4 +1,4 @@
-//! Attempts that move lines to the left or to the right.
+//! Attempts that change the indentation.
 
 use super::attempt::{Attempt, Attempts, Move};
 use super::page::{Line, Page};
@@ -41,7 +41,7 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     for (place, wanted) in columns_near(page, number).into_iter().enumerate() {
         let content = line.content();
         if wanted == 0 && content == "..." || line.column == 0 && content.starts_with("---") {
-            // such a line starts or ends a document, but only in the first column
+            // a document marker only counts in the first column
             continue;
         }
         for (last, more) in &ends {
@@ -66,7 +66,7 @@ fn is_document_mark(content: &str) -> bool {
     content == "---" || content.starts_with("--- #")
 }
 
-/// The columns that a line could start in, because of the lines around it.
+/// The columns that fit the lines around.
 fn columns_near(page: &Page, number: usize) -> Vec<usize> {
     const MOST_LINES: usize = 10;
     const MOST_COLUMNS: usize = 12;
@@ -90,7 +90,7 @@ fn columns_near(page: &Page, number: usize) -> Vec<usize> {
     columns
 }
 
-/// Another line with the same parent starts there, or the step from the parent is the one of the rest of the file.
+/// Siblings start there, or it is the usual step from the parent.
 fn is_usual_column(page: &Page, number: usize, wanted: usize) -> bool {
     let mut above = page.before(number).filter_map(|above| page.line(above));
     let Some(above) = above.find(|above| above.column <= wanted || above.body().0 <= wanted) else {
@@ -104,7 +104,7 @@ fn is_usual_column(page: &Page, number: usize, wanted: usize) -> bool {
     wanted == start || wanted == body || is_parent && (wanted == body + page.step || wanted == start + page.step)
 }
 
-/// Moves some lines so that the first one starts in another column.
+/// Moves lines so that the first one starts in the wanted column.
 fn move_lines(page: &Page, lines: RangeInclusive<usize>, first: &Line, wanted: usize, cost: u32) -> Attempt {
     let own = first.column;
     let count = wanted.abs_diff(own);
@@ -155,7 +155,7 @@ fn uneven_keys(attempts: &mut Attempts, number: usize, line: &Line) {
     }
     let mut moves: Vec<Move> = Vec::new();
     let mut first = None;
-    // the column of the last key, and where it goes
+    // the column of the last key and its new column
     let mut open: Option<usize> = None;
     for below in page.behind(item).take(200) {
         let Some(other) = page.line(below).filter(|other| other.column > dash.column) else {
@@ -232,7 +232,7 @@ fn keys_of_each_item(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(moves.fold(attempt, Attempt::move_lines));
 }
 
-/// The second line of a long value has no spaces at its start.
+/// The second line of a long value is not indented.
 fn text_goes_on(attempts: &mut Attempts, number: usize) {
     let page = attempts.page;
     let is_rest = |line: &Line| {
@@ -277,10 +277,10 @@ fn text_goes_on(attempts: &mut Attempts, number: usize) {
     attempts.add(moves.into_iter().fold(attempt, Attempt::move_lines));
 }
 
-/// The keys of an item start in the column of its dash: `- name: web` and `port: 80` right below the dash.
+/// The keys of an item are in the column of its dash.
 fn beside_dash(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
-    // the mistake can be shown at the next dash or at the line behind it
+    // the mistake can be reported at the next dash or at the line after it
     let first = if line.is_item() {
         page.before(number)
             .take_while(|above| page.line(*above).is_some_and(|above| above.column >= line.column))
@@ -350,7 +350,7 @@ fn beside_dash(attempts: &mut Attempts, number: usize, line: &Line) {
             plural(count - 1, "more line")
         )
     };
-    // a list in the column of its key can have the other keys of the map right below it
+    // a list in the column of its key can be followed by other keys of the map
     let cost = if page.is_list_of_key_above(first) {
         COST + 35
     } else {
@@ -379,7 +379,7 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
                 .then(|| attempt.replace(line.start, line.start + margin(line), spaces(width(line, tab))))
         });
     }
-    // a single tab can stand for any column, most likely for the one of the line above
+    // a tab can mean any column, most likely the one of the line above
     for (place, column) in columns_near(page, number).into_iter().enumerate() {
         let hint = format!("write {} and no tab", plural(column, "space"));
         let cost = 57 + 4 * u32::try_from(place).unwrap_or(0);

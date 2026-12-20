@@ -1,4 +1,4 @@
-//! Combining, showing and comparing: no value and no comment is lost or another one.
+//! Combining, showing and comparing loses or changes no value and no comment.
 
 use super::*;
 use ymlio_core::compare::{Data, compare};
@@ -7,12 +7,11 @@ use ymlio_core::preview::Preview;
 use ymlio_core::why::why;
 use ymlio_core::{File, SplitBy, SplitOptions, combine, combine_documents, extend};
 
-/// The data of a value, aliases written out.
 fn written_out(value: Option<&Value>) -> Option<String> {
     value.map_or(Some("null".into()), |value| WrittenOut::default().read(value))
 }
 
-/// Two texts are combined in every way, and everything that only reads them says what is right.
+/// Combines two texts in every way and checks everything that only reads them.
 pub fn data(judges: &[Judge], input: &[u8]) {
     let Some(([], [one, two])) = parts::<0, 2>(input) else {
         return;
@@ -37,7 +36,7 @@ pub fn data(judges: &[Judge], input: &[u8]) {
     assert_eq!(preview.hunks.is_empty(), one == two, "{one:?} {two:?}");
 }
 
-/// The files that a combined text holds, with their names.
+/// The files in a combined text, with their names.
 fn texts_of(text: &str) -> Vec<(String, String)> {
     let tree = yaml(text)
         .valid()
@@ -57,7 +56,7 @@ fn texts_of(text: &str) -> Vec<(String, String)> {
 
 fn same_file(judges: &[Judge], before: &str, after: &str, what: &str) {
     for (judge, old) in fair(judges, before) {
-        // an empty document has no data, and a note says that it goes
+        // an empty document has no data, and a note says that it is dropped
         let filled: Vec<&Value> = old.iter().filter(|value| value.data() != "null").collect();
         if filled.len() > 1 {
             assert_eq!(before, after, "several documents stay as they are, {what}");

@@ -1,4 +1,4 @@
-//! Values that programs read in another way than people, and other traps.
+//! Finds values that programs read differently than people, and other traps.
 
 mod exceptions;
 mod format;
@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
-/// The name of a trap.
+/// A lint rule.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Rule {
     /// `no` is false for some programs.
@@ -35,19 +35,19 @@ pub enum Rule {
     Base60,
     /// `1e-5`, `1_000` and `0o17` are numbers for some programs and text for others.
     NumberOrText,
-    /// `12345678901234567890` is more than some programs can hold.
+    /// `12345678901234567890` is too large for some programs.
     RoundedNumber,
     /// `color: #fff` has no value.
     LostColor,
-    /// The same key twice in one map.
+    /// A map has the same key twice.
     DuplicateKey,
     /// `*name` without `&name` before it.
     UnknownAlias,
-    /// `{{ name }}` without quotes is a map in a map.
+    /// An unquoted `{{ name }}` is a map in a map.
     TemplateBraces,
-    /// A character that nobody sees.
+    /// An invisible character.
     InvisibleCharacter,
-    /// This is not YAML.
+    /// This is not valid YAML.
     Syntax,
 }
 
@@ -68,7 +68,7 @@ impl Rule {
         Rule::Syntax,
     ];
 
-    /// The name that people write in an exception. It stays the same in all versions.
+    /// The stable name used in exceptions.
     pub fn name(self) -> &'static str {
         match self {
             Rule::BooleanWord => "boolean-word",
@@ -104,7 +104,7 @@ impl Rule {
         }
     }
 
-    /// What happens and what helps, in one or two sentences.
+    /// What happens and what helps.
     pub fn explanation(self) -> &'static str {
         match self {
             Rule::BooleanWord => {
@@ -180,43 +180,33 @@ impl FromStr for Rule {
     }
 }
 
-/// One trap.
+/// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding {
-    /// Which trap it is.
+    /// The rule.
     pub rule: Rule,
-    /// Where it starts.
+    /// The start.
     pub place: Place,
-    /// The place behind it.
+    /// The end.
     pub end: Place,
-    /// What happens, one sentence.
+    /// One sentence on what happens.
     pub message: String,
-    /// What to do about it, one sentence.
+    /// One sentence on what to do.
     pub fix: String,
-    /// What [`lint`] knows the line by after other lines have changed, in the form of GitHub code scanning. Empty from [`check`].
+    /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
     pub line_hash: String,
 }
 
-/// What [`lint`] says about one file.
+/// The result for one file.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Report {
-    /// The traps in the order of the file.
+    /// In source order.
     pub findings: Vec<Finding>,
-    /// Where a template stops being YAML. Then nothing is checked, because only the result of the template is YAML.
+    /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
     pub template: Option<Place>,
 }
 
-/// Looks for traps in the bytes of a file and leaves out what the rules in `ignored` and the comments in the file allow:
-/// `# ymlio: ignore boolean-word` beside the line or above it, or `# ymlio: ignore file boolean-word` for all lines.
-///
-/// A file that is not valid gives a finding too. Only a wrong name in an exception is an error.
-///
-/// ```
-/// let report = ymlio_core::lint::lint(b"country: no\nversion: 1.10 # ymlio: ignore lost-zero\n", &[])?;
-/// let rules: Vec<_> = report.findings.iter().map(|finding| finding.rule.name()).collect();
-/// assert_eq!(rules, ["boolean-word"]);
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Checks a file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
 pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     let is_ignored = |finding: &Finding| ignored.contains(&finding.rule);
     let text = match decode(content) {
@@ -274,7 +264,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     })
 }
 
-/// The first action of Helm that stands where YAML has a value, or the first mistake in a file with `<% %>`.
+/// The first Helm action in place of a value, or the first mistake in a file with `<% %>`.
 fn only_for_a_template(tree: &Tree) -> Option<Place> {
     if let Some(problem) = tree.problems().first() {
         return problem.place.filter(|_| first_ruby_action(tree.text()).is_some());
@@ -299,7 +289,7 @@ fn unreadable(problem: &Problem) -> Finding {
     about_the_file(problem.place.unwrap_or(START), message, "Save the file as UTF-8.")
 }
 
-/// For a text that was never YAML, where every other finding would be a wrong advice.
+/// For text that was never YAML, where any other advice would be wrong.
 fn foreign(words: &str) -> Finding {
     let message = format!("This is no YAML, it looks like {words}.");
     about_the_file(START, message, "Check the name of the file, or leave it out.")
@@ -316,10 +306,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
     }
 }
 
-/// All traps in a text, in the order of the text and without any exceptions.
-///
-/// In a template, values with an action in them are left out, and so are keys that are there twice, because they are
-/// often the two sides of an if.
+/// Finds all traps and ignores exceptions. Values with template actions are skipped.
 pub fn check(tree: &Tree) -> Vec<Finding> {
     let mut linter = Linter {
         tree,
@@ -338,7 +325,6 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     linter.findings()
 }
 
-/// A finding whose line is not worked out yet.
 struct Trap {
     rule: Rule,
     span: Span,
@@ -346,19 +332,17 @@ struct Trap {
     fix: String,
 }
 
-/// A map or a list around the nodes that are visited.
 struct Open<'tree> {
     id: NodeId,
-    /// The closest key above it.
+    /// The closest key above.
     above: Cow<'tree, str>,
     is_map: bool,
-    /// The plain key `on` is right here.
+    /// The unquoted key `on` is correct here.
     is_workflow: bool,
-    /// The last key, as long as its value has not come.
+    /// The last key while it waits for its value.
     key: Option<Cow<'tree, str>>,
 }
 
-/// A single value, to find out where a character belongs to.
 struct Scalar {
     span: Span,
     is_key: bool,
@@ -369,7 +353,7 @@ struct Linter<'tree, 'text> {
     lines: Lines,
     traps: Vec<Trap>,
     scalars: Vec<Scalar>,
-    /// What is read behind this place may be wrong, because of a mistake there.
+    /// Findings after this place could be caused by a mistake there.
     sure_end: usize,
 }
 
@@ -386,12 +370,12 @@ impl<'tree> Linter<'tree, '_> {
     fn check_syntax(&mut self) {
         let tree = self.tree;
         let mut last_code = "";
-        // the check for hidden characters knows more about this one
+        // the check for hidden characters has a better message
         let is_hidden = |problem: &&Problem| problem.code == "byte-order-mark";
         for problem in tree.problems().iter().filter(|problem| !is_hidden(problem)) {
             let at = problem.place.map_or(0, |place| place.offset);
             self.sure_end = self.sure_end.min(line_start(tree.text(), at));
-            // the same mistake again is mostly only a consequence of the first one
+            // a repeated mistake is mostly a consequence of the first one
             if std::mem::replace(&mut last_code, problem.code) == problem.code {
                 continue;
             }
@@ -505,14 +489,14 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
-    /// True if a number in the list is certainly no version, such as 150.50.
+    /// True if the list has a number such as 150.50 that cannot be a version.
     fn has_amounts(&self, list: NodeId) -> bool {
         self.tree
             .children(list)
             .any(|item| plain::is_amount(&self.tree.value(item)))
     }
 
-    /// Looks at the comment behind an empty value.
+    /// A comment such as `#fff` after an empty value.
     fn check_color(&mut self, at: usize) {
         let rest = self.tree.text().get(at..).unwrap_or_default();
         let line = rest.split(['\n', '\r']).next().unwrap_or_default();
@@ -567,7 +551,7 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
-    /// Sorts the traps and works out their lines in one pass, because a line can be very long.
+    /// Looks up all places in one pass, because a line can be very long.
     fn findings(mut self) -> Vec<Finding> {
         let mut traps = std::mem::take(&mut self.traps);
         traps.sort_by_key(|trap| trap.span.start);
@@ -590,7 +574,6 @@ impl<'tree> Linter<'tree, '_> {
     }
 }
 
-/// A hint as a sentence.
 fn sentence(text: &str) -> String {
     let mut characters = text.chars();
     let first = characters.next().into_iter().flat_map(char::to_uppercase);

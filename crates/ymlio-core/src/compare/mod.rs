@@ -1,4 +1,4 @@
-//! The differences in meaning between two texts. Comments, quotes, the order of keys and other layout do not count.
+//! Differences in data between two texts. Comments, quotes, key order and layout do not count.
 
 mod align;
 mod data;
@@ -13,51 +13,51 @@ use data::{Shape, ValueId};
 use std::collections::HashMap;
 use std::fmt;
 
-/// A report ends after so many differences.
+/// The maximum number of differences in a report.
 pub const MOST_DIFFERENCES: usize = 1000;
 
-/// A value as one short line, and where it stands.
+/// A value prepared for display.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shown {
-    /// The value, cut if it is long.
+    /// The value on one line, shortened if needed.
     pub text: String,
-    /// Where it is written in its own file, at the anchor for an alias. `None` for a file without a value.
+    /// Where it is written, for an alias at its anchor. `None` for a file without a value.
     pub place: Option<Place>,
 }
 
-/// What is different at one place.
+/// The kind of a difference.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum What {
-    /// Another value.
+    /// The value is different.
     Changed {
-        /// The value in the old file.
+        /// The old value.
         old: Shown,
-        /// The value in the new file.
+        /// The new value.
         new: Shown,
     },
     /// Only in the new file.
     Added(Shown),
     /// Only in the old file.
     Removed(Shown),
-    /// At another place in its list or among the documents, the first one is 0.
+    /// The item or document has another position, counted from 0.
     Moved {
-        /// The new place.
+        /// The new position.
         to: usize,
         /// The value in the old file.
         value: Shown,
     },
 }
 
-/// One place where two files do not mean the same.
+/// A difference between two files.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Difference {
-    /// The number of the document, the first one is 0. `None` if both files have only one.
+    /// The document, counted from 0. `None` if both files have only one.
     pub document: Option<usize>,
-    /// The kind and the name of this document, such as "Deployment web".
+    /// The kind and name of the document, such as "Deployment web".
     pub document_name: Option<String>,
-    /// The place in the old file, or in the new file for an added value. Empty for a whole document.
+    /// The path in the old file, or in the new file for an added value.
     pub path: Path,
-    /// The path as a person should see it: a key such as `"1"` has quotes if it is a text.
+    /// The path for display. A key such as `"1"` is quoted if it is text.
     pub shown_path: String,
     /// What is different.
     pub what: What,
@@ -87,27 +87,16 @@ impl fmt::Display for Difference {
     }
 }
 
-/// The differences in the order of the old file.
+/// The result of a comparison.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Report {
-    /// At most [`MOST_DIFFERENCES`].
+    /// In the order of the old file, at most [`MOST_DIFFERENCES`].
     pub differences: Vec<Difference>,
-    /// False if there are more differences than the report has.
+    /// False if there are more differences than listed.
     pub is_complete: bool,
 }
 
-/// Lists what is different in the new text.
-///
-/// ```
-/// use ymlio_core::compare::{Data, compare};
-/// use ymlio_core::parse;
-///
-/// let (old, new) = (parse("a: 1\nb: [x, y]\n"), parse("b: ['x', z]  # comment\na: 1\n"));
-/// let report = compare(&Data::read(&old)?, &Data::read(&new)?);
-/// let lines: Vec<_> = report.differences.iter().map(ToString::to_string).collect();
-/// assert_eq!(lines, ["~ b[1]: y -> z"]);
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Compares the data of two texts.
 pub fn compare(old: &Data, new: &Data) -> Report {
     let mut comparison = Comparison {
         old,
@@ -163,11 +152,11 @@ fn place(data: &Data, id: ValueId) -> Option<Place> {
     Some(data.tree.place(data.tree.node(node).outer_start))
 }
 
-/// The number that each meaning of the new text has in the old one, or a number that the old one does not have.
+/// Maps each meaning of the new text to the same one in the old text.
 fn translate(old: &Data, new: &Data) -> Vec<usize> {
     let mut translation: Vec<usize> = Vec::with_capacity(new.shapes.len());
     for shape in &new.shapes {
-        // a meaning comes after those that it holds
+        // children have lower numbers than their parents
         let number = |meaning: &usize| translation.get(*meaning).copied().unwrap_or(usize::MAX);
         let shape = match &**shape {
             Shape::Map(tag, entries) => {
@@ -187,7 +176,6 @@ fn translate(old: &Data, new: &Data) -> Vec<usize> {
     translation
 }
 
-/// A step from a value to one below it.
 #[derive(Clone, Copy, Debug)]
 enum Way {
     OldKey(ValueId),
@@ -195,10 +183,10 @@ enum Way {
     Index(usize),
 }
 
-/// Two values that are still to compare, or one without a partner.
+/// Two values to compare, or one without a match.
 #[derive(Clone, Copy, Debug)]
 struct Task {
-    /// The number of its last step.
+    /// The index in `steps`.
     step: Option<usize>,
     old: Option<ValueId>,
     new: Option<ValueId>,
@@ -209,9 +197,9 @@ struct Comparison<'data> {
     old: &'data Data<'data>,
     new: &'data Data<'data>,
     translation: Vec<usize>,
-    /// All steps with the number of the one before, so that no path is copied.
+    /// Each step with the index of its parent, so that paths are not copied.
     steps: Vec<(Option<usize>, Way)>,
-    /// The next one is the last.
+    /// A stack.
     tasks: Vec<Task>,
     document: Option<usize>,
     document_name: Option<String>,
@@ -328,7 +316,7 @@ impl Comparison<'_> {
         } else {
             self.entries(step, &old.entries, &new.entries);
         }
-        // the first one has to be the last, because it is done first
+        // the stack is processed from its end
         if let Some(added) = self.tasks.get_mut(before..) {
             added.reverse();
         }

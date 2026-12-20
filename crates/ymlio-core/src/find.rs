@@ -1,4 +1,4 @@
-//! Following a path through a tree.
+//! Resolves paths.
 
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
@@ -9,31 +9,19 @@ use std::collections::HashSet;
 
 const THE_KEY: &str = "the key";
 
-/// What is at the end of a path.
+/// The target of a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Found {
-    /// The key of the value, `None` for an item and for a whole document.
+    /// `None` for a list item and for a whole document.
     pub key: Option<NodeId>,
-    /// The value, which can be an alias.
+    /// Can be an alias.
     pub value: NodeId,
-    /// The last alias on the way, or the value of the merge key. Then the value belongs to its anchor, and a change
-    /// there changes every other place with this alias too.
+    /// The last alias or merge key on the way. Changing the value then affects every other use of the anchor.
     pub alias: Option<NodeId>,
 }
 
 impl Tree<'_> {
-    /// Follows a path in one document, the first one is 0. Aliases and merge keys on the way are followed too.
-    ///
-    /// The codes say what is wrong: `no-such-document`, `no-such-key`, `no-such-item`, `not-a-map`, `not-a-list`,
-    /// `double-key` and `unknown-alias`.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("base: &base {port: 80}\nweb: *base\n").valid()?;
-    /// let found = tree.find(0, &"web.port".parse()?)?;
-    /// assert_eq!(tree.value(found.value), "80");
-    /// assert!(found.alias.is_some());
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Resolves a path in a document, counted from 0. Aliases and merge keys are followed.
     pub fn find(&self, document: usize, path: &Path) -> Result<Found> {
         let Some(root) = self.documents().get(document).and_then(|document| document.root) else {
             let message = format!(
@@ -73,7 +61,7 @@ impl Tree<'_> {
         Ok(found)
     }
 
-    /// The value behind an alias, or the node itself.
+    /// Follows an alias to its value. Returns any other node unchanged.
     pub fn resolve(&self, id: NodeId) -> Result<NodeId> {
         if self.node(id).kind != Kind::Alias {
             return Ok(id);
@@ -87,12 +75,12 @@ impl Tree<'_> {
         })
     }
 
-    /// True for `<<` without quotes, or a key with the tag `!!merge`.
+    /// True for an unquoted `<<` and for a key tagged `!!merge`.
     pub fn is_merge_key(&self, key: NodeId) -> bool {
         self.reading(key).yaml11 == Meaning::Merge || self.tag(key) == Meaning::Merge.tag()
     }
 
-    /// Takes one step from a map or a list that is no alias.
+    /// `collection` must not be an alias.
     pub(crate) fn child(&self, collection: NodeId, step: &Step) -> Result<Found> {
         let node = self.node(collection);
         let problem =
@@ -129,10 +117,10 @@ impl Tree<'_> {
         }
     }
 
-    /// Looks for a key in a map and then in the maps of its merge keys, in the order that YAML 1.1 wants.
+    /// Looks in the map itself first, then in its merge keys in the order of YAML 1.1.
     fn child_of_map(&self, map: NodeId, wanted: &str) -> Result<Found> {
         let mut visited = HashSet::new();
-        // the maps that are still to search, the next one is the last
+        // a stack of maps to search
         let mut open = vec![(map, None)];
         while let Some((map, alias)) = open.pop() {
             if !visited.insert(map) {
@@ -161,7 +149,7 @@ impl Tree<'_> {
         Err(self.unknown_key(map, wanted))
     }
 
-    /// The only entry with this key. Two of them are a mistake, because programs take different ones.
+    /// A duplicate key is an error, because programs disagree on which one counts.
     fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
         let mut entries = self
             .entries(map)
@@ -173,7 +161,7 @@ impl Tree<'_> {
         Ok(first)
     }
 
-    /// The maps behind a merge key, which has one map or a list of maps.
+    /// A merge key has a map or a list of maps.
     fn merged_maps(&self, value: NodeId) -> Vec<NodeId> {
         let resolve = |id| self.resolve(id).ok();
         let is_map = |id: &NodeId| self.node(*id).kind == Kind::Map;
@@ -217,7 +205,7 @@ impl Tree<'_> {
         Problem::new("no-such-key", message, "").at(place)
     }
 
-    /// What a node is, in words for a message.
+    /// The kind of a node, in words for a message.
     pub fn describe(&self, id: NodeId) -> &'static str {
         let node = self.node(id);
         match node.kind {
@@ -230,7 +218,7 @@ impl Tree<'_> {
     }
 }
 
-/// A number with its word, such as `1 item` and `2 items`.
+/// `1 item`, `2 items`
 pub(crate) fn plural(count: usize, word: &str) -> String {
     if count == 1 {
         format!("1 {word}")

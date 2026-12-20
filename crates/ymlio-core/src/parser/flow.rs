@@ -1,4 +1,4 @@
-//! Maps and lists in brackets.
+//! Flow maps and lists.
 
 use super::{
     Around, Fault, Finding, Frame, Item, Next, Parsed, Parser, Properties, Restart, Slot, State, fault, is_flow_mark,
@@ -48,7 +48,6 @@ impl Parser<'_> {
         }
     }
 
-    /// A node inside brackets is complete.
     fn complete_flow_node(&mut self, item: Item) {
         if self.frame().around == Around::FlowList {
             self.change_frame(|frame| (frame.item, frame.next) = (Some(item), Next::Comma));
@@ -59,7 +58,7 @@ impl Parser<'_> {
         self.close_pair();
     }
 
-    /// Ends a pair without braces as soon as it has its value.
+    /// Closes a pair without braces once it has its value.
     fn close_pair(&mut self) {
         let frame = self.frame();
         if frame.around != Around::FlowPair || frame.next != Next::Comma {
@@ -159,7 +158,7 @@ impl Parser<'_> {
         }
     }
 
-    /// After an entry: a comma, the end, or the colon that makes the last item a key.
+    /// Expects a comma, the end, or a colon that turns the last item into a key.
     fn after_entry(&mut self, at: usize, is_close: bool, is_colon: bool) -> Parsed {
         let item = self.frame().item;
         if let (true, Some(key)) = (is_colon, item) {
@@ -291,7 +290,7 @@ impl Parser<'_> {
         )
     }
 
-    /// The innermost bracket that is open, with its two marks.
+    /// The innermost open bracket with its two marks.
     fn open_bracket(&self) -> Option<(NodeId, &'static str, &'static str)> {
         let is_bracket = |frame: &&Frame| matches!(frame.around, Around::FlowList | Around::FlowMap);
         let node = self.frames.iter().rev().find(is_bracket)?.node?;

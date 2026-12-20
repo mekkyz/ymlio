@@ -1,8 +1,8 @@
-//! Characters that people cannot see.
+//! Invisible characters.
 
 use crate::text::is_dangerous;
 
-/// The name of a character that nobody sees or takes for a normal space. `None` for all others, control characters too.
+/// The name of an invisible character. `None` for control characters.
 pub(crate) fn name(character: char) -> Option<&'static str> {
     Some(match character {
         '\0'..='~' => return None,
@@ -41,7 +41,7 @@ pub(crate) fn name(character: char) -> Option<&'static str> {
     })
 }
 
-/// Spaces that YAML does not take for a space.
+/// Spaces that YAML treats as text.
 pub(crate) fn is_wide_space(character: char) -> bool {
     matches!(
         character,
@@ -49,7 +49,7 @@ pub(crate) fn is_wide_space(character: char) -> bool {
     )
 }
 
-/// True if a person does not see this character, so it has to be shown as an escape.
+/// Such characters have to be shown as an escape.
 pub(crate) fn is_unseen(character: char) -> bool {
     is_dangerous(character) || name(character).is_some()
 }

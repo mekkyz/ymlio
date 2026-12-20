@@ -1,9 +1,21 @@
-//! Takes YAML apart and puts it together again without changing anything that was not touched.
+//! Splits, combines and edits YAML without changing any other byte of the text.
 //!
-//! The text is never decoded and encoded again. [`parse`] gives a place to every byte, changes are cut out of the text
-//! and put into it, and a [`Proof`] compares the result with what it should be before anybody may write it.
+//! ```
+//! use ymlio_core::{Editor, File, PutBackOptions, SetOptions, SplitOptions, parse};
 //!
-//! The library touches no file and prints nothing.
+//! let tree = parse("name: demo\nweb: # the page\n  port:   80\n").valid()?;
+//! let plan = tree.plan_split(&SplitOptions::default())?;
+//! assert_eq!(plan.files()[1].part.text, "# the page\nport:   80\n");
+//!
+//! let files = [File::yaml("name.yml", "demo\n"), File::yaml("web.yml", "# the page\nport:   443\n")];
+//! let back = tree.put_back(&files, &PutBackOptions::default())?;
+//! assert_eq!(back.changed.text, "name: demo\nweb: # the page\n  port:   443\n");
+//!
+//! let mut editor = Editor::new(&tree)?;
+//! editor.set(0, &"web.port".parse()?, "8080", SetOptions::default())?;
+//! assert_eq!(editor.finish()?.text, "name: demo\nweb: # the page\n  port:   8080\n");
+//! # Ok::<(), ymlio_core::Problem>(())
+//! ```
 #![forbid(unsafe_code)]
 
 mod address;

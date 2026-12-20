@@ -1,4 +1,4 @@
-//! Bringing the changed lines of a part back to the place where they come from.
+//! Applies the changed lines of a part to the source.
 
 use crate::change::Edit;
 use crate::cut::{Piece, Pieces};
@@ -7,7 +7,7 @@ use crate::lines::{is_line_start, lines, skip_blanks, slice, spaces, without_bre
 use crate::put::edit;
 use crate::sequence::common;
 
-/// A run of lines that became other lines.
+/// Lines that were replaced by other lines.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Hunk {
     pub(crate) start: usize,
@@ -16,7 +16,6 @@ pub(crate) struct Hunk {
     pub(crate) new_end: usize,
 }
 
-/// The runs of lines that are different, as few lines as possible.
 pub(crate) fn differences(old: &[&str], new: &[&str]) -> Vec<Hunk> {
     let mut hunks = Vec::new();
     let (mut start, mut new_start) = (0, 0);
@@ -34,8 +33,7 @@ pub(crate) fn differences(old: &[&str], new: &[&str]) -> Vec<Hunk> {
     hunks
 }
 
-/// The edits that turn a part into a changed one. Lines that are the same in both stay as they are in the text.
-/// `None` if a change has no clear place.
+/// The edits for a changed part. Unchanged lines stay as they are. `None` if a change has no clear position.
 pub(crate) fn merge(places: &Places, pieces: &Pieces, before: &str, after: &str) -> Option<Vec<Edit>> {
     let ends_with_break = |text: &str| text.ends_with(['\n', '\r']);
     if ends_with_break(before) != ends_with_break(after) && !before.is_empty() && !after.is_empty() {
@@ -63,7 +61,7 @@ impl Merge<'_, '_> {
         self.pieces.list.get(index)
     }
 
-    /// Replaces some pieces by new lines. Comments at the start of the new lines stay above the key.
+    /// New comments above the value go above the key.
     fn change(&self, start: usize, end: usize, added: &[&str]) -> Option<Vec<Edit>> {
         let head = self.pieces.head;
         let count = leading_comments(added);
@@ -84,7 +82,7 @@ impl Merge<'_, '_> {
     }
 
     fn replace(&self, start: usize, end: usize, added: &[&str], is_head: bool) -> Option<Vec<Edit>> {
-        // a comment further to the right would belong to the entry before
+        // a comment further right would belong to the entry before
         let trimmed: Vec<&str> = added.iter().map(|line| line.trim_start_matches([' ', '\t'])).collect();
         let added = if is_head { trimmed.as_slice() } else { added };
         if start == end {
@@ -151,7 +149,7 @@ impl Merge<'_, '_> {
         !piece.source.is_empty() && is_line_start(self.places.text, end) && !piece.is_loose
     }
 
-    /// Changes line by line, so that everything around each line stays.
+    /// Keeps what surrounds each line in the source.
     fn replace_each(&self, start: usize, added: &[&str]) -> Option<Vec<Edit>> {
         let mut edits = Vec::new();
         for (index, line) in added.iter().enumerate() {
@@ -224,7 +222,7 @@ impl Merge<'_, '_> {
     }
 }
 
-/// The space that only guards the line in the part is not for the text.
+/// Removes the space that only protects the line in the part.
 fn unguarded<'l>(piece: &Piece, line: &'l str) -> &'l str {
     if piece.is_guarded {
         line.strip_prefix(' ').unwrap_or(line)
@@ -295,7 +293,6 @@ mod tests {
         assert_eq!(differences(&old, &new).len(), 1, "very different texts are one change");
     }
 
-    /// Every way to change one line has to give a text with the changed part in it.
     #[test]
     fn changed_lines_find_their_place() {
         let text = "# file\na:  1\n\nb: # beside\n  # above\n  c:   'x'   # one\n\n  d: |\n     two\n\n     three\n  # below\ne: ...\n";

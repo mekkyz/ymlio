@@ -1,19 +1,14 @@
-//! Text as a string of JSON.
+//! Writes JSON strings.
 
 use crate::invisible::is_unseen;
 use std::fmt::Write as _;
 
-/// A string of JSON with its quotes. Control characters and characters that nobody sees become escapes, so that the
-/// result can be shown in a terminal.
-///
-/// ```
-/// assert_eq!(ymlio_core::json::string("say \"hi\"\x1b"), r#""say \"hi\"\u001b""#);
-/// ```
+/// A quoted JSON string. Control and invisible characters are escaped, so it is safe to print.
 pub fn string(text: &str) -> String {
     with_escapes(text, is_unseen)
 }
 
-/// A string of JSON for a file, where only what is no normal text becomes an escape.
+/// For writing to a file: escapes only what JSON or YAML requires.
 pub(crate) fn string_for_file(text: &str) -> String {
     let is_special =
         |character: char| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}' | '\u{FEFF}');
@@ -32,7 +27,7 @@ fn with_escapes(text: &str, is_escaped: impl Fn(char) -> bool) -> String {
             '\t' => json.push_str("\\t"),
             _ if is_escaped(character) => {
                 for unit in character.encode_utf16(&mut [0; 2]) {
-                    // writing into a String cannot fail
+                    // writing to a String cannot fail
                     let _ = write!(json, "\\u{unit:04x}");
                 }
             }

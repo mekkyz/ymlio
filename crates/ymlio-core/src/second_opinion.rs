@@ -1,33 +1,33 @@
-//! A second parser, written by other people, reads the same text. Two parsers of our own could share one mistake.
+//! Checks our reading with an independent parser, because two parsers of our own could share a mistake.
 
 use crate::problem::Result;
 use crate::tree::Tree;
 
-/// What the second parser says about a text. If it reads other data, there is a problem and no opinion.
+/// The answer of the second parser. Different data is an error, not an opinion.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SecondOpinion {
     /// It reads the same data.
     Agrees,
-    /// It cannot read the text, with its reason. Then nothing speaks against our reading.
+    /// It cannot read the text, for this reason. That says nothing against our reading.
     Refused(String),
-    /// The feature `second-opinion` is switched off.
+    /// The feature `second-opinion` is off.
     NotAsked,
 }
 
 impl SecondOpinion {
-    /// The weaker one of two opinions.
+    /// The weaker of two opinions.
     pub(crate) fn and(self, other: SecondOpinion) -> SecondOpinion {
         if self == SecondOpinion::Agrees { other } else { self }
     }
 }
 
-/// Asks the second parser what it reads in the text of a tree.
+/// Compares the tree with what the second parser reads.
 #[cfg(not(feature = "second-opinion"))]
 pub fn ask(_tree: &Tree) -> Result<SecondOpinion> {
     Ok(SecondOpinion::NotAsked)
 }
 
-/// Asks the second parser what it reads in the text of a tree.
+/// Compares the tree with what the second parser reads.
 #[cfg(feature = "second-opinion")]
 pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
     granit::compare(tree)
@@ -42,7 +42,6 @@ mod granit {
     use std::borrow::Cow;
     use std::collections::HashMap;
 
-    /// What a node or the end of a collection holds, without its place.
     #[derive(PartialEq, Eq, Debug)]
     struct Step<'text> {
         kind: Option<Kind>,
@@ -63,7 +62,7 @@ mod granit {
     }
 
     pub(super) fn compare(tree: &Tree) -> Result<SecondOpinion> {
-        // libyaml and the official test suite read blanks at the very end of a block of text differently
+        // libyaml and the official test suite disagree on blanks at the very end of block text
         let is_disputed = tree.text().ends_with([' ', '\t']);
         compare_with(tree, true).or_else(|problem| {
             if is_disputed {
@@ -121,7 +120,6 @@ mod granit {
         }
     }
 
-    /// All documents as the second parser reads them, or why it cannot.
     fn read(text: &str, is_like_libyaml: bool) -> std::result::Result<Vec<Vec<Step<'_>>>, String> {
         const DEEPEST: usize = 10_000;
         let options = granit_parser::options! {
@@ -143,7 +141,7 @@ mod granit {
                     continue;
                 }
                 Event::Anchor { anchor_id, name, .. } => {
-                    // it comes after the node that it belongs to
+                    // a comment comes after the node that it belongs to
                     if let Some(step) = documents.last_mut().and_then(|steps| steps.last_mut()) {
                         step.anchor = Some(name.clone());
                     }

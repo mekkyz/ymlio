@@ -1,6 +1,4 @@
-//! `locate [--strict] [--template] [--events] FILE...` writes one line of JSON per file with all nodes, comments, anchors
-//! and aliases and their places, so that other parsers can be compared with this one. `@LIST` reads the names from a
-//! file, `-` is the standard input, and `--events` writes the form of the official test suite.
+//! Prints the nodes of files as JSON, or with `--events` in the notation of the YAML test suite.
 
 mod events;
 
@@ -160,7 +158,7 @@ fn node(tree: &Tree, id: NodeId, document: usize, depth: usize) -> String {
          \"outer\":{},\"start\":{},\"end\":{}",
         node.outer_start, node.span.start, node.span.end
     );
-    // writing into a String cannot fail
+    // writing to a String cannot fail
     if node.kind != Kind::Alias {
         let _ = write!(json_text, ",\"tag\":{}", json(&tree.tag(id)));
     }

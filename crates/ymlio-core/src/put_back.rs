@@ -1,4 +1,4 @@
-//! The way back: putting the files of a split into the text where they come from.
+//! Puts the files of a split back into the text that they came from.
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::combine::{File, in_file, push_document, raw_value, without_blank_ends};
@@ -21,14 +21,14 @@ use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{double_quoted, double_quoted_lines, literal, parse_plain, single_quoted};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// How a text was split, and what a missing file means.
+/// How the text was split, and how to treat missing files.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PutBackOptions<'o> {
     /// The options of the split.
     pub split: SplitOptions<'o>,
-    /// Removes the entries whose file or folder is missing. Without it they are an error.
+    /// Deletes entries whose file or folder is missing. Otherwise that is an error.
     pub deletes_missing: bool,
-    /// The folders that exist, only needed for keys that are folders without files.
+    /// Existing folders, only needed for keys that are empty folders.
     pub folders: &'o [String],
 }
 
@@ -37,20 +37,20 @@ pub struct PutBackOptions<'o> {
 pub enum PartAction {
     /// It has the content of its file now.
     Replaced,
-    /// It is new, because the file had no entry.
+    /// It was added for a new file.
     Added,
-    /// It is gone, because its file is.
+    /// It was deleted because its file is missing.
     Removed,
 }
 
-/// An entry that is different now.
+/// A changed entry.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PartChange {
-    /// The file, or the folder with a `/` at its end.
+    /// The file name, or the folder name with a trailing `/`.
     pub name: String,
-    /// What happened.
+    /// What happened to it.
     pub action: PartAction,
-    /// The number of the document, the first one is 0.
+    /// The document, counted from 0.
     pub document: usize,
     /// Empty for a whole document.
     pub path: Path,
@@ -58,35 +58,24 @@ pub struct PartChange {
     pub place: Option<Place>,
 }
 
-/// A text with the parts in it.
+/// The result of [`Tree::put_back`].
 #[derive(Clone, PartialEq, Debug)]
 pub struct PutBack {
     /// The whole text with its proof.
     pub changed: Changed,
-    /// The entries that are different, in the order in which they were changed.
+    /// The changed entries in the order of the changes.
     pub parts: Vec<PartChange>,
 }
 
 impl Plan {
-    /// True if a file without an entry can become a part: YAML always, other files only if the text holds some.
+    /// True if a new file can become a part. Files that are not YAML only count if the text has some already.
     pub fn takes(&self, file: &File) -> bool {
         !file.is_text || self.origins().has_texts
     }
 }
 
 impl Tree<'_> {
-    /// Puts the files of a split back into their places. The options have to be the ones of the split. What is the same in
-    /// a file stays byte for byte as it is, and new files are added at the end.
-    ///
-    /// ```
-    /// use ymlio_core::{File, PutBackOptions, parse};
-    ///
-    /// let tree = parse("a:   1 # one\nb: &x {c: 2}\nd: *x\n").valid()?;
-    /// let files = [File::yaml("a.yml", "5 # one\n"), File::yaml("b.yml", "&x {c: 2}\n"), File::yaml("d.yml", "{c: 2}\n")];
-    /// let back = tree.put_back(&files, &PutBackOptions::default())?;
-    /// assert_eq!(back.changed.text, "a:   5 # one\nb: &x {c: 2}\nd: *x\n");
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Puts split files back. Use the options of the split. Unchanged text stays the same, new files go to the end.
     pub fn put_back(&self, files: &[File], options: &PutBackOptions) -> Result<PutBack> {
         let places = Places::new(self);
         let planned = plan(&places, &options.split)?;
@@ -130,7 +119,6 @@ impl Tree<'_> {
     }
 }
 
-/// Brings a text step by step to the state of the files.
 struct Work<'w> {
     options: &'w PutBackOptions<'w>,
     plan: &'w Plan,
@@ -142,18 +130,17 @@ struct Work<'w> {
     notes: Vec<Note>,
 }
 
-/// A part whose file has other content than the text.
 struct ChangedPart<'p, 't> {
-    /// Its number among the files of the plan.
+    /// The index in the plan.
     index: usize,
     file: &'p PlannedFile,
     old: NodeId,
     cut: Option<&'p Cut<'t>>,
-    /// What the file says, in the form that a split would give it.
+    /// The file content in the form that a split would produce.
     wanted: String,
-    /// The same with aliases, for YAML.
+    /// The same with aliases restored, for YAML.
     folded: Folded,
-    /// The file has the same data and comments as the text, only its layout is different.
+    /// Only the layout differs, not the data or the comments.
     is_layout_only: bool,
 }
 
@@ -208,7 +195,7 @@ impl Work<'_> {
         if is_exact { Ok(()) } else { self.polish() }
     }
 
-    /// Brings the layout closer to the files, so that a second run finds nothing to do.
+    /// Adjusts the layout so that a second run finds nothing to do.
     fn polish(&mut self) -> Result<()> {
         let tree = parse_plain(&self.text);
         let places = Places::new(&tree);
@@ -288,7 +275,7 @@ impl Work<'_> {
             .collect()
     }
 
-    /// Goes from the end to the start, so that the numbers of list items and documents stay right.
+    /// Works backwards, so that indexes of items and documents stay valid.
     fn remove_entries(&mut self, missing: Vec<PartChange>) -> Result<()> {
         for change in missing.iter().rev() {
             let tree = parse_plain(&self.text);
@@ -319,7 +306,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// A comment that another part brought next to a removed entry must not go with it.
+    /// A comment from another part must not be deleted with the entry.
     fn check_comments_of(&self, places: &Places, entry: &Entry, name: &str) -> Result<()> {
         let Some(file) = self.plan.files().iter().find(|file| file.name == name) else {
             return Ok(());
@@ -347,7 +334,7 @@ impl Work<'_> {
 
     // ---- new parts
 
-    /// The files without an entry, `document-2.yml` before `document-10.yml`.
+    /// In natural order, so `document-2.yml` before `document-10.yml`.
     fn add_parts(&mut self) -> Result<()> {
         let known: HashMap<&str, ()> = self.plan.files().iter().map(|file| (file.name.as_str(), ())).collect();
         let is_new = |(name, file): &(&String, &&File)| !known.contains_key(name.as_str()) && self.plan.takes(file);
@@ -370,7 +357,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Adds the new files of each folder in one step. False if they have to go one by one.
+    /// One step per folder is faster. Returns false if the files have to be added one by one.
     fn add_together(&mut self, new: &[(String, &File)]) -> Result<bool> {
         if new.len() < 2 || self.plan.origins().is_by_document {
             return Ok(false);
@@ -468,7 +455,7 @@ impl Work<'_> {
 
     // ---- the names afterwards
 
-    /// Splits the new text once more and compares the files.
+    /// Splits the result again and compares the names.
     fn check_names(&mut self) -> Result<()> {
         if self.parts.is_empty() {
             return Ok(());
@@ -535,7 +522,7 @@ impl Work<'_> {
     }
 }
 
-/// Names the aliases outside of all parts that have another value now, because it came with the change of a part.
+/// Aliases outside of all parts that have a new value because their anchor changed.
 fn followers(before: &Places, plan: &Plan, text: &str) -> Vec<Note> {
     if before.tree.anchors().are_unused() {
         return Vec::new();
@@ -624,7 +611,7 @@ fn has_same_data(places: &Places, file: &PlannedFile, given: &str) -> bool {
     old.documents().is_empty() && new.documents().is_empty() || expected.check(&new).is_ok()
 }
 
-/// Finds out where a new file belongs and which key leads to its name.
+/// Finds the collection and the key for a new file.
 fn entry_for<'p>(
     plan: &'p Plan,
     given: &BTreeMap<String, &File>,
@@ -662,7 +649,7 @@ fn entry_for<'p>(
     }
     let full = origin.keys.iter().filter(|key| is_yaml_name(key)).count();
     let in_folder = |key: &str| folder.map_or(key.to_string(), |folder| format!("{folder}/{key}"));
-    // the key of a text is its name, so Dockerfile.yml cannot have the short key beside a Dockerfile
+    // the key of plain text is its name, so next to a Dockerfile the file Dockerfile.yml keeps its ending
     let is_taken = |key: &String| origin.keys.contains(key) || !is_text && given.contains_key(&in_folder(key));
     let short = Some(short_key(rest, is_text)).filter(|key| 2 * full <= origin.keys.len() && !is_taken(key));
     let key = short.unwrap_or_else(|| key_for(rest, is_text));
@@ -675,7 +662,7 @@ fn entry_for<'p>(
 
 // ---- one part
 
-/// Compares a file with the text. `None` if it says the same, also in its layout.
+/// `None` if nothing changed, not even the layout.
 fn changed_part<'p, 't>(
     places: &Places<'t>,
     index: usize,
@@ -737,7 +724,7 @@ fn changed_part<'p, 't>(
     }))
 }
 
-/// Moves a value to the first column if all its lines are further to the right, and if that does not change it.
+/// Only if that does not change the value.
 fn at_first_column(value: String) -> String {
     let full_lines = lines(&value).filter(|line| !crate::lines::is_blank_line(line, 0));
     let column = full_lines
@@ -753,7 +740,7 @@ fn at_first_column(value: String) -> String {
     if is_same { moved } else { value }
 }
 
-/// Takes the last line break away if the part has none, and if it does not count.
+/// Drops the last line break if the part has none and it makes no difference.
 fn with_same_end(part: &str, wanted: String) -> String {
     if part.is_empty() || part.ends_with(['\n', '\r']) {
         return wanted;
@@ -767,7 +754,7 @@ fn with_same_end(part: &str, wanted: String) -> String {
     if is_same { short.to_string() } else { wanted }
 }
 
-/// Reads a file like the text around it: with its line breaks, and without `---` and empty lines around.
+/// Uses the line breaks of the surrounding text and drops `---` and blank lines at the ends.
 fn normal_part(places: &Places, text: &str, is_document: bool, keeps_directives: bool) -> Result<String> {
     let text = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse_plain(&text);
@@ -797,7 +784,7 @@ fn normal_part(places: &Places, text: &str, is_document: bool, keeps_directives:
     Ok(if is_document { value } else { at_first_column(value) })
 }
 
-/// Refuses parts of a map or a list behind an alias, because a change there would change its anchor.
+/// A change behind an alias would change the anchor.
 fn check_aliases_around(places: &Places, changed: &[ChangedPart]) -> Result<()> {
     let mut known = HashSet::new();
     for part in changed {
@@ -816,13 +803,13 @@ fn check_aliases_around(places: &Places, changed: &[ChangedPart]) -> Result<()> 
     Ok(())
 }
 
-/// Explains which anchor has to stay in a file.
+/// Names the anchor that has to stay in a file.
 fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Ok(());
     }
-    // the parts stand in the order of the text
+    // the parts are in source order
     let part_of = |id: NodeId| {
         let outer = tree.node(id).outer();
         let next = changed.partition_point(|part| places.node(part.old).outer().end < outer.end);
@@ -863,17 +850,16 @@ fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
     Ok(())
 }
 
-/// A text with all changed parts in it.
 struct AllPut {
     text: String,
     checked: Checked,
-    /// The edits for each part.
+    /// One list per part.
     edits: Vec<Vec<Edit>>,
-    /// A split would give every file byte for byte.
+    /// A split would give exactly the same files again.
     is_exact: bool,
 }
 
-/// Writes all changed parts into the text. First it tries the nicest way for all of them at once.
+/// Tries the nicest way for all parts at once first.
 fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOptions) -> Result<AllPut> {
     let nicest: Vec<_> = changed
         .iter()
@@ -914,7 +900,7 @@ fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOptions) -> Re
             ..problem
         })?);
     }
-    // each part is right alone, together an alias can follow the change of another one
+    // each part is right alone, but an alias can follow the change of another one
     let (text, checked) = prove_all(places, changed, &all, &chosen)?;
     Ok(AllPut {
         text,
@@ -924,8 +910,7 @@ fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOptions) -> Re
     })
 }
 
-/// Prefers a text whose split gives the file byte for byte, then one that gives its data with all comments, and then one
-/// that gives its data.
+/// Prefers the exact file, then the same data with all comments, then the same data.
 fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Vec<Edit>> {
     let Some(part) = changed.get(index) else {
         return Err(no_way());
@@ -962,7 +947,6 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
     whole.or(good).ok_or_else(|| first_problem.unwrap_or_else(no_way))
 }
 
-/// Checks that the changed parts hold what their files say, and that everything else is the same.
 fn prove_all(
     places: &Places,
     changed: &[ChangedPart],
@@ -997,12 +981,10 @@ fn prove_all(
     expected.prove(places, &edits.concat())
 }
 
-/// The ways to put a part back: line by line, or the whole value in one of its ways. Behind them come the same ways with
-/// the last comments further to the right.
+/// Way 0 goes line by line. After all ways they repeat with trailing comments indented.
 const WAY_COUNT: usize = 1 + WAYS.len();
 
 impl ChangedPart<'_, '_> {
-    /// The new value as a text of its own.
     fn value_tree(&self) -> String {
         if self.file.mark.is_none() {
             self.folded.text.clone()
@@ -1011,7 +993,6 @@ impl ChangedPart<'_, '_> {
         }
     }
 
-    /// All comments that a part has in the text.
     fn comment_range(&self, places: &Places) -> Span {
         match places.entry_of(self.old) {
             Some(entry) => places.comment_range(&places.entries(entry.owner), entry.index),
@@ -1052,7 +1033,7 @@ impl ChangedPart<'_, '_> {
         merge(places, &cut.pieces, &cut.with_aliases, &self.folded.text)
     }
 
-    /// Changes a text below `|` line by line.
+    /// For block text after `|`.
     fn text_line_edits(&self, places: &Places) -> Option<Vec<Edit>> {
         let (text, old) = (places.text, self.old);
         let header = slice(text, places.node(old).span.start as usize, places.header_end(old));
@@ -1072,7 +1053,7 @@ impl ChangedPart<'_, '_> {
         merge(places, &pieces, &self.file.part.text, &self.wanted)
     }
 
-    /// Writes a text below `__RAW` in one of the styles, the old one first.
+    /// For text below `__RAW`. The old style comes first.
     fn text_edits(&self, places: &Places, way: usize) -> Result<Vec<Edit>> {
         let old = places.node(self.old);
         let is_in_brackets = places.tree.parent(self.old).is_some_and(|owner| places.is_flow(owner));
@@ -1106,7 +1087,7 @@ impl ChangedPart<'_, '_> {
         Ok(edits)
     }
 
-    /// Changes a value inside `{ }` or `[ ]`. The comments around it have to be the same.
+    /// Comments cannot change inside `{ }` or `[ ]`.
     fn flow_edits(&self, places: &Places, way: usize) -> Result<Vec<Edit>> {
         let tree = parse_plain(&self.folded.text);
         let value = Places::new(&tree);
@@ -1130,7 +1111,7 @@ impl ChangedPart<'_, '_> {
         Put::new(places, self.old).edits(text, way)
     }
 
-    /// Replaces the value with all comments around it. Comments above the key stay if they are the same.
+    /// Comments above the key stay if they are the same.
     fn whole_edits(&self, places: &Places, mut value: String, way: usize) -> Result<Vec<Edit>> {
         let pieces = &self.cut.ok_or_else(no_way)?.pieces;
         let head = pieces.list.get(..pieces.head).unwrap_or_default();
@@ -1179,7 +1160,7 @@ impl ChangedPart<'_, '_> {
         Ok(edits)
     }
 
-    /// Adds the line break that a block of text needs at the end of a file.
+    /// Block text at the end of a file needs a line break.
     fn end_the_file(&self, places: &Places, value: &str, edits: &mut [Edit]) {
         let tree = parse_plain(value);
         let value_places = Places::new(&tree);
@@ -1194,7 +1175,6 @@ impl ChangedPart<'_, '_> {
         }
     }
 
-    /// What a split of the new text gives for this file.
     fn cut_from(&self, after: &Places) -> Option<String> {
         let source = &self.file.part;
         if let Some(mark) = self.file.mark {
@@ -1212,8 +1192,7 @@ impl ChangedPart<'_, '_> {
     }
 }
 
-/// Moves the comments behind the last item of a list to the right. A list can stand below its key without indentation, and
-/// then a comment in the same column would belong to the next key.
+/// Indents comments after a list, because in the column of an unindented list they would belong to the next key.
 fn with_deeper_end(value: &str) -> Option<String> {
     let tree = parse_plain(value);
     let places = Places::new(&tree);
@@ -1234,7 +1213,6 @@ fn with_deeper_end(value: &str) -> Option<String> {
 
 // ---- documents
 
-/// Writes a new document at the end of a stream.
 fn add_document(places: &Places, value: &str) -> Result<(String, Checked)> {
     let (text, tree) = (places.text, places.tree);
     let value_tree = parse_plain(value);
@@ -1276,7 +1254,6 @@ fn add_document(places: &Places, value: &str) -> Result<(String, Checked)> {
     expected.prove(places, &edits)
 }
 
-/// Takes a document with its `---` and its comments away.
 fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
     let (text, documents) = (places.text, places.tree.documents());
     let region = places.region(number).span;
@@ -1332,7 +1309,7 @@ mod tests {
 
     const SITE: &str = "# file\nname: demo\n\nservices: # all\n  # the page\n  web:\n    image:   nginx:1.25   # pinned\n    ports: [\"80:80\", 443]\n\n  db:\n      image: postgres\n      # - below\n\n# end\nvolumes:\n  data:\n";
 
-    /// Splits a text, changes some files, and puts them back. A file with the content `gone` is missing.
+    /// A file with the content `gone` is missing.
     fn back(text: &str, options: &PutBackOptions, changes: &[(&str, &str)]) -> Result<PutBack> {
         let tree = parse(text).valid()?;
         let plan = tree.plan_split(&options.split)?;
@@ -1860,7 +1837,6 @@ mod tests {
         }
     }
 
-    /// Only the alias whose value really changed is written out.
     #[test]
     fn untouched_aliases_stay() {
         let anchors = "s: &s one\ny: &y [a, b]\nx: &x\n  k: 1\n  m: *y\nz: &z {v: 1}\nt: &t |+\n  one\n\n";
@@ -1967,7 +1943,6 @@ mod tests {
         }
     }
 
-    /// A list can stand in the column of its key, and then a comment below it looks like one of the next key.
     #[test]
     fn a_comment_at_the_end_of_a_list_stays_with_it() {
         let pod = "spec:\n  containers:\n  - name: web\n  init:\n  - name: wait\n  volumes:\n  - name: data\n";

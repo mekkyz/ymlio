@@ -1,4 +1,4 @@
-//! The parser from outside: places, mistakes, templates and damaged texts.
+//! Positions, mistakes, templates and damaged texts, tested through the public interface.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use ymlio_core::{Kind, NodeId, Options, Problem, Style, Templates, Tree, parse, parse_with};
@@ -222,7 +222,6 @@ fn deep_nesting_is_no_problem() {
     assert!(parse(&"{a: ".repeat(DEPTH)).is_covered());
 }
 
-/// Every place has to fit, whatever the text looks like.
 fn check_places(text: &str, options: Options) {
     let tree = parse_with(text, options);
     assert!(tree.is_covered(), "the tokens do not cover {text:?}");
@@ -384,7 +383,7 @@ fn a_byte_order_mark_in_the_middle_is_a_mistake() {
     }
 }
 
-/// Found by the fuzzer: characters that Rust calls white, but that belong to a value.
+/// char::is_whitespace accepts more characters than YAML does.
 #[test]
 fn only_blanks_are_cut_off_after_a_mistake() {
     let tree = parse("a:\u{85}\n  b: 1\nc: \u{2028}\n  d: 2\n");

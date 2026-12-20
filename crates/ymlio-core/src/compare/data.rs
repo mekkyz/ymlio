@@ -1,4 +1,4 @@
-//! What a text means: its values with aliases and merge keys resolved.
+//! The data of a text, with aliases and merge keys resolved.
 
 use crate::problem::{Problem, Result};
 use crate::reader::{Form, Meaning, read};
@@ -8,37 +8,35 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Merge keys can make a file grow without end.
+/// Nested merge keys can grow without limit.
 const MOST_MERGED_ENTRIES: usize = 1_000_000;
 
-/// The start of the tags that every program knows.
 pub(super) const COMMON_TAG: &str = "tag:yaml.org,2002:";
 
-/// The place of a value in [`Data`].
+/// The index of a value in [`Data`].
 pub(super) type ValueId = usize;
 
-/// One value with everything that decides its meaning.
 #[derive(Clone, Debug)]
 pub(super) struct Value<'tree> {
-    /// Where it is written, `None` for a file without a value.
+    /// `None` for a file without a value.
     pub(super) node: Option<NodeId>,
     pub(super) kind: Kind,
     pub(super) text: Cow<'tree, str>,
-    /// It has no quotes and no tag.
+    /// Unquoted and without a tag.
     pub(super) is_plain: bool,
-    /// The tag that is written there.
+    /// The tag as written.
     pub(super) tag: Option<String>,
     pub(super) entries: Vec<(ValueId, ValueId)>,
     pub(super) items: Vec<ValueId>,
-    /// Equal for two values of one text exactly if they mean the same.
+    /// Two values of one text have the same number if their data is the same.
     pub(super) meaning: usize,
 }
 
-/// What a value means, without the way it is written. Maps and lists hold the numbers of other meanings.
+/// The data of a value without its style. Collections refer to other meanings by number.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Shape {
     Text(String),
-    /// Text for some programs and something else for others.
+    /// Text for some programs, something else for others.
     Ambiguous(String),
     Null,
     Boolean(bool),
@@ -50,35 +48,30 @@ pub(super) enum Shape {
     List(Option<String>, Vec<usize>),
 }
 
-/// The meaning of all documents of one text.
+/// The data of all documents of a text.
 #[derive(Clone, Debug)]
 pub struct Data<'tree> {
     pub(super) tree: &'tree Tree<'tree>,
     pub(super) documents: Vec<ValueId>,
     pub(super) values: Vec<Value<'tree>>,
-    /// Each meaning once, after those that it holds.
+    /// Each distinct meaning once, children first.
     pub(super) shapes: Vec<Rc<Shape>>,
     pub(super) meanings: HashMap<Rc<Shape>, usize>,
 }
 
-/// A map or a list whose end has not come yet.
+/// A collection that is still being read.
 struct Open {
     node: NodeId,
     items: Vec<ValueId>,
     entries: Vec<(ValueId, ValueId)>,
-    /// The key whose value has not come yet.
+    /// A key that still waits for its value.
     key: Option<(NodeId, ValueId)>,
-    /// The maps behind merge keys.
     merged: Vec<ValueId>,
-    /// The meaning of each key.
     keys: HashMap<usize, ()>,
 }
 
 impl<'tree> Data<'tree> {
-    /// Works out what a text means. A text without any value counts as null.
-    ///
-    /// Refused are texts with a mistake, templates, a key that is there twice, aliases without an anchor, and anchors
-    /// that contain themselves.
+    /// Reads the data of a text. Fails for mistakes, templates, duplicate keys and unknown or endless aliases.
     pub fn read(tree: &'tree Tree<'tree>) -> Result<Data<'tree>> {
         if let Some(problem) = tree.problems().first() {
             return Err(problem.clone());
@@ -124,7 +117,6 @@ impl<'tree> Data<'tree> {
         Ok(collector.data)
     }
 
-    /// A value of this text, the numbers come from the text itself.
     #[expect(
         clippy::indexing_slicing,
         reason = "only Collector::add makes a ValueId, after it has added the value"
@@ -140,7 +132,7 @@ impl<'tree> Data<'tree> {
 
 struct Collector<'tree> {
     data: Data<'tree>,
-    /// The values with an anchor that are complete.
+    /// Complete values with an anchor.
     anchored: HashMap<NodeId, ValueId>,
     merged_entries: usize,
 }
@@ -202,7 +194,6 @@ impl<'tree> Collector<'tree> {
         })
     }
 
-    /// Puts a complete value into the map or the list around it.
     fn put(&self, around: &mut Open, id: NodeId, value: ValueId) -> Result<()> {
         let tree = self.data.tree;
         if tree.node(around.node).kind == Kind::List {
@@ -228,7 +219,7 @@ impl<'tree> Collector<'tree> {
         Ok(())
     }
 
-    /// The maps behind `<<`. `None` if this is a normal key.
+    /// The maps behind `<<`, `None` for a normal key.
     fn merge_sources(&self, id: ValueId) -> Option<Vec<ValueId>> {
         let value = self.data.value(id);
         match value.kind {
@@ -312,7 +303,7 @@ impl<'tree> Collector<'tree> {
     }
 }
 
-/// What programs make of a word without quotes. Forms that only few programs know count as text.
+/// Forms that only a few programs know count as text.
 fn without_quotes(text: &str) -> Shape {
     let reading = read(text);
     let ambiguous = || Shape::Ambiguous(text.strip_prefix('+').unwrap_or(text).to_string());
@@ -350,13 +341,12 @@ fn with_tag(tag: &str, text: &str) -> Shape {
     }
 }
 
-/// A number with more than 128 bits.
 fn large_integer(text: &str) -> String {
     let small = text.to_ascii_lowercase().replace('_', "");
     small.strip_prefix('+').map(String::from).unwrap_or(small)
 }
 
-/// All digits and the exponent in one form, so that large numbers are not rounded.
+/// Normalized digits and exponent, so that large numbers are not rounded.
 fn decimal(text: &str, number: f64) -> String {
     let plain = text.replace('_', "");
     if !plain.contains(|letter: char| letter.is_ascii_digit()) || plain.contains(':') {

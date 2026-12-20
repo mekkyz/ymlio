@@ -1,4 +1,4 @@
-//! Attempts for lines that are no YAML: placeholders, comments of other languages, commands around a file.
+//! Attempts for lines that are not YAML: placeholders, foreign comments, commands around a file.
 
 use super::attempt::{Attempt, Attempts};
 use super::page::{Line, closing_quote, is_quoted, is_word};
@@ -19,7 +19,7 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     unknown_line(attempts, number);
 }
 
-/// Takes the text of a line out and leaves the line itself, so that all other lines keep their numbers.
+/// Empties a line but keeps its line break, so that the line numbers stay the same.
 fn clear(attempt: Attempt, line: &Line) -> Attempt {
     attempt.replace(line.start, line.start + line.text.len(), "")
 }
@@ -67,7 +67,7 @@ fn markdown(line: &Line) -> Option<Attempt> {
     line.content().starts_with("```").then(|| clear(attempt, line))
 }
 
-/// `// why` and `/* why */` on a line of its own or behind a value.
+/// `// why` and `/* why */` on their own line or after a value.
 fn foreign_comment(line: &Line) -> Option<Attempt> {
     const MARKS: [&str; 6] = ["//", "/*", "--", ";", "<!--", "*/"];
     let content = line.content();
@@ -88,7 +88,7 @@ fn foreign_comment(line: &Line) -> Option<Attempt> {
         .filter_map(|mark| value.find(mark))
         .min()?
         + 1;
-    // behind a value that is already complete, it can be nothing else
+    // after a complete value it can be nothing else
     let is_behind_quotes = value.get(..place).is_some_and(|before| is_quoted(before.trim_end()));
     let attempt = Attempt::new(
         at + place,
@@ -100,7 +100,7 @@ fn foreign_comment(line: &Line) -> Option<Attempt> {
     Some(attempt.insert(at + place, "# "))
 }
 
-/// `key: value <--- why`, as people mark a line in a question.
+/// `key: value <--- why`, as in questions on the web.
 fn arrow(line: &Line) -> Option<Attempt> {
     const ARROWS: [&str; 10] = [
         "<--", "<==", "<<<", "-->", "==>", "--->", "\u{2190}", "\u{2192}", "<- ", "^",
@@ -214,12 +214,12 @@ fn entities(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(line.start, line.start + line.text.len(), new))
 }
 
-/// A line that could be the first one of a file.
+/// A possible first line of a file.
 fn is_start(line: &Line) -> bool {
     line.content() == "---" || line.is_like_key() || line.is_item()
 }
 
-/// A line that has a key behind some signs, so it is more than a text around the file.
+/// A key with some extra characters before it, so not just text around the file.
 fn is_almost_key(line: &Line) -> bool {
     let content = line.content();
     let rest = content.trim_start_matches(['{', '[', '"', '\'', '`', '+', ' ']);
@@ -228,7 +228,7 @@ fn is_almost_key(line: &Line) -> bool {
     })
 }
 
-/// Commands, file names and outputs of programs above and below the YAML, as in `cat <<EOF`.
+/// Commands, file names and output above and below the YAML, as in `cat <<EOF`.
 fn text_around(attempts: &mut Attempts, number: usize) {
     const MOST_LINES: usize = 12;
     let page = attempts.page;
@@ -336,7 +336,7 @@ fn merge_conflict(attempts: &mut Attempts, number: usize) {
     }
 }
 
-/// The last way out: a line that is neither a key nor an item.
+/// The last resort: a line that is neither a key nor an item.
 fn unknown_line(attempts: &mut Attempts, number: usize) {
     let page = attempts.page;
     let Some(line) = page.line(number) else { return };
@@ -357,7 +357,7 @@ fn unknown_line(attempts: &mut Attempts, number: usize) {
     attempts.add(attempt.insert(line.at(), "# "));
 }
 
-/// Attempts for the marks at the start of a document.
+/// Attempts for the markers between documents.
 pub(super) fn between_documents(attempts: &mut Attempts, code: &str, number: usize) {
     let page = attempts.page;
     let Some(line) = page.line(number) else { return };

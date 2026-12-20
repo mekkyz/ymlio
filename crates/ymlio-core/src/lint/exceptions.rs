@@ -1,11 +1,10 @@
-//! Comments that allow a rule, such as `# ymlio: ignore boolean-word`.
+//! Comments that disable a rule, such as `# ymlio: ignore boolean-word`.
 
 use super::{Finding, Rule};
 use crate::problem::{Problem, Result};
 use crate::tree::{Comment, Tree};
 use std::collections::HashMap;
 
-/// The rules that do not count, for the whole file and for single lines.
 #[derive(Debug, Default)]
 pub(super) struct Exceptions {
     file: Vec<Rule>,
@@ -18,7 +17,7 @@ impl Exceptions {
         is_allowed_there(&self.file) || self.lines.get(&finding.place.line).is_some_and(is_allowed_there)
     }
 
-    /// Reads all comments of a text. Wrong names are left out if the text itself has a mistake, because that comes first.
+    /// A wrong rule name is ignored if the text has a mistake, which is reported first.
     pub(super) fn read(tree: &Tree) -> Result<Exceptions> {
         let mut exceptions = Exceptions::default();
         if !tree.text().contains("ymlio:") {
@@ -49,7 +48,7 @@ impl Exceptions {
     }
 }
 
-/// The words after `ymlio: ignore`. `None` if this is another comment.
+/// `None` for any other comment.
 fn names_after_mark(comment: &str) -> Option<Vec<&str>> {
     let rest = comment.trim_start().strip_prefix("ymlio:")?;
     let rest = rest.trim_start().strip_prefix("ignore")?;
@@ -70,7 +69,7 @@ fn read_rules(names: &[&str]) -> Result<Vec<Rule>> {
 /// The line that each comment is about: its own, or the one below a block of comments.
 fn lines_below(comments: &[(usize, Comment)]) -> Vec<usize> {
     let mut lines = Vec::with_capacity(comments.len());
-    // the line and the result of the comment that comes next
+    // line and result of the comment after this one
     let mut next = None;
     for (line, comment) in comments.iter().rev() {
         let below = match next {

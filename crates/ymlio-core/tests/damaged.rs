@@ -1,4 +1,4 @@
-//! Damaged and odd texts: nothing may panic, and what is refused changes nothing.
+//! Damaged and odd texts must not cause a panic, and a refused change must not change anything.
 
 use ymlio_core::{
     Editor, File, Path, PutBackOptions, SetOptions, SplitBy, SplitOptions, combine, combine_documents, extend, parse,
@@ -18,7 +18,6 @@ const PIECES: &[&str] = &[
     "__RAW: x",
 ];
 
-/// Numbers that are the same in every run.
 struct Dice(u64);
 
 impl Dice {
@@ -30,7 +29,6 @@ impl Dice {
     }
 }
 
-/// A text with some pieces taken out, put in or doubled.
 fn damaged(dice: &mut Dice) -> String {
     let mut text: Vec<char> = SEEDS
         .get(dice.below(SEEDS.len()))
@@ -56,7 +54,7 @@ fn damaged(dice: &mut Dice) -> String {
     text.into_iter().collect()
 }
 
-/// Calls everything that takes a text. The answers do not matter, only that there is one.
+/// Only checks that every function returns.
 fn use_everything(text: &str, other: &str) {
     let file = File::yaml("a.yml", text);
     let _ = combine(&[file.clone(), File::text("b.txt", other)]);

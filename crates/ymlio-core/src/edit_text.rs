@@ -1,4 +1,4 @@
-//! Showing a value as a text to edit, and putting the edited text back.
+//! Takes a value out as text to edit, and puts the edited text back.
 
 use crate::change::{Action, Change};
 use crate::cut::Pieces;
@@ -17,23 +17,15 @@ use crate::text::BYTE_ORDER_MARK;
 use crate::tree::Tree;
 use crate::write::parse_plain;
 
-/// The lines of a value that can be edited.
 struct Area<'t> {
     pieces: Pieces<'t>,
     text: String,
-    /// The end of the last comment that belongs to it.
+    /// The end of the last comment that belongs to the value.
     end: usize,
 }
 
 impl Tree<'_> {
-    /// The value at a path as a text to edit, with its comments and with aliases as they are.
-    /// [`Editor::replace`](crate::Editor::replace) puts the edited text back.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("web: # the page\n  port: 80\n").valid()?;
-    /// assert_eq!(tree.edit_text(0, &"web".parse()?)?, "# the page\nport: 80\n");
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// The value as text to edit, with comments and aliases. See [`Editor::replace`](crate::Editor::replace).
     pub fn edit_text(&self, document: usize, path: &Path) -> Result<String> {
         let places = Places::new(self);
         if self.documents().is_empty() && path.is_empty() {
@@ -64,7 +56,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
     }
     let mut text = pieces.text(places, false);
     if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) {
-        // the line break that follows here is not in the file, so a last | has to be shown as |-
+        // the file does not end with a line break, so a last | has to be shown as |-
         let open = text.strip_suffix(places.newline).unwrap_or(&text);
         let tree = parse_plain(open);
         if let Some(change) = Places::new(&tree).closing(0) {

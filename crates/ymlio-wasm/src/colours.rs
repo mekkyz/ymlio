@@ -1,10 +1,10 @@
-//! The coloured pieces of a text, with the same meaning as in the interactive view.
+//! Syntax colours, the same as in the interactive view.
 
 use crate::units::Units;
 use std::collections::HashSet;
 use ymlio_core::{Kind, NodeId, TokenKind, Tree};
 
-/// How a piece is coloured. The numbers are known to the page.
+/// The page knows these numbers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Class {
     Key = 0,
@@ -22,7 +22,7 @@ struct Piece {
     class: Class,
 }
 
-/// Start, end and class of every piece in turn, in the order of the text.
+/// Start, end and class of every piece in source order.
 pub(crate) fn numbers(tree: &Tree, units: &Units) -> String {
     let mut numbers = String::from("[");
     for piece in pieces(tree) {
@@ -66,7 +66,6 @@ fn pieces(tree: &Tree) -> Vec<Piece> {
     pieces
 }
 
-/// Everything that stands alone, keys too.
 fn values(tree: &Tree) -> Vec<Piece> {
     let roots = tree.documents().iter().filter_map(|document| document.root);
     let nodes: Vec<NodeId> = roots.flat_map(|root| tree.below(root)).collect();
@@ -97,7 +96,7 @@ fn class_of(tree: &Tree, id: NodeId) -> Class {
     }
 }
 
-/// Divides a value of a template into its text and its actions.
+/// Splits a template value into its text and its actions.
 fn add_with_actions(pieces: &mut Vec<Piece>, raw: &str, start: usize, class: Class) {
     let mut add = |from: usize, to: usize, class| {
         if from < to {

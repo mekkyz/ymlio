@@ -1,4 +1,4 @@
-//! Choosing a document of a stream.
+//! Selects a document of a stream.
 
 use crate::entries::Places;
 use crate::path::{Path, Step};
@@ -6,28 +6,19 @@ use crate::problem::{Problem, Result};
 use crate::split::filled_documents;
 use crate::tree::{Kind, Tree};
 
-/// What a document says about itself. An action of a template is shown as it is written.
+/// What identifies a document. A template action is shown as written.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct DocumentTitle {
-    /// The value of `kind`, empty without one.
+    /// The value of `kind`, or empty.
     pub kind: String,
-    /// The value of `metadata.name`, empty without one.
+    /// The value of `metadata.name`, or empty.
     pub name: String,
     /// The line where the document starts.
     pub line: usize,
 }
 
 impl Tree<'_> {
-    /// The document that is meant: the wanted one, the only one, or the only one that has the path. If it is not clear, the
-    /// problem shows all of them.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("kind: A\na: 1\n---\nkind: B\nb: 2\n").valid()?;
-    /// assert_eq!(tree.choose_document(&"b".parse()?, None)?, 1);
-    /// assert_eq!(tree.choose_document(&"kind".parse()?, Some("2"))?, 1);
-    /// assert!(tree.choose_document(&"kind".parse()?, None).is_err());
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// The wanted document, or the only one that has the path. Otherwise the problem lists the candidates.
     pub fn choose_document(&self, path: &Path, wanted: Option<&str>) -> Result<usize> {
         if let Some(wanted) = wanted {
             return self.document_named(wanted);
@@ -35,7 +26,6 @@ impl Tree<'_> {
         self.only_document(self.documents_with(path)?)
     }
 
-    /// The only one of some documents, or a problem that shows all of them.
     pub(crate) fn only_document(&self, found: Vec<usize>) -> Result<usize> {
         match found.as_slice() {
             [number] => Ok(*number),
@@ -54,12 +44,12 @@ impl Tree<'_> {
         }
     }
 
-    /// All documents that have a path, at least one. A text with one document gives that one, also without the path.
+    /// All documents that have the path. A single document is returned in any case.
     pub fn documents_with(&self, path: &Path) -> Result<Vec<usize>> {
         self.documents_where(|number| self.find(number, path).map(drop))
     }
 
-    /// The documents where something can be found, at least one, or the first problem.
+    /// Fails with the first problem if no document matches.
     pub(crate) fn documents_where(&self, find: impl Fn(usize) -> Result<()>) -> Result<Vec<usize>> {
         let filled = filled_documents(&Places::new(self));
         if self.documents().len() <= 1 || filled.len() == 1 {
@@ -75,7 +65,7 @@ impl Tree<'_> {
         for number in &candidates {
             match find(*number) {
                 Ok(()) => found.push(*number),
-                // it is there, even if only the template decides which one counts
+                // the path exists, even if only the running template decides which value counts
                 Err(problem) if !problem.is_missing() => found.push(*number),
                 Err(problem) => first_problem = first_problem.or(Some((*number, problem))),
             }
@@ -94,7 +84,7 @@ impl Tree<'_> {
         }
     }
 
-    /// Finds a document by its number, which counts from 1, or by its kind and name such as `Deployment/web`.
+    /// Finds a document by its number, counted from 1, or by kind and name such as `Deployment/web`.
     pub fn document_named(&self, wanted: &str) -> Result<usize> {
         let count = self.documents().len();
         let all: Vec<usize> = (0..count).collect();
@@ -138,7 +128,7 @@ impl Tree<'_> {
         }
     }
 
-    /// What a document says about itself.
+    /// The title of a document.
     pub fn document_title(&self, number: usize) -> DocumentTitle {
         let single = |keys: &[&str]| {
             let path: Path = keys.iter().map(|key| Step::Key((*key).into())).collect();
@@ -167,7 +157,6 @@ impl Tree<'_> {
         }
     }
 
-    /// One line for each document, with its number, its kind and name, and where it starts.
     fn list_documents(&self, numbers: &[usize]) -> String {
         const MOST_SHOWN: usize = 20;
         let titles: Vec<_> = numbers

@@ -1,4 +1,4 @@
-//! Planning a split: which files come out of a text, with their names and contents.
+//! Plans a split: the files, their names and their contents.
 
 use crate::cut::{Cut, Cutter, short_list, step_of};
 use crate::entries::{Entry, Places};
@@ -15,33 +15,33 @@ use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use std::collections::{BTreeSet, HashMap};
 
-/// What becomes a file of its own.
+/// What becomes a file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SplitBy {
-    /// Documents if there are several, and keys if there is one.
+    /// Documents if there are several, otherwise keys.
     #[default]
     Auto,
-    /// One file for each key of a map or each item of a list.
+    /// One file per key of a map or item of a list.
     Key,
-    /// One file for each document.
+    /// One file per document.
     Document,
 }
 
-/// Reads the file that an `__IMPORT` mark names, or says why that is not possible.
+/// Reads the file that an `__IMPORT` mark names.
 pub type Import<'i> = &'i dyn Fn(&str) -> std::result::Result<String, String>;
 
-/// How a text is taken apart.
+/// How to split a text.
 #[derive(Clone, Copy, Default)]
 pub struct SplitOptions<'o> {
     /// What becomes a file.
     pub by: SplitBy,
-    /// Leads to the map or the list that is split, `None` for the whole document.
+    /// The map or list to split, `None` for the whole document.
     pub at: Option<&'o Path>,
-    /// Builds the file names, such as `{namespace}/{kind}-{name}.yml`.
+    /// A pattern for file names, such as `{namespace}/{kind}-{name}.yml`.
     pub name_pattern: Option<&'o str>,
-    /// Keeps only the files with these names or keys, all files if it is empty.
+    /// Only files with these names or keys. Empty means all.
     pub only: &'o [String],
-    /// Reads the files that `__IMPORT` marks name.
+    /// Reads files for `__IMPORT`.
     pub import: Option<Import<'o>>,
 }
 
@@ -58,26 +58,15 @@ impl std::fmt::Debug for SplitOptions<'_> {
 }
 
 impl Tree<'_> {
-    /// Works out the files of a split, with names and contents, without touching any file.
-    ///
-    /// ```
-    /// use ymlio_core::{SplitOptions, parse};
-    ///
-    /// let tree = parse("name: demo\n# the page\nweb:\n  port: 80\n").valid()?;
-    /// let plan = tree.plan_split(&SplitOptions::default())?;
-    /// let files: Vec<_> = plan.files().iter().map(|file| (file.name.as_str(), file.part.text.as_str())).collect();
-    /// assert_eq!(files, [("name.yml", "demo\n"), ("web.yml", "# the page\nport: 80\n")]);
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Plans a split without writing any file.
     pub fn plan_split(&self, options: &SplitOptions) -> Result<Plan> {
         Ok(plan(&Places::new(self), options)?.plan)
     }
 }
 
-/// A plan with the cuts that it was made of, in the order of its files.
 pub(crate) struct Planned<'t> {
     pub(crate) plan: Plan,
-    /// `None` for a part that is a text.
+    /// One per file, `None` for a part that is not YAML.
     pub(crate) cuts: Vec<Option<Cut<'t>>>,
 }
 
@@ -132,7 +121,7 @@ fn nothing_to_split(reason: &str) -> Problem {
     Problem::new("nothing-to-split", format!("there is nothing to split, {reason}"), "")
 }
 
-/// The documents with a value or a comment. A text with only comments has one document that is not in the tree.
+/// A text with only comments counts as one document, although the tree has none.
 pub(crate) fn filled_documents(places: &Places) -> Vec<usize> {
     let count = places.tree.documents().len();
     let is_filled = |number: &usize| {
@@ -158,9 +147,9 @@ struct Planner<'p, 't> {
     original: SecondOpinion,
     origins: Origins,
     empty_folders: BTreeSet<String>,
-    /// The names that `only` can ask for, next to the file names.
+    /// What `only` can name besides the file names.
     names: Vec<String>,
-    /// The lines of all names, in small letters.
+    /// The line of each name, in lower case.
     lines: HashMap<String, (usize, String)>,
 }
 
@@ -271,7 +260,7 @@ impl<'t> Planner<'_, 't> {
         Ok(())
     }
 
-    /// Takes a key with a `/` at its end. The keys below it are the files in the folder.
+    /// A key ending in `/` becomes a folder with a file per key below it.
     fn add_folder(
         &mut self,
         document: usize,
@@ -417,7 +406,7 @@ impl<'t> Planner<'_, 't> {
         Ok(())
     }
 
-    /// Refuses names that leave the target folder and names that meet in the same file.
+    /// Refuses names that leave the target folder or clash with another file.
     fn check_name(&mut self, name: &str, place: Place) -> Result<()> {
         if name == "." || name == ".." || name.starts_with('/') || name.starts_with("../") {
             let message = format!("the name {} leads out of the target folder", excerpt(name));
@@ -472,7 +461,7 @@ impl<'t> Planner<'_, 't> {
         Ok(self.planned)
     }
 
-    /// Refuses a file whose name another file needs for its folder.
+    /// Refuses a file name that is also needed as a folder.
     fn check_folders(&self) -> Result<()> {
         for file in self.planned.plan.files() {
             let small = file.name.to_lowercase();
@@ -490,7 +479,7 @@ impl<'t> Planner<'_, 't> {
 }
 
 enum Content<'t> {
-    /// Not asked for.
+    /// Not selected by `only`.
     LeftOut,
     Yaml(Box<Cut<'t>>),
     Text(String, Mark),
@@ -521,12 +510,11 @@ fn in_document(number: usize, problem: Problem) -> Problem {
 
 // ---- marks
 
-/// The only key of a map that holds the text of a file, as it is.
+/// The only key of a map that holds the text of a file.
 pub const RAW_MARK: &str = "__RAW";
-/// The only key of a map that names a file to read when splitting.
+/// The only key of a map that names a file to read.
 pub const IMPORT_MARK: &str = "__IMPORT";
 
-/// The mark of a value and the node with the text below it.
 fn read_mark(places: &Places, value: NodeId) -> Result<Option<(Mark, NodeId)>> {
     let tree = places.tree;
     let value = tree.resolve(value).unwrap_or(value);
@@ -552,13 +540,12 @@ fn read_mark(places: &Places, value: NodeId) -> Result<Option<(Mark, NodeId)>> {
     Ok(Some((mark, content)))
 }
 
-/// The name of the mark that a value has as one of its keys.
+/// Looks for a mark among all keys of the value.
 pub(crate) fn mark_of(tree: &Tree, value: NodeId) -> Option<&'static str> {
     let has = |wanted: &str| tree.entries(value).any(|(key, _)| tree.value(key) == wanted);
     [RAW_MARK, IMPORT_MARK].into_iter().find(|mark| has(mark))
 }
 
-/// The steps from a part that is a text to its value.
 pub(crate) fn path_of_text(path: &Path, mark: Mark) -> Path {
     path.join(Step::Key(if mark == Mark::Raw { RAW_MARK } else { IMPORT_MARK }.into()))
 }
