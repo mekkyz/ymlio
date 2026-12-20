@@ -112,7 +112,10 @@ fn no_key_leads_out_of_the_folder() {
     let target = place.path("target/.profile");
     place.write(
         "in/root.yml",
-        &format!("a.yml: 1\n{}: {{__RAW: x}}\n", target.display()),
+        &format!(
+            "a.yml: 1\n{}: {{__RAW: x}}\n",
+            target.display().to_string().replace('\\', "/")
+        ),
     );
     let before = place.all();
     for file in ["in/up.yml", "in/root.yml"] {

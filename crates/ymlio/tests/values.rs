@@ -436,7 +436,9 @@ mod editing {
 
     #[test]
     fn a_part_is_put_back() {
-        let place = editing("stat -c '%a %n' \"$1\" > ../log; cat \"$1\" >> ../log; sed -i s/1.25/1.29/ \"$1\"");
+        let place = editing(
+            "perl -e 'printf qq(%o %s\\n), (stat $ARGV[0])[2] & 07777, $ARGV[0]' \"$1\" > ../log; cat \"$1\" >> ../log; perl -pi -e s/1.25/1.29/ \"$1\"",
+        );
         place
             .run(&["edit", "compose.yml", "services.web"])
             .expect(0, "", &["changed compose.yml (1 line changed"]);
@@ -454,7 +456,7 @@ mod editing {
 
     #[test]
     fn a_mistake_can_be_edited_again_or_given_up() {
-        let place = editing("sed -i 's/: /: [/' \"$1\"");
+        let place = editing("perl -pi -e 's/: /: [/' \"$1\"");
         place.run_with("n\n", &["edit", "compose.yml", "services.db"]).expect(
             2,
             "",
@@ -480,7 +482,7 @@ mod editing {
 
     #[test]
     fn somebody_elses_change_is_never_lost() {
-        let place = editing("echo '# other' >> compose.yml; sed -i s/nginx/caddy/ \"$1\"");
+        let place = editing("echo '# other' >> compose.yml; perl -pi -e s/nginx/caddy/ \"$1\"");
         place.run(&["edit", "compose.yml", "services.web.image"]).expect(
             2,
             "",
