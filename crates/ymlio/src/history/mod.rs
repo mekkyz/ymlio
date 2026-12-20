@@ -18,6 +18,7 @@ mod git;
 mod lines;
 mod names;
 mod origin;
+mod past;
 mod report;
 mod repository;
 mod snapshot;
@@ -25,9 +26,10 @@ mod walk;
 
 use address::Address;
 use names::{Names, PathId, Step, Wanted};
-use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version};
+use past::Start;
+use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, short_id};
 use snapshot::{Reading, Snapshot};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::RandomState;
 use std::rc::Rc;
 use walk::{Aim, Before, Event, Walk};
@@ -199,7 +201,7 @@ impl Question<'_> {
             newest,
             disk,
         } = self;
-        let (mut file, since) = (*file, *since);
+        let (file, since) = (*file, *since);
         let start = if let Some(content) = disk {
             repository.add_disk(file, content.clone(), names, reading)?;
             NOT_COMMITTED
@@ -221,14 +223,12 @@ impl Question<'_> {
         }
         let mut is_single = false;
         let mut notes = Vec::new();
-        let mut starts: Vec<_> = versions.iter().map(|(commit, _)| *commit).collect();
+        let mut starts: Vec<_> = versions.iter().map(|(commit, _)| Start::At((file, *commit))).collect();
         let today = versions.iter().find_map(|(_, version)| match version {
             Version::Readable(snapshot) => Some(Rc::clone(snapshot)),
             _ => None,
         });
         let document = request.document.as_deref();
-        let mut is_past = false;
-        let mut seen = HashSet::new();
         let wanted = names::read_path(request.path.as_deref().unwrap_or_default())?;
         let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &wanted, document, names).ok();
         let prefix = match (&request.path, address.line, &today) {
@@ -241,18 +241,21 @@ impl Question<'_> {
                     Ok(path) => path,
                     Err(problem) if problem.code == "several-documents" => return Err(problem),
                     Err(problem) => {
-                        is_past = true;
-                        let (path, is_value) = match find_in_the_past(&mut walk, file, &starts, &find, &mut seen)? {
-                            Some(past) => past,
-                            None => {
-                                let branch = find_branch(&mut walk, &find, &files_of(&seen), &seen)?.ok_or(problem)?;
-                                notes.push(branch.explain());
-                                (file, starts, is_past) = (branch.file, branch.starts, false);
-                                (branch.path, branch.is_value)
-                            }
-                        };
-                        is_single = is_value;
-                        path
+                        let mut past = past::find(&mut walk, file, start, &find)?.ok_or(problem)?;
+                        // the number of an entry can mean another one in each version
+                        let has_path =
+                            |snapshot: &Snapshot, _: &mut Names| snapshot.has(past.path).then_some(past.path);
+                        if today.as_ref().is_some_and(|today| today.has(past.path)) {
+                            past.start = None;
+                        } else if wanted.iter().any(Wanted::is_number) {
+                            past = past::find(&mut walk, file, start, &has_path)?.unwrap_or(past.clone());
+                        }
+                        if let Some(start) = past.start {
+                            starts = vec![start];
+                            notes.extend(past.note);
+                        }
+                        is_single = past.is_value;
+                        past.path
                     }
                 }
             }
@@ -290,22 +293,12 @@ impl Question<'_> {
             notes.extend(explain_double_keys(today, prefix, walk.names));
         }
         for start in starts {
-            walk.follow(file, start, prefix, only.clone());
+            match start {
+                Start::At((file, commit)) => walk.follow(file, commit, prefix, only.clone()),
+                Start::Merge((file, merge)) => walk.follow_left_out(file, merge, prefix)?,
+            }
         }
         walk.run()?;
-        // the way back from today can miss a branch that had the value
-        if is_past
-            && walk.events.is_empty()
-            && !walk.names.is_outdated
-            && let Some(branch) = find_branch(&mut walk, &find, &files_of(&seen), &HashSet::new())?
-        {
-            notes.push(branch.explain());
-            file = branch.file;
-            for start in branch.starts {
-                walk.follow(file, start, branch.path, None);
-            }
-            walk.run()?;
-        }
         let mut report = Builder { walk: &walk, file }.report(prefix, is_overview, notes);
         report.is_single = is_single && !is_overview;
         report.has_other_place = !is_overview && !self.is_typed(&report.place, &wanted);
@@ -322,119 +315,6 @@ impl Question<'_> {
         }
         report.notes.extend(explain_changes(&report));
         Ok(report)
-    }
-}
-
-/// A branch with a value that did not come through its merge.
-struct Branch {
-    path: PathId,
-    is_value: bool,
-    file: FileId,
-    /// The commits from which the value is followed back.
-    starts: Vec<CommitId>,
-    /// The merges that did not take it over.
-    merges: Vec<String>,
-}
-
-/// Finds a path in a version.
-type Find<'all> = &'all dyn Fn(&Snapshot, &mut Names) -> Option<PathId>;
-
-type Versions = HashSet<(FileId, CommitId)>;
-
-fn files_of(versions: &Versions) -> BTreeSet<FileId> {
-    versions.iter().map(|(file, _)| *file).collect()
-}
-
-/// The path in the newest version that has it, and whether it is a single value there. All versions that were looked at
-/// are added to the ones that were seen.
-fn find_in_the_past(
-    walk: &mut Walk,
-    file: FileId,
-    starts: &[CommitId],
-    find: Find,
-    seen: &mut Versions,
-) -> Result<Option<(PathId, bool)>> {
-    let mut open: VecDeque<_> = starts.iter().map(|commit| (file, *commit)).collect();
-    while let Some((file, commit)) = open.pop_front() {
-        if !seen.insert((file, commit)) {
-            continue;
-        }
-        if let Version::Readable(snapshot) = walk.version(file, commit)?
-            && let Some(path) = find(&snapshot, walk.names)
-        {
-            return Ok(Some((path, snapshot.get(path).is_some_and(|entry| entry.is_value))));
-        }
-        open.extend(walk.before_everywhere(file, commit)?);
-        walk.forget(file, commit);
-    }
-    Ok(None)
-}
-
-/// The newest version with a value that was only on a branch, without the versions that were seen. Git leaves such a branch
-/// out if the merge took nothing of it.
-fn find_branch(walk: &mut Walk, find: Find, files: &BTreeSet<FileId>, seen: &Versions) -> Result<Option<Branch>> {
-    for file in files {
-        let mut followers: HashMap<CommitId, Vec<CommitId>> = HashMap::new();
-        for (commit, parents) in walk.repository.all_commits(*file)? {
-            if !seen.contains(&(*file, commit))
-                && let Version::Readable(snapshot) = walk.version(*file, commit)?
-                && let Some(path) = find(&snapshot, walk.names)
-            {
-                let is_value = snapshot.get(path).is_some_and(|entry| entry.is_value);
-                let (starts, merges) =
-                    Branch::starts(walk, *file, commit, followers.remove(&commit).unwrap_or_default())?;
-                return Ok(Some(Branch {
-                    path,
-                    is_value,
-                    file: *file,
-                    starts,
-                    merges,
-                }));
-            }
-            walk.forget(*file, commit);
-            for parent in parents {
-                followers.entry(parent).or_default().push(commit);
-            }
-        }
-    }
-    Ok(None)
-}
-
-impl Branch {
-    /// From the last commit that has the value and the ones after it: the commits that removed it, and the merges that left
-    /// it out.
-    fn starts(
-        walk: &mut Walk,
-        file: FileId,
-        last: CommitId,
-        followers: Vec<CommitId>,
-    ) -> Result<(Vec<CommitId>, Vec<String>)> {
-        let (mut starts, mut merges) = (Vec::new(), Vec::new());
-        for follower in followers {
-            if walk.repository.raw_commit(follower)?.parents.len() > 1 {
-                merges.push(walk.repository.id(follower).to_string());
-            } else if matches!(walk.version(file, follower)?, Version::Readable(_) | Version::Absent) {
-                starts.extend(walk.repository.newest(file, follower)?);
-            }
-        }
-        if starts.is_empty() {
-            starts.extend(walk.repository.newest(file, last)?);
-        } else {
-            merges.clear();
-        }
-        Ok((starts, merges))
-    }
-
-    fn explain(&self) -> String {
-        let merges: Vec<_> = self.merges.iter().map(|id| report::short_id(id)).collect();
-        if merges.is_empty() {
-            "this was only on a branch, and it was gone before the branch was merged".into()
-        } else {
-            format!(
-                "this was only on a branch, and the merge {} did not take it over",
-                merges.join(", ")
-            )
-        }
     }
 }
 
@@ -612,7 +492,7 @@ fn explain_numbers(lists: &BTreeSet<String>) -> Option<String> {
 fn explain_changes(report: &Report) -> Vec<String> {
     let mut notes = Vec::new();
     let short = |commit: &Option<Rc<Commit>>| match commit {
-        Some(commit) => report::short_id(&commit.id).to_string(),
+        Some(commit) => short_id(&commit.id).to_string(),
         None => "the file on the disk".into(),
     };
     if !report.skipped.is_empty() {
@@ -634,7 +514,7 @@ fn explain_changes(report: &Report) -> Vec<String> {
         ));
     }
     if !report.ends.is_empty() {
-        let ends: Vec<_> = report.ends.iter().map(|commit| report::short_id(&commit.id)).collect();
+        let ends: Vec<_> = report.ends.iter().map(|commit| short_id(&commit.id)).collect();
         notes.push(format!(
             "this copy of the repository does not have all commits, its history ends at {}: git fetch --unshallow gets the rest",
             ends.join(", ")

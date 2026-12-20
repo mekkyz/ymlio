@@ -428,10 +428,8 @@ fn a_value_went_away_with_its_part_on_a_merged_branch() {
         let report = ask(&repository, "a.yml", "web.port");
         let expected = ["Dave removed web.port: 80", "Carol added web.port: 80"];
         assert_eq!(lines(&report), expected, "{name}");
-        assert!(
-            report.is_single && report.notes[0].contains("only on a branch"),
-            "{report:?}"
-        );
+        // it was on the main line, so nobody may be told that it was only on a branch
+        assert!(report.is_single && report.notes.is_empty(), "{report:?}");
     }
 }
 
@@ -2554,4 +2552,106 @@ fn the_old_name_of_a_file_says_where_a_value_went() {
     expect(&repository, "all.yml", "web.image", &expected);
     let expected = ["Dave removed usual.b: 2 to base.yml usual.b", "Carol added usual.b: 2"];
     expect(&repository, "all.yml", "usual.b", &expected);
+}
+
+/// The part of today is another one than the one that had the value, only its name is the same.
+#[test]
+fn a_name_that_is_used_again_is_no_reason_for_another_answer() {
+    let web = "    image: web:1\n    ports: \"80:80\"\n    restart: always\n";
+    let api = "  api:\n    image: api:1\n    ports: \"81:81\"\n    mem_limit: 512m\n";
+    for (name, limit) in [("reused", ""), ("reused-with-a-limit", "    mem_limit: 9g\n")] {
+        let repository = Repository::new(name);
+        let both = |limit: &str| format!("services:\n  web:\n{web}{limit}{api}");
+        repository.commit("Alice", "first", &[("a.yml", &both(limit))]);
+        repository.commit("Bob", "no limit for web", &[("a.yml", &both(""))]);
+        repository.commit("Carol", "no api", &[("a.yml", &format!("services:\n  web:\n{web}"))]);
+        repository.commit("Dave", "rename web", &[("a.yml", &format!("services:\n  api:\n{web}"))]);
+        let report = ask(&repository, "a.yml", "services.api.mem_limit");
+        let expected = [
+            "Carol removed services.api.mem_limit: 512m",
+            "Alice added services.api.mem_limit: 512m",
+        ];
+        assert_eq!(lines(&report), expected, "{name}");
+        assert!(report.is_single && report.notes.is_empty(), "{report:?}");
+        // today's part still has its own history
+        let image = [
+            "Dave renamed services.api from a.yml services.web (3 of 3)",
+            "Alice added services.web.image: web:1",
+        ];
+        expect(&repository, "a.yml", "services.api.image", &image);
+    }
+}
+
+/// The branch never had the value, but it got the main line before it was merged.
+#[test]
+fn a_value_of_the_main_line_is_not_only_on_a_branch() {
+    let repository = Repository::new("main-line");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "side", &[("a.yml", "a: 2\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "limit", &[("a.yml", "a: 1\nlimit: 5\n")]);
+    repository.commit("Dave", "no limit", &[("a.yml", "a: 1\nb: 1\n")]);
+    repository.git(&["switch", "-q", "side"]);
+    repository.merge("Erin", "main into side", "main", &[("a.yml", "a: 2\nb: 1\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.merge("Frank", "side into main", "side", &[]);
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), ["Dave removed limit: 5", "Carol added limit: 5"]);
+    assert_eq!(report.notes, [""; 0]);
+}
+
+#[test]
+fn a_merge_that_leaves_a_value_of_the_main_line_out() {
+    let repository = Repository::new("left-out");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "side", &[("a.yml", "a: 2\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "limit", &[("a.yml", "a: 1\nlimit: 5\n")]);
+    repository.merge("Dave", "take side", "side", &[("a.yml", "a: 2\n")]);
+    repository.commit("Erin", "later", &[("a.yml", "a: 3\n")]);
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), ["Dave removed limit: 5", "Carol added limit: 5"]);
+    assert_eq!(report.notes, [""; 0]);
+    // the side says who removed it, but not that it was there again
+    repository.git(&["switch", "-qc", "second"]);
+    repository.commit("Frank", "second", &[("a.yml", "a: 4\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Grace", "limit again", &[("a.yml", "a: 3\nlimit: 6\n")]);
+    repository.git(&["switch", "-q", "second"]);
+    repository.commit("Heidi", "limit on the branch", &[("a.yml", "a: 4\nlimit: 7\n")]);
+    repository.commit("Ivan", "not on the branch", &[("a.yml", "a: 4\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.merge("Judy", "take second", "second", &[("a.yml", "a: 4\n")]);
+    let expected = ["Ivan removed limit: 7", "Heidi added limit: 7"];
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), expected);
+    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    let note = format!(
+        "the main line had it until the merge {}, which did not take it over",
+        merge.trim()
+    );
+    assert_eq!(report.notes, [note]);
+}
+
+/// An older answer is true, but not the whole story: the value was there once more.
+#[test]
+fn a_value_that_was_there_again_before_a_merge() {
+    let repository = Repository::new("there-again");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\nlimit: 3\n")]);
+    repository.commit("Bob", "no limit", &[("a.yml", "a: 1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Carol", "side", &[("a.yml", "a: 2\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Dave", "limit again", &[("a.yml", "a: 1\nlimit: 5\n")]);
+    repository.merge("Erin", "take side", "side", &[("a.yml", "a: 2\n")]);
+    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), ["Bob removed limit: 3", "Alice added limit: 3"]);
+    let note = format!(
+        "the main line had it until the merge {}, which did not take it over",
+        merge.trim()
+    );
+    assert_eq!(report.notes, [note]);
 }
