@@ -195,6 +195,7 @@ impl Strand {
         match (difference.old, difference.new) {
             // the entries tell this themselves, only the overview has nothing else for an empty list
             (Some(old), Some(new)) if old.is_only_filled(new) => is_listed,
+            (Some(old), Some(new)) if old.is_other_behind(new) => is_listed || path == self.prefix,
             (Some(old), Some(new)) => !(old.origin == new.origin && is_told(old.origin)),
             (Some(entry), None) | (None, Some(entry)) => !(entry.is_merged && is_told(entry.origin)),
             (None, None) => false,
@@ -1299,7 +1300,7 @@ impl<'run> Walk<'run> {
     /// The texts of the values that can tell where something came from.
     fn telling<'all>(&self, entries: impl Iterator<Item = &'all Entry>) -> Texts {
         let telling = entries.filter(|entry| entry.is_value && entry.is_telling(self.names));
-        Texts::new(telling.map(|entry| self.names.text(entry.content.text)))
+        Texts::new(telling.map(|entry| self.names.text(entry.written)))
     }
 
     /// Looks for the old places of everything that is new here.
@@ -1926,16 +1927,16 @@ impl<'run> Walk<'run> {
         }
     }
 
-    fn piece(&self, snapshot: &Snapshot, entry: &Entry) -> Piece {
+    pub(super) fn piece(&self, snapshot: &Snapshot, entry: &Entry) -> Piece {
         // the list of all values shows an alias as it is written, what is behind it has its own line
         let alias = snapshot.alias_at(entry.path).filter(|_| self.aim == Aim::LastChange);
         let entry = alias.unwrap_or(entry);
         let (line, lines) = snapshot.lines(entry);
         let is_single = matches!(entry.content.shape, Shape::Single | Shape::Comment);
         Piece {
-            value: is_single.then(|| self.names.text(entry.content.text).to_string()),
+            value: is_single.then(|| self.names.text(entry.written).to_string()),
             raw: snapshot.raw_value(entry).to_string(),
-            type_name: type_name(&entry.content, self.names).to_string(),
+            type_name: type_name(entry, self.names).to_string(),
             values: if entry.is_value {
                 1
             } else {

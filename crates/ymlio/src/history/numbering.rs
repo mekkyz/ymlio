@@ -274,7 +274,7 @@ impl<'all> Comparison<'all> {
         };
         match (one.content.shape, two.content.shape) {
             (Shape::Single, Shape::Single) => {
-                let [one, two] = [one, two].map(|entry| names.text(entry.content.text));
+                let [one, two] = [one, two].map(|entry| names.text(entry.written));
                 let longest = one.chars().count().max(two.chars().count());
                 let same = one.chars().zip(two.chars()).take_while(|(one, two)| one == two).count();
                 let ends = one.chars().rev().zip(two.chars().rev());
