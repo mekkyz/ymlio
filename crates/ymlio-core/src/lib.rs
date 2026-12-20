@@ -9,7 +9,10 @@
 mod anchors;
 mod change;
 mod find;
+mod invisible;
+pub mod json;
 pub mod lines;
+pub mod lint;
 mod parser;
 mod path;
 mod plan;
