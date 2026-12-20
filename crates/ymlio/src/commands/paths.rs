@@ -20,8 +20,7 @@ Each line has the path, a tab and the value. A line break in a value is shown as
 \\n. With several documents (---), a third column names the document for
 --document. With PATH, only the values below it are listed.
 
-In a terminal, the number of the line stands in front. 'ymlio FILE' does the same
-in a pipe.",
+In a terminal, the line number comes first. 'ymlio FILE' does the same in a pipe.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image

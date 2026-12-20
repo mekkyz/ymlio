@@ -269,7 +269,7 @@ fn run_lint(options: &[&str]) -> Result<bool> {
         let report = lint(&read_bytes(name)?, &ignored).map_err(|problem| in_file(name, problem))?;
         if let Some(place) = report.template {
             eprintln!(
-                "note: {}: template, not checked (line {} is no YAML before the template has run)",
+                "note: {}: template, not checked (line {} only becomes YAML when the template runs)",
                 shown_name(name),
                 place.line
             );

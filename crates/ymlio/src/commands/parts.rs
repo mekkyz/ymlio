@@ -41,7 +41,7 @@ impl PartOptions {
             .arg(option(
                 "by",
                 "key|document",
-                "What becomes a file, by itself it is documents if\nthere are several, and keys if there is one",
+                "What becomes a file, default: document if there\nare several, key if there is one",
             ))
             .arg(option(
                 "name",

@@ -70,7 +70,7 @@ fn check_says_how_to_go_on() {
     place.write("parts/web.yml", "{a: 2}\n");
     let said = [
         "tip: ymlio combine parts --into compose.yml --at services puts the parts into compose.yml",
-        "tip: ymlio split compose.yml -o parts --force --at services writes the parts anew",
+        "tip: ymlio split compose.yml -o parts --force --at services writes the parts again",
     ];
     place
         .run(&["check", "compose.yml", "parts", "--at", "services"])

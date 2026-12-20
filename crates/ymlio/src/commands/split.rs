@@ -54,7 +54,7 @@ fn define(command: Command) -> Command {
         .arg(yaml_file())
         .arg(Arg::new("names").num_args(0..).hide(true))
         .arg(
-            option("output", "DIR", "The folder for the new files, by itself this one")
+            option("output", "DIR", "The folder for the new files, default: this one")
                 .short('o')
                 .value_hint(ValueHint::DirPath),
         )

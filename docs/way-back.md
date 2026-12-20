@@ -55,7 +55,7 @@ services/cache.yml: the file has no entry in compose.yml
 compose.yml: 1 of 2 parts is missing or different
 1 file in services is new
   tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
-  tip: ymlio split compose.yml -o services --force --at services writes the parts anew
+  tip: ymlio split compose.yml -o services --force --at services writes the parts again
 ```
 
 `--dry-run` shows the lines before anything is written:
@@ -82,7 +82,7 @@ new: services.cache from services/cache.yml
 +
  volumes:
    data:
-this is only a trial, nothing was written (1 line changed, 3 added, 12 stay exactly as they are)
+dry run, nothing was written (1 line changed, 3 added, 12 stay exactly as they are)
 $ ymlio combine services --into compose.yml --at services
 replaced: services.web (line 6) with services/web.yml
 new: services.cache from services/cache.yml

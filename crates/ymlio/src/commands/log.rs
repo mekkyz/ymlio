@@ -19,9 +19,9 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Show the history of one value through git",
     text: "
 Lists the commits that changed the value at PATH, or the values below it, the
-newest one first. Commits that only sorted, indented or quoted in another way are
-left out. It goes on if a key or the file had another name before, and if the
-value came from another YAML file. These steps are guesses, and each one says so.
+newest one first. Commits that only sorted or formatted the file are left out. It
+goes on if a key or the file had another name before, and if the value came from
+another YAML file. These steps are guesses, and each one says so.
 
 Without PATH, each value of the file is listed with its last change. A value that
 was removed is not in this list. With '' as PATH, every change of the whole file
@@ -113,7 +113,11 @@ fn run(call: &Call) -> Result<Answer> {
 }
 
 fn explain_removed(call: &Call, report: &Report) -> Option<String> {
-    let (verb, them) = if report.removed == 1 { ("was", "it") } else { ("were", "them") };
+    let (verb, them) = if report.removed == 1 {
+        ("was", "it")
+    } else {
+        ("were", "them")
+    };
     let values = plural(report.removed, "value");
     let everything = call.with("''");
     (report.removed > 0).then(|| format!("{values} {verb} removed in this time, {everything} shows {them}"))

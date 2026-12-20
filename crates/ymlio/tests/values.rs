@@ -191,7 +191,7 @@ fn a_trial_shows_the_lines_and_writes_nothing() {
             .expect(
                 0,
                 expected,
-                &["this is only a trial, nothing was written (1 line changed, 9 stay exactly as they are)"],
+                &["dry run, nothing was written (1 line changed, 9 stay exactly as they are)"],
             );
     }
     place

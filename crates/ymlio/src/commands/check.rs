@@ -144,7 +144,7 @@ fn run(call: &Call) -> Result<Answer> {
                 options.way_there(&source.name, &folder, place.as_ref()),
             );
             say_tip(format!("{back} puts the parts into {name}"));
-            say_tip(format!("{again} writes the parts anew"));
+            say_tip(format!("{again} writes the parts again"));
         }
         return Ok(Answer::Different);
     }
