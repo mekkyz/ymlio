@@ -5,8 +5,10 @@
 
 use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::snapshot::{Shape, Snapshot, differences};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
+use std::rc::Rc;
 
 /// Which entries of an older and a newer version are the same. The older version is then read with the numbers of the newer
 /// one, and an entry that is only in one of them is known by its contents.
@@ -102,6 +104,8 @@ struct Comparison<'all> {
     hasher: &'all RandomState,
     new_contents: HashMap<PathId, Contents>,
     old_contents: HashMap<PathId, Contents>,
+    new_values: RefCell<HashMap<PathId, Rc<Counts>>>,
+    old_values: RefCell<HashMap<PathId, Rc<Counts>>>,
     found: Numbering,
 }
 
@@ -113,6 +117,8 @@ impl<'all> Comparison<'all> {
             hasher,
             new_contents: HashMap::new(),
             old_contents: HashMap::new(),
+            new_values: RefCell::default(),
+            old_values: RefCell::default(),
             found: Numbering::default(),
         }
     }
@@ -236,6 +242,31 @@ impl<'all> Comparison<'all> {
         }
     }
 
+    /// The values of an entry, counted once for all comparisons.
+    fn count_values(
+        &self,
+        snapshot: &Snapshot,
+        entry: PathId,
+        known: &mut HashMap<PathId, Rc<Counts>>,
+        names: &Names,
+    ) -> Rc<Counts> {
+        let counts = known.entry(entry).or_insert_with(|| {
+            let mut counts = Counts::new();
+            for value in snapshot.values(entry, names) {
+                let mut steps = names.steps_between(entry, value.path);
+                for step in &mut steps {
+                    if matches!(step, Step::Number(_)) {
+                        *step = Step::Number(0);
+                    }
+                }
+                let value = self.hasher.hash_one((steps, value.content));
+                *counts.entry(value).or_default() += 1;
+            }
+            Rc::new(counts)
+        });
+        Rc::clone(counts)
+    }
+
     /// How much two entries have in common, from 0 to 100.
     fn likeness(&self, new: PathId, old: PathId, names: &Names) -> usize {
         let (Some(one), Some(two)) = (self.new.get(new), self.old.get(old)) else {
@@ -251,21 +282,8 @@ impl<'all> Comparison<'all> {
                 (same + same_end).min(longest) * 100 / longest.max(1)
             }
             (Shape::Map, Shape::Map) | (Shape::List, Shape::List) => {
-                let values = |snapshot: &Snapshot, path| -> HashMap<u64, usize> {
-                    let mut counts = HashMap::new();
-                    for value in snapshot.values(path, names) {
-                        let mut steps = names.steps_between(path, value.path);
-                        for step in &mut steps {
-                            // the numbers further inside can be other ones too
-                            if matches!(step, Step::Number(_)) {
-                                *step = Step::Number(0);
-                            }
-                        }
-                        *counts.entry(self.hasher.hash_one((steps, value.content))).or_default() += 1;
-                    }
-                    counts
-                };
-                let (one, two) = (values(self.new, new), values(self.old, old));
+                let one = self.count_values(self.new, new, &mut self.new_values.borrow_mut(), names);
+                let two = self.count_values(self.old, old, &mut self.old_values.borrow_mut(), names);
                 let shared = one
                     .iter()
                     .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
@@ -276,6 +294,9 @@ impl<'all> Comparison<'all> {
         }
     }
 }
+
+/// How often each value is in an entry, wherever it stands in an inner list.
+type Counts = HashMap<u64, usize>;
 
 fn children(snapshot: &Snapshot, around: PathId, names: &Names) -> Vec<PathId> {
     let children = snapshot.children(around, names).into_iter();
