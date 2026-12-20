@@ -1,0 +1,102 @@
+//! `ymlio combine DIR --into FILE`: the way back from the parts to the file.
+
+use super::parts::{PartFiles, PartOptions, open_folder};
+use crate::command_line::Call;
+use crate::failure::{Answer, Failure, Result};
+use crate::input::{STANDARD_INPUT, Source, joined, without_old_header};
+use crate::output::{say, say_notes};
+use crate::places::Named;
+use crate::preview::Changes;
+use crate::writing::save;
+use ymlio_core::{PartAction, PartChange, Problem, PutBackOptions};
+
+pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
+    let word = call.value("into").unwrap_or_default();
+    if word.is_empty() || word == STANDARD_INPUT {
+        return Err(Failure::wrong_use("--into needs the name of the file to change"));
+    }
+    let [folder] = words else {
+        return Err(Failure::wrong_use(
+            "--into takes one folder with all parts, and not single files",
+        ));
+    };
+    let named = Named::read(&word);
+    let options = PartOptions::of(call, &word, &named)?;
+    let whole = Source::read(call, &named.file)?;
+    let body = without_old_header(&whole.text);
+    let header = whole.text.get(..whole.text.len() - body.len()).unwrap_or_default();
+    let source = Source {
+        name: named.file.clone(),
+        text: body.to_string(),
+    };
+    let tree = source.tree()?;
+    let plan = options.plan(call, &source, &tree, &[])?;
+    let place = options.place(call, &source, &tree)?;
+    open_folder(folder)?;
+    let parts = PartFiles::read(call, &plan, &source.name, folder)?;
+    parts.say_left_out(&source.name);
+    let back = options.with(&source.name, place.as_ref(), &[], |split| {
+        tree.put_back(
+            &parts.files,
+            &PutBackOptions {
+                split: *split,
+                deletes_missing: call.has("delete"),
+                folders: &parts.folders,
+            },
+        )
+    });
+    let back = back.map_err(|problem| explain(call, &source, folder, problem))?;
+    let text = format!("{header}{}", back.changed.text);
+    let say_changes = || {
+        for change in &back.parts {
+            say(describe(folder, change));
+        }
+        say_notes(&source.name, &back.changed.notes);
+    };
+    if call.has("dry-run") {
+        say_changes();
+        Changes::new(&whole.text, &text).print(&source.name)?;
+        return Ok(Answer::Fine);
+    }
+    say_changes();
+    save(&source.name, &whole.text, &text)?;
+    Ok(Answer::Fine)
+}
+
+fn explain(call: &Call, source: &Source, folder: &str, problem: Problem) -> Failure {
+    let name = &source.name;
+    match problem.code {
+        "no-parts" => {
+            let first = problem.message.rsplit(' ').next().unwrap_or_default();
+            Failure::new(format!(
+                "{folder} has none of the parts of {name}, the first would be {first}. \
+                 Check the folder, and use the same --at, --by and --name as for the split"
+            ))
+        }
+        "missing-parts" => {
+            let what = &problem.message;
+            let message =
+                format!("in {folder}: {what}. Bring them back, or use --delete to remove their entries from {name}");
+            Failure::new(message).tip(format!("{} shows what would go", call.with("--delete --dry-run")))
+        }
+        _ => Failure::from(problem).in_file(name),
+    }
+}
+
+fn describe(folder: &str, change: &PartChange) -> String {
+    let file = joined(folder, &change.name);
+    let entry = if change.path.is_empty() {
+        format!("document {}", change.document + 1)
+    } else {
+        change.path.to_string()
+    };
+    let line = change
+        .place
+        .map(|place| format!(" (line {})", place.line))
+        .unwrap_or_default();
+    match change.action {
+        PartAction::Added => format!("new: {entry} from {file}"),
+        PartAction::Removed => format!("removed: {entry}{line}, because {file} is gone"),
+        PartAction::Replaced => format!("replaced: {entry}{line} with {file}"),
+    }
+}
