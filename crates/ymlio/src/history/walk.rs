@@ -3,7 +3,7 @@
 //! Git gives the commits that changed the file. At each of them the version is compared with the ones before. A value that
 //! a merge has from one side is followed on that side only, so a merge that only took over a change is never listed.
 
-use super::names::{Names, PathId, WHOLE_FILE};
+use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::origin::{Match, Origin, Search, Source, changes_shape, compare_files, is_silent, may_be_yaml};
 use super::repository::{CommitId, FileId, NOT_COMMITTED, Order, Repository, Texts, Version};
 use super::snapshot::{Difference, Entry, Reading, Shape, Snapshot, differences, type_name};
@@ -255,6 +255,7 @@ pub(super) struct Walk<'run> {
     searches: HashMap<CommitId, Search>,
     places_after: Option<Search>,
     assumptions: Vec<Assumption>,
+    read: HashSet<(FileId, CommitId)>,
 }
 
 impl<'run> Walk<'run> {
@@ -283,6 +284,7 @@ impl<'run> Walk<'run> {
             searches: HashMap::new(),
             places_after: None,
             assumptions: Vec::new(),
+            read: HashSet::new(),
         }
     }
 
@@ -294,9 +296,16 @@ impl<'run> Walk<'run> {
         let version = self.repository.version(file, commit, self.names, self.reading)?;
         if let Version::Readable(snapshot) = &version {
             self.has_open_aliases |= snapshot.has_open_aliases;
+            self.names.add_variable_keys(&snapshot.variable_keys);
         }
         self.versions.insert((file, commit), version.clone());
+        self.read.insert((file, commit));
         Ok(version)
+    }
+
+    /// A version that is not needed soon.
+    pub(super) fn forget(&mut self, file: FileId, commit: CommitId) {
+        self.versions.remove(&(file, commit));
     }
 
     /// Follows everything at a place and below it, or only some values with their path of today.
@@ -318,6 +327,10 @@ impl<'run> Walk<'run> {
         const MOST_VISITS: usize = 200;
         let mut visits: HashMap<(FileId, CommitId), usize> = HashMap::new();
         while let Some((_, file, commit)) = self.queue.pop() {
+            // the versions have to be read again, so nothing of this counts
+            if self.names.is_outdated {
+                return Ok(());
+            }
             let Some(strands) = self.waiting.remove(&(file, commit)) else {
                 continue;
             };
@@ -331,6 +344,29 @@ impl<'run> Walk<'run> {
         }
         self.check_assumptions();
         self.mark_returns();
+        self.read_older_lists()
+    }
+
+    /// An entry that is known by its number looks changed if another one comes before it. Whether such entries have names
+    /// can be seen in versions that the walk did not need.
+    fn read_older_lists(&mut self) -> Result<()> {
+        let changed = self.events.iter().filter(|event| event.kind == ChangeKind::Changed);
+        let is_open = |path: PathId| {
+            let is_number = matches!(self.names.last_step(path), Some(Step::Number(_)));
+            is_number && self.names.has_numbered_key(path)
+        };
+        let files: HashSet<_> = changed
+            .filter(|event| is_open(event.path))
+            .map(|event| event.file)
+            .collect();
+        for file in files {
+            for commit in self.repository.known_commits(file) {
+                if !self.read.contains(&(file, commit)) && self.repository.has_equals_sign(file, commit)? {
+                    self.version(file, commit)?;
+                    self.forget(file, commit);
+                }
+            }
+        }
         Ok(())
     }
 

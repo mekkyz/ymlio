@@ -73,6 +73,21 @@ fn overview(repository: &Repository, file: &str) -> Vec<String> {
     )
 }
 
+/// Each value of a file exactly once, whatever its history is.
+#[track_caller]
+fn expect_each_value_once(repository: &Repository, file: &str, expected: &[&str]) {
+    let request = Request {
+        file: repository.path(file),
+        ..Request::default()
+    };
+    let report = history(&request).unwrap();
+    let mut paths: Vec<_> = report.changes.iter().map(|change| change.place.path.as_str()).collect();
+    let mut expected = expected.to_vec();
+    paths.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(paths, expected);
+}
+
 fn table(report: &Report) -> String {
     let layout = Layout {
         width: Some(80),
@@ -591,6 +606,119 @@ fn entries_of_lists_are_known_by_name_or_id() {
 }
 
 #[test]
+fn an_entry_stays_the_same_if_another_one_changes() {
+    let repository = Repository::new("neighbours");
+    let env = |entries: &str| format!("web:\n  env: [{entries}]\n");
+    repository.commit("Alice", "first", &[("a.yml", &env("DEBUG, TOKEN"))]);
+    repository.commit(
+        "Bob",
+        "the first one with =",
+        &[("a.yml", &env("DEBUG, TOKEN, PORT=80"))],
+    );
+    let token = ["Alice added web.env[TOKEN=]: TOKEN"];
+    expect(&repository, "a.yml", "web.env[TOKEN=]", &token);
+    expect(&repository, "a.yml", "web.env[1]", &token);
+    repository.commit("Carol", "from outside", &[("a.yml", &env("DEBUG, TOKEN, PORT"))]);
+    let port = [
+        "Carol changed web.env[PORT=]: PORT=80 -> PORT",
+        "Bob added web.env[PORT=]: PORT=80",
+    ];
+    expect(&repository, "a.yml", "web.env[PORT=]", &port);
+    repository.commit(
+        "Dave",
+        "the last one with = away",
+        &[("a.yml", &env("NEW, DEBUG, TOKEN"))],
+    );
+    expect(&repository, "a.yml", "web.env[TOKEN=]", &token);
+    expect(&repository, "a.yml", "web.env[2]", &token);
+    let removed = ["Dave removed web.env[PORT=]: PORT", port[0], port[1]];
+    expect(&repository, "a.yml", "web.env[PORT=]", &removed);
+    let expected = [
+        "Dave added web.env[NEW=]: NEW",
+        "Alice added web.env[DEBUG=]: DEBUG",
+        "Alice added web.env[TOKEN=]: TOKEN",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    assert_eq!(ask(&repository, "a.yml", "web.env").notes, [""; 0]);
+}
+
+#[test]
+fn options_of_a_program_are_known_by_their_name() {
+    let repository = Repository::new("options");
+    let args = |entries: &str| format!("args:\n  - --web.enable-lifecycle\n  - --cache\n  - 80:80\n{entries}");
+    repository.commit("Alice", "first", &[("a.yml", &args(""))]);
+    repository.commit("Bob", "port", &[("a.yml", &args("  - --port=80\n"))]);
+    let expected = [
+        "Bob added args[--port=]: --port=80",
+        "Alice added args[--web.enable-lifecycle=]: --web.enable-lifecycle",
+        "Alice added args[--cache=]: --cache",
+        "Alice added args[2]: 80:80",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+}
+
+#[test]
+fn entries_keep_their_names_under_a_renamed_key_and_behind_an_alias() {
+    let repository = Repository::new("renamed-list");
+    let web = |name: &str, entries: &str| format!("{name}:\n  image: nginx:1.27\n  user: shop\n  env: [{entries}]\n");
+    repository.commit("Alice", "first", &[("a.yml", &web("web", "DEBUG"))]);
+    repository.commit("Bob", "rename", &[("a.yml", &web("front", "DEBUG"))]);
+    repository.commit("Carol", "port", &[("a.yml", &web("front", "PORT=80, DEBUG"))]);
+    let expected = [
+        "Bob renamed front from a.yml web (3 of 3)",
+        "Alice added web.env[DEBUG=]: DEBUG",
+    ];
+    expect(&repository, "a.yml", "front.env[DEBUG=]", &expected);
+    // the list is written under another key than the one where it is used
+    let shared = |entries: &str, web: &str| format!("shared: &shared [{entries}]\nweb:\n  env: {web}\n");
+    repository.commit("Dave", "first", &[("b.yml", &shared("DEBUG, TOKEN", "*shared"))]);
+    repository.commit(
+        "Erin",
+        "port",
+        &[("b.yml", &shared("DEBUG, TOKEN", "[DEBUG, TOKEN, PORT=80]"))],
+    );
+    let debug = ["Dave added web.env[DEBUG=]: DEBUG"];
+    expect(&repository, "b.yml", "web.env[DEBUG=]", &debug);
+    expect(
+        &repository,
+        "b.yml",
+        "shared[DEBUG=]",
+        &["Dave added shared[DEBUG=]: DEBUG"],
+    );
+}
+
+#[test]
+fn quotes_around_a_key_are_no_change() {
+    let repository = Repository::new("quoted-keys");
+    let text =
+        "kind: Job\nmetadata:\n  name: x\nsteps:\n  - name: build\n    run: make\n  - id: test\n    run: check\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    let quoted = text
+        .replace("name: build", "\"name\": \"build\"")
+        .replace("id:", "'id':");
+    let quoted = quoted.replace("kind", "\"kind\"").replace("metadata", "'metadata'");
+    repository.commit("Bob", "quotes", &[("a.yml", &quoted)]);
+    expect(
+        &repository,
+        "a.yml",
+        "steps[0].run",
+        &["Alice added steps[name=build].run: make"],
+    );
+    expect(
+        &repository,
+        "a.yml",
+        "steps[id=test].run",
+        &["Alice added steps[id=test].run: check"],
+    );
+    let expected = ["Alice added : 6 values"];
+    expect(&repository, "a.yml", "", &expected);
+    // with a second document the first one is known by its object
+    repository.commit("Carol", "another", &[("a.yml", &format!("{quoted}---\nb: 1\n"))]);
+    let report = ask(&repository, "a.yml", "steps[0].run");
+    assert_eq!(report.place.document.as_deref(), Some("Job/x"));
+}
+
+#[test]
 fn entries_without_a_name_are_known_by_their_number_and_this_is_said() {
     let repository = Repository::new("numbers");
     repository.commit("Alice", "first", &[("a.yml", "x:\n  ports: ['80', '443']\n")]);
@@ -1047,7 +1175,38 @@ fn a_key_that_is_there_twice_keeps_both_values() {
     repository.commit("Alice", "first", &[("t.yaml", template)]);
     repository.commit("Bob", "second", &[("t.yaml", &template.replace("b:1", "b:2"))]);
     let report = ask(&repository, "t.yaml", "image");
-    assert_eq!(lines(&report)[0], "Bob changed image (key number 2): b:1 -> b:2");
+    assert_eq!(lines(&report)[0], "Bob changed image: b:1 -> b:2");
+    assert!(report.notes[0].ends_with("the last one counts, as for most programs: image"));
+    expect_each_value_once(&repository, "t.yaml", &["image (key number 1)", "image"]);
+}
+
+#[test]
+fn of_a_key_that_is_there_twice_the_last_one_counts() {
+    let repository = Repository::new("double");
+    let web = "web:\n  type: markup\n";
+    repository.commit("Alice", "first", &[("a.yml", web)]);
+    let double = format!("web:\n  type: prose\n{web}");
+    repository.commit("Bob", "one in front", &[("a.yml", &double)]);
+    expect(&repository, "a.yml", "web.type", &["Alice added web.type: markup"]);
+    assert!(ask(&repository, "a.yml", "web.type").notes[0].ends_with("web"));
+    repository.commit(
+        "Carol",
+        "one behind",
+        &[("a.yml", &format!("{double}web: {{type: data}}\n"))],
+    );
+    repository.commit("Dave", "only one", &[("a.yml", "web: {type: data}\n")]);
+    let history = ["Carol changed web.type: markup -> data", "Alice added web.type: markup"];
+    expect(&repository, "a.yml", "web.type", &history);
+    assert_eq!(ask(&repository, "a.yml", "web.type").notes, [""; 0]);
+    // the name of an entry too
+    let entries = "x:\n  - name: one\n    name: two\n    of: 1\n";
+    repository.commit("Erin", "list", &[("a.yml", entries)]);
+    expect(
+        &repository,
+        "a.yml",
+        "x[name=two].of",
+        &["Erin added x[name=two].of: 1"],
+    );
 }
 
 #[test]
