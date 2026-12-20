@@ -9,6 +9,7 @@
 mod anchors;
 mod change;
 mod find;
+pub mod lines;
 mod parser;
 mod path;
 mod plan;
@@ -16,6 +17,7 @@ mod problem;
 mod proof;
 pub mod reader;
 pub mod second_opinion;
+mod sequence;
 pub mod suggest;
 pub mod text;
 mod tree;
