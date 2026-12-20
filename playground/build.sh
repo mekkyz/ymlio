@@ -4,7 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 folder=${1:-$here/dist}
 cd "$here/.." || exit 1
-cargo build --profile playground -p ymlio-wasm --target wasm32-unknown-unknown
+cargo build --locked --profile playground -p ymlio-wasm --target wasm32-unknown-unknown
 built=$(cargo metadata --format-version 1 --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 mkdir -p "$folder/examples"
 cp "$here"/{index.html,page.css,page.js,editor.js,worker.js,library.js,icon.svg} "$folder/"
