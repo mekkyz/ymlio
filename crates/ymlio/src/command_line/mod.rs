@@ -47,7 +47,7 @@ pub fn run() -> ExitCode {
 
 fn start(arguments: Vec<String>) -> Result<Answer> {
     let Some(first) = arguments.first().cloned() else {
-        return look::without_file(&Options::default());
+        return look::without_file(&Options::with_history());
     };
     if let Some(entry) = ALL.iter().find(|entry| entry.name == first) {
         return run_entry(entry, arguments);

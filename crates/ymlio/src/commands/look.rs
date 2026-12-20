@@ -65,7 +65,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
 
 /// Divides the words into the flags of the view and everything else.
 fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>)> {
-    let (mut options, mut names) = (Options::default(), Vec::new());
+    let (mut options, mut names) = (Options::with_history(), Vec::new());
     let mut words = arguments.iter();
     while let Some(word) = words.next() {
         let (flag, value) = match word.split_once('=') {
