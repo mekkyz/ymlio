@@ -90,6 +90,11 @@ pub(crate) fn command() -> Command {
 fn definition(entry: &Entry) -> Command {
     let usage = entry.usage.lines().map(|line| format!("ymlio {} {line}", entry.name));
     let usage = usage.collect::<Vec<_>>().join("\n       ");
+    let usage = if usage.is_empty() {
+        format!("ymlio {}", entry.name)
+    } else {
+        usage
+    };
     let command = (entry.define)(Command::new(entry.name))
         .about(format!("{}\n\n{}", entry.summary, entry.text.trim()))
         .override_usage(usage)
