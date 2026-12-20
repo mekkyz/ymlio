@@ -142,7 +142,7 @@ pub(crate) fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId, 
         ));
     }
     let (old_value, new_value) = (before.value(old), after.value(new));
-    let is_null = old_tag.ends_with(":null");
+    let is_null = before.is_tagged(old, "null");
     if old_value != new_value && !is_null {
         return Some(format!(
             "the value changes from {} to {}",
@@ -222,6 +222,8 @@ mod tests {
                 "the value changes",
             ),
             ("a: !x 1", "a: 1", "the type changes"),
+            // only the end is the same as in the tag of YAML
+            ("a: !my:null x", "a: !my:null y", "the value changes"),
             ("a: 1", "a: 1\n---\nb: 1", "the number of documents"),
             ("a: 1 # x", "a: 1", "the comment \"# x\" is lost"),
             ("a: 1 # x", "a: 1 # y", "is lost or changed"),

@@ -193,7 +193,7 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
         }
         let node = tree.node(id);
         if braces == Braces::Json {
-            if node.anchor.is_some() || node.tag.is_some() || is_key && !tree.tag(id).ends_with(":str") {
+            if node.anchor.is_some() || node.tag.is_some() || is_key && !tree.is_tagged(id, "str") {
                 return None;
             }
         } else {
@@ -393,7 +393,7 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
             Kind::Map => written.push_str("{}"),
             Kind::List => written.push_str("[]"),
             Kind::Alias => return None,
-            Kind::Scalar if tree.tag(id).ends_with(":str") => {
+            Kind::Scalar if tree.is_tagged(id, "str") => {
                 written.push_str(&quoted_if_needed(&tree.value(id), Spot::Value));
             }
             Kind::Scalar => written.push_str(&json_scalar(tree, id)?),

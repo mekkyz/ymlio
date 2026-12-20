@@ -139,8 +139,7 @@ impl<'v> Value<'v> {
         let (places, tree) = (self.places, self.places.tree);
         let leaf = places.last_leaf(self.root?);
         let node = places.node(leaf);
-        let is_safe =
-            node.kind == Kind::Scalar && tree.tag(leaf).ends_with(":str") && !tree.reading(leaf).needs_quotes();
+        let is_safe = node.kind == Kind::Scalar && tree.is_tagged(leaf, "str") && !tree.reading(leaf).needs_quotes();
         if !is_safe && !places.is_block_text(leaf) {
             return None;
         }

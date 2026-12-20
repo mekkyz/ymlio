@@ -343,7 +343,7 @@ fn find_gap(places: &Places, document: usize, path: &Path, problem: Problem) -> 
         };
         let around = places.tree.find(document, &part(depth))?;
         let collection = places.tree.resolve(around.value)?;
-        let is_empty = places.tree.tag(collection).ends_with(":null") && !places.node(collection).has_action;
+        let is_empty = places.tree.is_tagged(collection, "null") && !places.node(collection).has_action;
         let can_be_added = match problem.code {
             "no-such-key" => true,
             "no-such-item" => step.as_position() == Some(Position::End),
@@ -575,7 +575,7 @@ fn is_text(places: &Places, id: NodeId) -> bool {
     let id = tree.resolve(id).unwrap_or(id);
     let reading = tree.reading(id);
     let is_other = tree.node(id).is_plain() && reading.yaml11 != Meaning::Text;
-    tree.node(id).kind == Kind::Scalar && (tree.tag(id).ends_with(":str") && !is_other || keeps_tag(tree, id))
+    tree.node(id).kind == Kind::Scalar && (tree.is_tagged(id, "str") && !is_other || keeps_tag(tree, id))
 }
 
 /// Finds tags that say more than the type of the value.
@@ -678,7 +678,7 @@ fn holds_text(value: &str, text: &str) -> bool {
     let holds = |root: NodeId| {
         tree.node(root).kind == Kind::Scalar
             && tree.value(root) == text
-            && (tree.tag(root).ends_with(":str") && !tree.reading(root).needs_quotes() || keeps_tag(&tree, root))
+            && (tree.is_tagged(root, "str") && !tree.reading(root).needs_quotes() || keeps_tag(&tree, root))
     };
     tree.problems().is_empty()
         && tree.documents().len() == 1
@@ -692,7 +692,7 @@ fn is_other_in_yaml(text: &str) -> bool {
     let Some(root) = tree.documents().first().and_then(|document| document.root) else {
         return false;
     };
-    tree.problems().is_empty() && (!tree.tag(root).ends_with(":str") || tree.reading(root).yaml11 != Meaning::Text)
+    tree.problems().is_empty() && (!tree.is_tagged(root, "str") || tree.reading(root).yaml11 != Meaning::Text)
 }
 
 /// Tells that a value without quotes does not arrive as it is written.
@@ -1824,6 +1824,7 @@ mod tests {
             ("a: 1\n", "b[0].c", "a new list starts with [+] and not with [0]"),
             ("a: [1]\n", "a[3]", "the list has 1 item"),
             ("a: &x {b: 1}\nc: *x\n", "c.d", "comes from the alias on line 2"),
+            ("a: !my:null # c\n", "a.b", "an empty value, not a map"),
             ("{{ if x }}\na: 1\n{{ end }}\n", "b", "belongs to this value"),
             ("a:\n  b: {{ x }}-z\n{{ y }}\n", "a.c", "only the template decides"),
         ] {
