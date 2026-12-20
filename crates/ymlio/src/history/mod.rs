@@ -294,7 +294,7 @@ impl Question<'_> {
         }
         for start in starts {
             match start {
-                Start::At((file, commit)) => walk.follow(file, commit, prefix, only.clone()),
+                Start::At((file, commit)) => walk.follow(file, commit, prefix, only.clone(), today.as_deref()),
                 Start::Merge((file, merge)) => walk.follow_left_out(file, merge, prefix)?,
             }
         }
@@ -347,11 +347,13 @@ fn list_some(all: impl ExactSizeIterator<Item = String>, word: &str) -> Option<S
     }
 }
 
-/// The values of a document that are written there, without what comes through an alias.
+/// The values of a document that are written there. An alias is one of them, what comes through it is not.
 fn values_of(today: &Snapshot, prefix: PathId, names: &Names) -> Vec<PathId> {
-    let mut values: Vec<_> = today
-        .below(prefix, names)
+    let values = today.below(prefix, names);
+    let aliases = today.aliases().filter(|entry| names.contains(prefix, entry.path));
+    let mut values: Vec<_> = values
         .filter(|entry| entry.is_value && entry.origin.is_none())
+        .chain(aliases)
         .collect();
     values.sort_by_key(|entry| entry.span.start);
     values.into_iter().map(|entry| entry.path).collect()

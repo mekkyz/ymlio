@@ -2655,3 +2655,113 @@ fn a_value_that_was_there_again_before_a_merge() {
     );
     assert_eq!(report.notes, [note]);
 }
+
+/// One line for each alias, with the last change of what is behind it.
+#[test]
+fn the_list_of_all_values_has_the_aliases_too() {
+    let repository = Repository::new("listed-aliases");
+    let single = "x-tag: &tag v1\nx-new: &new v2\nweb: *tag\n";
+    repository.commit("Alice", "first", &[("a.yml", single)]);
+    repository.commit("Bob", "web gets v2", &[("a.yml", &single.replace("*tag", "*new"))]);
+    let expected = [
+        "Bob changed web: *tag -> *new",
+        "Alice added x-tag: &tag v1",
+        "Alice added x-new: &new v2",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+
+    let parts = "x-small: &small\n  cpu: 1\n  memory: 1g\nx-large: &large\n  cpu: 8\n  memory: 1g\n\
+                 web:\n  resources: *large\n  image: a:1\nall: [*small, 5]\n";
+    repository.commit("Alice", "first", &[("b.yml", parts)]);
+    let steps = [
+        ("save money", parts.replace("resources: *large", "resources: *small")),
+        ("less", "cpu: 1".replace("1", "0.5")),
+        ("other name", "&little".into()),
+        ("the same without an alias", "{cpu: 0.5, memory: 1g}".into()),
+    ];
+    let mut text = steps[0].1.clone();
+    repository.commit("Bob", steps[0].0, &[("b.yml", &text)]);
+    let resources = |repository: &Repository| {
+        let found = overview(repository, "b.yml");
+        let lines = found.into_iter().filter(|line| line.contains(" web.resources"));
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(resources(&repository), ["Bob changed web.resources: *large -> *small"]);
+    expect_each_value_once(
+        &repository,
+        "b.yml",
+        &[
+            "x-small.cpu",
+            "x-small.memory",
+            "x-large.cpu",
+            "x-large.memory",
+            "web.resources",
+            "web.image",
+            "all[0]",
+            "all[1]",
+        ],
+    );
+    text = text.replace("cpu: 1", &steps[1].1);
+    repository.commit("Carol", steps[1].0, &[("b.yml", &text)]);
+    let carol = ["Carol changed web.resources: *small -> *small"];
+    assert_eq!(resources(&repository), carol);
+    text = text.replace("&small", &steps[2].1).replace("*small", "*little");
+    repository.commit("Dave", steps[2].0, &[("b.yml", &text)]);
+    assert_eq!(resources(&repository), carol);
+    // a part around it has a new name, and it points to something else
+    let renamed = text
+        .replace("web:", "front:")
+        .replace("resources: *little", "resources: *large");
+    repository.commit("Erin", "rename", &[("b.yml", &renamed)]);
+    let front = overview(&repository, "b.yml");
+    assert!(
+        front.contains(&"Erin changed front.resources: *little -> *large".to_string()),
+        "{front:?}"
+    );
+    // the list and the question for one value name the same commit
+    let request = Request {
+        file: repository.path("b.yml"),
+        ..Request::default()
+    };
+    for change in history(&request).unwrap().changes {
+        let newest = ask(&repository, "b.yml", &change.place.path).changes;
+        let newest = newest.iter().find(|change| change.from.is_none()).unwrap();
+        assert_eq!(newest.commit, change.commit, "{}", change.place.path);
+    }
+    repository.write(
+        "b.yml",
+        &text.replace("resources: *little", &format!("resources: {}", steps[3].1)),
+    );
+    repository.commit("Frank", "web again, written out", &[]);
+    let written = overview(&repository, "b.yml");
+    assert!(
+        written.iter().all(|line| !line.starts_with("Frank added")),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn a_line_with_an_alias_means_its_place() {
+    let repository = Repository::new("alias-line");
+    let text = "x: &x {a: 1}\ntag: &tag v1\nweb: *tag\nb: {c: *x, d: 1}\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    for (line, expected) in [("3", "web"), ("4:9", "b.c"), ("4:13", "b.d")] {
+        let request = Request {
+            file: repository.path(&format!("a.yml:{line}")),
+            ..Request::default()
+        };
+        assert_eq!(history(&request).unwrap().place.path, expected, "{line}");
+    }
+    let layout = Layout {
+        width: None,
+        has_colour: false,
+        has_lines: true,
+    };
+    let request = Request {
+        file: repository.path("a.yml"),
+        has_lines: true,
+        ..Request::default()
+    };
+    let text = to_text(&history(&request).unwrap(), &layout);
+    assert!(text.contains("a.yml:3\n    +web: *tag\n"), "{text}");
+}
