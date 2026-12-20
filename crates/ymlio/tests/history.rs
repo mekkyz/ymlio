@@ -600,6 +600,22 @@ fn entries_without_a_name_are_known_by_their_number_and_this_is_said() {
 }
 
 #[test]
+fn of_two_entries_with_one_name_the_second_has_a_number() {
+    let repository = Repository::new("same-name");
+    let text = "x:\n  - name: web\n    port: 1\n  - name: web\n    port: 2\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    repository.commit("Bob", "second", &[("a.yml", &text.replace("port: 2", "port: 3"))]);
+    expect(
+        &repository,
+        "a.yml",
+        "x[name=web].port",
+        &["Alice added x[name=web].port: 1"],
+    );
+    let second = ["Bob changed x[1].port: 2 -> 3", "Alice added x[1].port: 2"];
+    expect(&repository, "a.yml", "x[1].port", &second);
+}
+
+#[test]
 fn an_entry_with_a_new_name_is_renamed() {
     let repository = Repository::new("entry-name");
     let steps =
@@ -1370,6 +1386,8 @@ fn nothing_from_a_file_reaches_the_terminal_as_it_is() {
     let repository = Repository::new("escape");
     repository.commit("Al\x1b[31mice", "red \x1b[31m", &[("a.yml", "a: \"x\"\n")]);
     repository.commit("Bob", "x", &[("a.yml", "a: \"\u{202e}x\"\nb: \"\\e[2J\"\n")]);
+    // the same characters on the old side
+    repository.commit("Carol", "y", &[("a.yml", "a: \"y\"\nb: \"z\"\n")]);
     for path in [Some("a"), None, Some("")] {
         let asked = Request {
             file: repository.path("a.yml"),
