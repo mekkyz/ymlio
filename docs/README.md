@@ -1,25 +1,22 @@
 # Documentation
 
-**Take apart and put together**
+**Split and combine**
 - [Split, change and put back](way-back.md)
 - [Files with several documents](documents.md)
 
-**Look and change**
+**Read and change values**
 - [The interactive view](view.md)
 - [Change, add and delete values](changing-values.md)
-- [Template files](templates.md)
+- [Templates of Helm and Jinja](templates.md)
 
-**Find**
+**Find things**
 - [The history of one value](log.md)
 - [Traps that lint finds](lint.md)
 
-**Use it in other places**
+**Install and use it elsewhere**
 - [Installation](installation.md)
 - [Scripts, git, pre-commit and GitHub Actions](programs.md)
-- [How to check a download](check-a-download.md)
-
-**Before you rely on it**
-- [What stays stable](stability.md)
 - [Coming from version 0.1](coming-from-0.1.md)
+- [What stays stable](stability.md)
 
-**Every command** has a page that is made from its help: [commands](commands/ymlio.md).
+[All commands](commands/ymlio.md), the same text as in `--help`.

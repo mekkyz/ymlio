@@ -8,8 +8,8 @@
 | 1 | a difference, a finding or a failed test of a patch |
 | 2 | wrong use or an error, nothing was written |
 
-Data goes to standard output and messages to standard error. In a pipe, on a build server (`CI`) or with `NO_COLOR` there are no
-colours and no questions.
+Data goes to standard output and messages to standard error. There are no colours and no questions in a pipe, on a build server (`CI`)
+or with `NO_COLOR`.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -92,10 +92,9 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-New fields can come in a minor version, so a program should not stop at a field that it does not know. The places are lines and columns
-that count from 1.
+Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
 
-`ymlio lint --format sarif` writes SARIF 2.1.0, the form that GitHub code scanning reads.
+`ymlio lint --format sarif` writes SARIF 2.1.0 for GitHub code scanning.
 
 ## git diff by meaning
 
@@ -117,9 +116,8 @@ ymlio diff compose.yml
 
 ## JSON Patch
 
-`ymlio patch` applies a JSON Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902)), written as JSON or YAML. Either all
-operations are done or none. Paths in the form of a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) work
-in all other commands too:
+`ymlio patch` applies all operations of a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) or none. The patch can be JSON or YAML.
+Its paths, such as `/services/web`, work in all other commands too:
 
 <!-- file: patch.yml -->
 ```yaml
@@ -136,7 +134,7 @@ image: nginx:1.27
 
 ## pre-commit and GitHub Actions
 
-Finds traps before a commit, with [pre-commit](https://pre-commit.com):
+With [pre-commit](https://pre-commit.com), lint runs before each commit:
 
 ```yaml
 repos:
@@ -147,9 +145,9 @@ repos:
         # args: [--ignore=boolean-word, --]
 ```
 
-The `--` at the end of `args` keeps a file with a name such as `-h.yml` from being read as a flag.
+Keep the `--` at the end of `args`, or a file named `-h.yml` is read as a flag.
 
-And in a pull request, with the findings beside the lines:
+In GitHub Actions, the findings appear next to the lines of the pull request:
 
 ```yaml
 - uses: actions/checkout@v7
@@ -159,10 +157,10 @@ And in a pull request, with the findings beside the lines:
     exclude: vendor,node_modules
 ```
 
-`files: .` checks all `.yml` and `.yaml` files, also the ones in hidden folders such as `.github`. `ignore: boolean-word` leaves a
-rule out. Without `files`, the action only installs ymlio, so that other steps can use it.
+`files: .` checks all `.yml` and `.yaml` files, also in hidden folders such as `.github`. `ignore: boolean-word` turns a rule off.
+Without `files`, the action only installs ymlio for the next steps.
 
-To check only what git knows, without the files that `.gitignore` names:
+To check only the files that git tracks:
 
 <!-- not run: needs a repository with such files -->
 ```sh
