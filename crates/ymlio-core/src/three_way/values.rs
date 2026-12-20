@@ -10,7 +10,7 @@ use super::steps::Pairs;
 use crate::path::{Path, Step};
 use crate::problem::Result;
 use crate::text::excerpt;
-use crate::tree::{Kind, NodeId};
+use crate::tree::{Kind, NodeId, Tree};
 use std::collections::{HashMap, HashSet};
 
 /// So many values are named, the others are only counted.
@@ -135,15 +135,14 @@ impl Values<'_, '_> {
     /// True if the rest of the proof has compared this value: it has no alias, or all files have the alias and its value
     /// stands at another place.
     fn is_proven(&self, task: &Task) -> bool {
-        let Some(after) = task.after else {
-            return task.is_direct;
-        };
         if task.is_direct {
             let has_aliases =
                 |(text, node): (&Full, Option<NodeId>)| node.is_some_and(|node| text.has_aliases_in(node));
             let mut all = self.texts.as_ref().zip(task.nodes).into_iter();
-            return !self.after.has_aliases_in(after) && !all.any(has_aliases);
+            let is_simple = task.after.is_none_or(|after| !self.after.has_aliases_in(after));
+            return is_simple && !all.any(has_aliases);
         }
+        let Some(after) = task.after else { return false };
         let partners = self.back.as_ref().map(|back| back.get(&after).copied());
         let is_same = partners
             .zip(task.nodes)
@@ -183,7 +182,8 @@ impl Values<'_, '_> {
         if let Some(message) = self.mistake.take().filter(|_| task.is_known && numbers.are_same()) {
             return Err(wrong(message));
         }
-        if !task.is_direct && !task.is_undecided {
+        // a direct value comes here only with an alias in it
+        if !task.is_undecided {
             self.say(task);
         }
         Ok(())
@@ -214,9 +214,26 @@ impl Values<'_, '_> {
         let new = self.after.entries(after);
         let is_known = task.nodes.all().is_some();
         let mut opened = Vec::new();
+        // what all three have under this name stays, whatever happens to the names of the entries
+        let here: HashMap<Name, NodeId> = new.iter().map(|entry| (entry.name, entry.value)).collect();
+        for (name, (key, value)) in &all.base {
+            let nodes = all.as_ref().map(|entries| entries.get(name).map(|(_, value)| *value));
+            let numbers = self.texts.as_ref().zip(nodes);
+            let numbers = numbers.map(|(text, node)| node.map(|node| text.number(node)));
+            let found = here.get(name).map(|value| self.after.number(*value));
+            if is_known && numbers.are_same() && found != Some(self.texts.base.number(*value)) {
+                let key = self.merge.sources.base.tree.value(*key).into_owned();
+                opened.push((key, nodes, here.get(name).copied(), false));
+            }
+        }
         for entry in new.iter() {
-            let take = |side: &mut HashMap<Name, (NodeId, NodeId)>, partner: Option<&NodeId>| {
-                // an entry with a new name is still the same one
+            let own = self.merge.after.tree.parent(entry.value) == Some(after);
+            let take = |side: &mut HashMap<Name, (NodeId, NodeId)>,
+                        tree: &Tree,
+                        map: Option<NodeId>,
+                        partner: Option<&NodeId>| {
+                // an own entry with a new name is still the same one
+                let partner = partner.filter(|partner| own && tree.parent(**partner) == map);
                 let old = partner.and_then(|partner| side.iter().find(|(_, (_, value))| value == partner));
                 let name = if side.contains_key(&entry.name) {
                     entry.name
@@ -225,13 +242,13 @@ impl Values<'_, '_> {
                 };
                 side.remove(&name).map(|(_, value)| value)
             };
-            let partner = &self.back;
+            let trees = self.merge.sources.map(|source| source.tree);
+            let partner = self.back.as_ref().map(|back| back.get(&entry.value));
             let nodes = Three::new(
-                take(&mut all.base, partner.base.get(&entry.value)),
-                take(&mut all.ours, partner.ours.get(&entry.value)),
-                take(&mut all.theirs, partner.theirs.get(&entry.value)),
+                take(&mut all.base, trees.base, task.nodes.base, partner.base),
+                take(&mut all.ours, trees.ours, task.nodes.ours, partner.ours),
+                take(&mut all.theirs, trees.theirs, task.nodes.theirs, partner.theirs),
             );
-            let own = self.merge.after.tree.parent(entry.value) == Some(after);
             opened.push((
                 self.merge.after.tree.value(entry.key).into_owned(),
                 nodes,

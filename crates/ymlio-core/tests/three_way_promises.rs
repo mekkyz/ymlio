@@ -94,6 +94,12 @@ fn a_value_that_all_three_have_stays_behind_aliases() {
             &map("  k: 1\n  secret: 5\n", "  k: 1\n  z: 1\n"),
             &map("  k: 1\n", "  <<: *b\n  z: 1\n"),
         ),
+        // a new name uncovers the same key behind the merge key, and the other side takes the merge key out
+        (
+            &map("  k: 1\n  m: 2\n", "  <<: *b\n  m: 2\n"),
+            &map("  m: 2\n", "  m: 2\n"),
+            &map("  k: 1\n  m: 2\n", "  <<: *b\n  mx: 2\n"),
+        ),
         // another order of two merge keys
         (
             "a: &a\n  k: 1\nb: &b\n  k: 1\nweb:\n  <<: [*a, *b]\n",
@@ -135,6 +141,20 @@ fn what_an_alias_changes_besides_is_named_with_its_value() {
             "base: &b\n  k: 1\n  n: 2\nweb:\n  <<: *b\n  z: 1\n",
             "base: &b\n  k: 1\n  n: 2\nweb:\n  z: 1\n",
             "web.n is missing",
+        ),
+        (
+            "base: &b\n  k: 1\n  m: 2\nweb:\n  <<: *b\nz: 1\n",
+            "base: &b\n  k: 1\nweb:\n  <<: *b\nz: 1\n",
+            "base: &b\n  k: 1\n  m: 2\nweb:\nz: 1\n",
+            "base: &b\n  k: 1\nweb:\nz: 1\n",
+            "web is null",
+        ),
+        (
+            "base: &b\n  k: 1\n  m: 2\nz: 1\n",
+            "base: &b\n  k: 1\n  mx: 2\nz: 1\n",
+            "base: &b\n  k: 1\n  m: 2\nz: 1\ndb:\n  <<: *b\n",
+            "base: &b\n  k: 1\n  mx: 2\nz: 1\ndb:\n  <<: *b\n",
+            "db.m is missing",
         ),
     ] {
         is_clean(base, ours, theirs, expected, true);
@@ -309,6 +329,19 @@ fn rounds(usual: usize) -> usize {
 
 fn is_there(text: &str, item: char) -> usize {
     text.lines().filter(|line| *line == format!("- {item}")).count()
+}
+
+/// Nobody can tell which one of two equal items was meant.
+#[test]
+fn equal_items_that_both_sides_took_away_are_a_conflict() {
+    for (base, ours, theirs) in [
+        ("- y: 1\n- y: 1\n", "- y: 1\n", "- z: 1\n- y: 1\n"),
+        ("- a\n- a\n- b\n", "- a\n- b\n", "- a\n- c\n- b\n"),
+        ("- a\n- b\n- a\n", "- a\n- c\n", "- b\n- a\n"),
+    ] {
+        has_conflict(base, ours, theirs);
+    }
+    is_clean("- a\n- a\n- b\n", "- a\n- b\n", "- a\n- a\n- c\n", "- a\n- c\n", false);
 }
 
 /// Whichever side is taken in the conflicts, the result is the complete version of this side with the clear changes of
@@ -603,6 +636,12 @@ fn it_does_not_matter_which_file_is_called_ours() {
         ),
     ] {
         is_clean(base, ours, theirs, expected, false);
+    }
+    // both added the same key, one before and one behind its neighbour
+    for (ours, theirs) in [("q: 5\nf: 1\n", "f: 1\nq: 5\n"), ("f: 1\nq: 5\n", "q: 5\nf: 1\n")] {
+        let merged = merge("f: 1\n", ours, theirs);
+        assert!(!merged.has_conflicts(), "{}", text(&merged));
+        assert_eq!(text(&merged), ours);
     }
     // theirs sorted the file, and both changed the same item
     is_clean(

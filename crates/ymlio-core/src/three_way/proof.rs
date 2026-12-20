@@ -173,6 +173,11 @@ pub(super) fn is_right_sum(numbers: Three<usize>, after: usize) -> bool {
     }
 }
 
+/// True if both sides took away one of several equal items. Nobody can tell if they meant the same one.
+pub(super) fn are_twins_gone(numbers: Three<usize>) -> bool {
+    numbers.base > 1 && numbers.ours < numbers.base && numbers.theirs < numbers.base
+}
+
 /// The fewest of something that the changes of both sides can give.
 fn fewest(numbers: Three<usize>) -> usize {
     let Three { base, ours, theirs } = numbers;
@@ -686,6 +691,11 @@ impl<'a> Merge<'a> {
         let items = before.as_ref().into_iter().flat_map(HashMap::keys).chain(found.keys());
         for item in items.collect::<HashSet<_>>() {
             let numbers = before.as_ref().map(|names| names.get(item).copied().unwrap_or(0));
+            if are_twins_gone(numbers) {
+                return Err(wrong(format!(
+                    "both sides took away {item}, which is there more than once"
+                )));
+            }
             if !is_right_sum(numbers, found.get(item).copied().unwrap_or(0)) {
                 return Err(wrong(format!(
                     "one side moved {item}, and the other one removed or moved it too"
@@ -1244,6 +1254,21 @@ fn parents(text: &str) -> HashMap<usize, &str> {
 
 /// A line that comes or goes on the way from one side to the result, though the other side did not do this.
 fn misplaced<Line: Eq + Hash + Copy>(all: &Three<Vec<Line>>, after: &[Line]) -> Option<Line> {
+    // a line that both added once stands where one of them has it
+    let numbers = all.as_ref().map(|lines| count(lines.iter()));
+    let here = count(after.iter());
+    let is_on_both = |line: &Line| {
+        let numbers = numbers.as_ref().map(|numbers| numbers.get(line).copied().unwrap_or(0));
+        numbers == Three::new(0, 1, 1) && here.get(line) == Some(&1)
+    };
+    let others = |lines: &[Line]| {
+        lines
+            .iter()
+            .filter(|line| !is_on_both(line))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let (all, after) = (&all.as_ref().map(|lines| others(lines)), &others(after));
     for side in [Side::Ours, Side::Theirs] {
         let (own, other) = (all.as_ref().of(side), all.as_ref().of(side.other()));
         let ((_, own_new), (mut gone, new)) = (changed_lines(&all.base, own), changed_lines(&all.base, other));
