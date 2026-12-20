@@ -1,5 +1,4 @@
-// A text field with colours. The field itself is a normal one, so keyboards, phones and screen readers know it. Its
-// letters are see-through, and the same text stands behind it with colours, only as many lines as the screen shows.
+// A normal text field with transparent letters, so that phones and screen readers know it. The coloured text lies behind it.
 
 const classes = ["is-key", "is-text", "is-number", "is-word", "is-alias", "is-comment", "is-template"];
 const linesAround = 40;
@@ -18,7 +17,7 @@ const startsOf = (text) => {
   return starts;
 };
 
-/** Counts letters that are twice as wide twice, only to find the longest line. */
+/** Counts wide letters twice, to find the longest line. */
 const widthOf = (line) => line.length + (line.match(/[\u1100-\uffdc\t]/g)?.length ?? 0);
 
 /** The index of the first item for which a test is true. */
@@ -103,7 +102,7 @@ export class Editor {
     this.box.classList.toggle("locked", isLocked);
   }
 
-  /** The colours as start, end and class in turn, the marked places, and the changed lines with their pieces. */
+  /** `colours` has start, end and class in turn, `changed` has the number of a line and its changed pieces. */
   show({ colours = [], marks = [], changed = [] }) {
     this.#colours = colours;
     this.#marks = marks;
@@ -140,7 +139,7 @@ export class Editor {
     return [start, end];
   }
 
-  /** Takes over a new text. Until somebody says better, the old colours move with it. */
+  /** Until the new colours are there, the old ones move with the text. */
   #take(text) {
     const [start, sameEnd] = this.#common(text);
     const end = this.#text.length - sameEnd;

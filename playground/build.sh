@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the page into a folder that any web server can show. Usage: playground/build.sh [FOLDER]
+# Builds the page into a folder. Usage: playground/build.sh [FOLDER]
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 folder=${1:-$here/dist}
