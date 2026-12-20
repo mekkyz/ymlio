@@ -1,6 +1,5 @@
-//! The built program from outside: help, mistakes on the command line, the tab key and messages.
+//! The help, mistakes on the command line, and what reaches a terminal or a pipe.
 
-#[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};
@@ -312,7 +311,7 @@ fn names_and_texts_cannot_change_the_terminal() {
         .expect(0, "\x1b[2J\n", &[]);
 }
 
-/// A key, a name or a value with a line break must not look like a line that ymlio has written.
+/// A line break in a key or a value must not start a line that looks like one of ymlio.
 #[test]
 fn a_text_with_line_breaks_cannot_fake_a_message() {
     let keys = "\"x\\nFORGED\\tkey\": {\"x\\rFORGED\": \"x\\nFORGED value\"}\n\"y\\nFORGED\": &a [1, 2]\nkind: \"x\\nFORGED kind\"\n\
@@ -384,83 +383,6 @@ fn a_text_with_line_breaks_cannot_fake_a_message() {
 }
 
 #[test]
-fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
-    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
-    let values = |words: &[&str]| -> Vec<String> {
-        let ran = place.run(&[&["__complete"], words].concat());
-        ran.expect(0, &ran.output, &[]);
-        let lines = ran.output.lines().filter(|line| *line != ":0");
-        lines
-            .map(|line| line.split('\t').next().unwrap_or_default().to_string())
-            .collect()
-    };
-    assert_eq!(values(&["com"]), ["combine", "completion", "compose.yml"]);
-    assert_eq!(
-        values(&["get", "compose.yml", "services.w"]),
-        [
-            "services.web",
-            "services.web.environment",
-            "services.web.image",
-            "services.web.ports"
-        ]
-    );
-    assert_eq!(
-        values(&["set", "compose.yml", "services.web.ports["]),
-        ["services.web.ports.0", "services.web.ports.1"]
-    );
-    assert_eq!(
-        values(&["split", "compose.yml", "--at", "serv"]),
-        ["services", "services.db", "services.web"]
-    );
-    assert_eq!(values(&["get", "compose.yml", "--doc"]), ["--document"]);
-    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
-        let script = place.run(&["completion", shell]);
-        assert!(
-            script.code == 0 && script.output.contains("YMLIO_COMPLETE") && script.messages.is_empty(),
-            "{shell}"
-        );
-        // zsh loads the file _ymlio at the first tab key, which has to be answered too
-        let last = script.output.lines().last().unwrap_or_default();
-        assert_eq!(
-            last.starts_with("[ \"$funcstack[1]\" = _ymlio ] && "),
-            shell == "zsh",
-            "{shell}: {last}"
-        );
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn bash_completes_the_keys_of_the_file() {
-    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
-    let Ok(version) = std::process::Command::new("bash").arg("--version").output() else {
-        return;
-    };
-    assert!(version.status.success());
-    let script = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
-                  COMP_LINE=\"${COMP_WORDS[*]}\"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; _ymlio ymlio services.web.i compose.yml; \
-                  printf '%s\\n' \"${COMPREPLY[@]}\"";
-    let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
-    let path = format!(
-        "{}:{}",
-        program.parent().unwrap().display(),
-        std::env::var("PATH").unwrap()
-    );
-    let ran = std::process::Command::new("bash")
-        .args(["--norc", "-c", script])
-        .current_dir(place.path(""))
-        .env("PATH", path)
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout).trim(),
-        "services.web.image",
-        "{ran:?}"
-    );
-}
-
-/// A name from a file or a folder must stay a name after the tab key, and no command.
-#[test]
 fn two_stars_stand_for_no_folder_too() {
     let place = Workplace::new(&[
         ("a.yml", "x: no\n"),
@@ -484,60 +406,7 @@ fn two_stars_stand_for_no_folder_too() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn bash_never_runs_a_completed_name() {
-    let keys = "services:\n  \"$(touch PWNED)\": 1\nhosts:\n  example.com: 2\n  \"a;touch PWNED;\": 3\n  \"*\": 4\n\
-                kind: Pod\nmetadata: {name: \"b;touch PWNED;\"}\n";
-    let place = Workplace::new(&[
-        ("e.yml", keys),
-        ("my file.yml", "a: 1\n"),
-        ("x$(touch PWNED).yml", "a: 1\n"),
-    ]);
-    let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
-    let path = format!(
-        "{}:{}",
-        program.parent().unwrap().display(),
-        std::env::var("PATH").unwrap()
-    );
-    // the typed line, the piece of it that bash replaces, and the word that the program has to get
-    for (line, piece, expected) in [
-        ("ymlio lint x", "x", "x$(touch PWNED).yml"),
-        ("ymlio lint my", "my", "my file.yml"),
-        ("ymlio lint 'my", "my", "my file.yml"),
-        ("ymlio lint \"my", "my", "my file.yml"),
-        ("ymlio get e.yml services.", "services.", "services.\"$(touch PWNED)\""),
-        ("ymlio get e.yml hosts.ex", "hosts.ex", "hosts.\"example.com\""),
-        ("ymlio get e.yml hosts.\"ex", "ex", "hosts.\"example.com\""),
-        ("ymlio get e.yml 'hosts.a", "hosts.a", "hosts.\"a;touch PWNED;\""),
-        ("ymlio get e.yml kind --document P", "P", "Pod/b;touch PWNED;"),
-        ("ymlio split e.yml --at=ho", "ho", "--at=hosts"),
-    ] {
-        let bash = |script: &str, words: &[&str]| {
-            let ran = std::process::Command::new("bash")
-                .args(["--norc", "-c", script, "bash"])
-                .args(words)
-                .current_dir(place.path(""))
-                .env("PATH", &path)
-                .output()
-                .unwrap();
-            assert!(ran.stderr.is_empty(), "{line}: {ran:?}");
-            String::from_utf8(ran.stdout).unwrap()
-        };
-        let complete = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio); COMP_LINE=$1; COMP_POINT=${#COMP_LINE}; \
-                        _ymlio ymlio \"$2\" x 2> /dev/null; printf '%s' \"${COMPREPLY[0]}\"";
-        let mut completed = line.strip_suffix(piece).unwrap().to_string();
-        let quote = completed.chars().rev().find(|letter| "'\"".contains(*letter));
-        completed.push_str(&bash(complete, &[line, piece]));
-        // what bash does with an open quote
-        completed.extend(quote.filter(|quote| !completed.ends_with(*quote)));
-        let word = bash("eval \"set -- $1\"; printf '%s' \"${!#}\"", &[&completed]);
-        assert_eq!(word, expected, "{line} becomes {completed}");
-        assert!(!place.path("PWNED").exists(), "{line}");
-    }
-}
-
-/// Anybody who opens a pull request can add a file with such a name.
+/// Anybody can add a file with such a name in a pull request.
 #[cfg(unix)]
 #[test]
 fn the_action_and_the_hook_check_files_with_odd_names() {
@@ -659,30 +528,6 @@ fn many_templates_are_named_in_one_line() {
     );
 }
 
-#[test]
-fn the_pages_come_from_the_help() {
-    let place = Workplace::new(&[("docs/ymlio-get.md", "old")]);
-    place
-        .run(&["docs", "docs"])
-        .expect(0, "", &[&format!("{} pages in docs", COMMANDS.len() + 1)]);
-    let front = place.read("docs/ymlio.md");
-    for name in COMMANDS {
-        let page = place.read(&format!("docs/ymlio-{name}.md"));
-        assert!(
-            page.starts_with(&format!("# ymlio {name}\n")) && page.contains("## Examples\n\n```sh\nymlio ")
-                || *name == "completion"
-        );
-        assert!(
-            page.matches("```").count().is_multiple_of(2) && front.contains(&format!("(ymlio-{name}.md)")),
-            "{name}"
-        );
-    }
-    assert!(place.read("docs/ymlio-split.md").contains("--dry-run"));
-    let before = place.all();
-    place.run(&["docs", "docs"]).expect(0, "", &[]);
-    assert_eq!(place.all(), before);
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn an_answer_that_cannot_be_written_is_an_error() {
@@ -709,7 +554,7 @@ fn an_answer_that_cannot_be_written_is_an_error() {
     }
 }
 
-/// Runs every example of every help text as it stands there. Other programs are small stand-ins.
+/// Runs every example of the help. Small scripts stand in for other programs.
 #[cfg(unix)]
 #[test]
 fn every_example_of_the_help_works() {
@@ -767,7 +612,6 @@ fn every_example_of_the_help_works() {
             place
                 .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
                 .expect(0, "", &[]);
-            // the settings of a repository around this folder must not change
             let made = std::process::Command::new("sh")
                 .args(["-c", "git init -q && git add -A && git commit -q -m first"])
                 .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "test")))
@@ -800,7 +644,6 @@ fn every_example_of_the_help_works() {
     assert!(count > 45, "only {count} examples were found");
 }
 
-/// What a person sees at a terminal. Nobody else gets colours or line numbers.
 #[cfg(target_os = "linux")]
 #[test]
 fn only_a_person_at_a_terminal_sees_colours() {

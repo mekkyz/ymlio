@@ -1,6 +1,5 @@
-//! Every mistake that was found in version 0.1.5, tried with the same files and calls.
+//! The mistakes of version 0.1.5, with the same files and commands.
 
-#[cfg(test)]
 mod workplace;
 
 use std::fs;
@@ -20,7 +19,6 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// ymlio-1
 #[test]
 fn keys_and_names_keep_their_capital_letters() {
     let compose = "services:\n  db:\n    environment: {POSTGRES_USER: me, POSTGRES_DB: app}\n";
@@ -42,14 +40,13 @@ fn keys_and_names_keep_their_capital_letters() {
         files(&place, "two"),
         pairs(&[("two/Config.yml", "{DatabaseHost: db}\n")])
     );
-    // on some systems this is one file, so none of the two may go without a word
+    // on some systems this is one file
     place
         .run(&["split", "case.yml", "-o", "three"])
         .expect(2, "", &["line 1 and line 2 give the same file foo.yml"]);
     assert!(!place.path("three").exists());
 }
 
-/// ymlio-2
 #[test]
 fn lists_of_maps_are_taken_and_a_mistake_leaves_the_output_alone() {
     let ports =
@@ -74,7 +71,6 @@ fn lists_of_maps_are_taken_and_a_mistake_leaves_the_output_alone() {
     assert_eq!(place.read("out.yml"), "old: 1\n");
 }
 
-/// ymlio-3
 #[test]
 fn keys_and_numbers_of_every_kind_stay_as_they_are() {
     let workflow = "on: {push: {branches: [main]}}\nports: {80: http, yes: 1, 1.5: x, ~: none}\n";
@@ -101,7 +97,6 @@ fn keys_and_numbers_of_every_kind_stay_as_they_are() {
     );
 }
 
-/// ymlio-4
 #[test]
 fn no_key_leads_out_of_the_folder() {
     let place = Workplace::new(&[
@@ -134,11 +129,10 @@ fn no_key_leads_out_of_the_folder() {
     let combined = place.run(&["combine", "in/../p/a.yml", "in/b.yml", "--stdout"]);
     combined.expect(0, "p/a.yml: 1\nin/b.yml: 2\n", &[]);
     let mut above = place.command(&["combine", "../p/a.yml", "b.yml", "all.yml"]);
-    assert!(above.current_dir(place.path("in")).status().unwrap().success());
+    assert!(above.current_dir(place.path("in")).output().unwrap().status.success());
     assert!(!place.read("in/all.yml").contains(".."), "{}", place.read("in/all.yml"));
 }
 
-/// ymlio-5
 #[test]
 fn existing_files_are_never_lost() {
     let place = Workplace::new(&[
@@ -165,7 +159,6 @@ fn existing_files_are_never_lost() {
     assert_eq!(place.read("notes.txt"), "precious\n");
 }
 
-/// ymlio-6
 #[test]
 fn only_the_named_parts_are_written_and_shown_as_they_are() {
     let big = "base.yml: {a: 1}\ndatabase.yml: {b: 1}\n.env:\n  __RAW: |\n    A=1\n    B=2\nodd.txt:\n  __RAW: \"a: b: [\\n\"\n";
@@ -189,7 +182,6 @@ fn only_the_named_parts_are_written_and_shown_as_they_are() {
         .expect(2, "", &["flag needs an argument: --only"]);
 }
 
-/// ymlio-7
 #[test]
 fn empty_entries_and_odd_names_are_parts_too() {
     let place = Workplace::new(&[("all.yml", "a.yml:\nconf.yml.j2: {a: 1}\nz.yml: 1\n")]);
@@ -205,7 +197,6 @@ fn empty_entries_and_odd_names_are_parts_too() {
         .expect(0, "", &["all.yml stays as it is"]);
 }
 
-/// ymlio-8
 #[test]
 fn texts_in_folders_are_written_every_time() {
     let place = Workplace::new(&[("conf/note.txt", "n\n"), ("conf/a.yml", "a: 1\n")]);
@@ -220,7 +211,7 @@ fn texts_in_folders_are_written_every_time() {
     }
 }
 
-/// ymlio-9: each run of these tests looks into the folder for temporary files, so this only shows that there is one to look at.
+/// Every run in these tests also checks that no temporary file is left.
 #[test]
 fn no_copy_of_a_password_stays_behind() {
     let place = Workplace::new(&[
@@ -247,7 +238,6 @@ fn no_copy_of_a_password_stays_behind() {
     assert_eq!(place.names(), names);
 }
 
-/// ymlio-10
 #[test]
 fn a_longer_text_keeps_its_last_value_and_no_name_is_there_twice() {
     let place = Workplace::new(&[("all.yml", "a: 1"), ("b.yml", "x: 1\n"), ("c.yml", "2\n")]);
@@ -261,7 +251,6 @@ fn a_longer_text_keeps_its_last_value_and_no_name_is_there_twice() {
     assert_eq!(place.read("all.yml"), "a: 1\nb.yml:\n  x: 1\nc.yml: 2\n");
 }
 
-/// ymlio-11
 #[test]
 fn a_round_trip_loses_nothing() {
     let odd = "# top comment\nz: &z {b: 1} # side\n\na: *z\nrule: !ruby/regexp '/x/'\n# last\n";
@@ -282,7 +271,6 @@ fn a_round_trip_loses_nothing() {
     assert!(!place.path("more.yml").exists());
 }
 
-/// ymlio-12
 #[test]
 fn imports_are_read_next_to_the_file_and_not_outside() {
     let place = Workplace::new(&[
@@ -306,7 +294,7 @@ fn imports_are_read_next_to_the_file_and_not_outside() {
     assert!(!place.path("two").exists());
 }
 
-/// ymlio-13, issue 14
+/// https://github.com/mekkyz/ymlio/issues/14
 #[test]
 fn keys_without_an_ending_become_files() {
     let place = Workplace::new(&[(
@@ -324,7 +312,7 @@ fn keys_without_an_ending_become_files() {
     assert_eq!(files(&place, "out"), pairs(&expected));
 }
 
-/// ymlio-14, issue 13
+/// https://github.com/mekkyz/ymlio/issues/13
 #[test]
 fn the_output_can_be_named_and_is_never_guessed() {
     let place = Workplace::new(&[("a.yml", "1\n"), ("b.yml", "2\n"), ("c.yml", "3\n")]);
@@ -340,13 +328,8 @@ fn the_output_can_be_named_and_is_never_guessed() {
             .count(),
         2
     );
-    for output in [["-", "a.yml"], ["--stdout", "a.yml"]] {
-        let words = if output[0] == "-" {
-            vec!["combine", "a.yml", "b.yml", "-"]
-        } else {
-            vec!["combine", "a.yml", "b.yml", output[0]]
-        };
-        place.run(&words).expect(0, both, &[]);
+    for output in ["-", "--stdout"] {
+        place.run(&["combine", "a.yml", "b.yml", output]).expect(0, both, &[]);
     }
     place.run(&["combine", "a.yml", "b.yml", "c.yml"]).expect(
         2,
@@ -357,7 +340,7 @@ fn the_output_can_be_named_and_is_never_guessed() {
     assert!(!place.path("-").exists());
 }
 
-/// ymlio-15, issue 16
+/// https://github.com/mekkyz/ymlio/issues/16
 #[test]
 fn pages_are_written_only_if_somebody_asks() {
     let place = Workplace::new(&[("a.yml", "a: 1\n"), ("b.yml", "1\n")]);
@@ -371,7 +354,6 @@ fn pages_are_written_only_if_somebody_asks() {
     assert!(place.path("pages/ymlio-combine.md").exists());
 }
 
-/// ymlio-17
 #[test]
 fn both_crates_bring_their_licence() {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -382,7 +364,6 @@ fn both_crates_bring_their_licence() {
     }
 }
 
-/// ymlio-18
 #[test]
 fn help_is_a_command_and_standard_input_is_read_from_a_file() {
     let place = Workplace::new(&[("file.yml", "a: 1\n")]);
@@ -391,6 +372,6 @@ fn help_is_a_command_and_standard_input_is_read_from_a_file() {
     assert!(help.output.contains("ymlio split"), "{}", help.output);
     let mut command = place.command(&["split", "-", "-o", "out"]);
     let input = fs::File::open(place.path("file.yml")).unwrap();
-    assert!(command.stdin(input).status().unwrap().success());
+    assert!(command.stdin(input).output().unwrap().status.success());
     assert_eq!(place.read("out/a.yml"), "1\n");
 }
