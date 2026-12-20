@@ -346,7 +346,9 @@ impl Removal<'_, '_> {
             return edits;
         };
         if places.comments_between(previous_end, entry.start).is_empty() {
-            edits.push(edit(comma, end, ""));
+            let is_before_bracket = matches!(text.as_bytes().get(end), Some(b'}' | b']'));
+            let needs_space = is_before_bracket && previous.is_some_and(|previous| places.is_only_tag(previous.value));
+            edits.push(edit(comma, end, if needs_space { " " } else { "" }));
         } else {
             edits.push(edit(comma, comma + 1, ""));
             edits.push(places.removal(crate::text::Span::new(entry.start, end), 0));
@@ -455,6 +457,8 @@ mod tests {
                 "a:\n  # above\n  [1] # side\n  # below\nb: 1\n",
             ),
             ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
+            ("behind a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
+            ("behind a tag in a list", "[!x, 1 ]\n", "[1]", "[!x ]\n"),
             (
                 "windows line endings",
                 "a: 1\r\n\r\nb: 2\r\n\r\nc: 3\r\n",
