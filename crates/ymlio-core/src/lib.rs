@@ -1,7 +1,7 @@
 //! Takes YAML apart and puts it together again without changing anything that was not touched.
 //!
 //! The text is never decoded and encoded again. [`parse`] gives a place to every byte, changes are cut out of the text
-//! and put into it, and a proof compares the result with what it should be before anybody may write it.
+//! and put into it, and a [`Proof`] compares the result with what it should be before anybody may write it.
 //!
 //! The library touches no file and prints nothing.
 #![forbid(unsafe_code)]
@@ -11,7 +11,9 @@ mod find;
 mod parser;
 mod path;
 mod problem;
+mod proof;
 pub mod reader;
+pub mod second_opinion;
 pub mod text;
 mod tree;
 mod value;
@@ -21,5 +23,6 @@ pub use find::Found;
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};
 pub use problem::{Advice, Note, Problem, Result};
+pub use proof::{Proof, same_value};
 pub use text::{Place, Span};
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};
