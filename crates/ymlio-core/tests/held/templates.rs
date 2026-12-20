@@ -20,10 +20,11 @@ fn actions(text: &str) -> Option<Vec<&str>> {
             }
         };
         let opener = &text[start..start + 2];
-        let length = text[start..]
-            .find(end)
-            .filter(|length| !text[start + 2..start + length].contains(opener));
-        at = start + length? + 2;
+        let inside = text[start + 2..].split_once(end)?.0;
+        if inside.contains(opener) {
+            return None;
+        }
+        at = start + 2 + inside.len() + 2;
         found.push(&text[start..at]);
     }
     Some(found)
@@ -91,7 +92,8 @@ fn lines_with_actions(text: &str) -> Vec<String> {
     let lines = text.split(['\n', '\r']);
     let is_code = |line: &&str| {
         let line = line.trim();
-        line.starts_with("{{") && line.ends_with("}}") && !line[2..line.len() - 2].contains("}}")
+        let inside = line.strip_prefix("{{").and_then(|line| line.strip_suffix("}}"));
+        inside.is_some_and(|inside| !inside.contains("}}"))
     };
     lines.filter(is_code).map(str::to_string).collect()
 }

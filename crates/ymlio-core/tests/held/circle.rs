@@ -22,6 +22,13 @@ fn one(judge: Judge, text: &str) -> Option<String> {
     }
 }
 
+/// With several kinds, the one that counts for new lines can be another one after a change.
+fn kinds_of_breaks(text: &str) -> usize {
+    let rest = text.replace("\r\n", "");
+    let has = [text.len() > rest.len(), rest.contains('\n'), rest.contains('\r')];
+    has.into_iter().filter(|has| *has).count()
+}
+
 /// The place that a part comes from.
 fn place_of(all: &[Target], document: usize, path: &Path) -> Option<Vec<usize>> {
     let target = all
@@ -181,7 +188,7 @@ fn change_a_part(
         let plan = tree.plan_split(&options.split).ok()?;
         Some(plan.files().iter().map(|file| file.name.clone()).collect())
     };
-    if names(&after_tree) != names(tree) {
+    if names(&after_tree) != names(tree) || kinds_of_breaks(after) > 1 {
         return;
     }
     let again = after_tree
