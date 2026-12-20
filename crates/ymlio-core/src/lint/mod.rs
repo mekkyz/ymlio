@@ -240,7 +240,10 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         }
     }
     let exceptions = Exceptions::read(&tree)?;
-    let mut findings = check(&tree);
+    let mut findings = match tree.looks_like() {
+        Some(words) => vec![foreign(words)],
+        None => check(&tree),
+    };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
     if !findings.is_empty() {
         let hashes = line_hash::line_hashes(text);
@@ -255,19 +258,30 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     })
 }
 
+const START: Place = Place {
+    offset: 0,
+    line: 1,
+    column: 1,
+};
+
 fn unreadable(problem: &Problem) -> Finding {
-    let start = Place {
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    let place = problem.place.unwrap_or(start);
+    let message = "The file is not UTF-8 text, so it cannot be read.";
+    about_the_file(problem.place.unwrap_or(START), message, "Save the file as UTF-8.")
+}
+
+/// For a text that was never YAML, where every other finding would be a wrong advice.
+fn foreign(words: &str) -> Finding {
+    let message = format!("This is no YAML, it looks like {words}.");
+    about_the_file(START, message, "Check the name of the file, or leave it out.")
+}
+
+fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Finding {
     Finding {
         rule: Rule::Syntax,
         place,
         end: place,
-        message: "The file is not UTF-8 text, so it cannot be read.".into(),
-        fix: "Save the file as UTF-8.".into(),
+        message: message.into(),
+        fix: fix.into(),
         line_hash: String::new(),
     }
 }

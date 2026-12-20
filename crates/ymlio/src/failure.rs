@@ -33,7 +33,7 @@ impl Message {
             Row::Tip(text) => tip(text),
             Row::Old(_) => ink.paint(Colour::Red, &row.to_string()).into_owned(),
             Row::New(_) => ink.paint(Colour::Green, &row.to_string()).into_owned(),
-            Row::Text(_) => row.to_string(),
+            Row::Text(_) | Row::Stop(_) => row.to_string(),
         });
         rows.chain(self.tips.iter().map(|text| tip(text))).collect()
     }
