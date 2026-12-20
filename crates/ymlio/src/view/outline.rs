@@ -3,7 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use ymlio_core::reader::Meaning;
+use ymlio_core::reader::{Meaning, read};
 use ymlio_core::{Kind, NodeId, Path, Problem, Step, Style, Tree};
 
 /// The number of an entry in its [`Outline`].
@@ -199,7 +199,7 @@ impl Outline {
             parent,
             document: node.document as usize,
             depth: above.map_or(0, |above| above.depth + 1),
-            holds: what_it_holds(tree, value),
+            holds: what_it_holds(tree, value, &text),
             index,
             count: 0,
             after: 0,
@@ -607,22 +607,33 @@ fn index_for_identity(key: Option<NodeId>, index: usize) -> usize {
     if key.is_some() { 0 } else { index }
 }
 
-fn what_it_holds(tree: &Tree, id: NodeId) -> Holds {
+fn what_it_holds(tree: &Tree, id: NodeId, text: &str) -> Holds {
     let node = tree.node(id);
     match node.kind {
         Kind::Map => return Holds::Map,
         Kind::List => return Holds::List,
         Kind::Alias => return Holds::Alias,
-        Kind::Scalar if node.has_action => return Holds::Text,
         Kind::Scalar => {}
     }
-    let tag = tree.tag(id);
-    match tag.rsplit(':').next().unwrap_or_default() {
-        "int" | "float" => Holds::Number,
-        "bool" => Holds::Switch,
-        "null" => Holds::Nothing,
-        "timestamp" => Holds::Date,
-        "str" if tree.reading(id).yaml11 == Meaning::Date => Holds::Date,
+    if node.tag.is_some() {
+        return match tree.tag(id).rsplit(':').next().unwrap_or_default() {
+            "int" | "float" => Holds::Number,
+            "bool" => Holds::Switch,
+            "null" => Holds::Nothing,
+            "timestamp" => Holds::Date,
+            _ => Holds::Text,
+        };
+    }
+    if !node.is_plain() || node.has_action {
+        return Holds::Text;
+    }
+    let reading = read(text);
+    match reading.yaml12 {
+        Meaning::Integer(_) | Meaning::Float(_) => Holds::Number,
+        Meaning::Boolean(_) => Holds::Switch,
+        Meaning::Null => Holds::Nothing,
+        Meaning::Date => Holds::Date,
+        _ if reading.yaml11 == Meaning::Date => Holds::Date,
         _ => Holds::Text,
     }
 }
