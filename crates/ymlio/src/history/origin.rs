@@ -111,17 +111,20 @@ struct Pair {
     matching: Match,
 }
 
+/// Inside of another part that is new, fewer equal values are too little.
+const FEWEST_INSIDE_NEW: usize = 5;
+
 impl Pair {
-    /// The farther away the old place is, the more values must be the same.
+    /// The less the two places have to do with each other, the more values must be the same.
     fn new(new: (&Snapshot, PathId), old: (&Snapshot, PathId), names: &mut Names) -> Option<Pair> {
-        const NEXT: usize = 3;
-        const FARTHER: usize = 5;
+        const FEWEST: usize = 3;
         const OTHER_KEY: usize = 10;
         let ((new, path), (old, old_path)) = (new, old);
-        let distance = distance(names.parent(path)?, names.parent(old_path)?, names);
+        let parent = names.parent(path)?;
+        let distance = distance(parent, names.parent(old_path)?, names);
         let fewest = match names.last_step(path) == names.last_step(old_path) {
-            true if distance <= 1 => NEXT,
-            true => FARTHER,
+            true if distance <= 1 || names.is_document(parent) || old.has(parent) => FEWEST,
+            true => FEWEST_INSIDE_NEW,
             false => OTHER_KEY,
         };
         let overlap = overlap(new, path, old, old_path, names);
@@ -327,7 +330,10 @@ impl Search {
                 // the rest of the old place may have gone to other files, so only the new place counts
                 overlap.as_half(overlap.new, false).filter(|_| overlap.is_enough())
             };
-            let is_enough = |matching: &Match| matching.same > 1 || self.may_be_alone(source, path, names);
+            let is_enough = |matching: &Match| {
+                (matching.same > 1 || self.may_be_alone(source, path, names))
+                    && (matching.same >= FEWEST_INSIDE_NEW || self.fits_in(source, path, old_path, names))
+            };
             let Some(matching) = matching.filter(is_enough) else {
                 continue;
             };
@@ -381,6 +387,26 @@ impl Search {
         }
         let is_mutual = only_best(&rivals).is_some_and(|rival| rival.path == path);
         is_mutual.then(|| self.origin(path, 0, best.old_path, best.matching))?
+    }
+
+    /// A small part such as `permissions` looks the same in many places. Inside of another part that is new it has to come
+    /// from the same surroundings: from a whole file, from where the new part is now, or from a part with the same name.
+    fn fits_in(&self, source: &Source, path: PathId, old_path: PathId, names: &Names) -> bool {
+        let was_there = |above: PathId| self.own().is_some_and(|own| own.before.has(above));
+        let fresh = names.upwards(path).skip(1);
+        let fresh = fresh.take_while(|above| names.parent(*above).is_some_and(|_| !names.is_document(*above)));
+        let Some(outermost) = fresh.take_while(|above| !was_there(*above)).last() else {
+            return true;
+        };
+        let (Some(parent), Some(old_parent)) = (names.parent(path), names.parent(old_path)) else {
+            return true;
+        };
+        let is_own = self.own().is_some_and(|own| own.file == source.file);
+        if names.is_document(old_path) || is_own && names.parent(outermost) == Some(old_parent) {
+            return true;
+        }
+        let old_outermost = climb(old_parent, &names.steps_between(outermost, parent), names);
+        old_outermost.is_some_and(|old| names.last_step(old) == names.last_step(outermost))
     }
 
     /// One equal value is too little for another file, if it is not everything that one of the two files has.

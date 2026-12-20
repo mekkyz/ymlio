@@ -3065,3 +3065,154 @@ fn a_single_value_that_is_new_twice_is_no_move() {
     }
     expect_list_like_paths(&repository, "a.yml");
 }
+
+/// Parts such as permissions are alike in many places, so a few equal values say nothing inside of another part that is new.
+#[test]
+fn a_small_part_inside_of_a_new_one_is_new() {
+    let job = |name: &str, system: &str, rights: &str| {
+        let own = ["environment", "concurrency", "image", "shell"].map(|key| format!("    {key}: {name}-{key}\n"));
+        format!(
+            "  {name}:\n    runs-on: {system}\n{}    permissions: {{{rights}}}\n",
+            own.concat()
+        )
+    };
+    let other = job("x", "ubuntu", "");
+    for (name, rights) in [
+        ("one-right", "contents: read"),
+        ("three-rights", "contents: read, packages: write, actions: none"),
+    ] {
+        let repository = Repository::new(name);
+        repository.commit(
+            "Alice",
+            "old job",
+            &[("a.yml", &format!("jobs:\n{}{other}", job("old", "ubuntu", rights)))],
+        );
+        repository.commit(
+            "Bob",
+            "release job",
+            &[("a.yml", &format!("jobs:\n{other}{}", job("release", "mac", rights)))],
+        );
+        let found = overview(&repository, "a.yml");
+        let release: Vec<_> = found.iter().filter(|line| line.contains("release")).collect();
+        assert!(
+            release.len() > 2 && release.iter().all(|line| line.starts_with("Bob added")),
+            "{found:?}"
+        );
+        expect(
+            &repository,
+            "a.yml",
+            "jobs.release.permissions.contents",
+            &["Bob added jobs.release.permissions.contents: read"],
+        );
+        // the same in a new file next to it, which stays or goes away
+        repository.commit(
+            "Carol",
+            "new file",
+            &[("b.yml", &format!("on: push\njobs:\n{}", job("publish", "win", rights)))],
+        );
+        repository.delete("a.yml");
+        repository.commit(
+            "Dave",
+            "another one",
+            &[("c.yml", &format!("on: tag\njobs:\n{}", job("tag", "bsd", rights)))],
+        );
+        for (file, path, author) in [("b.yml", "publish", "Carol"), ("c.yml", "tag", "Dave")] {
+            let path = format!("jobs.{path}.permissions.contents");
+            expect(&repository, file, &path, &[&format!("{author} added {path}: read")]);
+        }
+    }
+    // the part that lost it is still there
+    let repository = Repository::new("one-port");
+    let worker = "services:\n  worker:\n    image: worker:1\n    command: run\n";
+    repository.commit(
+        "Alice",
+        "worker",
+        &[("a.yml", &format!("{worker}    expose: [\"3001\"]\n"))],
+    );
+    let learning = "  learning:\n    image: learning:1\n    expose: [\"3001\"]\n";
+    repository.commit("Bob", "learning", &[("a.yml", &format!("{worker}{learning}"))]);
+    expect(
+        &repository,
+        "a.yml",
+        "services.learning.expose",
+        &["Bob added services.learning.expose: 1 values"],
+    );
+    expect_list_like_paths(&repository, "a.yml");
+}
+
+/// With the same surroundings a few values are enough, also inside of a part that is new.
+#[test]
+fn a_small_part_that_stays_in_its_surroundings_is_moved() {
+    let limits = |indent: &str| format!("{indent}limits: {{cpu: 100m, memory: 128Mi}}\n");
+    let repository = Repository::new("around-it");
+    let before = format!("web:\n  port: 1\n{}db:\n  port: 2\n", limits("  "));
+    repository.commit("Alice", "first", &[("a.yml", &before)]);
+    let after = format!(
+        "web:\n  port: 1\n  main:\n    image: nginx:1\n{}db:\n  port: 2\n",
+        limits("    ")
+    );
+    repository.commit("Bob", "main", &[("a.yml", &after)]);
+    let expected = [
+        "Bob moved web.main.limits from a.yml web.limits (2 of 2)",
+        "Alice added web.limits.cpu: 100m",
+    ];
+    expect(&repository, "a.yml", "web.main.limits.cpu", &expected);
+    // the part around it has the same name in another file
+    let file = |image: &str| {
+        format!(
+            "web:\n  port: 5\n  image: {image}\n  host: {image}.org\n{}",
+            limits("  ")
+        )
+    };
+    repository.commit("Carol", "first", &[("c.yml", &file("one"))]);
+    repository.delete("c.yml");
+    repository.commit(
+        "Dave",
+        "other file",
+        &[(
+            "d.yml",
+            &format!("x: 1\nweb:\n  main: 7\n  user: shop\n{}", limits("  ")),
+        )],
+    );
+    let expected = [
+        "Dave moved web.limits from c.yml web.limits (2 of 2)",
+        "Carol added web.limits.cpu: 100m",
+    ];
+    expect(&repository, "d.yml", "web.limits.cpu", &expected);
+}
+
+/// Three usual values are enough between two parts that were there before, if nothing else is like them.
+#[test]
+fn a_part_with_three_usual_values_goes_to_another_parent() {
+    let monitor = "  monitor:\n    enabled: false\n    interval: 30s\n    labels: {}\n";
+    for (name, rest) in [("three-usual", ""), ("three-usual-twice", "db:\n  port: 3\n")] {
+        let repository = Repository::new(name);
+        let part = |is_there: bool| if is_there { monitor } else { "" };
+        let text = |metrics: bool, web: bool, db: bool| {
+            let rest = if rest.is_empty() {
+                String::new()
+            } else {
+                format!("{rest}{}", part(db))
+            };
+            format!(
+                "metrics:\n  port: 1\n{}web:\n  port: 2\n{}{rest}",
+                part(metrics),
+                part(web)
+            )
+        };
+        repository.commit("Alice", "first", &[("a.yml", &text(true, false, false))]);
+        repository.commit("Bob", "move", &[("a.yml", &text(false, true, true))]);
+        let moved = [
+            "Bob moved web.monitor from a.yml metrics.monitor (3 of 3)",
+            "Alice added metrics.monitor.enabled: false",
+        ];
+        // if it is new twice, nobody knows which one it is
+        let expected = if rest.is_empty() {
+            &moved[..]
+        } else {
+            &["Bob added web.monitor.enabled: false"]
+        };
+        expect(&repository, "a.yml", "web.monitor.enabled", expected);
+        expect_list_like_paths(&repository, "a.yml");
+    }
+}
