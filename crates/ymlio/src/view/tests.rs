@@ -1593,9 +1593,13 @@ fn check_text(text: &str, file: &Path, count: &mut Count) {
         }
         count.parts += 1;
         let place = &area.place;
-        let is_same = (0..area.line_count()).all(|row| {
+        let last = area.line_count() - 1;
+        let is_same = (0..=last).all(|row| {
+            let before = if row == 0 { place.before.as_str() } else { "" };
+            let behind = if row == last { place.behind.as_str() } else { "" };
             let line = session.outline.line(place.first + row);
-            line.trim_end().ends_with(area.line(row).trim_end())
+            let rest = line.strip_prefix(before).unwrap_or_default();
+            rest.trim() == format!("{}{behind}", area.line(row)).trim()
         });
         count.parts_beside += usize::from(is_same && place.covers == area.line_count());
         if let Err(problem) = session.finish_area(&area) {
