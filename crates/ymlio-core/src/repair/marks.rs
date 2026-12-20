@@ -198,6 +198,11 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
     let has_value_below = below.is_some_and(|below| {
         below.column > line.column || below.column == line.column && below.is_item() && !line.is_item()
     });
+    let above = page.before(number).filter_map(|above| page.line(above));
+    let above = above
+        .take_while(|above| above.column >= line.column)
+        .find(|above| above.column == line.column);
+    let is_between_keys = below.is_some() && above.is_some_and(|above| above.is_like_key() && !above.is_item());
     if is_word(shown) && shown.contains(char::is_alphanumeric) && !shown.ends_with(':') {
         let message = format!("a colon is missing after {}", excerpt(shown));
         let is_parent_of_item =
@@ -207,6 +212,7 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
             // a very long word is no key, but a part of the value above
             (true, _) if shown.len() > 40 => 140,
             (true, _) => 90,
+            _ if is_between_keys && !line.is_item() => 105,
             _ => 170,
         };
         let attempt = Attempt::new(
@@ -220,7 +226,10 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
     }
     if let Some((key, value)) = shown.split_once([' ', '\t']) {
         let is_key = is_word(key) && key.starts_with(char::is_alphabetic) && !key.contains(['/', '(', '.']);
-        if is_key && !value.trim().is_empty() && !line.is_item() {
+        // the other keys of the item show that the first one was meant as a key too
+        let is_first_key = line.is_item() && below.is_some_and(|below| below.column == column && below.is_like_key());
+        let cost = if is_first_key { 60 } else { 115 };
+        if is_key && !value.trim().is_empty() && (is_first_key || !line.is_item()) {
             let message = format!("a colon is missing after {}", excerpt(key));
             let key = key.to_string();
             attempts.add_everywhere(number, move |line| {
@@ -228,7 +237,7 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
                 let behind = body.strip_prefix(key.as_str())?;
                 let is_same = line.pair().is_none() && behind.starts_with(' ') && !behind.trim().is_empty();
                 let at = line.start + column + key.len();
-                let attempt = Attempt::new(at, "missing-colon", 115, &message, "write a colon after the key");
+                let attempt = Attempt::new(at, "missing-colon", cost, &message, "write a colon after the key");
                 is_same.then(|| attempt.insert(at, ":"))
             });
         }
@@ -578,6 +587,10 @@ pub(super) fn at_mark(attempts: &mut Attempts, code: &str, at: usize) {
     match code {
         "missing-comma" => {
             let end = text.get(..at).unwrap_or_default().trim_end().len();
+            if text.get(..end).is_some_and(|before| before.ends_with('$')) {
+                // the braces of `${{ x }}` belong to one text
+                return;
+            }
             let message = "a comma is missing between two entries in brackets";
             attempts.add(Attempt::new(end, "missing-comma", 60, message, "write a comma here").insert(end, ","));
         }
