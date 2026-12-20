@@ -858,10 +858,12 @@ impl<'p, 't> Cutter<'p, 't> {
             let Some(anchor) = places.node(node).anchor else {
                 continue;
             };
-            let is_alone = places.node(node).outer() == anchor;
-            let is_in_brackets = places.tree.parent(node).is_some_and(|parent| places.is_flow(parent));
-            edits.push(if is_alone && is_in_brackets {
-                // without any text the item would be gone
+            let is_alone = places.node(node).style == Style::Empty && places.node(node).tag.is_none();
+            let around = places.tree.parent(node);
+            let is_in_brackets = around.is_some_and(|around| places.is_flow(around));
+            let is_key = around.is_some_and(|around| places.tree.entries(around).any(|(key, _)| key == node));
+            edits.push(if is_alone && (is_in_brackets || is_key) {
+                // without any text the item would be gone, and many programs cannot read a key without one
                 edit(anchor.start as usize, anchor.end as usize, "null")
             } else {
                 places.removal(anchor, start)
@@ -1367,6 +1369,12 @@ mod tests {
                 "a: &a\n  : 1\nb:\n  - [*a]\n",
                 "b",
                 "- [{null: 1}]\n",
+            ),
+            (
+                "empty keys with an anchor",
+                "a: &a\n  -\n    &x : 1\n  - ? &y\nb:\n  c: *a\n",
+                "b",
+                "c:\n  -\n    null : 1\n  - ? null\n",
             ),
             (
                 "empty item with an anchor",
