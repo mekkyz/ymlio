@@ -132,6 +132,16 @@ pub(crate) fn say_note(text: impl AsRef<str>) {
     ));
 }
 
+/// What helps, in the same form as below an error.
+pub(crate) fn say_tip(text: impl AsRef<str>) {
+    let ink = Ink::for_messages();
+    say_line(&format!(
+        "  {} {}",
+        ink.paint(Colour::Green, "tip:"),
+        visible(text.as_ref())
+    ));
+}
+
 /// Notes about a file, each with its line and with the flag that gives the other result.
 pub(crate) fn say_notes<'note>(name: &str, notes: impl IntoIterator<Item = &'note Note>) {
     for note in notes {
@@ -156,6 +166,14 @@ pub(crate) fn plural(count: usize, word: &str) -> String {
         format!("1 {word}")
     } else {
         format!("{count} {word}s")
+    }
+}
+
+/// The first ones of some names, and how many more there are.
+pub(crate) fn some_of(names: &[String], most: usize) -> String {
+    match names.get(..most).filter(|_| names.len() > most + 1) {
+        Some(shown) => format!("{} and {} more", shown.join(", "), names.len() - most),
+        None => names.join(", "),
     }
 }
 

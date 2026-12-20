@@ -115,6 +115,25 @@ pub(super) fn find(outline: &Outline, words: &[String]) -> Found {
     }
 }
 
+/// The comment with the words of a search, if they are only there and not in the name or the value of the entry.
+pub(super) fn comment_of(outline: &Outline, id: EntryId, words: &[String]) -> Option<String> {
+    let entry = outline.entry(id);
+    if words.is_empty()
+        || words
+            .iter()
+            .any(|word| has(&entry.name, word) || has(&entry.text, word))
+    {
+        return None;
+    }
+    let mut comments = outline
+        .comments()
+        .filter_map(|comment| Some((comment.start, outline.text.get(comment)?)));
+    let is_it = |(start, text): &(usize, &str)| {
+        words.iter().all(|word| has(text, word)) && entry_of_comment(outline, *start) == Some(id)
+    };
+    comments.find(is_it).map(|(_, text)| text.trim_end().to_string())
+}
+
 /// A comment belongs to the entry beside it, or to the next one below it.
 fn entry_of_comment(outline: &Outline, at: usize) -> Option<EntryId> {
     let line = outline.line_of(at);

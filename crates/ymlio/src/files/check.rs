@@ -1,7 +1,7 @@
 //! Everything that can be known about a plan before the first write.
 
 use super::folder::{self, Folder, Found, Kind};
-use super::name::{clean, folded, parents, shown};
+use super::name::{clean, folded, halves, is_git, parents, shown};
 use super::{Action, Expected, Outcome, Planned, Problems, Written, explain};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -108,7 +108,7 @@ pub(super) fn names(planned: Vec<Planned>, new_mode: u32, windows: bool) -> Resu
 }
 
 fn name_of(file: &Planned, windows: bool) -> Result<String, Problem> {
-    if file.is_named && !windows {
+    if file.is_named && !windows && !is_git(&file.name) {
         return Ok(file.name.clone());
     }
     match (&file.what, file.name.strip_suffix('/')) {
@@ -204,7 +204,7 @@ pub(super) fn not_writable(folder: &str, error: std::io::Error) -> Problem {
 pub(super) fn entries(folder: &Folder, path: &Path, entries: &mut [Entry], force: bool) -> Result<(), Problems> {
     let mut problems = Vec::new();
     let mut checked = BTreeSet::new();
-    for entry in entries {
+    for entry in entries.iter_mut() {
         match entry.check(folder, path, force) {
             Err(problem) => problems.push(problem),
             Ok((lowest, action, before)) => {
@@ -221,6 +221,8 @@ pub(super) fn entries(folder: &Folder, path: &Path, entries: &mut [Entry], force
             }
         }
     }
+    let is_there = |name: &str| folder.look(name).is_ok_and(|found| found.is_some());
+    problems.extend(makes_repository(entries, path, is_there));
     if problems.is_empty() {
         Ok(())
     } else {
@@ -228,15 +230,52 @@ pub(super) fn entries(folder: &Folder, path: &Path, entries: &mut [Entry], force
     }
 }
 
+/// Git takes a folder with these names for a repository, and runs programs that its settings name.
+fn makes_repository(entries: &[Entry], path: &Path, is_there: impl Fn(&str) -> bool) -> Option<Problem> {
+    const NAMES: [&str; 5] = ["HEAD", "config", "objects", "refs", "commondir"];
+    let joined = |folder: &str, name: &str| match folder {
+        "" => name.to_string(),
+        _ => format!("{folder}/{name}"),
+    };
+    let planned: BTreeSet<String> = entries
+        .iter()
+        .flat_map(|entry| parents(&entry.name).chain([entry.name.as_str()]))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut folders = BTreeSet::new();
+    for entry in entries.iter().filter(|entry| entry.action != Action::Unchanged) {
+        for name in parents(&entry.name).chain([entry.name.as_str()]) {
+            let (folder, last) = halves(name);
+            if NAMES.iter().any(|known| known.eq_ignore_ascii_case(last)) {
+                folders.insert(folder);
+            }
+        }
+    }
+    let is_repository = |folder: &&str| {
+        let has = |name: &str| {
+            let name = joined(folder, name);
+            planned.contains(&name.to_ascii_lowercase()) || is_there(&name)
+        };
+        has("HEAD") && (has("objects") && has("refs") || has("commondir"))
+    };
+    let folder = folders.into_iter().find(is_repository)?;
+    let message = format!(
+        "{} together with the files beside it would be a repository of git, and git can run programs from there",
+        in_folder(path, &joined(folder, "HEAD"))
+    );
+    Some(Problem::new("file-name", message, "choose other names"))
+}
+
 /// The same for a target folder that does not exist yet.
 pub(super) fn entries_without_folder(path: &Path, entries: &mut [Entry]) -> Result<(), Problems> {
     let mut problems = Vec::new();
-    for entry in entries {
+    for entry in entries.iter_mut() {
         match entry.check_missing(&in_folder(path, &entry.name)) {
             Ok(action) => entry.action = action,
             Err(problem) => problems.push(problem),
         }
     }
+    problems.extend(makes_repository(entries, path, |_| false));
     if problems.is_empty() {
         Ok(())
     } else {
@@ -334,10 +373,7 @@ impl Entry {
             _ => {}
         }
         if found.is_read_only {
-            return problem(
-                format!("{place} is read-only"),
-                "allow writing to it or choose another target folder",
-            );
+            return problem(format!("{place} is read-only"), "allow writing to it");
         }
         folder
             .check_file_writable(&self.name)

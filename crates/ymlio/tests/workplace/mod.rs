@@ -32,7 +32,7 @@ impl Workplace {
             root: Path::new(env!("CARGO_TARGET_TMPDIR")).join(name),
             environment: Vec::new(),
         };
-        for folder in ["files", "temporary"] {
+        for folder in ["files", "temporary", "home"] {
             fs::create_dir_all(place.root.join(folder)).unwrap();
         }
         for (name, content) in files {
@@ -68,7 +68,10 @@ impl Workplace {
         }
         command
             .env("TMPDIR", self.root.join("temporary"))
-            .env("EDITOR", "false");
+            .env("EDITOR", "false")
+            .env("HOME", self.root.join("home"))
+            .env("LOCALAPPDATA", self.root.join("home"))
+            .env_remove("XDG_STATE_HOME");
         command.envs(self.environment.iter().cloned());
         command
     }

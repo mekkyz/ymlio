@@ -1,7 +1,7 @@
 //! The page with the older values of an entry. Where they come from is the business of somebody else: the program gives the
 //! view a [`History`], which reads them from git.
 
-use super::app::{Mode, View};
+use super::app::{Mode, SENT, View};
 use super::look::{Key, Layout, cover, first_row, foot, tone_style};
 use super::pen::{Pen, clean, width, wrap};
 use super::session::{Session, Tone};
@@ -324,7 +324,7 @@ impl<S: Surface> View<S> {
             KeyCode::Char('y') => {
                 let commit = page.past.changes.get(page.row).and_then(|change| change.commit.clone());
                 match commit {
-                    Some(commit) => self.copy(&commit.id, "the commit is in the clipboard".into()),
+                    Some(commit) => self.copy(&commit.id, format!("the commit {SENT}")),
                     None => self.session.say(Tone::Information, "this change is not committed yet"),
                 }
             }

@@ -5,7 +5,7 @@ use crate::failure::{Failure, Result};
 use crate::input::{Source, is_same_file};
 use clap::{Arg, ArgAction, Command};
 use std::borrow::Cow;
-use ymlio_core::suggest::{closest, paths};
+use ymlio_core::suggest::{closest, from_other_tools, paths};
 use ymlio_core::{Address, Kind, Path, Problem, Tree, is_yaml_name};
 
 /// A file, perhaps with a line and a column behind it, as in `compose.yml:14:7`.
@@ -63,8 +63,14 @@ pub(crate) enum Wanted {
 }
 
 impl Wanted {
-    pub(crate) fn path(typed: &str) -> Result<Wanted> {
-        let address = typed.parse().map_err(wrong_path)?;
+    pub(crate) fn path(call: &Call, typed: &str) -> Result<Wanted> {
+        let address = typed.parse().map_err(|problem| {
+            let failure = wrong_path(problem);
+            match in_named_file(call, typed) {
+                Some(path) => failure.only_tip(call.did_you_mean(typed, &path.to_string())),
+                None => failure,
+            }
+        })?;
         Ok(Wanted::Path {
             typed: typed.to_string(),
             address,
@@ -83,17 +89,55 @@ impl Wanted {
                 line,
                 column,
             }),
-            (None, Some(path)) => Wanted::path(&path),
-            (None, None) => {
-                Err(Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")))
-            }
+            (None, Some(path)) => Wanted::path(call, &path),
+            (None, None) => Err(
+                match word
+                    .rsplit_once(':')
+                    .filter(|(file, _)| std::path::Path::new(file).is_file())
+                {
+                    Some((_, "0")) => Failure::wrong_use(format!("{word} is no line, the first one is 1")),
+                    Some((file, end)) => Failure::wrong_use(format!("{end} is no line of {file}"))
+                        .tip(format!("a line is a number, such as {file}:14")),
+                    None => Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")),
+                },
+            ),
         }
     }
+}
+
+/// A path in the form of another tool, if the file on the command line has a value there.
+fn in_named_file(call: &Call, typed: &str) -> Option<Path> {
+    let path = from_other_tools(typed)?;
+    let text = std::fs::read_to_string(Named::read(&call.value("file")?).file).ok()?;
+    let tree = ymlio_core::parse(&text);
+    let is_there = |number| tree.find(number, &path).is_ok();
+    (0..tree.documents().len()).any(is_there).then_some(path)
 }
 
 /// A mistake in a path is wrong use and no problem of the file.
 pub(crate) fn wrong_path(problem: Problem) -> Failure {
     Failure::wrong_use(problem.message).tip(problem.hint)
+}
+
+/// False if nothing is at this place, and an error if it cannot be said, such as for a key that is there twice.
+pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymlio_core::Result<bool> {
+    match tree
+        .locate(document, address)
+        .and_then(|path| tree.find(document, &path))
+    {
+        Ok(_) => Ok(true),
+        Err(problem) if problem.is_missing() => Ok(false),
+        Err(problem) => Err(problem),
+    }
+}
+
+fn all<Item>(items: &[Item], mut is_true: impl FnMut(&Item) -> ymlio_core::Result<bool>) -> ymlio_core::Result<bool> {
+    for item in items {
+        if !is_true(item)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Which documents of a file are meant.
@@ -205,7 +249,7 @@ impl Choice {
         self.conditions.iter().find_map(|condition| {
             let values: Vec<_> = documents
                 .clone()
-                .filter_map(|number| condition.value_in(tree, number))
+                .filter_map(|number| condition.value_in(tree, number).ok()?)
                 .collect();
             let value = closest(&condition.value, values.iter().map(|value| value.as_ref()))?;
             let path = condition.typed.strip_suffix(condition.value.as_str())?;
@@ -214,10 +258,15 @@ impl Choice {
     }
 
     /// The documents where all conditions are true.
-    pub(crate) fn matching(&self, tree: &Tree) -> Vec<usize> {
-        (0..tree.documents().len())
-            .filter(|number| self.conditions.iter().all(|condition| condition.is_true(tree, *number)))
-            .collect()
+    pub(crate) fn matching(&self, tree: &Tree) -> ymlio_core::Result<Vec<usize>> {
+        let mut found = Vec::new();
+        for number in 0..tree.documents().len() {
+            let is_true = |condition: &Condition| condition.is_true(tree, number);
+            if all(&self.conditions, is_true)? {
+                found.push(number);
+            }
+        }
+        Ok(found)
     }
 
     /// The one document and the exact path that are meant.
@@ -248,21 +297,19 @@ impl Choice {
         let list = address.list_of_new_item();
         let looked_for = list.as_ref().unwrap_or(address);
         if self.has_conditions() {
-            let matching = self.matching(tree);
+            let matching = self.matching(tree).map_err(wrong)?;
             let conditions = self.shown_conditions();
             if matching.is_empty() {
                 let failure = Failure::new(format!("no document has {conditions}")).in_file(source.shown_name());
                 return Err(failure.tip(self.similar_condition(call, tree).unwrap_or_default()));
             }
-            let has_value = |number: &usize| {
-                creates
-                    || tree
-                        .locate(*number, looked_for)
-                        .and_then(|path| tree.find(*number, &path))
-                        .is_ok()
-            };
             let first = matching.first().copied().unwrap_or_default();
-            let found: Vec<usize> = matching.into_iter().filter(has_value).collect();
+            let mut found = Vec::new();
+            for number in matching {
+                if creates || has_value(tree, number, looked_for).map_err(wrong)? {
+                    found.push(number);
+                }
+            }
             if found.is_empty() {
                 let path = tree.locate(first, looked_for).ok().or_else(|| typed.parse().ok());
                 let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
@@ -323,6 +370,13 @@ impl Choice {
             );
         }
         let similar = match wanted {
+            Wanted::Path { typed, .. }
+                if problem.is_missing()
+                    && let Some(path) = from_other_tools(typed)
+                    && tree.find(self.document_of(tree, &Address::default()), &path).is_ok() =>
+            {
+                vec![call.did_you_mean(typed, &path.to_string())]
+            }
             Wanted::Path { typed, address }
                 if problem.code.starts_with("no-such") || problem.code.starts_with("not-a") =>
             {
@@ -391,15 +445,19 @@ impl Condition {
         })
     }
 
-    fn is_true(&self, tree: &Tree, number: usize) -> bool {
-        self.value_in(tree, number).is_some_and(|value| value == self.value)
+    fn is_true(&self, tree: &Tree, number: usize) -> ymlio_core::Result<bool> {
+        Ok(self.value_in(tree, number)?.is_some_and(|value| value == self.value))
     }
 
     /// The single value at the path of the condition.
-    fn value_in<'tree>(&self, tree: &'tree Tree, number: usize) -> Option<Cow<'tree, str>> {
-        let path = tree.locate(number, &self.address).ok()?;
-        let value = tree.resolve(tree.find(number, &path).ok()?.value).ok()?;
-        (tree.node(value).kind == Kind::Scalar).then(|| tree.value(value))
+    fn value_in<'tree>(&self, tree: &'tree Tree, number: usize) -> ymlio_core::Result<Option<Cow<'tree, str>>> {
+        let found = tree.locate(number, &self.address);
+        let value = found.and_then(|path| tree.resolve(tree.find(number, &path)?.value));
+        match value {
+            Ok(value) => Ok((tree.node(value).kind == Kind::Scalar).then(|| tree.value(value))),
+            Err(problem) if problem.is_missing() => Ok(None),
+            Err(problem) => Err(problem),
+        }
     }
 }
 

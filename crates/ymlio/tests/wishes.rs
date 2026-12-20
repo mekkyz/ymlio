@@ -338,3 +338,53 @@ fn a_sarif_report_has_the_form_that_code_scanning_reads() {
         assert!(ran.output.contains(part), "{part} is not in\n{}", ran.output);
     }
 }
+
+/// Helm replaces such an action, and Ansible needs quotes around it. A new value must not delete it by accident.
+#[test]
+fn braces_without_quotes_are_a_template_action() {
+    let place = Workplace::new(&[
+        ("t.yaml", "spec:\n  replicas: {{ .Values.replicas }}\n"),
+        ("play.yml", "vars:\n  port: {{ http_port }}\n"),
+        (
+            "broken.yaml",
+            "a:\n{{- if .x }}\n  - b: 1\n{{ toYaml .y }}\n      c: 1\n{{- end }}\n",
+        ),
+    ]);
+    let before = place.all();
+    for more in [&[][..], &["--yaml"]] {
+        let said = [
+            "spec.replicas: the template action {{ .Values.replicas }} on line 2 belongs to this value",
+            "tip: change the template itself",
+        ];
+        place
+            .run(&[&["set", "t.yaml", "spec.replicas", "3"], more].concat())
+            .expect(2, "", &said);
+    }
+    place.run(&["set", "play.yml", "vars.port", "80"]).expect(
+        2,
+        "",
+        &[
+            "the template action {{ http_port }} on line 2 belongs to this value",
+            "ymlio set play.yml vars.port '{{ http_port }}' --text puts it in quotes",
+            "ymlio set play.yml vars.port 80 --yaml replaces it",
+        ],
+    );
+    place
+        .run(&["lint", "t.yaml"])
+        .expect(0, "", &["t.yaml: template, not checked (line 2"]);
+    let ran = place.run(&["get", "broken.yaml", "a"]);
+    ran.expect(
+        2,
+        "",
+        &[
+            "this template cannot be read: ",
+            "only right after the template has run, so no repair is shown",
+        ],
+    );
+    assert!(!ran.messages.contains("possible repair"), "{}", ran.messages);
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "play.yml", "vars.port", "{{ http_port }}", "--text"])
+        .expect(0, "", &[]);
+    assert_eq!(place.read("play.yml"), "vars:\n  port: \"{{ http_port }}\"\n");
+}

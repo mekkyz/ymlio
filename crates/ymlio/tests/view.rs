@@ -226,6 +226,7 @@ impl Terminal {
                 (OPENS, "shop.yml"),
             ])
             .env("TMPDIR", &folder)
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .envs(wish.variables.iter().copied())
             .stdin(Stdio::from(other.try_clone().unwrap()))
             .stdout(Stdio::from(other.try_clone().unwrap()))
@@ -502,7 +503,7 @@ fn the_editor_of_the_person_gets_the_part_and_the_terminal() {
     };
     let mut terminal = Terminal::with(&wish);
     // ctrl-c in an editor is sent to every program of the terminal
-    terminal.write_editor("cp \"$1\" seen; ls -l \"$1\" > rights; kill -INT $PPID; sed -i s/1.27/1.28/ \"$1\"");
+    terminal.write_editor("cp \"$1\" seen; ls -l \"$1\" > rights; kill -INT $PPID; perl -pi -e s/1.27/1.28/ \"$1\"");
     terminal
         .wait_for("› name")
         .type_keys("/web\r\x1be")
@@ -517,7 +518,9 @@ fn the_editor_of_the_person_gets_the_part_and_the_terminal() {
         .wait_for("this does not fit")
         .write_editor("grep -q 'image: \\[$' \"$1\" && echo 'image: 5' > \"$1\"");
     terminal.type_keys("e").wait_for("image  5").write_editor("exit 3");
-    terminal.type_keys("e").wait_for("ended with an error, nothing changed");
+    terminal
+        .type_keys("e")
+        .wait_for("ended with an error (exit status 3), nothing changed");
     assert_eq!(terminal.files(), ["editor", "rights", "seen", "shop.yml"]);
 }
 
@@ -546,7 +549,7 @@ fn a_change_by_another_program_is_noticed() {
 #[test]
 fn the_older_values_come_from_git() {
     let wish = Wish {
-        shell: Some("git init -q; git add -A; git commit -q -m first; sed -i s/1.27/1.28/ shop.yml; VIEW"),
+        shell: Some("git init -q; git add -A; git commit -q -m first; perl -pi -e s/1.27/1.28/ shop.yml; VIEW"),
         variables: &[
             ("GIT_AUTHOR_NAME", "Alice"),
             ("GIT_AUTHOR_EMAIL", "alice@example.org"),
@@ -585,9 +588,9 @@ fn a_simple_terminal_gets_questions_and_answers() {
             .wait_for(">")
             .type_keys("path services.web.debug\n");
         terminal
-            .wait_for("services.web.debug, line 6: debug: no.")
+            .wait_for("services.web.debug, line 6: debug: no, trap: ")
             .type_keys("text no\n")
-            .wait_for("is now \"no\".");
+            .wait_for("is now \"no\"");
         terminal
             .type_keys("save\n")
             .wait_for("Write the file? yes or no >")

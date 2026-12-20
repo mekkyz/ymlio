@@ -5,8 +5,8 @@ use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read, shown_name};
-use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note};
-use crate::search::find_yaml;
+use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, some_of};
+use crate::search::{exclude, find_yaml};
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
 use ymlio_core::text::{self, visible};
@@ -42,6 +42,7 @@ place in about 8 of 10 cases, and exactly what was meant in about 6 of 10.",
   ymlio lint --format github .        notes at the lines of a pull request
   ymlio lint --format sarif . > lint.sarif || true
   ymlio lint --ignore boolean-word,lost-zero conf
+  ymlio lint --exclude vendor,node_modules .
   helm template . | ymlio lint -",
     define,
     run,
@@ -62,12 +63,21 @@ fn define(command: Command) -> Command {
                 .action(ArgAction::Append)
                 .value_delimiter(','),
         )
+        .arg(
+            option(
+                "exclude",
+                "NAME,...",
+                "Leave out files and folders with these names,\nalso patterns and paths such as charts/*/templates",
+            )
+            .action(ArgAction::Append)
+            .value_delimiter(','),
+        )
 }
 
 fn run(call: &Call) -> Result<Answer> {
     let words = call.values("files");
     if words.is_empty() {
-        return Err(Failure::wrong_use("FILE is missing"));
+        return Err(Failure::wrong_use("FILE is missing").tip("'ymlio lint .' checks everything in this folder"));
     }
     let format = match call.value("format") {
         Some(name) => Format::ALL
@@ -91,7 +101,7 @@ fn run(call: &Call) -> Result<Answer> {
         Failure::all(failures)?;
         return Err(Failure::new("there are no .yml or .yaml files to look at"));
     }
-    let (mut checked, mut templates) = (Vec::new(), 0);
+    let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken) = (Vec::new(), Vec::new());
     for name in &names {
         let content = match read(call, name) {
@@ -115,11 +125,7 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         if let Some(place) = report.template {
-            templates += 1;
-            say_note(format!(
-                "{name}: template, not checked (line {} is no YAML before the template has run)",
-                place.line
-            ));
+            templates.push((name.to_string(), place.line));
             continue;
         }
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
@@ -142,6 +148,7 @@ fn run(call: &Call) -> Result<Answer> {
             findings: report.findings,
         });
     }
+    say_templates(&templates);
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
     } else {
@@ -149,7 +156,25 @@ fn run(call: &Call) -> Result<Answer> {
     }
     say_explanations(broken);
     Failure::all(failures)?;
-    Ok(say_summary(&checked, names.len() - templates))
+    Ok(say_summary(&checked, names.len() - templates.len()))
+}
+
+fn say_templates(templates: &[(String, usize)]) {
+    const MOST_SHOWN: usize = 3;
+    if templates.len() <= MOST_SHOWN {
+        for (name, line) in templates {
+            say_note(format!(
+                "{name}: template, not checked (line {line} is no YAML before the template has run)"
+            ));
+        }
+        return;
+    }
+    let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
+    say_note(format!(
+        "{} templates are not checked, because they are no YAML before they have run: {}",
+        templates.len(),
+        some_of(&names, MOST_SHOWN)
+    ));
 }
 
 /// So many broken files are explained, because each one takes a moment.
@@ -199,7 +224,10 @@ fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<Stri
             continue;
         }
         match find_yaml(call, word) {
-            Ok(found) => names.extend(found.into_iter().map(|file| file.place)),
+            Ok(mut found) => {
+                exclude(&mut found, &call.values("exclude"));
+                names.extend(found.into_iter().map(|file| file.place));
+            }
             Err(failure) => failures.push(failure),
         }
     }

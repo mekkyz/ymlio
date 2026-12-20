@@ -125,7 +125,9 @@ fn rounded(meaning: Meaning) -> Option<String> {
         return matches!(meaning, Meaning::Integer(None)).then(|| "another number".into());
     };
     let rounded = number as f64;
-    (rounded as i128 != number).then(|| format!("{rounded}"))
+    // some numbers are shown in the same way although they are not the same
+    let is_same = rounded as i128 == number || rounded.to_string() == number.to_string();
+    (!is_same).then(|| rounded.to_string())
 }
 
 fn leading_zero(word: &str, reading: &Reading) -> String {
@@ -171,16 +173,47 @@ fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     if !whole.starts_with(|first: char| first.is_ascii_digit()) {
         return false;
     }
-    if is_version_key(key) {
+    let words = words(key);
+    let has = |known: &[&str]| words.iter().any(|word| known.contains(&word.as_str()));
+    if is_version_key(&words) {
         return true;
     }
-    if whole.starts_with('0') {
+    // such as tag_ratio, which is no tag
+    if !is_key && has(AMOUNTS) {
+        return false;
+    }
+    if has(&["tag", "tags", "release", "releases"]) {
+        return true;
+    }
+    let is_percentage = whole.parse().is_ok_and(|whole: u32| (90..=100).contains(&whole));
+    if whole.starts_with('0') || !is_key && is_percentage && has(GOALS) {
         return false;
     }
     let mut digits = part.bytes();
     let is_usual = part.len() > 1 && digits.next() != Some(b'0') && digits.all(|digit| digit == b'0');
-    is_key || is_usual && !words(key).iter().any(|word| AMOUNTS.contains(&word.as_str()))
+    is_key || is_usual
 }
+
+/// True for a number with cents such as `99.99`, which no version has.
+pub(super) fn is_amount(word: &str) -> bool {
+    let Some((whole, part)) = unsigned(word).split_once('.') else {
+        return false;
+    };
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    is_number(whole) && is_number(part) && part.len() == 2 && whole.parse().is_ok_and(|whole: u64| whole > 40)
+}
+
+/// Keys with a percentage such as `sla: 99.90`.
+const GOALS: &[&str] = &[
+    "availability",
+    "goal",
+    "goals",
+    "sla",
+    "slo",
+    "target",
+    "targets",
+    "uptime",
+];
 
 #[rustfmt::skip]
 const AMOUNTS: &[&str] = &[
@@ -193,9 +226,9 @@ const AMOUNTS: &[&str] = &[
     "threshold", "timeout", "tolerance", "total", "velocity", "voltage", "volume", "weight", "width", "x", "y", "z",
 ];
 
-fn is_version_key(key: &str) -> bool {
-    words(key).iter().any(|word| match word.as_str() {
-        "tag" | "tags" | "release" | "releases" | "ver" => true,
+fn is_version_key(words: &[String]) -> bool {
+    words.iter().any(|word| match word.as_str() {
+        "ver" => true,
         "conversion" | "inversion" | "diversion" | "reversion" => false,
         word => word.ends_with("version") || word.ends_with("versions"),
     })

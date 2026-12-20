@@ -336,7 +336,8 @@ impl<'text> Places<'text> {
             if !previous.has_end_mark {
                 return next.span.start as usize;
             }
-            line_end(self.text, self.end_mark(previous.span.end as usize) + 3)
+            let mark = self.last_end_mark(next.span.start as usize);
+            line_end(self.text, mark.unwrap_or(previous.span.end as usize) + 3)
         };
         let span = Span::new(border(number), border(number + 1));
         let is_bare = document.has_start_mark && !self.has_directives(number);
@@ -384,6 +385,15 @@ impl<'text> Places<'text> {
         let mut rest = tokens.get(first..).unwrap_or_default().iter();
         rest.find(|token| token.kind == TokenKind::DocumentEnd)
             .map_or(self.text.len(), |token| token.span.start as usize)
+    }
+
+    /// The start of the last `...` before a place, because several of them can stand between two documents.
+    fn last_end_mark(&self, before: usize) -> Option<usize> {
+        let tokens = self.tree.tokens();
+        let count = tokens.partition_point(|token| (token.span.start as usize) < before);
+        let mut earlier = tokens.get(..count).unwrap_or_default().iter().rev();
+        let mark = earlier.find(|token| token.kind == TokenKind::DocumentEnd)?;
+        Some(mark.span.start as usize)
     }
 
     /// True if a document has lines with `%`.
@@ -573,5 +583,9 @@ mod tests {
                 ("\n# 5\n%YAML 1.2\n---\nc: 3\n...\n# 6\n", "%YAML 1.2\n---\nc: 3\n"),
             ]
         );
+        let text = "a: 1\n...\n# 1\n... # 2\n# 3\nb: 1\n";
+        let tree = parse(text).valid().unwrap();
+        let second = Places::new(&tree).region(1);
+        assert_eq!(slice(text, second.content_start, second.content_end), "\n# 3\nb: 1\n");
     }
 }

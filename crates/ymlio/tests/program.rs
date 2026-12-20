@@ -55,6 +55,18 @@ fn only_the_name_is_wrong_use_in_a_script() {
     place.run(&[]).expect(2, "", &[&front.output]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_pipe_without_a_name_gets_a_hint() {
+    let place = Workplace::new(&[]);
+    let front = place.run(&["help"]);
+    place.run_with("a: 1\n", &[]).expect(
+        2,
+        "",
+        &[&front.output, "'ymlio -' reads the file that comes through the pipe"],
+    );
+}
+
 #[test]
 fn mistakes_come_with_the_whole_corrected_command() {
     let place = Workplace::new(&[("compose.yml", COMPOSE), ("parts/web.txt", "x\n")]);
@@ -77,6 +89,66 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["unknown command \"xyz\", and there is no file with this name"],
         ),
         (vec!["nothing.yml"], vec!["there is no file nothing.yml"]),
+        (
+            vec!["join", "a.yml", "b.yml", "-o", "c.yml"],
+            vec![
+                "there is no command join",
+                "did you mean ymlio combine a.yml b.yml -o c.yml\n",
+            ],
+        ),
+        (
+            vec!["rm", "compose.yml", "services.x"],
+            vec!["did you mean ymlio delete compose.yml services.x\n"],
+        ),
+        (
+            vec!["list", "compose.yml"],
+            vec!["did you mean ymlio paths compose.yml\n"],
+        ),
+        (vec!["view", "compose.yml"], vec!["did you mean ymlio compose.yml\n"]),
+        (
+            vec!["lint"],
+            vec!["FILE is missing", "'ymlio lint .' checks everything"],
+        ),
+        (
+            vec!["compose.yml", "parts/web.txt"],
+            vec![
+                "only one file can be opened at a time",
+                "ymlio diff compose.yml parts/web.txt compares them",
+            ],
+        ),
+        (
+            vec!["get", "compose.yml:0"],
+            vec!["compose.yml:0 is no line, the first one is 1"],
+        ),
+        (
+            vec!["get", "compose.yml:abc"],
+            vec!["abc is no line of compose.yml", "such as compose.yml:14"],
+        ),
+        (
+            vec!["get", "compose.yml:abc:14"],
+            vec!["there is no file compose.yml:abc", "did you mean compose.yml\n"],
+        ),
+        // as in yq, jq, JSONPath and for a folder
+        (
+            vec!["get", "compose.yml", ".services.web.image"],
+            vec!["did you mean ymlio get compose.yml services.web.image\n"],
+        ),
+        (
+            vec!["get", "compose.yml", "services[\"web\"].image"],
+            vec!["did you mean ymlio get compose.yml services.web.image\n"],
+        ),
+        (
+            vec!["get", "compose.yml", "$.services.web.ports[0]"],
+            vec!["did you mean ymlio get compose.yml 'services.web.ports[0]'\n"],
+        ),
+        (
+            vec!["set", "compose.yml", "services/web/image", "x"],
+            vec!["did you mean ymlio set compose.yml services.web.image x\n"],
+        ),
+        (
+            vec!["get", "compose.yml", ".nothing"],
+            vec!["must not start with a dot", "in double quotes"],
+        ),
         (
             vec!["compose.yml", "services"],
             vec!["one argument too many", "ymlio get compose.yml services"],
@@ -366,7 +438,7 @@ fn bash_completes_the_keys_of_the_file() {
     };
     assert!(version.status.success());
     let script = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
-                  COMP_LINE=\"${COMP_WORDS[*]}\"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; _clap_complete_ymlio ymlio services.web.i compose.yml; \
+                  COMP_LINE=\"${COMP_WORDS[*]}\"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; _ymlio ymlio services.web.i compose.yml; \
                   printf '%s\\n' \"${COMPREPLY[@]}\"";
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
     let path = format!(
@@ -384,6 +456,206 @@ fn bash_completes_the_keys_of_the_file() {
         String::from_utf8_lossy(&ran.stdout).trim(),
         "services.web.image",
         "{ran:?}"
+    );
+}
+
+/// A name from a file or a folder must stay a name after the tab key, and no command.
+#[test]
+fn two_stars_stand_for_no_folder_too() {
+    let place = Workplace::new(&[
+        ("a.yml", "x: no\n"),
+        ("v/b.yml", "x: no\n"),
+        ("v/sub/c.yml", "x: no\n"),
+        (".hidden/d.yml", "x: no\n"),
+    ]);
+    let all = ["a.yml", "v/b.yml", "v/sub/c.yml"];
+    for (pattern, files) in [
+        ("**/*.yml", &all[..]),
+        ("**", &all[..]),
+        ("v/**/*.yml", &all[1..]),
+        ("v/**", &all[1..]),
+    ] {
+        let output = place.run(&["lint", "--format", "github", pattern]).output;
+        let found: Vec<_> = output
+            .lines()
+            .map(|line| line.split("file=").nth(1).unwrap().split(',').next().unwrap())
+            .collect();
+        assert_eq!(found, files, "{pattern}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_never_runs_a_completed_name() {
+    let keys = "services:\n  \"$(touch PWNED)\": 1\nhosts:\n  example.com: 2\n  \"a;touch PWNED;\": 3\n  \"*\": 4\n\
+                kind: Pod\nmetadata: {name: \"b;touch PWNED;\"}\n";
+    let place = Workplace::new(&[
+        ("e.yml", keys),
+        ("my file.yml", "a: 1\n"),
+        ("x$(touch PWNED).yml", "a: 1\n"),
+    ]);
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
+    let path = format!(
+        "{}:{}",
+        program.parent().unwrap().display(),
+        std::env::var("PATH").unwrap()
+    );
+    // the typed line, the piece of it that bash replaces, and the word that the program has to get
+    for (line, piece, expected) in [
+        ("ymlio lint x", "x", "x$(touch PWNED).yml"),
+        ("ymlio lint my", "my", "my file.yml"),
+        ("ymlio lint 'my", "my", "my file.yml"),
+        ("ymlio lint \"my", "my", "my file.yml"),
+        ("ymlio get e.yml services.", "services.", "services.\"$(touch PWNED)\""),
+        ("ymlio get e.yml hosts.ex", "hosts.ex", "hosts.\"example.com\""),
+        ("ymlio get e.yml hosts.\"ex", "ex", "hosts.\"example.com\""),
+        ("ymlio get e.yml 'hosts.a", "hosts.a", "hosts.\"a;touch PWNED;\""),
+        ("ymlio get e.yml kind --document P", "P", "Pod/b;touch PWNED;"),
+        ("ymlio split e.yml --at=ho", "ho", "--at=hosts"),
+    ] {
+        let bash = |script: &str, words: &[&str]| {
+            let ran = std::process::Command::new("bash")
+                .args(["--norc", "-c", script, "bash"])
+                .args(words)
+                .current_dir(place.path(""))
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            assert!(ran.stderr.is_empty(), "{line}: {ran:?}");
+            String::from_utf8(ran.stdout).unwrap()
+        };
+        let complete = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio); COMP_LINE=$1; COMP_POINT=${#COMP_LINE}; \
+                        _ymlio ymlio \"$2\" x 2> /dev/null; printf '%s' \"${COMPREPLY[0]}\"";
+        let mut completed = line.strip_suffix(piece).unwrap().to_string();
+        let quote = completed.chars().rev().find(|letter| "'\"".contains(*letter));
+        completed.push_str(&bash(complete, &[line, piece]));
+        // what bash does with an open quote
+        completed.extend(quote.filter(|quote| !completed.ends_with(*quote)));
+        let word = bash("eval \"set -- $1\"; printf '%s' \"${!#}\"", &[&completed]);
+        assert_eq!(word, expected, "{line} becomes {completed}");
+        assert!(!place.path("PWNED").exists(), "{line}");
+    }
+}
+
+/// Anybody who opens a pull request can add a file with such a name.
+#[cfg(unix)]
+#[test]
+fn the_action_and_the_hook_check_files_with_odd_names() {
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let action = std::fs::read_to_string(project.join("action.yml")).unwrap();
+    let step = action.split("- name: Check the files").nth(1).unwrap();
+    let lines = step.split("run: |\n").nth(1).unwrap().lines();
+    let script: Vec<&str> = lines
+        .map(|line| line.strip_prefix("        ").unwrap_or(line))
+        .collect();
+    let place = Workplace::new(&[
+        ("a.yml", "country: no\n"),
+        ("-h.yml", "a: 1\n"),
+        (".github/ci.yaml", "x: no\n"),
+        ("vendor/b.yml", "y: no\n"),
+    ]);
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
+    let path = format!(
+        "{}:{}",
+        program.parent().unwrap().display(),
+        std::env::var("PATH").unwrap()
+    );
+    for (files, exclude, ignore, code, names) in [
+        ("**/*.yml", "", "", 1, "a.yml vendor/b.yml"),
+        (".", "", "", 1, ".github/ci.yaml a.yml vendor/b.yml"),
+        (".", "vendor,.github", "", 1, "a.yml"),
+        (".", "", "boolean-word", 0, ""),
+    ] {
+        let ran = std::process::Command::new("bash")
+            .args([
+                "--noprofile",
+                "--norc",
+                "-e",
+                "-o",
+                "pipefail",
+                "-c",
+                &script.join("\n"),
+            ])
+            .envs([
+                ("FILES", files),
+                ("EXCLUDE", exclude),
+                ("IGNORE", ignore),
+                ("PATH", &path),
+            ])
+            .current_dir(place.path(""))
+            .output()
+            .unwrap();
+        let output = String::from_utf8(ran.stdout).unwrap();
+        let found: Vec<_> = output
+            .lines()
+            .map(|line| line.split("file=").nth(1).unwrap().split(',').next().unwrap())
+            .collect();
+        assert_eq!(
+            (ran.status.code(), found.join(" ")),
+            (Some(code), names.to_string()),
+            "{files}"
+        );
+    }
+    // pre-commit puts the arguments and then the names behind the entry
+    let hook = std::fs::read_to_string(project.join(".pre-commit-hooks.yaml")).unwrap();
+    assert!(hook.contains("\n  entry: ymlio lint\n  args: [--]\n"), "{hook}");
+    place.run(&["lint", "--", "-h.yml", "a.yml"]).expect(1, "a.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write \"no\" in quotes if it is a text, or false if it is a switch. (boolean-word)\n", &[]);
+}
+
+/// A repository can hold a link to a device, and reading that would never end.
+#[cfg(unix)]
+#[test]
+fn devices_and_pipes_never_block() {
+    use std::os::unix::fs::symlink;
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), ("f/c.yml", "a: 1\n")]);
+    symlink("/dev/zero", place.path("b.yml")).unwrap();
+    for name in ["Makefile", "q.yml", "r.yml"] {
+        symlink("a.yml", place.path(name)).unwrap();
+    }
+    symlink("f", place.path("folder")).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(place.path("x.yml")).status();
+    assert!(made.unwrap().success());
+    let notes = [
+        "b.yml is no usual file and left out",
+        "x.yml is no usual file and left out",
+    ];
+    place.run(&["lint", "*.yml"]).expect(0, "", &notes);
+    place
+        .run(&["get", "b.yml", "a"])
+        .expect(2, "", &["b.yml cannot be read: this is a device and no file"]);
+    let ran = place.run(&["lint", "."]);
+    ran.expect(
+        0,
+        "",
+        &["note: b.yml, folder, q.yml, r.yml are symbolic links and left out"],
+    );
+    place.run(&["set", "*.yml", "a", "2"]).expect(0, "", &notes);
+    place
+        .run(&["diff", "a.yml", "/dev/null"])
+        .expect(1, "~ the whole document: {a: 2} -> null\n", &[]);
+    place.run(&["combine", "b.yml", "a.yml", "--stdout"]).expect(
+        2,
+        "",
+        &["b.yml cannot be read: this is a device and no file"],
+    );
+}
+
+#[test]
+fn many_templates_are_named_in_one_line() {
+    let files: Vec<(String, &str)> = (0..20)
+        .map(|number| (format!("t/{number:02}.yaml"), "{{ if .x }}\na: 1\n{{ end }}\n"))
+        .collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (name.as_str(), *text)).collect();
+    let place = Workplace::new(&files);
+    let note = "20 templates are not checked, because they are no YAML before they have run: \
+                t/00.yaml, t/01.yaml, t/02.yaml and 17 more";
+    let ran = place.run(&["lint", "t"]);
+    ran.expect(0, "", &[note, "no findings in 0 files"]);
+    assert_eq!(ran.messages.lines().count(), 2, "{}", ran.messages);
+    place.run(&["lint", "t", "--exclude", "0*.yaml,1[0-8].yaml"]).expect(
+        0,
+        "",
+        &["note: t/19.yaml: template, not checked (line 2"],
     );
 }
 
@@ -461,7 +733,7 @@ fn every_example_of_the_help_works() {
         ("database.yml", "production: {port: 1}\n"),
         ("notes.txt", "x\n"),
         ("new.yml", "n: 1\n"),
-        ("conf/a.yml", "a: 1\n"),
+        ("conf/app.yml", "a: 1\n"),
         ("k8s/pod.yml", "kind: Deployment\nspec: {replicas: 1, x: 1}\n"),
         ("deployment.yml", "metadata: {name: web}\n"),
         (

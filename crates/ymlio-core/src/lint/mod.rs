@@ -14,6 +14,7 @@ use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::suggest::closest;
+use crate::template::{first_ruby_action, is_go_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use exceptions::Exceptions;
@@ -42,6 +43,8 @@ pub enum Rule {
     DuplicateKey,
     /// `*name` without `&name` before it.
     UnknownAlias,
+    /// `{{ name }}` without quotes is a map in a map.
+    TemplateBraces,
     /// A character that nobody sees.
     InvisibleCharacter,
     /// This is not YAML.
@@ -50,7 +53,7 @@ pub enum Rule {
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 11] = [
+    pub const ALL: [Rule; 12] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -60,6 +63,7 @@ impl Rule {
         Rule::LostColor,
         Rule::DuplicateKey,
         Rule::UnknownAlias,
+        Rule::TemplateBraces,
         Rule::InvisibleCharacter,
         Rule::Syntax,
     ];
@@ -76,6 +80,7 @@ impl Rule {
             Rule::LostColor => "lost-color",
             Rule::DuplicateKey => "duplicate-key",
             Rule::UnknownAlias => "unknown-alias",
+            Rule::TemplateBraces => "template-braces",
             Rule::InvisibleCharacter => "invisible-character",
             Rule::Syntax => "syntax",
         }
@@ -93,6 +98,7 @@ impl Rule {
             Rule::LostColor => "A color that is only a comment",
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
+            Rule::TemplateBraces => "{{ }} without quotes",
             Rule::InvisibleCharacter => "A character that nobody sees",
             Rule::Syntax => "This is not valid YAML",
         }
@@ -135,6 +141,10 @@ impl Rule {
             Rule::UnknownAlias => {
                 "A * at the start of a value points to an anchor (&) further up in the same document. Without the anchor \
                  the file cannot be read."
+            }
+            Rule::TemplateBraces => {
+                "YAML reads {{ name }} without quotes as a map whose key is a map. Ansible and other programs with PyYAML \
+                 cannot read the file then. Write it in quotes."
             }
             Rule::InvisibleCharacter => {
                 "Such a character is often copied from a web page or a chat. It makes a text different from what people \
@@ -239,6 +249,12 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             });
         }
     }
+    if let Some(place) = only_for_a_template(&tree) {
+        return Ok(Report {
+            findings: Vec::new(),
+            template: Some(place),
+        });
+    }
     let exceptions = Exceptions::read(&tree)?;
     let mut findings = match tree.looks_like() {
         Some(words) => vec![foreign(words)],
@@ -256,6 +272,20 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         findings,
         template: None,
     })
+}
+
+/// The first action of Helm that stands where YAML has a value, or the first mistake in a file with `<% %>`.
+fn only_for_a_template(tree: &Tree) -> Option<Place> {
+    if let Some(problem) = tree.problems().first() {
+        return problem.place.filter(|_| first_ruby_action(tree.text()).is_some());
+    }
+    if !has_marks(tree.text()) {
+        return None;
+    }
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let mut actions = roots.flat_map(|root| tree.below(root));
+    let action = actions.find(|id| tree.bare_action(*id).is_some_and(is_go_action))?;
+    Some(tree.place(tree.node(action).span.start))
 }
 
 const START: Place = Place {
@@ -318,6 +348,7 @@ struct Trap {
 
 /// A map or a list around the nodes that are visited.
 struct Open<'tree> {
+    id: NodeId,
     /// The closest key above it.
     above: Cow<'tree, str>,
     is_map: bool,
@@ -400,7 +431,8 @@ impl<'tree> Linter<'tree, '_> {
                 .any(|(key, _)| tree.node(key).kind == Kind::Scalar && tree.value(key) == "jobs")
         };
         let mut open: Vec<Open<'tree>> = Vec::new();
-        for visit in tree.walk(root) {
+        let mut walk = tree.walk(root);
+        while let Some(visit) = walk.next() {
             let id = match visit {
                 Visit::Enter(id) => id,
                 Visit::Leave(_) => {
@@ -421,6 +453,18 @@ impl<'tree> Linter<'tree, '_> {
             };
             let node = tree.node(id);
             let is_sure = node.span.end as usize <= self.sure_end;
+            if let Some(action) = tree.bare_action(id).filter(|_| is_sure) {
+                let shown = shorten(action);
+                let message = format!("{shown} without quotes is a map in a map, and many programs refuse the file.");
+                self.add(
+                    Rule::TemplateBraces,
+                    node.span,
+                    message,
+                    format!("Write \"{shown}\" in quotes."),
+                );
+                walk.leave_out(id);
+                continue;
+            }
             if node.kind == Kind::Scalar && is_sure {
                 let start = match node.style {
                     Style::Literal | Style::Folded => node.text_start,
@@ -428,12 +472,14 @@ impl<'tree> Linter<'tree, '_> {
                 };
                 let span = Span { start, ..node.span };
                 self.scalars.push(Scalar { span, is_key });
+                let list = open.last().filter(|list| !list.is_map).map(|list| list.id);
                 if !is_allowed {
-                    self.check_plain(id, &above, is_key);
+                    self.check_plain(id, &above, is_key, list);
                 }
             }
             if node.is_collection() {
                 open.push(Open {
+                    id,
                     above,
                     is_map: node.kind == Kind::Map,
                     is_workflow: id == root && has_jobs(id),
@@ -443,7 +489,7 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
-    fn check_plain(&mut self, id: NodeId, above: &str, is_key: bool) {
+    fn check_plain(&mut self, id: NodeId, above: &str, is_key: bool, list: Option<NodeId>) {
         let tree = self.tree;
         let node = tree.node(id);
         if node.style == Style::Empty && node.tag.is_none() && !is_key {
@@ -452,10 +498,18 @@ impl<'tree> Linter<'tree, '_> {
             let reading = tree.reading(id);
             if reading.needs_quotes()
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
+                && !(rule == Rule::LostZero && list.is_some_and(|list| self.has_amounts(list)))
             {
                 self.add(rule, node.span, message, fix);
             }
         }
+    }
+
+    /// True if a number in the list is certainly no version, such as 150.50.
+    fn has_amounts(&self, list: NodeId) -> bool {
+        self.tree
+            .children(list)
+            .any(|item| plain::is_amount(&self.tree.value(item)))
     }
 
     /// Looks at the comment behind an empty value.

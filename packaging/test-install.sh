@@ -6,7 +6,8 @@ set -euo pipefail
 script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
 work=$(mktemp -d)
 server=
-trap 'if [ -n "$server" ]; then kill "$server"; fi; rm -rf "$work"' EXIT
+# shellcheck disable=SC2086 # these can be two numbers
+trap 'if [ -n "$server" ]; then kill $server; fi; rm -rf "$work"' EXIT
 
 # the files of a release
 release=$work/site/good/download/v1.0.0
@@ -124,6 +125,56 @@ for pair in "Linux aarch64 linux-aarch64" "Darwin arm64 darwin-aarch64" "Darwin 
   case $target in windows-*) program=ymlio.exe ;; *) program=ymlio ;; esac
   installed "$target" "$home/.local/bin/$program"
 done
+pretend Linux x86_64
+mkdir -p "$home/.local/bin/ymlio"
+try 1 "is a folder" "a folder in the place of the program" good sh
+[ -z "$(ls -A "$home/.local/bin/ymlio")" ] || problem "something was put into that folder"
+
+# a server with https that sends everybody on to http
+if command -v openssl > /dev/null; then
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/key.pem" -out "$work/cert.pem" -days 2 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost 2> /dev/null
+  cat > "$work/tls.py" <<'PYTHON'
+import http.server, ssl, sys
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", sys.argv[2] + self.path)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(sys.argv[1] + "/cert.pem", sys.argv[1] + "/key.pem")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+print(server.server_port, flush=True)
+server.serve_forever()
+PYTHON
+  python3 "$work/tls.py" "$work" "$address" > "$work/tls-port" 2> "$work/tls.log" &
+  server="$server $!"
+  for _ in $(seq 100); do [ -s "$work/tls-port" ] && break; sleep 0.1; done
+  secure=https://localhost:$(cat "$work/tls-port")/good
+  pretend Linux x86_64
+  try 1 "could not load" "https that leads to http, with curl" good sh "YMLIO_RELEASES=$secure" "CURL_CA_BUNDLE=$work/cert.pem"
+  nothing
+  if command -v wget > /dev/null; then
+    # the same tools without curl
+    mkdir "$work/tools"
+    for tool in /usr/bin/* /bin/*; do ln -sf "$tool" "$work/tools/"; done
+    rm "$work/tools/curl"
+    printf 'ca_certificate = %s\n' "$work/cert.pem" > "$work/wgetrc"
+    try 1 "leads to an address without https" "https that leads to http, with wget" good sh \
+      "PATH=$work/fake:$work/tools" "YMLIO_RELEASES=$secure" "WGETRC=$work/wgetrc"
+    nothing
+    try 0 "ymlio 1.0.0 is now in" "with wget" good sh "PATH=$work/fake:$work/tools"
+  fi
+fi
 pretend FreeBSD amd64
 try 1 "there is no program for FreeBSD" "FreeBSD gets a clear answer" good sh
 pretend Linux riscv64

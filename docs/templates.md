@@ -80,10 +80,12 @@ error: deployment.yaml: this is a template and stays in one piece, because a cut
 
 ## Good to know
 
-- A file that is valid YAML is always read as normal YAML, also if it has `{{ }}` in some values.
+- A file that is valid YAML is read as normal YAML, also if it has `{{ }}` in some values. A value that is only `{{ name }}` without
+  quotes counts as an action there too, so `set` does not replace it by accident.
 - After every change ymlio compares all actions with the ones before. They have to be the same, word by word and in the same order.
 - `[0]` counts the items of a list as they stand in the file. With an `if` or a `range` around an item, the result of the template can
   have another number of them.
 - `ymlio combine` keeps a template as a text below `__RAW`. `ymlio split` gives it back byte for byte.
 - `ymlio lint` names templates and does not check them. `helm template . | ymlio lint -` checks what they produce.
-- An action that has no end (`}}`) and a template whose indentation only fits after it has run cannot be read.
+- An action that has no end (`}}`), a template whose indentation only fits after it has run, and templates with `<% %>` cannot be
+  read. ymlio says so and shows no possible repair, because that could break what the template produces.

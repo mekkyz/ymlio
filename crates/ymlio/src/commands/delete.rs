@@ -61,7 +61,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     for path in &words {
         steps.push(Work::Delete {
-            wanted: Wanted::path(path)?,
+            wanted: Wanted::path(call, path)?,
         });
     }
     if steps.is_empty() {

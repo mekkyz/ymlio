@@ -1070,6 +1070,8 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     let mut edits = Vec::new();
     match comma {
         Some(comma) => end = comma + 1,
+        // libyaml refuses a comma directly behind the colon of an empty value
+        None if slice(text, end.saturating_sub(1), end) == ":" => edits.push(edit(end, end, " ,")),
         None => edits.push(edit(end, end, ",")),
     }
     if has_own_line && let Some(comment) = places.comments_between(end, line_end(text, end)).first() {
@@ -1644,6 +1646,22 @@ mod tests {
                 "3",
                 false,
                 "a: [1, 2, 3,]\n",
+            ),
+            (
+                "behind an empty value",
+                "{a: 1, b:}\n",
+                "c",
+                "3",
+                false,
+                "{a: 1, b: , c: 3}\n",
+            ),
+            (
+                "behind an empty value in a list",
+                "[a:]\n",
+                "[+]",
+                "3",
+                false,
+                "[a: , 3]\n",
             ),
             (
                 "brackets over lines",

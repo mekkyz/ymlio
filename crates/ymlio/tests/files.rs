@@ -277,6 +277,196 @@ fn the_circle_of_split_change_and_combine() {
 }
 
 #[test]
+fn check_says_how_to_go_on() {
+    let compose = "services:\n  web: {a: 1}\n  db: {a: 1}\n";
+    let place = Workplace::new(&[("compose.yml", compose)]);
+    place
+        .run(&["split", "compose.yml", "--at", "services", "-o", "parts"])
+        .expect(0, "", &[]);
+    place
+        .run(&["check", "compose.yml", "parts"])
+        .expect(1, "parts/services.yml: the file is missing\nparts/db.yml: the file has no entry in compose.yml\nparts/web.yml: the file has no entry in compose.yml\n", &["tip: use the same --at, --by and --name as for the split"]);
+    place.write("parts/web.yml", "{a: 2}\n");
+    let said = [
+        "tip: ymlio combine parts --into compose.yml --at services puts the parts into compose.yml",
+        "tip: ymlio split compose.yml -o parts --force --at services writes the parts anew",
+    ];
+    place
+        .run(&["check", "compose.yml", "parts", "--at", "services"])
+        .expect(1, "parts/web.yml: ~ a: 1 -> 2\n", &said);
+    place
+        .run(&["split", "compose.yml", "-o", "parts", "--force", "--at", "services"])
+        .expect(0, "", &[]);
+    place
+        .run(&["check", "compose.yml", "parts", "--at", "services"])
+        .expect(0, "", &["compose.yml fits, 2 parts checked"]);
+}
+
+/// Only Linux has two files whose names differ in capital letters.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_part_with_another_capital_letter_is_never_ignored() {
+    let place = Workplace::new(&[("c.yml", "s:\n  web:\n    image: a\n")]);
+    place
+        .run(&["split", "c.yml", "--at", "s", "-o", "q"])
+        .expect(0, "", &[]);
+    place.write("q/WEB.yml", "image: BIG\n");
+    let said = "q/WEB.yml: differs from q/web.yml only in capital letters, rename it";
+    place
+        .run(&["check", "c.yml", "q", "--at", "s"])
+        .expect(1, &format!("{said}\n"), &["1 file in q is new"]);
+    place
+        .run(&["combine", "q", "--into", "c.yml", "--at", "s"])
+        .expect(2, "", &[said]);
+    assert_eq!(place.read("c.yml"), "s:\n  web:\n    image: a\n");
+    // the part itself has another name now
+    std::fs::remove_file(place.path("q/web.yml")).unwrap();
+    place.run(&["check", "c.yml", "q", "--at", "s"]).expect(
+        1,
+        "q/web.yml: the file is missing\nq/WEB.yml: differs from q/web.yml only in capital letters, rename it\n",
+        &[],
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_away_is_named() {
+    use std::os::unix::fs::symlink;
+    let place = Workplace::new(&[
+        ("project/a.yml", "x: 1\ny: 2\n"),
+        ("out/b.yml", "p: 1\n"),
+        ("project/in/c.yml", "p: 1\n"),
+    ]);
+    symlink("../out", place.path("project/services")).unwrap();
+    symlink("../out/b.yml", place.path("project/b.yml")).unwrap();
+    symlink("in", place.path("project/inside")).unwrap();
+    let run = |arguments: &[&str]| {
+        let output = place
+            .command(arguments)
+            .current_dir(place.path("project"))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let out = place.path("out").canonicalize().unwrap();
+    let said = run(&["split", "a.yml", "-o", "services"]);
+    assert!(
+        said.contains(&format!(
+            "note: services leads through a link to {}, the files are there",
+            out.display()
+        )),
+        "{said}"
+    );
+    let said = run(&["set", "b.yml", "p", "2"]);
+    assert!(
+        said.contains(&format!(
+            "note: b.yml leads through a link to {}/b.yml, the file is there",
+            out.display()
+        )),
+        "{said}"
+    );
+    assert!(!run(&["set", "inside/c.yml", "p", "2"]).contains("leads through a link"));
+}
+
+#[test]
+fn combine_overwrites_only_its_own_results() {
+    let place = Workplace::new(&[
+        ("conf/dev.yml", "port: 1\n"),
+        ("conf/prod.yml", "port: 2\n"),
+        ("hand.yml", "# by hand\nowner: ada # call her first\n"),
+        ("short.yml", "dev:\n  owner: ada\nprod:\n  owner: sam\n"),
+        ("notes.txt", "call the bakery\n"),
+        ("conf/index.yml", "dev:\n  owner: ada\n"),
+    ]);
+    let before = place.all();
+    for output in ["hand.yml", "short.yml", "notes.txt"] {
+        let said = format!("error: {output} exists and is not from ymlio, so it stays as it is");
+        let tip = format!("ymlio combine conf/dev.yml conf/prod.yml -o {output} --force overwrites it");
+        place
+            .run(&["combine", "conf/dev.yml", "conf/prod.yml", "-o", output])
+            .expect(2, "", &[&said, &tip]);
+        place.run(&["combine", "conf/dev.yml", "conf/prod.yml", output]).expect(
+            2,
+            "",
+            &[&said, "name the output with -o"],
+        );
+    }
+    place.run(&["combine", "conf", "-o", "conf/index.yml"]).expect(
+        2,
+        "",
+        &["conf/index.yml is the output and also one of the inputs"],
+    );
+    assert_eq!(place.all(), before);
+
+    let more: [&[&str]; 3] = [&[], &["--short-keys"], &["--documents"]];
+    for (number, more) in more.into_iter().enumerate() {
+        let output = format!("all-{number}.yml");
+        let combine = [&["combine", "conf/dev.yml", "conf/prod.yml", "-o", &output], more].concat();
+        place.run(&combine).expect(0, "", &[&format!("created {output}")]);
+        place.write("conf/dev.yml", &format!("port: 1{number}\n"));
+        let trial = place.run(&[&combine[..], &["--dry-run"]].concat());
+        assert!(
+            trial.code == 0 && trial.output.contains(&format!("port: 1{number}\n")),
+            "{}",
+            trial.messages
+        );
+        assert!(!place.read(&output).contains(&format!("port: 1{number}")));
+        place
+            .run(&combine)
+            .expect(0, "", &[&format!("changed {output} (1 line changed")]);
+    }
+    place
+        .run(&["combine", "conf/dev.yml", "conf/prod.yml", "-o", "hand.yml", "--force"])
+        .expect(0, "", &["changed hand.yml"]);
+}
+
+#[test]
+fn combine_with_one_input_says_how_to_name_the_output() {
+    let place = Workplace::new(&[("k8s/a.yml", "a: 1\n")]);
+    place.run(&["combine", "k8s", "all.yml", "--short-keys"]).expect(
+        2,
+        "",
+        &["did you mean ymlio combine k8s -o all.yml --short-keys"],
+    );
+    place
+        .run(&["combine", "k8s", "--stdout", "--dry-run"])
+        .expect(2, "", &["here none is written"]);
+    assert_eq!(place.names(), ["k8s/", "k8s/a.yml"]);
+}
+
+/// Files that version 0.1 wrote have such keys.
+#[test]
+fn the_key_of_a_text_is_the_name_of_its_file() {
+    let all = "Dockerfile:\n  __RAW: |\n    FROM alpine\nMakefile: {__IMPORT: base.mk}\napp.yml:\n  a: 1\n";
+    let place = Workplace::new(&[("all.yml", all), ("base.mk", "a:\n")]);
+    place.run(&["split", "all.yml", "-o", "out"]).expect(
+        0,
+        "",
+        &["created out/Dockerfile\ncreated out/Makefile\ncreated out/app.yml\n"],
+    );
+    place
+        .run(&["combine", "out", "--into", "all.yml"])
+        .expect(0, "", &["all.yml stays as it is"]);
+    place.run(&["combine", "out", "-o", "new.yml"]).expect(0, "", &[]);
+    assert!(
+        place
+            .read("new.yml")
+            .starts_with("Dockerfile:\n  __RAW: |\n    FROM alpine\nMakefile:\n")
+    );
+}
+
+#[test]
+fn a_short_key_never_meets_the_key_of_a_text() {
+    let place = Workplace::new(&[("two/Dockerfile", "x\n"), ("two/Dockerfile.yml", "a: 1\n")]);
+    place.run(&["combine", "two", "--stdout", "--short-keys"]).expect(
+        0,
+        "Dockerfile:\n  __RAW: |\n    x\nDockerfile.yml:\n  a: 1\n",
+        &[],
+    );
+}
+
+#[test]
 fn broken_parts_are_named_as_they_can_be_opened() {
     let place = Workplace::new(&[
         ("all.yml", "a: 1\nb: 2\n"),
@@ -530,6 +720,161 @@ fn a_stopped_split_changes_nothing() {
         return;
     }
     panic!("the program was always faster than the signal");
+}
+
+/// Kills a run in the middle of writing. The files hold `a: 1`, and the killed run wanted 777 there.
+#[cfg(test)]
+#[cfg(unix)]
+fn killed_in_the_middle(start: &[&str]) -> Workplace {
+    use std::process::Stdio;
+    for count in [300, 1200, 4800] {
+        let place = Workplace::new(&[]);
+        let name = |number| format!("v/{}f{number:04}.yml", if number % 2 == 1 { "sub/" } else { "" });
+        for number in 0..count {
+            place.write(&name(number), "a: 1 # keep\nb: 2\n");
+        }
+        let first = place.path(&name(0));
+        let mut command = place.command(start);
+        let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        while std::fs::read_to_string(&first).unwrap().starts_with("a: 1") && child.try_wait().unwrap().is_none() {
+            std::thread::yield_now();
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let is_left = place.path("v/.ymlio-unfinished").exists();
+        if is_left && place.all().values().any(|text| text.starts_with("a: 1")) {
+            return place;
+        }
+    }
+    panic!("the program was always faster than the kill");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_same_command_after_a_kill_changes_all_files() {
+    let set = ["set", "v/**/*.yml", "a", "777"];
+    let place = killed_in_the_middle(&set);
+    let ran = place.run(&set);
+    ran.expect(0, "", &["its changes are taken back: v/f0000.yml", " values in "]);
+    assert!(!ran.messages.contains("are so already"), "{}", ran.messages);
+    let all = place.all();
+    let texts: Vec<_> = all.iter().filter(|(name, _)| !name.ends_with('/')).collect();
+    assert!(
+        texts.len() >= 300 && texts.iter().all(|(_, text)| *text == "a: 777 # keep\nb: 2\n"),
+        "{texts:?}"
+    );
+
+    let place = killed_in_the_middle(&set);
+    place.run(&["set", "v/f0000.yml", "a", "777"]).expect(
+        0,
+        "",
+        &["its changes are taken back", "changed v/f0000.yml"],
+    );
+    assert!(!place.path("v/.ymlio-unfinished").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn whoever_reads_after_a_kill_hears_of_it_once() {
+    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
+    let before = place.all();
+    let note = "note: a run of ymlio was stopped in the middle of writing into v, so some files there are new";
+    for arguments in [
+        vec!["get", "v/f0000.yml", "a"],
+        vec!["lint", "v"],
+        vec!["diff", "v/f0000.yml", "v/sub/f0001.yml"],
+        vec!["paths", "v/sub/f0001.yml"],
+        vec!["set", "v/*.yml", "b", "3", "--dry-run"],
+    ] {
+        let ran = place.run(&arguments);
+        assert_eq!(ran.messages.matches(note).count(), 1, "{arguments:?}: {}", ran.messages);
+    }
+    assert_eq!(place.all(), before);
+    // the notes are one folder higher here
+    place.run(&["set", "v/sub/f0001.yml", "b", "3"]).expect(
+        0,
+        "",
+        &["its changes are taken back", "changed v/sub/f0001.yml"],
+    );
+    assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
+}
+
+/// They promise that nothing is written.
+#[cfg(unix)]
+#[test]
+fn check_and_a_trial_never_repair_a_folder() {
+    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
+    place.write("all.yml", "f0000.yml:\n  a: 1 # keep\n  b: 2\n");
+    let before = place.all();
+    let note = "a run of ymlio was stopped in the middle of writing into v, so some files there are new";
+    for arguments in [
+        vec!["check", "all.yml", "v"],
+        vec!["combine", "v", "-o", "new.yml", "--dry-run"],
+        vec!["combine", "v", "--into", "all.yml", "--dry-run"],
+    ] {
+        let ran = place.run(&arguments);
+        assert_eq!(ran.messages.matches(note).count(), 1, "{arguments:?}: {}", ran.messages);
+        assert_eq!(place.all(), before, "{arguments:?}");
+    }
+    place
+        .run(&["combine", "v", "--into", "all.yml"])
+        .expect(0, "", &["its changes are taken back"]);
+    assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
+    assert!(place.read("all.yml").starts_with("f0000.yml:\n  a: 1 # keep\n  b: 2\n"));
+}
+
+/// A repository can hold the notes of a stopped run too.
+#[test]
+fn notes_that_come_with_a_repository_change_nothing() {
+    let header = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this \
+                  folder repairs it.\nymlio run 1\nstate back   \nrun 0123456789abcdef\n";
+    // the length and the FNV-1a of "x\n"
+    let notes = format!("{header}file\t0\t-\t2:08f0de07b58d2b17\t.env\nproof 0123456789abcdef\n");
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "x\n"), (".ymlio-unfinished", &notes)]);
+    let before = place.all();
+    for arguments in [
+        vec!["set", "a.yml", "a", "2"],
+        vec!["split", "a.yml", "--name", "{key}.txt.yml"],
+    ] {
+        place.run(&arguments).expect(
+            2,
+            "",
+            &["you did not write it on this computer", "remove it and all files"],
+        );
+        assert_eq!(place.all(), before);
+    }
+    place.run(&["get", "a.yml", "a"]).expect(0, "1\n", &[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_file_among_many_is_never_called_empty() {
+    let twice = "kind: D\nspec:\n  replicas: 1\nspec:\n  replicas: 2\n";
+    let place = Workplace::new(&[("k/a.yml", "kind: D\nspec:\n  replicas: 1\n"), ("k/b.yml", twice)]);
+    let before = place.all();
+    let said = [
+        "nothing was written, because of 1 file",
+        "error: k/b.yml: the key spec is there twice, on line 2 and on line 4",
+    ];
+    place
+        .run(&["set", "k/*.yml", "spec.replicas", "3"])
+        .expect(2, "", &said);
+    place.run(&["delete", "k", "spec.replicas"]).expect(2, "", &said);
+    place.write("k/b.yml", &twice.replacen("spec", "kind", 1));
+    place
+        .run(&["set", "k", "spec.replicas", "3", "--where", "kind=D"])
+        .expect(
+            2,
+            "",
+            &["error: k/b.yml: the key kind is there twice, on line 1 and on line 2"],
+        );
+    place.write("k/b.yml", twice);
+    assert_eq!(place.all(), before);
+    let items = "l: [{n: w, v: 1}]\n---\nl: [{n: w, v: 1}, {n: w, v: 2}]\n";
+    place.write("k/c.yml", items);
+    place
+        .run(&["set", "k/c.yml", "l[n=w].v", "3", "--all-documents"])
+        .expect(2, "", &["2 items have this n"]);
 }
 
 /// Whoever reads a folder first takes back what a killed run has left there.

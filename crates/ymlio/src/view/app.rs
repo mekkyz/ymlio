@@ -73,6 +73,8 @@ pub(super) struct View<S: Surface> {
     pub(super) surface: S,
     pub(super) options: Options,
     pub(super) is_over: bool,
+    /// The size of the window.
+    size: (u16, u16),
 }
 
 /// What `Mode::Broken` asks for next.
@@ -100,12 +102,16 @@ impl<S: Surface> View<S> {
             surface,
             options,
             is_over: false,
+            size: SMALLEST,
         }
     }
 
     /// Says at the start what nobody would expect.
     pub(super) fn welcome(&mut self) {
-        if self.session.outline.problem.is_none() {
+        if !self.session.can_save() {
+            let text = "this came from standard input and cannot be saved, s shows the changes as a command";
+            self.session.say(Tone::Warning, text);
+        } else if self.session.outline.problem.is_none() && self.session.message.is_none() {
             let text = "changes are only here until s saves them, a closed terminal loses them";
             self.session.say(Tone::Information, text);
         }
@@ -162,9 +168,26 @@ impl<S: Surface> View<S> {
 
     pub(super) fn take(&mut self, event: Event) {
         match event {
+            Event::Resize(width, height) => self.size = (width, height),
+            Event::Mouse(_) | Event::Paste(_) if self.is_too_small() => {}
             Event::Key(key) if key.kind != KeyEventKind::Release => self.press(key),
             Event::Mouse(mouse) => self.take_mouse(mouse),
             Event::Paste(text) => self.paste(&text),
+            _ => {}
+        }
+    }
+
+    fn is_too_small(&self) -> bool {
+        self.size.0 < SMALLEST.0 || self.size.1 < SMALLEST.1
+    }
+
+    /// Nobody sees what a key does here, so only leaving works.
+    fn press_too_small(&mut self, key: KeyEvent) {
+        match (key.code, &self.mode) {
+            (KeyCode::Char('x'), Mode::Leave) => self.is_over = true,
+            (KeyCode::Esc, Mode::Leave) => self.mode = Mode::Look,
+            (KeyCode::Char('q'), Mode::Look) if self.session.is_changed() => self.mode = Mode::Leave,
+            (KeyCode::Char('q'), Mode::Look) => self.is_over = true,
             _ => {}
         }
     }
@@ -179,17 +202,24 @@ impl<S: Surface> View<S> {
             layout,
             theme,
             surface,
+            size,
             ..
         } = self;
+        layout.rest = (0, 0);
+        let mut has_cursor = false;
         surface.draw(&mut |frame: &mut Frame| {
             let area = frame.area();
             let (width, height) = (area.width, area.height);
+            *size = (width, height);
             let mut pen = Pen {
                 buffer: frame.buffer_mut(),
             };
             let cursor = if width < SMALLEST.0 || height < SMALLEST.1 {
                 pen.put(0, 0, width, "this window is too small,", theme.warning);
                 pen.put(0, 1, width, "40 columns and 8 lines are needed", theme.base);
+                if matches!(mode, Mode::Leave) {
+                    pen.put(0, 2, width, "not saved: x leaves, esc stays", theme.warning);
+                }
                 None
             } else {
                 match mode {
@@ -200,10 +230,13 @@ impl<S: Surface> View<S> {
                     _ => super::look::draw(&mut pen, theme, layout, session, mode, (width, height)),
                 }
             };
+            theme.make_readable(frame.buffer_mut());
+            has_cursor = cursor.is_some();
             if let Some(cursor) = cursor {
                 frame.set_cursor_position(cursor);
             }
-        })
+        })?;
+        if has_cursor { Ok(()) } else { surface.rest(layout.rest) }
     }
 
     /// Says what takes a moment, but only if the text is so long that somebody notices it.
@@ -240,6 +273,14 @@ impl<S: Surface> View<S> {
                 self.is_over = true;
             }
             return;
+        }
+        if self.is_too_small() {
+            return self.press_too_small(key);
+        }
+        if has_ctrl && key.code == KeyCode::Char('l') {
+            let result = self.surface.forget();
+            let result = result.map_err(|error| Problem::new("terminal", format!("this cannot be drawn: {error}"), ""));
+            return self.report(result);
         }
         match std::mem::replace(&mut self.mode, Mode::Look) {
             Mode::Look => self.press_look(key),
@@ -316,7 +357,12 @@ impl<S: Surface> View<S> {
             KeyCode::PageUp => self.session.move_by(-page),
             KeyCode::Home | KeyCode::Char('g') => self.session.move_by(isize::MIN),
             KeyCode::End | KeyCode::Char('G') => self.session.move_by(isize::MAX),
-            KeyCode::Tab | KeyCode::BackTab => self.session.change_side(),
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.session.change_side();
+                if self.session.focus == Focus::Tree {
+                    self.layout.text_left = 0;
+                }
+            }
             KeyCode::Right if !is_tree => self.layout.scroll_sideways(4),
             KeyCode::Left if !is_tree => self.layout.scroll_sideways(-4),
             KeyCode::Right => self.go_in(),
@@ -384,6 +430,9 @@ impl<S: Surface> View<S> {
     }
 
     fn go_to_match(&mut self, is_down: bool) {
+        if !self.session.found_lines.is_empty() {
+            return self.session.go_to_found_line(is_down);
+        }
         let found = self.session.found.clone();
         self.session.go_to_next(&found, is_down, "match");
         if !found.is_empty() {
@@ -660,16 +709,27 @@ impl<S: Surface> View<S> {
             Edited::Part(_, text) => (text.clone(), 1),
             Edited::Whole => (self.session.outline.text.clone(), self.session.line + 1),
         };
-        let text = match self.surface.edit(&text, line) {
-            Ok(text) => text,
+        let given = text;
+        let (text, problem) = match self.surface.edit(&given, line) {
+            Ok(edited) => edited,
             Err(problem) => return self.session.say_problem(&problem),
         };
-        match edited {
-            Edited::Whole => match self.session.commit_text(text) {
-                Ok(is_new) => self.session.say_state(is_new),
-                Err(problem) => self.session.say_problem(&problem),
+        let is_saved = !text.is_empty() && text != given;
+        match (edited, problem) {
+            (_, Some(problem)) if !is_saved => {
+                let message = format!("{}, nothing changed", problem.message);
+                self.session.say(Tone::Bad, message);
+            }
+            (Edited::Whole, problem) => match (self.session.commit_text(text), problem) {
+                (Ok(_), Some(problem)) => {
+                    let message = format!("{}. The text that you saved is here, u takes it back", problem.message);
+                    self.session.say(Tone::Warning, message);
+                }
+                (Ok(is_new), None) => self.session.say_state(is_new),
+                (Err(problem), _) => self.session.say_problem(&problem),
             },
-            Edited::Part(target, _) => {
+            (Edited::Part(target, _), Some(problem)) => self.mode = Mode::Broken { target, text, problem },
+            (Edited::Part(target, _), None) => {
                 if let Err(problem) = self.session.replace_part(&target, text.clone()) {
                     self.mode = Mode::Broken { target, text, problem };
                 }
@@ -707,7 +767,7 @@ impl<S: Surface> View<S> {
                 return;
             }
             KeyCode::Char('y') => match review.commands.clone() {
-                Some(commands) => self.copy(&commands.join("\n"), "the command is in the clipboard".into()),
+                Some(commands) => self.copy(&commands.join("\n"), format!("the command {SENT}")),
                 None => self
                     .session
                     .say(Tone::Information, "there is no command for these changes"),
@@ -721,7 +781,7 @@ impl<S: Surface> View<S> {
         let Some(path) = self.session.here.and_then(|here| self.session.outline.path(here)) else {
             return self.session.say(Tone::Information, "no path leads here");
         };
-        self.copy(&path.to_string(), format!("the path {path} is in the clipboard"));
+        self.copy(&path.to_string(), format!("the path {path} {SENT}"));
     }
 
     fn copy_value(&mut self) {
@@ -741,7 +801,7 @@ impl<S: Surface> View<S> {
             0 | 1 => String::new(),
             count => format!(", {count} lines"),
         };
-        self.copy(&value, format!("the value is in the clipboard{lines}"));
+        self.copy(&value, format!("the value {SENT}{lines}"));
     }
 
     /// Takes a text that was pasted. It is never read as keys.
@@ -778,4 +838,6 @@ impl<S: Surface> View<S> {
     }
 }
 
+/// A terminal can refuse it without a word.
+pub(super) const SENT: &str = "is sent to the clipboard of the terminal";
 pub(super) const CHECKING: &str = "checking that nothing else changes …";

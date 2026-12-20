@@ -907,9 +907,25 @@ impl<'run> Walk<'run> {
         let changed = self.repository.changed_files(parent, commit)?;
         let mut best: Option<(Side, Match, Back)> = None;
         let mut missing = Vec::new();
+        let mut asked = 0;
+        // the file that brings the most values along, also if a smaller one is more alike
+        let score = |matching: &Match| (matching.same, std::cmp::Reverse(matching.of));
         for file in changed.iter() {
-            if file.old.is_none() || file.new.is_some() || !may_be_yaml(&file.name, &name) {
+            let (Some(id), None, true) = (&file.old, &file.new, may_be_yaml(&file.name, &name)) else {
                 continue;
+            };
+            // git needs a moment for the history of each file, so most are only compared
+            if let Version::Readable(old) = self.repository.version_of(id, self.names, self.reading)? {
+                let matching = compare_files(new, &old, self.reading.hasher, self.names);
+                let is_better =
+                    |matching: &Match| best.as_ref().is_none_or(|(_, best, _)| score(matching) > score(best));
+                if !matching.is_some_and(|matching| is_better(&matching)) {
+                    continue;
+                }
+            }
+            asked += 1;
+            if asked > MOST_FILES {
+                break;
             }
             let number = self.repository.add_file(&file.name);
             let start = self.before(number, commit, parent)?;
@@ -925,8 +941,6 @@ impl<'run> Walk<'run> {
             let Some(matching) = compare_files(new, &old, self.reading.hasher, self.names) else {
                 continue;
             };
-            // the file that brings the most values along, also if a smaller one is more alike
-            let score = |matching: &Match| (matching.same, std::cmp::Reverse(matching.of));
             if best.as_ref().is_none_or(|(_, best, _)| score(&matching) > score(best)) {
                 let side = Side {
                     older_name: Some(OlderName {

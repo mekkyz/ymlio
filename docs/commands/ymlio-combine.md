@@ -23,8 +23,9 @@ same in a part stay as they are. New files in DIR are added at the end. What is
 in DIR counts, also if FILE was changed since the split. Every replaced part is
 named, and --dry-run shows the lines.
 
-Without -o, --stdout and --into the last name is the file to write. It is only
-overwritten if ymlio wrote it, or with --force.
+Without -o, --stdout and --into the last of three or more names is the file to
+write. An older result of ymlio is overwritten, any other file only with --force.
+--dry-run shows the changed lines, also with -o.
 ```
 
 ## Examples
@@ -37,7 +38,7 @@ ymlio combine app.yml database.yml all.yml       the last name is the output
 ymlio combine conf -o all.yml                    everything in the folder conf
 ymlio combine conf -o all.yml --short-keys       the keys are app and database
 ymlio combine new.yml -o all.yml --extend        add one more file at the end
-ymlio combine k8s --documents -o k8s.yml         one stream with --- in it
+ymlio combine k8s --documents -o stream.yml      one stream with --- in it
 ymlio combine k8s --documents --stdout | kubectl apply -f -
 ```
 
@@ -51,10 +52,9 @@ ymlio combine k8s --documents --stdout | kubectl apply -f -
       --documents          Write a stream with --- between the files,
                            without their names
       --short-keys         Leave .yml out of the keys
-  -f, --force              Overwrite the last name, also if it is not from
-                           ymlio
+  -f, --force              Overwrite the file, also if it is not from ymlio
       --delete             With --into: remove the entries whose file is gone
-  -n, --dry-run            With --into: show the changed lines, write nothing
+  -n, --dry-run            Show the changed lines, write nothing
       --at <PATH>          Take apart the map or the list at this path,
                            such as services
       --by <key|document>  What becomes a file, by itself it is documents if

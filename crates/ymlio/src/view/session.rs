@@ -1,5 +1,6 @@
 //! What the view knows and can do, without drawing anything.
 
+use super::again;
 use super::area::{Area, find_place};
 use super::engine::{Action, Answer, Change, Draft, Engine, Question, Reading};
 use super::field::Field;
@@ -14,7 +15,7 @@ use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::suggest::closest;
 use ymlio_core::why::Why;
-use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Repair, Result, Step, parse, same_value};
+use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Repair, Result, Step, Tree, parse, same_value};
 
 /// From this size on a text takes so long that nobody should wait for what can come later.
 const LONG: usize = if cfg!(test) { 20_000 } else { 300_000 };
@@ -85,8 +86,10 @@ pub(super) struct Session {
     file: Option<PathBuf>,
     pub(super) name: String,
     stamp: Option<Stamp>,
-    /// The text as it is in the file.
+    /// The text as it is in the file, empty if the file is gone.
     pub(super) saved: String,
+    /// What the file held before somebody removed it.
+    gone: Option<String>,
     pub(super) outline: Outline,
     pub(super) difference: Difference,
     pub(super) engine: Engine,
@@ -102,6 +105,8 @@ pub(super) struct Session {
 
     pub(super) words: Vec<String>,
     pub(super) found: Vec<EntryId>,
+    /// The same in a file with nothing but comments.
+    pub(super) found_lines: Vec<usize>,
     /// The tree only shows what was found.
     is_finding: bool,
 
@@ -143,6 +148,7 @@ impl Session {
             file,
             name,
             saved: text.clone(),
+            gone: None,
             outline: Outline::default(),
             difference: Difference::default(),
             engine: Engine::start(text),
@@ -154,6 +160,7 @@ impl Session {
             focus: Focus::Tree,
             words: Vec::new(),
             found: Vec::new(),
+            found_lines: Vec::new(),
             is_finding: false,
             done: Vec::new(),
             undone: Vec::new(),
@@ -374,6 +381,7 @@ impl Session {
         self.line = self.line.min(self.outline.line_count().saturating_sub(1));
         self.here = self.here.filter(|here| *here < self.outline.entries.len());
         self.found = search::find(&self.outline, &self.words).entries;
+        self.found_lines = self.lines_with_words();
         self.refresh();
     }
 
@@ -421,7 +429,25 @@ impl Session {
     }
 
     pub(super) fn is_changed(&self) -> bool {
-        self.saved != self.outline.text
+        self.is_gone() || self.saved != self.outline.text
+    }
+
+    /// True if somebody has removed the file.
+    pub(super) fn is_gone(&self) -> bool {
+        self.gone.is_some()
+    }
+
+    /// False for a text from standard input.
+    pub(super) fn can_save(&self) -> bool {
+        self.file.is_some()
+    }
+
+    /// Waits until all traps are known, for somebody who reads line by line.
+    pub(super) fn wait_for_traps(&mut self) {
+        while self.waits_for_traps {
+            let Ok(answer) = self.engine.wait() else { return };
+            self.take(answer);
+        }
     }
 
     pub(super) fn has_steps(&self) -> bool {
@@ -594,11 +620,46 @@ impl Session {
 
     pub(super) fn find(&mut self, typed: &str) {
         self.words = search::words_of(typed);
-        let found = search::find(&self.outline, &self.words);
+        let mut found = search::find(&self.outline, &self.words);
+        self.found_lines = self.lines_with_words();
+        let has_capitals = typed.chars().any(char::is_uppercase);
+        if has_capitals && found.entries.is_empty() && self.found_lines.is_empty() {
+            // the word may be there in another form
+            self.words = search::words_of(&typed.to_lowercase());
+            found = search::find(&self.outline, &self.words);
+            self.found_lines = self.lines_with_words();
+        }
         self.found = found.entries;
+        if let Some(line) = self.found_lines.first() {
+            self.go_to_line(*line);
+        }
         self.refresh();
         if let Some(first) = found.first {
             self.go_to_row(self.rows.binary_search(&first).unwrap_or(0));
+        }
+    }
+
+    fn lines_with_words(&self) -> Vec<usize> {
+        if !self.outline.entries.is_empty() || self.words.is_empty() {
+            return Vec::new();
+        }
+        let has_all = |line: &usize| {
+            self.words
+                .iter()
+                .all(|word| search::has(self.outline.line(*line), word))
+        };
+        (0..self.outline.line_count()).filter(has_all).collect()
+    }
+
+    pub(super) fn go_to_found_line(&mut self, is_down: bool) {
+        let lines = &self.found_lines;
+        let next = if is_down {
+            lines.iter().find(|line| **line > self.line).or(lines.first())
+        } else {
+            lines.iter().rfind(|line| **line < self.line).or(lines.last())
+        };
+        if let Some(line) = next {
+            self.go_to_line(*line);
         }
     }
 
@@ -615,6 +676,7 @@ impl Session {
         self.is_finding = false;
         self.words.clear();
         self.found.clear();
+        self.found_lines.clear();
         self.refresh();
     }
 
@@ -1119,10 +1181,12 @@ impl Session {
         self.go_to_text(text, &step)?;
         let name = name_of(&step);
         self.undone.push(step);
-        self.say(
-            Tone::Information,
-            format!("{name} is as it was before{}", left(self.done.len())),
-        );
+        let end = if self.done.is_empty() && self.is_changed() {
+            ", but different from the saved file, s writes it".into()
+        } else {
+            left(self.done.len())
+        };
+        self.say(Tone::Information, format!("{name} is as it was before{end}"));
         Ok(())
     }
 
@@ -1154,6 +1218,9 @@ impl Session {
 
     /// The changes since the file was written, as commands for a script. `None` if a command cannot do the same.
     pub(super) fn commands(&mut self) -> Option<Vec<String>> {
+        if self.is_gone() {
+            return None;
+        }
         let steps = self.done.get(self.written?..)?;
         let mut changes: Vec<Change> = steps.iter().map(|step| step.change.clone()).collect::<Option<_>>()?;
         if let Some(short) = without_repeats(&changes) {
@@ -1167,7 +1234,12 @@ impl Session {
             }
         }
         let has_documents = self.outline.has_several_documents();
-        Some(super::commands::for_changes(&self.name, &changes, has_documents))
+        let name = self.can_save().then_some(self.name.as_str());
+        let commands = super::commands::for_changes(name, &changes, has_documents);
+        // standard input can only be read once, and no editor can open it
+        let is_possible =
+            self.can_save() || commands.len() == 1 && !commands.iter().any(|one| one.starts_with("ymlio edit"));
+        is_possible.then_some(commands)
     }
 
     // ---- the file
@@ -1175,7 +1247,7 @@ impl Session {
     /// Writes the file, but never over a file that somebody else has changed.
     pub(super) fn save(&mut self) -> Result<Saved> {
         let Some(file) = self.file.clone() else {
-            let hint = "y in this view copies a path, Y a value";
+            let hint = "y copies the command that makes the same change";
             return Err(Problem::new(
                 "no-file",
                 "this came from standard input, there is no file to write",
@@ -1199,6 +1271,7 @@ impl Session {
         let content = self.outline.text.clone().into_bytes();
         let outcome = undisturbed(|| files::write_file(&file, content, made_from, &options)).map_err(one_problem)?;
         let summary = std::mem::take(&mut self.difference.summary);
+        self.gone = None;
         self.saved.clone_from(&self.outline.text);
         self.stamp = stamp_of(&file);
         self.written = Some(self.done.len());
@@ -1222,13 +1295,23 @@ impl Session {
         }
         self.stamp = stamp;
         if stamp.is_none() {
+            self.gone.get_or_insert(std::mem::take(&mut self.saved));
+            self.difference = difference(&self.saved, &self.outline.text);
             self.say(Tone::Warning, "the file is gone, s writes it again");
             return true;
         }
         let Some(text) = read_text(&file) else { return false };
+        let was_gone = self.gone.is_some();
+        if let Some(saved) = self.gone.take() {
+            self.saved = saved;
+            self.difference = difference(&self.saved, &self.outline.text);
+        }
         if text == self.saved {
             self.is_changed_outside = false;
-            return false;
+            if was_gone {
+                self.say(Tone::Information, "the file is there again, and it is the same");
+            }
+            return was_gone;
         }
         if self.is_changed() || !is_looking {
             self.is_changed_outside = true;
@@ -1265,9 +1348,8 @@ impl Session {
         let text = String::from_utf8(files::read_file(&file)?)
             .map_err(|_| Problem::new("unreadable", "the new file is not UTF-8 text", ""))?;
         let steps = self.written.and_then(|written| self.done.get(written..));
-        let changes: Option<Vec<Change>> =
-            steps.and_then(|steps| steps.iter().map(|step| step.change.clone()).collect());
-        let Some(changes) = changes else {
+        let steps = steps.filter(|steps| steps.iter().all(|step| step.change.is_some()));
+        let Some(steps) = steps.map(<[Done]>::to_vec) else {
             let hint = "nothing is written, your text is still here";
             return Err(Problem::new(
                 "whole-text",
@@ -1275,13 +1357,12 @@ impl Session {
                 hint,
             ));
         };
-        let before = Outline::new(&parse(&self.saved));
         let own = (std::mem::take(&mut self.saved), self.outline.text.clone());
         let (done, undone) = (std::mem::take(&mut self.done), std::mem::take(&mut self.undone));
         let written = self.written.replace(0);
         self.saved.clone_from(&text);
-        let count = changes.len();
-        match self.take_text(text).and_then(|()| self.make_again(&before, changes)) {
+        let count = steps.len();
+        match self.take_text(text).and_then(|()| self.make_again(&own.0, steps)) {
             Ok(both) => {
                 self.is_changed_outside = false;
                 self.stamp = stamp_of(&file);
@@ -1306,28 +1387,39 @@ impl Session {
         }
     }
 
-    /// Makes changes in a text of somebody else. Returns the paths that somebody else has changed too.
-    fn make_again(&mut self, before: &Outline, changes: Vec<Change>) -> Result<Vec<String>> {
-        let now = Outline::new(&parse(&self.outline.text));
-        let value = |outline: &Outline, change: &Change| {
-            let entry = outline.entry(outline.find(change.document, &change.path)?);
-            outline.text.get(entry.value.clone()).map(String::from)
-        };
+    /// Makes the own steps in a text of somebody else. Returns the paths that somebody else has changed too.
+    fn make_again(&mut self, saved: &str, steps: Vec<Done>) -> Result<Vec<String>> {
+        let mut own = saved.to_string();
         let mut both = Vec::new();
-        for change in &changes {
-            let is_own = value(before, change) == value(&now, change);
-            if !is_own && !both.contains(&change.path.to_string()) {
-                both.push(change.path.to_string());
+        for step in steps {
+            let Some(change) = step.change else { continue };
+            let (place, is_changed_by_both) = {
+                let (old, new) = (parse(&own), parse(&self.outline.text));
+                let place = again::place_in_new(&old, &new, change.document, &change.path);
+                let value = |tree: &Tree, document: usize, path: &Path| {
+                    let found = tree.find(document, path).ok()?;
+                    Some(tree.raw(tree.node(found.value).outer()).to_string())
+                };
+                let before = value(&old, change.document, &change.path);
+                let now = place.as_ref().and_then(|(document, path)| value(&new, *document, path));
+                (place, before != now)
+            };
+            let Some((document, path)) = place else {
+                let message = format!("{} cannot be found for certain in the new file", change.path);
+                return Err(Problem::new("unclear-place", message, ""));
+            };
+            if is_changed_by_both && !both.contains(&path.to_string()) {
+                both.push(path.to_string());
             }
-        }
-        for change in changes {
             if let Action::Edit { before, .. } = &change.action
-                && self.edit_text(change.document, &change.path)? != *before
+                && self.edit_text(document, &path)? != *before
             {
-                let message = format!("{} was changed by both", change.path);
+                let message = format!("{path} was changed by both");
                 return Err(Problem::new("changed-by-both", message, ""));
             }
-            self.commit(change)?;
+            let action = change.action;
+            self.commit(Change { document, path, action })?;
+            own = exchange(&own, step.at, &step.old, &step.new);
         }
         Ok(both)
     }

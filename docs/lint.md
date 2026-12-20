@@ -12,6 +12,7 @@ column, says what happens and how to fix it, and ends with the name of its rule.
 - [lost-color](#lost-color)
 - [duplicate-key](#duplicate-key)
 - [unknown-alias](#unknown-alias)
+- [template-braces](#template-braces)
 - [invisible-character](#invisible-character)
 - [syntax](#syntax)
 - [Exceptions](#exceptions)
@@ -123,7 +124,7 @@ rounded-number.yml:1:10: JavaScript and other programs that round large numbers 
 1 finding in 1 file
 ```
 
-Write `account: "12345678901234567890"` if it is an id.
+Write `account: "12345678901234567890"` if it is an id. A number that looks the same after rounding is not reported.
 
 ## lost-color
 
@@ -179,6 +180,24 @@ unknown-alias.yml:1:7: There is no anchor &.example.com above *.example.com in t
 
 Write `host: "*.example.com"`.
 
+## template-braces
+
+`{{ name }}` without quotes, the best known mistake in Ansible files. YAML reads it as a map whose key is a map.
+
+<!-- file: template-braces.yml -->
+```yaml
+image: {{ image }}
+```
+
+```console
+$ ymlio lint template-braces.yml
+template-braces.yml:1:8: {{ image }} without quotes is a map in a map, and many programs refuse the file. Write "{{ image }}" in quotes. (template-braces)
+1 finding in 1 file
+```
+
+Write `image: "{{ image }}"`. A file with an action of Helm in this place, such as `{{ .Values.image }}`, is a
+[template](#templates).
+
 ## invisible-character
 
 Characters that nobody sees, often copied from a web page or a chat. In this file there is one between `ad` and `min`.
@@ -194,7 +213,8 @@ invisible-character.yml:1:9: The invisible character U+200B (zero width space) i
 1 finding in 1 file
 ```
 
-Delete the character. Places where a language or an emoji needs such a character are not reported.
+Delete the character. Places where a language or an emoji needs such a character are not reported. If the same one is several times
+in a value, there is one finding with the number.
 
 ## syntax
 
@@ -222,7 +242,7 @@ Write `title: "Note: read this"`.
 
 ymlio tries repairs and shows the best one. It is called possible because nobody but you knows what was meant: in real
 questions from the web it was at the right place in about 8 of 10 cases, and exactly what was meant in about 6 of 10. So it is never
-written by itself. In the [interactive view](view.md), `r` takes it over and `u` takes it back.
+written by itself, and a template gets none. In the [interactive view](view.md), `r` takes it over and `u` takes it back.
 
 A text that is no YAML at all, such as a log, gets a sentence that says so and no repair. Above 8 MB no repair is looked for.
 
@@ -260,9 +280,20 @@ $ ymlio lint --ignore boolean-word playbook.yml
 no findings in 1 file
 ```
 
+`--exclude` leaves out files and folders by their name, by a pattern or by a path with a `/`:
+
+<!-- run
+mkdir -p conf/vendor && printf 'port: 80\n' > conf/app.yml && printf 'a: no\n' > conf/vendor/other.yml
+-->
+```console
+$ ymlio lint --exclude vendor,'*.tmpl.yml' conf
+no findings in 1 file
+```
+
 ## Templates
 
-A template of Helm or Jinja is not YAML before the template has run. ymlio names such files and does not check them:
+A template of Helm, Jinja or Ruby on Rails (`<% %>`) is not YAML before the template has run. ymlio names such files and does not
+check them:
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -277,7 +308,7 @@ note: deployment.yaml: template, not checked (line 1 is no YAML before the templ
 no findings in 0 files
 ```
 
-Check what the template produces: `helm template . | ymlio lint -`
+Check what the template produces: `helm template . | ymlio lint -`. With more than three templates there is one line for all.
 
 In a file that is no template, for example an Ansible playbook, this note means that quotes are missing around a value that starts
-with `{{`.
+with `{{` and goes on behind the `}}`.

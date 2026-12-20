@@ -285,7 +285,9 @@ fn mentioned_commands_and_flags_exist() {
                 };
                 let flags_of = |text: &str| -> BTreeSet<String> {
                     let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '-');
-                    words.filter(|word| word.starts_with("--")).map(String::from).collect()
+                    // a -- alone only ends the flags
+                    let is_flag = |word: &&str| word.starts_with("--") && word.len() > 2;
+                    words.filter(is_flag).map(String::from).collect()
                 };
                 let known = flags_of(&help);
                 for flag in flags_of(call) {

@@ -403,9 +403,11 @@ fn broken_files_name_their_line() {
             "Nothing was written.\n",
         ],
     );
-    place
-        .run(&["get", "chart.yaml", "a"])
-        .expect(2, "", &["chart.yaml:4: ", "possible repair: "]);
+    place.run(&["get", "chart.yaml", "a"]).expect(
+        2,
+        "",
+        &["chart.yaml:4: this template cannot be read", "so no repair is shown"],
+    );
     std::fs::write(place.path("wide.yml"), b"\xff\xfea\x00").unwrap();
     std::fs::write(place.path("image.png"), b"a\n\x89PNG").unwrap();
     place
@@ -416,6 +418,21 @@ fn broken_files_name_their_line() {
         "",
         &["image.png: this is not UTF-8 text, the byte 0x89 is not UTF-8 in line 2"],
     );
+}
+
+/// The file with the mistake is the one to open.
+#[test]
+fn a_broken_patch_is_explained_under_its_own_name() {
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), ("patch.yml", "- op: remove\n  path: \"/a\n")]);
+    place.run(&["patch", "a.yml", "patch.yml"]).expect(
+        2,
+        "",
+        &[
+            "error: patch.yml:2: the quote \" that opens here is never closed",
+            "possible repair: ",
+        ],
+    );
+    assert_eq!(place.read("a.yml"), "a: 1\n");
 }
 
 #[cfg(test)]
@@ -490,6 +507,33 @@ mod editing {
         );
         assert_eq!(place.read("compose.yml"), format!("{COMPOSE}# other\n"));
         assert_eq!(place.read("compose.yml.edited"), "'caddy:1.25' # the page\n");
+    }
+
+    /// As after `:w` and `:cq` in vi, or if the editor crashes.
+    #[test]
+    fn a_saved_text_is_kept_if_the_editor_fails() {
+        let place = editing("perl -pi -e s/nginx/caddy/ \"$1\"; exit 1");
+        let said = [
+            "ended with an error (exit status 1), compose.yml stays as it is, your text is in compose.yml.edited",
+            "tip: EDITOR='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
+        ];
+        place.run(&["edit", "compose.yml", "services.web"]).expect(2, "", &said);
+        assert_eq!(place.read("compose.yml"), COMPOSE);
+        assert!(
+            place
+                .read("compose.yml.edited")
+                .starts_with("image: 'caddy:1.25' # the page\n")
+        );
+        let mut again = place.command(&["edit", "compose.yml", "services.web"]);
+        assert!(
+            again
+                .env("EDITOR", "cp compose.yml.edited")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(place.read("compose.yml"), COMPOSE.replace("nginx", "caddy"));
     }
 
     #[test]
