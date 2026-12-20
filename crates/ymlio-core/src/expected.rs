@@ -2,6 +2,7 @@
 
 use crate::change::{Edit, apply};
 use crate::entries::{Places, is_gap};
+use crate::lines::line_end;
 use crate::parser::template::find_actions;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
@@ -302,7 +303,7 @@ impl<'a> Expected<'a> {
                     entry.mark.unwrap_or(outer.start as usize)
                 }
             });
-            let line_end = crate::lines::line_end(places.text, outer.end as usize);
+            let line_end = line_end(places.text, outer.end as usize);
             let beside = places.comments_between(outer.end as usize, line_end).last();
             let end = beside.map_or(outer.end, |comment| comment.span.end);
             areas.push(Span::new(start, end as usize));

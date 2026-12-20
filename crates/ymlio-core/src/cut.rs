@@ -3,16 +3,18 @@
 use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places, is_gap};
 use crate::expected::{Aliases, Checked, Expected, Item, Source};
-use crate::find::{Found, plural};
+use crate::find::Found;
 use crate::lines::{
-    blanks_before, count_spaces, is_blank_line, is_line_start, is_mark, line_end, line_start_of_text, lines, move_left,
-    next_line, removable, skip_blanks, slice,
+    blanks_before, count_spaces, is_blank_line, is_first_on_line, is_line_start, is_mark, line_end, line_start_of_text,
+    lines, move_left, next_line, removable, skip_blanks, slice, without_break,
 };
-use crate::path::{Path, Step};
+use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, edit};
-use crate::text::{Span, break_length, excerpt, on_one_line};
+use crate::template;
+use crate::text::{Span, break_length};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
+use crate::value::expand_tag;
 use crate::write::{independent_tag, parse_plain};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -203,7 +205,7 @@ impl<'t> Places<'t> {
             let end = comments
                 .last()
                 .map_or(self.end(value), |last| self.end(value).max(last.span.end as usize));
-            let is_full_line = crate::lines::is_first_on_line(self.text, start);
+            let is_full_line = is_first_on_line(self.text, start);
             let line = line_start_of_text(self.text, start);
             let has_tab = slice(self.text, line, start).contains('\t');
             let start = if is_full_line && !has_tab { line } else { start };
@@ -396,7 +398,7 @@ impl<'t> Places<'t> {
     fn is_in_value(&self, at: usize) -> bool {
         let tokens = self.tree.tokens();
         let token = tokens.get(tokens.partition_point(|token| token.span.end as usize <= at));
-        token.is_some_and(|token| token.kind != crate::tree::TokenKind::DocumentStart)
+        token.is_some_and(|token| token.kind != TokenKind::DocumentStart)
     }
 
     /// Tags that need a `%TAG` line, with a form that works without one.
@@ -417,7 +419,7 @@ impl<'t> Places<'t> {
         let written = nodes.filter_map(|id| {
             let span = self.node(id).tag.filter(|span| area.contains(*span))?;
             let tag = self.tree.explicit_tag(id)?;
-            let is_known = crate::value::expand_tag(self.tree.raw(span), &[]).as_deref() == Some(&tag);
+            let is_known = expand_tag(self.tree.raw(span), &[]).as_deref() == Some(&tag);
             (!is_known).then(|| (span, independent_tag(&tag)))
         });
         written.collect()
@@ -465,7 +467,7 @@ impl<'t> Pieces<'t> {
         for (index, piece) in self.list.iter().enumerate() {
             text.push_str(&piece.line);
             let source = places.tree.raw(piece.source);
-            let length = source.len() - crate::lines::without_break(source).len();
+            let length = source.len() - without_break(source).len();
             let own_break = source.get(source.len() - length..).unwrap_or_default();
             if length > 0 && !piece.is_loose {
                 // a blank line ending in two kinds of line breaks keeps both
@@ -963,7 +965,7 @@ impl Tree<'_> {
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
         let places = Places::new(self);
         let found = places.tree.find(document, path)?;
-        crate::template::check(&places, found.value, path)?;
+        template::check(&places, found.value, path)?;
         let target = self.resolve(found.value)?;
         let single = (self.node(target).kind == Kind::Scalar).then(|| self.value(target).into_owned());
         if self.is_template() || places.is_absent(target) {
@@ -987,44 +989,6 @@ fn one_line(text: String, places: &Places, id: NodeId) -> String {
         text
     } else {
         text.trim_end_matches(['\n', '\r']).to_string()
-    }
-}
-
-pub(crate) fn step_of(places: &Places, entry: &Entry) -> Result<Step> {
-    let Some(key) = entry.key else {
-        return Ok(Step::Index(entry.index));
-    };
-    if places.node(key).kind == Kind::Scalar {
-        return Ok(Step::Key(places.tree.value(key).into_owned()));
-    }
-    let message = format!(
-        "this key is {}, only a single value can be the name of a part",
-        places.tree.describe(key)
-    );
-    let place = places.tree.place_of(key);
-    Err(Problem::new("wrong-key", message, "split the text at another place").at(place))
-}
-
-pub(crate) fn steps_in_words(count: usize) -> String {
-    plural(count, "step")
-}
-
-pub(crate) fn short_list(names: &[String]) -> String {
-    const MOST_SHOWN: usize = 8;
-    let shown = names.iter().take(MOST_SHOWN).map(|name| on_one_line(name));
-    let shown = shown.collect::<Vec<_>>().join(", ");
-    if names.len() > MOST_SHOWN {
-        format!("{shown} and {} more", names.len() - MOST_SHOWN)
-    } else {
-        shown
-    }
-}
-
-pub(crate) fn named(text: &str) -> String {
-    if text.chars().count() > 80 {
-        excerpt(text)
-    } else {
-        text.to_string()
     }
 }
 

@@ -5,14 +5,15 @@ use crate::cut::Cutter;
 use crate::editor::{adapted_breaks, common_break, entry_text};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
-use crate::lines::{lines, move_right, next_line, slice};
+use crate::lines::{lines, move_right, next_line, slice, spaces};
 use crate::names::{clean, key_for};
 use crate::parser::parse;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::{Proof, same_value};
-use crate::put::{Site, Way, first_possible, with_value};
+use crate::proof::{MISTAKE, Proof, same_value};
+use crate::put::{Site, Way, first_possible, starts_at_first_column, with_value};
 use crate::split::{RAW_MARK, filled_documents, mark_of};
+use crate::template;
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{double_quoted_lines, literal, parse_plain};
@@ -135,7 +136,7 @@ fn ends_at_key_column(written: &str, column: usize) -> bool {
 /// Returns the column of the keys.
 fn check_base(base: &Places) -> Result<usize> {
     base.tree.check()?;
-    crate::template::check_whole(base)?;
+    template::check_whole(base)?;
     let Some(document) = base.tree.documents().first() else {
         return Ok(0);
     };
@@ -270,7 +271,7 @@ impl Combiner<'_> {
 
     /// Parses the entry with one more key below it.
     fn check_entry(&self, written: &str, key: &str, value: &str) -> Result<()> {
-        let text = format!("{written}{}ymlio-end: 1\n", crate::lines::spaces(self.column));
+        let text = format!("{written}{}ymlio-end: 1\n", spaces(self.column));
         let (tree, value_tree) = (parse_plain(&text), parse_plain(value));
         tree.check()?;
         let places = Places::new(&tree);
@@ -331,7 +332,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
         Problem::new(
             "other-data",
             "the combined text would not have one key for each file",
-            crate::proof::MISTAKE,
+            MISTAKE,
         )
     };
     let old_entries = old.map(|old| base.entries(old)).unwrap_or_default();
@@ -355,7 +356,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
             return Err(Problem::new(
                 "other-data",
                 format!("the name {} would change", new.key),
-                crate::proof::MISTAKE,
+                MISTAKE,
             ));
         }
         let value = parse_plain(&new.value);
@@ -366,11 +367,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
     found.sort_unstable();
     comments.sort_unstable();
     if comments != found {
-        return Err(Problem::new(
-            "other-comment",
-            "a comment would be lost or new",
-            crate::proof::MISTAKE,
-        ));
+        return Err(Problem::new("other-comment", "a comment would be lost or new", MISTAKE));
     }
     checked.comments = found.len();
     Ok(checked)
@@ -447,7 +444,7 @@ pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> 
             .root
             .filter(|root| places.is_block_text(*root))
             .map(|root| next_line(text, places.header_end(root)));
-        match body.filter(|start| crate::put::starts_at_first_column(slice(text, *start, text.len()))) {
+        match body.filter(|start| starts_at_first_column(slice(text, *start, text.len()))) {
             Some(start) => {
                 // unindented text would run on past the next ---
                 stream.push_str(slice(text, 0, start));
@@ -464,7 +461,7 @@ pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> 
 
 /// Drops blank lines at both ends if that keeps the data.
 pub(crate) fn without_blank_ends(text: &str, newline: &str) -> String {
-    let lines: Vec<&str> = crate::lines::lines(text).collect();
+    let lines: Vec<&str> = lines(text).collect();
     let is_blank = |line: &&&str| line.trim_matches([' ', '\t', '\n', '\r']).is_empty();
     let start = lines.iter().take_while(is_blank).count();
     let kept = lines.get(start..).unwrap_or_default();

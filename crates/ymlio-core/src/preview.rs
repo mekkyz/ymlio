@@ -1,6 +1,7 @@
 //! A line diff for people, with the changed words marked.
 
 use crate::find::plural;
+use crate::lines::lines;
 use crate::sequence::{Change, changes, common};
 use crate::text::visible;
 use std::ops::Range;
@@ -71,7 +72,7 @@ pub struct Preview<'text> {
 impl<'text> Preview<'text> {
     /// Compares two texts and shows `around` unchanged lines next to each change.
     pub fn new(old: &'text str, new: &'text str, around: usize) -> Preview<'text> {
-        let (old, new) = (split(old), split(new));
+        let [old, new] = [old, new].map(|text| lines(text).collect::<Vec<_>>());
         let changes = moved_changes(&old, &new);
         let mut preview = Preview {
             same: old.len() - changes.iter().map(|change| change.old.len()).sum::<usize>(),
@@ -170,19 +171,19 @@ impl<'text> Preview<'text> {
         for change in changes {
             add_same(&mut hunk, change.old.start, &mut old_line, &mut new_line);
             let number = |start: usize| move |(place, line)| (start + place + 1, line);
-            let mut old_rows: Vec<_> = lines(old, &change.old)
+            let mut old_rows: Vec<_> = in_range(old, &change.old)
                 .iter()
                 .enumerate()
                 .map(number(change.old.start))
                 .map(|(number, line)| row(Side::Old, line, Some(number), None))
                 .collect();
-            let mut new_rows: Vec<_> = lines(new, &change.new)
+            let mut new_rows: Vec<_> = in_range(new, &change.new)
                 .iter()
                 .enumerate()
                 .map(number(change.new.start))
                 .map(|(number, line)| row(Side::New, line, None, Some(number)))
                 .collect();
-            let partners = partners(lines(old, &change.old), lines(new, &change.new));
+            let partners = partners(in_range(old, &change.old), in_range(new, &change.new));
             self.changed += partners.len();
             self.removed += change.old.len() - partners.len();
             self.added += change.new.len() - partners.len();
@@ -201,17 +202,13 @@ impl<'text> Preview<'text> {
     }
 }
 
-fn lines<'list, 'text>(all: &'list [&'text str], range: &Range<usize>) -> &'list [&'text str] {
+fn in_range<'list, 'text>(all: &'list [&'text str], range: &Range<usize>) -> &'list [&'text str] {
     all.get(range.clone()).unwrap_or_default()
 }
 
 /// A range in the notation of `diff -u`.
 fn numbers(range: &Range<usize>) -> String {
     format!("{},{}", range.start + usize::from(!range.is_empty()), range.len())
-}
-
-fn split(text: &str) -> Vec<&str> {
-    crate::lines::lines(text).collect()
 }
 
 fn row<'text>(side: Side, line: &'text str, old_line: Option<usize>, new_line: Option<usize>) -> Row<'text> {
@@ -425,7 +422,7 @@ mod tests {
     }
 
     fn rebuild(old: &str, preview: &Preview) -> String {
-        let old_lines = split(old);
+        let old_lines = lines(old).collect::<Vec<_>>();
         let (mut text, mut at) = (String::new(), 0);
         let add = |text: &mut String, row: &Row| {
             row.pieces.iter().for_each(|piece| text.push_str(piece.text));
@@ -433,7 +430,7 @@ mod tests {
         };
         for hunk in &preview.hunks {
             text.extend(old_lines[at..hunk.old.start].iter().copied());
-            assert_eq!(split(&text).len(), hunk.new.start);
+            assert_eq!(lines(&text).count(), hunk.new.start);
             let mut old_part = String::new();
             for row in &hunk.rows {
                 if row.side != Side::New {
@@ -444,7 +441,7 @@ mod tests {
                 }
             }
             assert_eq!(old_part, old_lines[hunk.old.clone()].concat());
-            assert_eq!(split(&text).len(), hunk.new.end);
+            assert_eq!(lines(&text).count(), hunk.new.end);
             at = hunk.old.end;
         }
         text.extend(old_lines[at..].iter().copied());
@@ -541,10 +538,13 @@ mod tests {
             let around = numbers.below(4);
             let preview = Preview::new(&old, &new, around);
             assert_eq!(rebuild(&old, &preview), new, "{old:?}");
-            let count = split(&old).len();
+            let count = lines(&old).count();
             assert_eq!(preview.same + preview.changed + preview.removed, count);
-            assert_eq!(preview.same + preview.changed + preview.added, split(&new).len());
-            assert_eq!(preview.same, common(&split(&old), &split(&new)).len());
+            assert_eq!(preview.same + preview.changed + preview.added, lines(&new).count());
+            assert_eq!(
+                preview.same,
+                common(&lines(&old).collect::<Vec<_>>(), &lines(&new).collect::<Vec<_>>()).len()
+            );
         }
     }
 }

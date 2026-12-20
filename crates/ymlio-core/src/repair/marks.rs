@@ -2,7 +2,7 @@
 
 use super::attempt::{Attempt, Attempts};
 use super::page::{Line, before_comment, is_quoted, is_word};
-use crate::lines::spaces;
+use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
 
 pub(super) fn collect(attempts: &mut Attempts, number: usize) {
@@ -348,7 +348,7 @@ fn key_above_list(attempts: &mut Attempts, number: usize, line: &Line) {
     if !above.is_some_and(|above| !above.is_item() && above.pair().is_some()) {
         return;
     }
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let message = "a list cannot stand beside keys, so the line with its own key is missing";
     let hint = format!("write {} above it, if that is its key", excerpt(&format!("{name}:")));
     let attempt = Attempt::new(line.at(), "missing-key", 105, message, hint);
@@ -381,7 +381,7 @@ fn list_on_key_line(attempts: &mut Attempts, line: &Line) {
         message,
         "start the list on the next line",
     );
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let indentation = spaces(line.body().0 + attempts.page.step);
     attempts.add(attempt.replace(pair.colon + 1, pair.value_at, format!("{newline}{indentation}")));
 }
@@ -403,7 +403,7 @@ fn map_on_key_line(attempts: &mut Attempts, line: &Line) {
     let message = "two keys cannot stand on the same line";
     let hint = "start the second key on the next line";
     let attempt = Attempt::new(pair.value_at, "second-colon", 135, message, hint);
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let indentation = spaces(line.body().0 + attempts.page.step);
     attempts.add(attempt.replace(pair.colon + 1, pair.value_at, format!("{newline}{indentation}")));
 }
@@ -450,7 +450,7 @@ fn alias_with_keys(attempts: &mut Attempts, number: usize, line: &Line) {
         "write {} on a line of its own below it",
         excerpt(&format!("<<: {alias}"))
     );
-    let newline = crate::lines::first_break(page.text);
+    let newline = first_break(page.text);
     let attempt = Attempt::new(pair.value_at, "alias-beside-keys", 60, message, hint);
     attempts.add(attempt.replace(
         pair.colon + 1,
@@ -480,7 +480,7 @@ fn two_tags(attempts: &mut Attempts, line: &Line) {
     let message = format!("a value can have only one tag, but there are {first} and {second}");
     let long = format!("Fn::{name}:");
     let hint = format!("write {} on the next line in place of {first}", excerpt(&long));
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let indentation = spaces(line.body().0 + attempts.page.step);
     let attempt = Attempt::new(at, "two-tags", 80, message, hint);
     let end = at + value.len() - rest.trim_start().len();

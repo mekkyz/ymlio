@@ -4,7 +4,7 @@ use crate::change::{Edit, apply};
 use crate::cut::Cut;
 use crate::entries::Places;
 use crate::expected::{Aliases, Expected, Item, Source};
-use crate::lines::slice;
+use crate::lines::{is_blank_line, line_end, skip_blanks, slice};
 use crate::problem::Result;
 use crate::put::{Put, Way, edit};
 use crate::text::Span;
@@ -70,13 +70,9 @@ fn written_forms(places: &Places, value: NodeId, old: &Places) -> HashMap<NodeId
         let entry = old.entry_of(in_part).filter(|entry| entry.value == in_part)?;
         let (start, end) = (old.start(in_part), old.end(in_part));
         let gap = slice(old.text, entry.mark?, start);
-        let line_end = crate::lines::line_end(old.text, end);
-        let is_last = crate::lines::is_blank_line(old.text, end);
-        let blanks_end = if is_last {
-            crate::lines::skip_blanks(old.text, end)
-        } else {
-            end
-        };
+        let line_end = line_end(old.text, end);
+        let is_last = is_blank_line(old.text, end);
+        let blanks_end = if is_last { skip_blanks(old.text, end) } else { end };
         let comment = old.comments_between(end, line_end).first();
         let comment = comment.map_or(blanks_end, |comment| comment.span.start as usize);
         (!gap.contains(['\n', '\r', '#']))
@@ -230,7 +226,7 @@ impl Folder<'_, '_, '_> {
 
     fn had_comment(&self, alias: NodeId) -> bool {
         let end = self.places.end(alias);
-        let line_end = crate::lines::line_end(self.places.text, end);
+        let line_end = line_end(self.places.text, end);
         !self.places.comments_between(end, line_end).is_empty()
     }
 
@@ -263,7 +259,7 @@ impl Folder<'_, '_, '_> {
                     [] => {
                         // the blanks after the alias, unless there was a comment
                         let after = form.map_or("", |(_, after)| after.as_str());
-                        let is_at_end = crate::lines::line_end(part.text, end) == end;
+                        let is_at_end = line_end(part.text, end) == end;
                         let after = if is_at_end && !self.had_comment(alias) {
                             after
                         } else {

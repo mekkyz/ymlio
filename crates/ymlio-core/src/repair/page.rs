@@ -1,6 +1,6 @@
 //! The lines of a broken text, described without parsing it.
 
-use crate::lines::{line_end, next_line};
+use crate::lines::{count_spaces, line_end, next_line, text_start};
 use crate::text::line_start;
 use crate::tree::{TokenKind, Tree};
 
@@ -187,13 +187,13 @@ impl<'text> Page<'text> {
     pub(super) fn new(tree: &Tree<'text>) -> Page<'text> {
         let text = tree.text();
         let mut lines = Vec::new();
-        let mut at = crate::lines::text_start(text);
+        let mut at = text_start(text);
         while at < text.len() {
             let line = text.get(at..line_end(text, at)).unwrap_or_default();
             lines.push(Line {
                 start: at,
                 text: line,
-                column: crate::lines::count_spaces(line, 0),
+                column: count_spaces(line, 0),
                 is_block_text: false,
             });
             at = next_line(text, at);

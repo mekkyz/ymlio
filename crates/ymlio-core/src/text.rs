@@ -204,6 +204,19 @@ pub fn excerpt(text: &str) -> String {
     shown
 }
 
+/// How many names a message usually shows.
+pub(crate) const MOST_SHOWN: usize = 8;
+
+/// The names on one line, such as `a, b and 3 more`.
+pub(crate) fn listed(names: &[String], most: usize) -> String {
+    let shown = names.iter().take(most).map(|name| on_one_line(name));
+    let shown = shown.collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(most) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// Characters that are invisible or change how a terminal shows the text.
 pub(crate) fn is_dangerous(character: char) -> bool {
     let turns_direction =

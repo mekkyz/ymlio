@@ -2,12 +2,13 @@
 
 use crate::entries::{Places, is_gap};
 use crate::find::Found;
-use crate::lines::line_end;
+use crate::lines::{is_line_start, line_end, lines};
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::write::parse_plain;
 
 impl Tree<'_> {
     /// An unquoted `{{ name }}`, which YAML reads as a map in a map. `None` in a template, where it is an action.
@@ -40,13 +41,13 @@ pub fn is_go_action(action: &str) -> bool {
 /// True if actions have lines of their own. Then only the rendered text has to be YAML.
 pub(crate) fn has_lines_with_actions(text: &str) -> bool {
     let is_action = |line: &str| line.starts_with("{{") || line.starts_with("{%");
-    crate::lines::lines(text).any(|line| is_action(line.trim_start()))
+    lines(text).any(|line| is_action(line.trim_start()))
 }
 
 /// The line of the first `<% %>`, as in Ruby on Rails.
 pub fn first_ruby_action(text: &str) -> Option<usize> {
     let has_action = |line: &str| line.split_once("<%").is_some_and(|(_, rest)| rest.contains("%>"));
-    Some(1 + crate::lines::lines(text).position(has_action)?)
+    Some(1 + lines(text).position(has_action)?)
 }
 
 /// Refuses values behind an alias and values with an action.
@@ -90,7 +91,7 @@ pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
 
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
-    let tree = crate::write::parse_plain(new);
+    let tree = parse_plain(new);
     let value = Places::new(&tree);
     let root = value.root(0).filter(|root| !value.is_absent(*root));
     check_actions(places, old, path, is_open(&value, root))
@@ -140,7 +141,7 @@ fn own_range(places: &Places, value: NodeId) -> (usize, usize) {
     if places.is_flow(entry.owner) {
         return (start, end);
     }
-    let last = if crate::lines::is_line_start(places.text, end) {
+    let last = if is_line_start(places.text, end) {
         end
     } else {
         line_end(places.text, end)

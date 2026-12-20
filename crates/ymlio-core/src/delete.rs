@@ -6,13 +6,13 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected};
 use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
-    skip_blanks, slice,
+    skip_blanks, slice, text_start,
 };
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::put::edit;
+use crate::put::{edit, no_way};
 use crate::template;
-use crate::text::{break_length, line_start};
+use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId};
 
 /// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
@@ -81,7 +81,7 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
             entry.start,
         )
     {
-        expected.areas.push(crate::text::Span::new(comma, comma + 1));
+        expected.areas.push(Span::new(comma, comma + 1));
     }
     let mut first_problem = None;
     for way in [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo] {
@@ -105,7 +105,7 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
             Err(problem) => first_problem = first_problem.or(Some(problem)),
         }
     }
-    Err(first_problem.unwrap_or_else(crate::put::no_way))
+    Err(first_problem.unwrap_or_else(no_way))
 }
 
 fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
@@ -136,7 +136,7 @@ pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize
     let text = places.text;
     let is_first = entry.index == 0 && places.root(0) == Some(entry.owner) && !places.is_flow(entry.owner);
     let first = places.comments.first().filter(|first| is_first && first.has_own_line)?;
-    if line_start_of_text(text, first.span.start as usize) != crate::lines::text_start(text) {
+    if line_start_of_text(text, first.span.start as usize) != text_start(text) {
         return None;
     }
     let above = places.comments_between(0, entry.start);
@@ -341,7 +341,7 @@ impl Removal<'_, '_> {
             edits.push(edit(comma, end, ""));
         } else {
             edits.push(edit(comma, comma + 1, ""));
-            edits.push(places.removal(crate::text::Span::new(entry.start, end), 0));
+            edits.push(places.removal(Span::new(entry.start, end), 0));
         }
         edits
     }

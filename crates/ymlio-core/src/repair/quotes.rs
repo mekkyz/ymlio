@@ -2,7 +2,7 @@
 
 use super::attempt::{Attempt, Attempts};
 use super::page::{Line, before_comment, closing_quote, is_quoted, is_word};
-use crate::lines::spaces;
+use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
 use crate::value::escape;
 
@@ -382,7 +382,7 @@ fn command_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line)
     if !below.iter().any(|below| below.text.matches(quote).count() % 2 == 1) || column <= start.body().0 {
         return;
     }
-    let newline = crate::lines::first_break(page.text);
+    let newline = first_break(page.text);
     let message = "this command goes over several lines, so it has to be a block of text";
     let hint = "write | behind the colon and start the command on the next line";
     let attempt = Attempt::new(at, "needs-block-text", 62, message, hint);
@@ -404,7 +404,7 @@ pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
             "nothing may stand behind {} on its line",
             excerpt(value.get(..1).unwrap_or_default())
         );
-        let newline = crate::lines::first_break(page.text);
+        let newline = first_break(page.text);
         let column = line.body().0 + page.step;
         if behind.starts_with(['<', '(', '/', '-', '=']) {
             let attempt = Attempt::new(
