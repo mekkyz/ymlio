@@ -7,7 +7,7 @@ use crate::editor::{NewEntry, adapted_breaks, check_value, insert};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
-use crate::lines::{count_breaks, is_line_start, lines, next_line, slice, without_break};
+use crate::lines::{count_breaks, is_blank_line, is_line_start, lines, next_line, slice, without_break};
 use crate::merge::merge;
 use crate::names::{clean, compare_names, folder_of, is_yaml_name, key_for, safe_in_name, short_key};
 use crate::path::{Path, Step};
@@ -1294,9 +1294,13 @@ fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> 
     {
         // the next document becomes the first one and needs no ---
         let after = places.after_start_mark(1);
-        if crate::lines::is_blank_line(text, after) {
+        if is_blank_line(text, after) {
             end = next_line(text, after);
         }
+    }
+    if number == 0 && is_blank_line(text, end) {
+        // the line with ... goes as a whole
+        end = next_line(text, end);
     }
     let mut expected = Expected::like(places);
     if number < expected.documents.len() {
@@ -1363,6 +1367,29 @@ mod tests {
             .map(|part| format!("{:?} {}", part.action, part.name).to_lowercase());
         let notes = back.changed.notes.iter().map(|note| format!("note: {}", note.message));
         parts.chain(notes).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn nothing_is_left_of_the_first_document() {
+        let options = PutBackOptions {
+            split: SplitOptions {
+                by: SplitBy::Document,
+                ..Default::default()
+            },
+            deletes_missing: true,
+            ..Default::default()
+        };
+        for (text, expected) in [
+            ("a: 1\n---\nb: 1\n", "b: 1\n"),
+            ("a: 1\n...\n---\nb: 1\n", "---\nb: 1\n"),
+            ("a: 1\n... # one\n---\nb: 1\n", "---\nb: 1\n"),
+            // libyaml refuses a text that starts with ...
+            ("a: 1\n...\n...\n---\nb: 1\n", "---\nb: 1\n"),
+            ("a: 1\n...\n# one\n...\n# two\nb: 1\n", "# two\nb: 1\n"),
+        ] {
+            let found = back(text, &options, &[("document-1.yml", "gone")]).unwrap();
+            assert_eq!(found.changed.text, expected, "{text:?}");
+        }
     }
 
     #[test]
