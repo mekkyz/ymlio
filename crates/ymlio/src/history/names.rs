@@ -265,7 +265,11 @@ pub(super) fn read_path(text: &str) -> Result<Vec<Wanted>> {
     let mut wanted = Vec::new();
     let mut rest = text;
     loop {
-        let next = if text.starts_with('/') { None } else { find_entry(rest)? };
+        let next = if text.starts_with('/') {
+            None
+        } else {
+            find_entry(text, rest)?
+        };
         let before = rest
             .get(..next.as_ref().map_or(rest.len(), |next| next.start))
             .unwrap_or_default();
@@ -301,8 +305,8 @@ struct FoundEntry {
     wanted: Wanted,
 }
 
-/// The next `[name=...]`, `[id=...]` or `[NAME=]` outside of quotes.
-fn find_entry(text: &str) -> Result<Option<FoundEntry>> {
+/// The next `[name=...]`, `[id=...]` or `[NAME=]` outside of quotes, in the rest of a path.
+fn find_entry(path: &str, text: &str) -> Result<Option<FoundEntry>> {
     let mut is_quoted = false;
     let mut characters = text.char_indices();
     while let Some((start, character)) = characters.next() {
@@ -320,10 +324,21 @@ fn find_entry(text: &str) -> Result<Option<FoundEntry>> {
                         wanted,
                     }));
                 }
-                let has_equals = inside.split(']').next().is_some_and(|inside| inside.contains('='));
-                if has_equals {
-                    let message = format!("the path {text} has brackets that cannot be read");
+                let word = inside.split_once(']').map(|(word, _)| word);
+                if word.is_some_and(|word| word.contains('=')) {
+                    let message = format!("the path {path} has brackets that cannot be read");
                     let hint = "write [name=web] or [id=web], and [PORT=] for a text such as PORT=80";
+                    return Err(Problem::new("wrong-path", message, hint));
+                }
+                if let Some(word) = word.filter(|word| is_name(word)) {
+                    let start = path.len() - text.len() + start;
+                    let (before, after) = path.split_at_checked(start).unwrap_or_default();
+                    let after = after.get(word.len() + 2..).unwrap_or_default();
+                    let message = format!("the path {path} has [{word}], but an entry needs a number or a name");
+                    let hint = format!(
+                        "write {before}[{word}=]{after} for the text {word} or {word}=1, \
+                         and {before}[name={word}]{after} for an entry with this name"
+                    );
                     return Err(Problem::new("wrong-path", message, hint));
                 }
             }
@@ -331,6 +346,12 @@ fn find_entry(text: &str) -> Result<Option<FoundEntry>> {
         }
     }
     Ok(None)
+}
+
+/// A word that somebody can have meant as the name of an entry.
+fn is_name(word: &str) -> bool {
+    let is_usual = |character: char| character.is_alphanumeric() || "_-./:".contains(character);
+    word.chars().all(is_usual) && word.contains(char::is_alphabetic)
 }
 
 /// Reads the text behind a bracket up to the closing one.
@@ -417,6 +438,13 @@ mod tests {
         }
         for text in ["a[b=c]", "a[name=b]c", "a[=b]", "a[+]", "a..b", "a[x]"] {
             assert!(!read_path(text).unwrap_err().hint.is_empty(), "{text}");
+        }
+        for (text, expected) in [
+            ("web.env[MODE]", "web.env[MODE=]"),
+            ("a[name=b].env[MODE][0]", "a[name=b].env[MODE=][0]"),
+        ] {
+            let hint = read_path(text).unwrap_err().hint;
+            assert!(hint.starts_with(&format!("write {expected} for")), "{hint}");
         }
     }
 }
