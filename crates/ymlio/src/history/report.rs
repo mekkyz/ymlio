@@ -2,6 +2,7 @@
 
 use super::lines::{Line, compare};
 use super::origin::{Match, Rule};
+use super::repository::short_id;
 use super::walk::{ChangeKind, Piece};
 use super::{Change, Commit, Guess, Place, Report};
 use std::fmt::Write as _;
@@ -36,11 +37,6 @@ const BELOW: usize = DATE + GAP.len();
 
 /// Wider texts do not push everything else to the right.
 const WIDEST_COLUMN: usize = 60;
-
-/// The short form of an id.
-pub(super) fn short_id(id: &str) -> &str {
-    id.get(..ID).unwrap_or(id)
-}
 
 /// The table for people. Paths, subjects and lines of the file are never cut. Long values are, if there is a width.
 pub fn to_text(report: &Report, layout: &Layout) -> String {

@@ -83,6 +83,8 @@ pub(super) struct Snapshot {
     entries: Vec<Entry>,
     /// The numbers of the entries directly below a place, in the order of the file.
     inner: OnceCell<HashMap<PathId, Vec<usize>>>,
+    /// The places where an alias is written, with the alias itself and not with what is behind it.
+    aliases: HashMap<PathId, Entry>,
     /// The documents that are Kubernetes objects, with their names.
     pub(super) objects: Vec<(PathId, TextId)>,
     /// Aliases were not followed, because they would write out far too much.
@@ -116,13 +118,14 @@ impl Snapshot {
             flat.add_comments();
         }
         let (entries, objects, has_open_aliases) = (flat.entries, flat.objects, !flat.follows_aliases);
-        let variable_keys = flat.variable_keys;
+        let (aliases, variable_keys) = (flat.aliases, flat.variable_keys);
         drop(tree);
         Ok(Snapshot {
             text,
             line_starts: OnceCell::new(),
             entries,
             inner: OnceCell::new(),
+            aliases,
             objects,
             has_open_aliases,
             variable_keys,
@@ -136,6 +139,7 @@ impl Snapshot {
             line_starts: OnceCell::new(),
             entries: Vec::new(),
             inner: OnceCell::new(),
+            aliases: HashMap::new(),
             objects: Vec::new(),
             has_open_aliases: false,
             variable_keys: HashSet::new(),
@@ -144,6 +148,16 @@ impl Snapshot {
 
     pub(super) fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// The aliases that are written in the file and followed.
+    pub(super) fn aliases(&self) -> impl Iterator<Item = &Entry> {
+        self.aliases.values()
+    }
+
+    /// The alias that is written at a place.
+    pub(super) fn alias_at(&self, path: PathId) -> Option<&Entry> {
+        self.aliases.get(&path)
     }
 
     pub(super) fn get(&self, path: PathId) -> Option<&Entry> {
@@ -310,6 +324,7 @@ struct Flat<'run, 'text> {
     names: &'run mut Names,
     reading: Reading<'run>,
     entries: Vec<Entry>,
+    aliases: HashMap<PathId, Entry>,
     objects: Vec<(PathId, TextId)>,
     /// Where the nodes with an anchor are written.
     anchors: HashMap<NodeId, PathId>,
@@ -329,6 +344,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             names,
             reading,
             entries: Vec::with_capacity(tree.tokens().len() / 4),
+            aliases: HashMap::new(),
             objects: Vec::new(),
             anchors: HashMap::new(),
             follows_aliases: true,
@@ -395,6 +411,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         const MOST_FROM_ALIASES: usize = 20_000;
         loop {
             self.entries.clear();
+            self.aliases.clear();
             self.objects.clear();
             self.anchors.clear();
             self.budget = MOST_FROM_ALIASES;
@@ -489,6 +506,10 @@ impl<'run, 'text> Flat<'run, 'text> {
                     .or_insert(next.origin.unwrap_or(next.path));
             }
             if let Some((target, origin)) = self.target(next.node) {
+                if next.origin.is_none() {
+                    let content = self.content(next.node);
+                    self.aliases.insert(next.path, self.entry(next, content, true, 0));
+                }
                 let key = self.key_of(target);
                 open.push(Open {
                     node: target,
@@ -515,9 +536,13 @@ impl<'run, 'text> Flat<'run, 'text> {
     }
 
     fn add_entry(&mut self, from: Open, content: Content, is_value: bool, target: u64) {
+        self.entries.push(self.entry(from, content, is_value, target));
+    }
+
+    fn entry(&self, from: Open, content: Content, is_value: bool, target: u64) -> Entry {
         let node = self.tree.node(from.node);
         let key = from.key.map(|key| self.tree.node(key).outer());
-        self.entries.push(Entry {
+        Entry {
             path: from.path,
             content,
             is_value,
@@ -530,7 +555,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             origin: from.origin,
             is_merged: from.is_merged,
             target,
-        });
+        }
     }
 
     /// The node behind an alias and the place where it is written.
@@ -836,6 +861,21 @@ pub(super) struct Difference<'all> {
     pub(super) path: PathId,
     pub(super) old: Option<&'all Entry>,
     pub(super) new: Option<&'all Entry>,
+}
+
+/// Two versions with everything that is different between them.
+#[derive(Debug)]
+pub(super) struct Compared<'all> {
+    pub(super) old: Option<&'all Snapshot>,
+    pub(super) new: Option<&'all Snapshot>,
+    pub(super) differences: Vec<Difference<'all>>,
+}
+
+impl<'all> Compared<'all> {
+    pub(super) fn new(old: Option<&'all Snapshot>, new: Option<&'all Snapshot>) -> Compared<'all> {
+        let differences = differences(old, new);
+        Compared { old, new, differences }
+    }
 }
 
 /// Everything that is different between two versions. A missing file has no places.

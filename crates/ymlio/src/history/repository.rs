@@ -89,6 +89,8 @@ pub(super) struct ChangedFile {
     pub(super) new: Option<String>,
 }
 
+type ReadCommit = (CommitId, Rc<Commit>);
+
 /// The parts of a raw commit that are needed.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RawCommit {
@@ -126,6 +128,8 @@ pub(super) struct Repository {
     ranks: u64,
     /// The last answer, because a commit is asked about several times.
     changed: Option<(CommitId, CommitId, Rc<[ChangedFile]>)>,
+    /// Author and subject of merges that git does not list for a file.
+    merges: HashMap<CommitId, Rc<Commit>>,
 }
 
 impl Repository {
@@ -159,6 +163,7 @@ impl Repository {
             disk: None,
             ranks: 0,
             changed: None,
+            merges: HashMap::new(),
         };
         let Some(head) = repository.objects.read("HEAD^{commit}")? else {
             return Err(Problem::new(
@@ -294,7 +299,21 @@ impl Repository {
     }
 
     pub(super) fn commit(&self, file: FileId, commit: CommitId) -> Option<Rc<Commit>> {
-        self.node(file, commit).map(|node| Rc::clone(&node.commit))
+        let listed = self.node(file, commit).map(|node| &node.commit);
+        listed.or_else(|| self.merges.get(&commit)).cloned()
+    }
+
+    /// Reads author and subject of a commit that git may not list for a file.
+    pub(super) fn add_commit_text(&mut self, commit: CommitId) -> Result<()> {
+        let id = self.id(commit).to_string();
+        let found = self.read_commits(&["--no-walk", &id])?;
+        self.merges
+            .extend(found.into_iter().map(|(commit, _)| (commit.0, commit.1)));
+        Ok(())
+    }
+
+    pub(super) fn short_id(&self, commit: CommitId) -> String {
+        short_id(self.id(commit)).to_string()
     }
 
     pub(super) fn order(&self, file: FileId, commit: CommitId) -> Order {
@@ -327,20 +346,26 @@ impl Repository {
 
     /// All commits that changed the file, also on branches of which a merge took nothing. Each one comes with the commits
     /// before it, and after the ones that follow it.
-    pub(super) fn all_commits(&mut self, file: FileId) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
+    pub(super) fn all_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
+        let options = ["--topo-order", "--parents", "--full-history", "--simplify-merges"];
+        self.list_ids(file, start, &options)
+    }
+
+    /// The commits that changed the file on the main line: each one is compared with its first parent.
+    pub(super) fn main_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<CommitId>> {
+        let commits = self.list_ids(file, start, &["--topo-order", "--first-parent"])?;
+        Ok(commits.into_iter().map(|(commit, _)| commit).collect())
+    }
+
+    /// The ids of commits that changed a file, each with the ids behind it.
+    fn list_ids(&mut self, file: FileId, start: CommitId, options: &[&str]) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
         let place = format!(":(top,literal){}", self.name(file));
-        let head = self.id(self.head).to_string();
-        let arguments = [
-            "rev-list",
-            "--topo-order",
-            "--parents",
-            "--full-history",
-            "--simplify-merges",
-            &head,
-            "--",
-            &place,
-        ];
-        let answer = self.git.run(&arguments.map(OsStr::new))?;
+        let start = self.id(start).to_string();
+        let mut arguments = vec!["rev-list"];
+        arguments.extend(options);
+        arguments.extend([start.as_str(), "--", &place]);
+        let arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
+        let answer = self.git.run(&arguments)?;
         let answer = String::from_utf8_lossy(&answer);
         let mut found = Vec::new();
         for line in answer.lines() {
@@ -350,26 +375,51 @@ impl Repository {
         Ok(found)
     }
 
-    fn list_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Node)>> {
-        const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
-        let name = self.name(file).to_string();
-        let start = self.id(start).to_string();
-        let place = format!(":(top,literal){name}");
-        let arguments = [
-            "rev-list",
-            "--topo-order",
-            "--parents",
-            "--encoding=UTF-8",
-            FORMAT,
-            &start,
-            "--",
-            &place,
-        ];
-        let answer = self.git.run(&arguments.map(OsStr::new))?;
+    /// The last commits that two lines have in common.
+    pub(super) fn common_commits(&mut self, one: CommitId, two: CommitId) -> Result<Vec<CommitId>> {
+        let range = format!("{}...{}", self.id(one), self.id(two));
+        let answer = self.git.run(&["rev-parse", range.as_str()].map(OsStr::new))?;
         let answer = String::from_utf8_lossy(&answer);
+        let ids = answer.lines().filter_map(|line| line.strip_prefix('^'));
+        Ok(ids.map(|id| self.add_commit(id)).collect())
+    }
+
+    fn list_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Node)>> {
+        let start = self.id(start).to_string();
+        let place = format!(":(top,literal){}", self.name(file));
+        let commits = self.read_commits(&["--topo-order", "--parents", &start, "--", &place])?;
         let mut nodes = Vec::new();
         // no parent may have a later time than its child, also if a clock was wrong
         let mut latest: HashMap<CommitId, i64> = HashMap::new();
+        for ((number, commit), parents) in commits {
+            let time = latest
+                .get(&number)
+                .map_or(commit.time, |latest| commit.time.min(*latest));
+            for parent in &parents {
+                latest
+                    .entry(*parent)
+                    .and_modify(|other| *other = time.min(*other))
+                    .or_insert(time);
+            }
+            self.ranks += 1;
+            let order = Order {
+                time,
+                rank: std::cmp::Reverse(self.ranks),
+            };
+            nodes.push((number, Node { commit, parents, order }));
+        }
+        Ok(nodes)
+    }
+
+    /// Commits with author and subject, and with the ids behind each one.
+    fn read_commits(&mut self, options: &[&str]) -> Result<Vec<(ReadCommit, Vec<CommitId>)>> {
+        const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
+        let mut arguments = vec!["rev-list", "--encoding=UTF-8", FORMAT];
+        arguments.extend(options);
+        let arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
+        let answer = self.git.run(&arguments)?;
+        let answer = String::from_utf8_lossy(&answer);
+        let mut found = Vec::new();
         let mut lines = answer.split('\n');
         while let (Some(header), Some(line)) = (lines.next(), lines.next()) {
             let mut ids = header.strip_prefix("commit ").unwrap_or_default().split(' ');
@@ -388,23 +438,10 @@ impl Repository {
                 subject: field().to_string(),
             };
             let number = self.add_commit(id);
-            let parents: Vec<_> = ids.map(|id| self.add_commit(id)).collect();
-            let time = latest.get(&number).map_or(time, |latest| time.min(*latest));
-            for parent in &parents {
-                latest
-                    .entry(*parent)
-                    .and_modify(|other| *other = time.min(*other))
-                    .or_insert(time);
-            }
-            self.ranks += 1;
-            let order = Order {
-                time,
-                rank: std::cmp::Reverse(self.ranks),
-            };
-            let commit = Rc::new(commit);
-            nodes.push((number, Node { commit, parents, order }));
+            let parents = ids.map(|id| self.add_commit(id)).collect();
+            found.push(((number, Rc::new(commit)), parents));
         }
-        Ok(nodes)
+        Ok(found)
     }
 
     /// The commits of a file that were listed so far, the newest ones first.
@@ -710,6 +747,12 @@ pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading
         Ok(snapshot) => Version::Readable(Rc::new(snapshot)),
         Err(problem) => Version::Unreadable(problem.to_string()),
     }
+}
+
+/// The short form of an id.
+pub(super) fn short_id(id: &str) -> &str {
+    const LENGTH: usize = 8;
+    id.get(..LENGTH).unwrap_or(id)
 }
 
 /// Git takes every word as a time and reads the ones it does not know as "now".

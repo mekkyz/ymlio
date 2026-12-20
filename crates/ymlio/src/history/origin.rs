@@ -57,6 +57,101 @@ impl Source {
 
 type Clue = (Option<Step>, Content);
 
+/// How many values are the same at a place, the number is the one of the source.
+type Votes = HashMap<(usize, PathId), usize>;
+
+/// The places of some values, by their last step and their content.
+#[derive(Debug)]
+struct Places {
+    places: HashMap<Clue, Vec<PathId>>,
+}
+
+impl Places {
+    fn new(snapshot: &Snapshot, is_wanted: impl Fn(PathId) -> bool, names: &Names) -> Places {
+        let mut places: HashMap<Clue, Vec<_>> = HashMap::new();
+        let values = snapshot.entries().iter().filter(|entry| entry.is_value);
+        for entry in values.filter(|entry| is_wanted(entry.path)) {
+            let places = places.entry((names.last_step(entry.path), entry.content)).or_default();
+            // one more than allowed shows that there are too many
+            if places.len() <= MOST_PLACES {
+                places.push(entry.path);
+            }
+        }
+        Places { places }
+    }
+
+    /// The places with some of the values that are at a path, and how many they share. `None` if there are too many.
+    fn like(&self, snapshot: &Snapshot, path: PathId, names: &Names) -> Option<HashMap<PathId, usize>> {
+        let mut found: HashMap<_, usize> = HashMap::new();
+        for value in snapshot.values(path, names) {
+            let steps = names.steps_between(path, value.path);
+            let places = self.places.get(&(steps.last().copied(), value.content));
+            if places.is_some_and(|places| places.len() > MOST_PLACES) {
+                return None;
+            }
+            for around in places
+                .into_iter()
+                .flatten()
+                .filter_map(|place| climb(*place, &steps, names))
+            {
+                *found.entry(around).or_default() += 1;
+            }
+        }
+        Some(found)
+    }
+}
+
+/// A new part that is like one that went away in the same file.
+#[derive(Clone, Copy, Debug)]
+struct Pair {
+    path: PathId,
+    old_path: PathId,
+    /// The steps between the parts around both.
+    distance: usize,
+    matching: Match,
+}
+
+impl Pair {
+    /// The farther away the old place is, the more values must be the same.
+    fn new(new: (&Snapshot, PathId), old: (&Snapshot, PathId), names: &mut Names) -> Option<Pair> {
+        const NEXT: usize = 3;
+        const FARTHER: usize = 5;
+        const OTHER_KEY: usize = 10;
+        let ((new, path), (old, old_path)) = (new, old);
+        let distance = distance(names.parent(path)?, names.parent(old_path)?, names);
+        let fewest = match names.last_step(path) == names.last_step(old_path) {
+            true if distance <= 1 => NEXT,
+            true => FARTHER,
+            false => OTHER_KEY,
+        };
+        let overlap = overlap(new, path, old, old_path, names);
+        let of = overlap.new.max(overlap.old);
+        let matching = overlap.as_half(of, false).filter(|_| overlap.same >= fewest)?;
+        Some(Pair {
+            path,
+            old_path,
+            distance,
+            matching,
+        })
+    }
+}
+
+/// The nearest pair, and of those the one with the most equal values. `None` if two are just as good.
+fn only_best(pairs: &[Pair]) -> Option<Pair> {
+    let order = |pair: &Pair| (pair.distance, std::cmp::Reverse(pair.matching.same));
+    let best = pairs.iter().min_by_key(|pair| order(pair))?;
+    let count = pairs.iter().filter(|pair| order(pair) == order(best)).count();
+    (count == 1).then_some(*best)
+}
+
+/// The steps from one path to another one.
+fn distance(one: PathId, two: PathId, names: &Names) -> usize {
+    let above: Vec<_> = names.upwards(two).collect();
+    let ways = names.upwards(one).enumerate();
+    let mut ways = ways.filter_map(|(up, path)| Some(up + above.iter().position(|other| *other == path)?));
+    ways.next().unwrap_or(usize::MAX)
+}
+
 /// Finds the old places for what is new in one file.
 #[derive(Debug)]
 pub(super) struct Search {
@@ -68,6 +163,8 @@ pub(super) struct Search {
     clues: HashMap<Clue, Vec<(usize, PathId)>>,
     /// Values that are still somewhere too, so they say nothing about where a new one came from.
     common: HashSet<Clue>,
+    /// For parts with usual values only: where the values of the own file stay, and where new ones are.
+    usual: Option<[Places; 2]>,
     taken: HashSet<(usize, PathId)>,
     siblings: HashMap<PathId, HashMap<PathId, (PathId, Match)>>,
     answers: HashMap<PathId, Option<Origin>>,
@@ -99,6 +196,7 @@ impl Search {
             own_file,
             clues,
             common,
+            usual: None,
             taken: HashSet::new(),
             siblings: HashMap::new(),
             answers: HashMap::new(),
@@ -195,14 +293,14 @@ impl Search {
     }
 
     /// Any place that went away in this commit, in this file or in another one.
-    fn find_elsewhere(&self, path: PathId, may_be_alone: bool, names: &mut Names) -> Option<Origin> {
+    fn find_elsewhere(&mut self, path: PathId, may_be_alone: bool, names: &mut Names) -> Option<Origin> {
         const MOST_COMPARED: usize = 8;
         let new = Rc::clone(&self.new);
         let entry = new.get(path)?;
         if entry.is_value {
             return may_be_alone.then(|| self.find_single(entry, names))?;
         }
-        let mut votes: HashMap<(usize, PathId), usize> = HashMap::new();
+        let mut votes = Votes::new();
         let mut is_rare = false;
         for value in new.values(path, names).collect::<Vec<_>>() {
             let steps = names.steps_between(path, value.path);
@@ -215,7 +313,7 @@ impl Search {
             }
         }
         if !is_rare {
-            return None;
+            return self.find_usual(path, &votes, names);
         }
         let mut votes: Vec<_> = votes.into_iter().collect();
         votes.sort_by(|one, two| two.1.cmp(&one.1).then(one.0.cmp(&two.0)));
@@ -245,6 +343,47 @@ impl Search {
         }
         let (number, old_path, matching) = best?;
         self.origin(path, number, old_path, matching)
+    }
+
+    /// A part of the same file with values such as `false` that are everywhere. It has to be the only one that went away and
+    /// the only one that is new, and it must not stay somewhere else.
+    fn find_usual(&mut self, path: PathId, votes: &Votes, names: &mut Names) -> Option<Origin> {
+        let own = self.own()?.clone();
+        if !matches!(names.last_step(path), Some(Step::Key(_) | Step::Entry(..))) {
+            return None;
+        }
+        let gone = votes
+            .keys()
+            .filter(|(number, _)| *number == 0)
+            .map(|(_, old_path)| *old_path);
+        let gone: Vec<_> = gone
+            .filter(|old_path| own.has_lost(*old_path) && !self.taken.contains(&(0, *old_path)))
+            .collect();
+        let new = Rc::clone(&self.new);
+        let mut pairs = Vec::new();
+        for old_path in gone {
+            pairs.extend(Pair::new((&new, path), (&own.before, old_path), names));
+        }
+        let best = only_best(&pairs)?;
+        let [stays, added] = self.usual.get_or_insert_with(|| {
+            let stays = Places::new(&own.before, |path| !own.has_lost(path), names);
+            let added = Places::new(&new, |path| !own.before.has(path), names);
+            [stays, added]
+        });
+        // inside of the same part it does not matter what is somewhere else
+        if best.distance > 1 {
+            let others = stays.like(&new, path, names)?;
+            if others.values().any(|same| *same >= best.matching.same) {
+                return None;
+            }
+        }
+        let others: Vec<_> = added.like(&own.before, best.old_path, names)?.into_keys().collect();
+        let mut rivals = Vec::new();
+        for other in others {
+            rivals.extend(Pair::new((&new, other), (&own.before, best.old_path), names));
+        }
+        let is_mutual = only_best(&rivals).is_some_and(|rival| rival.path == path);
+        is_mutual.then(|| self.origin(path, 0, best.old_path, best.matching))?
     }
 
     /// One equal value is too little for another file, if it is not everything that one of the two files has.
