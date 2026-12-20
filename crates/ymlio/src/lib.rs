@@ -1,6 +1,7 @@
 //! What the program is made of. This is no library for others, use `ymlio-core` for that.
 #![forbid(unsafe_code)]
 
+pub mod broken;
 mod command_line;
 mod commands;
 mod failure;
