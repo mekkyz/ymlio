@@ -906,6 +906,7 @@ impl<'run> Walk<'run> {
         let name = self.repository.name(scene.file).to_string();
         let changed = self.repository.changed_files(parent, commit)?;
         let mut best: Option<(Side, Match, Back)> = None;
+        let mut missing = Vec::new();
         for file in changed.iter() {
             if file.old.is_none() || file.new.is_some() || !may_be_yaml(&file.name, &name) {
                 continue;
@@ -918,6 +919,7 @@ impl<'run> Walk<'run> {
                 _ => None,
             });
             let Some((start, old)) = readable else {
+                missing.extend(back.missing.into_iter().map(|commit| (number, commit)));
                 continue;
             };
             let Some(matching) = compare_files(new, &old, self.reading.hasher, self.names) else {
@@ -938,6 +940,9 @@ impl<'run> Walk<'run> {
             }
         }
         let Some((side, _, back)) = best else {
+            // one of them can be the older name, so the history may go on there
+            missing.retain(|place| !self.missing.contains(place));
+            self.missing.extend(missing);
             return Ok(None);
         };
         let broken = back.broken.into_iter();
