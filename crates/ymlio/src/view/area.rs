@@ -46,7 +46,7 @@ pub(super) struct Area {
     pub(super) place: Place,
     /// The part, `None` for the whole file.
     pub(super) target: Option<Change>,
-    /// Somebody was asked already if the text may go.
+    /// The first esc only warned that the text would be lost.
     pub(super) is_warned: bool,
 }
 

@@ -110,12 +110,12 @@ fn edit(text: &str, line: usize) -> Edited {
 static IS_TAKEN: AtomicBool = AtomicBool::new(false);
 /// Another program has the terminal, and ctrl-c is meant for that one.
 static IS_LENT: AtomicBool = AtomicBool::new(false);
-/// Somebody pressed ctrl-c, and the thread for signals has not looked at it yet.
+/// There was a ctrl-c that the thread for signals has not seen yet.
 #[cfg(unix)]
 static IS_UNSEEN: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
 /// Held while a file is written, so that nothing ends in the middle of it.
 static BUSY: Mutex<()> = Mutex::new(());
-/// A folder of our own that nobody needs any more when the program ends.
+/// A folder of our own that has to go when the program ends.
 static REST: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn enter(has_mouse: bool) -> io::Result<()> {

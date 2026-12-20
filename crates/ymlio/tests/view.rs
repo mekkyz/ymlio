@@ -1,5 +1,4 @@
-//! The interactive view in a real terminal, which is a pseudo terminal here. Every key and every page is tested without one
-//! in `src/view/tests.rs`, so these tests are about what only a terminal can show.
+//! The view in a pseudo terminal, for what only a terminal can show. Keys and pages are tested in `src/view/tests`.
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 

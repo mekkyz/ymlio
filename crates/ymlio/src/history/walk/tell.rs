@@ -245,7 +245,7 @@ impl Walk<'_> {
         });
     }
 
-    /// Nobody knows who set the values of the oldest commit that this copy has.
+    /// The oldest commit of a shallow copy does not say who set its values.
     pub(super) fn tell_present(&mut self, scene: &Scene, strand: &Strand) {
         let Some(new) = scene.new.clone() else {
             return;
@@ -320,11 +320,11 @@ impl Walk<'_> {
     }
 }
 
-/// The outermost places of a set, in the order of the file. What is below them is told with them.
+/// The outermost places of a set, in the order of the file. What is below belongs to them.
 fn tops(entries: &HashMap<PathId, Entry>, shapes: &HashSet<PathId>, names: &Names) -> Vec<(PathId, Entry)> {
     let is_told = |path: PathId| {
         let mut above = names.upwards(path).skip(1);
-        // a comment belongs to its value and not to the whole part, so it is told only if it is alone
+        // a comment is listed only if the value that it belongs to is not
         above.any(|above| entries.contains_key(&above) || shapes.contains(&above))
     };
     let mut tops: Vec<_> = entries

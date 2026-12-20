@@ -110,7 +110,7 @@ mod tests {
             (two, three, 0, "l[1].pull", Some((0, "l[2].pull"))),
             (two, two, 0, "l[1].pull", Some((0, "l[1].pull"))),
             ("l: [a, b, c]\n", "l: [x, a, b, c]\n", 0, "l[1]", Some((0, "l[2]"))),
-            // somebody else has changed this one, and nothing else
+            // only this one was changed
             ("l: [a, b, c]\n", "l: [a, x, c]\n", 0, "l[1]", Some((0, "l[1]"))),
             ("l: [a, b, c]\n", "l: [x, a, y, c]\n", 0, "l[1]", None),
             ("l: [a, a]\n", "l: [x, a, a]\n", 0, "l[1]", None),

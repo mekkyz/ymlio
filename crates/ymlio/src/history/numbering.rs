@@ -162,7 +162,7 @@ impl<'all> Comparison<'all> {
     fn compare_lists(&mut self, list: Pair, open: &mut Vec<Pair>, names: &mut Names) {
         let new = self.new.child_paths(list.new, names);
         let old = self.old.child_paths(list.old, names);
-        // a name that is there twice says as little as a number
+        // a name that is used twice says as little as a number
         let is_free = |child: PathId, names: &mut Names| {
             let Some(step) = names.last_step(child).filter(|_| !names.is_numbered(child)) else {
                 return true;
@@ -187,7 +187,7 @@ impl<'all> Comparison<'all> {
             };
             self.likeness(*one, *two, names)
         });
-        // with more than one change nobody knows for sure which entry became which
+        // with more than one change it is not certain which entry became which
         let left = pairs.iter().filter(|pair| !matches!(pair, Some((_, Reason::Contents))));
         let left = left.count() + old.len() - pairs.iter().flatten().count();
         let is_clear = left <= 1;

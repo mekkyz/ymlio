@@ -238,7 +238,7 @@ impl<S: Surface> View<S> {
         if has_cursor { Ok(()) } else { surface.rest(layout.rest) }
     }
 
-    /// Says what takes a moment, but only if the text is so long that somebody notices it.
+    /// Only for a long text, where the next step takes a moment.
     pub(super) fn announce(&mut self, text: &str) {
         if self.session.is_long() {
             self.session.say(Tone::Information, text);

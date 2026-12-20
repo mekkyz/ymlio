@@ -349,7 +349,7 @@ impl Repository {
         Ok(newest)
     }
 
-    /// Also commits of branches that a merge took nothing from. Children come first, each with its parents.
+    /// Also commits of branches that a merge took nothing from, children before their parents.
     pub(super) fn all_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
         let options = ["--topo-order", "--parents", "--full-history", "--simplify-merges"];
         self.list_ids(file, start, &options)
@@ -810,7 +810,7 @@ fn has_time_word(text: &str) -> bool {
         .any(|word| words.contains(&word))
 }
 
-/// Git would add the time of the clock to a day, and the same question would get another answer in the evening.
+/// Git adds the time of the clock to a day, so the same question would get another answer in the evening.
 fn is_day(text: &str) -> bool {
     let times = ["ago", "now", "noon", "midnight", "tea", "am", "pm"];
     let text = text.trim().to_ascii_lowercase();
