@@ -7,6 +7,8 @@
 mod align;
 mod changes;
 mod outline;
+#[cfg(test)]
+mod planted;
 mod proof;
 mod side;
 mod steps;
