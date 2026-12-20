@@ -284,3 +284,63 @@ fn damaged_texts_keep_every_byte() {
         }
     }
 }
+
+#[test]
+fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
+    for (text, code, line, column) in [
+        ("a: b\u{85}c\n", "old-line-break", 1, 5),
+        ("# c\u{2028}a: 1\n", "old-line-break", 1, 4),
+        ("a: \"b\u{2029}\"\n", "old-line-break", 1, 6),
+        ("a: &x.y 1\n", "unusual-anchor-name", 1, 4),
+        ("- &ä 1\n- *ä\n", "unusual-anchor-name", 1, 3),
+        ("[a, ?b]\n", "question-in-brackets", 1, 5),
+        ("--- |\na\n", "text-without-indentation", 2, 1),
+    ] {
+        for is_strict in [false, true] {
+            let options = Options {
+                is_strict,
+                ..Options::default()
+            };
+            let tree = parse_with(text, options).valid().unwrap();
+            assert_eq!(first(tree.remarks()), (code, line, column), "{text:?}");
+        }
+    }
+    for text in [
+        "a: \"\\L\"\n",
+        "a: &x-y_1 1\n",
+        "a?: ?b\n",
+        "[a?b]\n",
+        "--- |\n a\n",
+        "--- |\n",
+    ] {
+        assert_eq!(parse(text).valid().unwrap().remarks(), [], "{text:?}");
+    }
+}
+
+#[test]
+fn an_action_right_behind_the_colon_stands_for_the_value() {
+    let tree = parse("{{- if x }}\n:{{- y }}\na:{{- z }}\n{{- end }}\n")
+        .valid()
+        .unwrap();
+    let nodes: Vec<_> = tree
+        .below(root(&tree))
+        .skip(1)
+        .map(|id| {
+            (
+                tree.node(id).style,
+                tree.value(id).into_owned(),
+                tree.node(id).has_action,
+            )
+        })
+        .collect();
+    let expected = [
+        (Style::Empty, "", false),
+        (Style::Empty, "", true),
+        (Style::Plain, "a", false),
+        (Style::Empty, "", true),
+    ];
+    assert_eq!(
+        nodes,
+        expected.map(|(style, value, has)| (style, value.to_string(), has))
+    );
+}
