@@ -449,6 +449,8 @@ pub(super) struct Walk<'run> {
     places_after: Option<Search<'run>>,
     assumptions: Vec<Assumption>,
     read: HashSet<(FileId, CommitId)>,
+    /// The commits whose new numbers are known, each with the file after and before it.
+    numbered: HashSet<(CommitId, FileId, FileId)>,
 }
 
 impl<'run> Walk<'run> {
@@ -478,6 +480,7 @@ impl<'run> Walk<'run> {
             places_after: None,
             assumptions: Vec::new(),
             read: HashSet::new(),
+            numbered: HashSet::new(),
         }
     }
 
@@ -616,8 +619,12 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// Remembers that entries have other numbers since this commit.
+    /// Remembers that entries have other numbers since this commit, once for all strands.
     fn note_numbers(&mut self, scene: &Scene, sides: &[Side]) {
+        let is_new = |side: &&Side| !self.numbered.contains(&(scene.commit, scene.file, side.file));
+        let sides: Vec<_> = sides.iter().filter(is_new).collect();
+        self.numbered
+            .extend(sides.iter().map(|side| (scene.commit, scene.file, side.file)));
         if self.aim == Aim::Everything && sides.iter().any(|side| !side.numbering.is_empty()) {
             let numberings = sides.iter().map(|side| (side.file, Rc::clone(&side.numbering)));
             self.events.push(Event {
@@ -700,10 +707,12 @@ impl<'run> Walk<'run> {
             file,
             new: Some(Rc::clone(&new)),
         };
-        for parent in parents {
-            sides.extend(self.older_name(&scene, parent)?);
-        }
         let has_path = |side: &Side| side.version.as_ref().is_some_and(|old| old.has(path));
+        for parent in parents {
+            if !sides.iter().any(has_path) {
+                sides.extend(self.older_name(&scene, parent)?);
+            }
+        }
         let Some(side) = sides.into_iter().find(has_path) else {
             return Ok(Some(path));
         };
@@ -1284,7 +1293,7 @@ impl<'run> Walk<'run> {
         changed.sort_by_key(|(_, _, _, entry)| entry.span.start);
         for (path, before, snapshot, entry) in changed {
             if entry.content.shape == Shape::Comment {
-                self.tell_comment(scene, path, Some((&before, &snapshot)), Some((&entry, &new)));
+                self.tell_comment(scene, path, path, Some((&before, &snapshot)), Some((&entry, &new)));
                 continue;
             }
             let changed = Event {
@@ -1297,7 +1306,7 @@ impl<'run> Walk<'run> {
         }
         for (path, entry) in tops(&added, &shapes, self.names) {
             if entry.content.shape == Shape::Comment {
-                self.tell_comment(scene, path, None, Some((&entry, &new)));
+                self.tell_comment(scene, path, path, None, Some((&entry, &new)));
                 continue;
             }
             let added = Event {
@@ -1309,14 +1318,14 @@ impl<'run> Walk<'run> {
         }
         for (file, (snapshot, entries)) in removed {
             for (path, entry) in tops(&entries, &shapes, self.names) {
-                if entry.content.shape == Shape::Comment {
-                    self.tell_comment(scene, path, Some((&entry, &snapshot)), None);
-                    continue;
-                }
                 let real = match shown.get(&(file, path)) {
                     Some(shown) => *shown,
                     None => side.real_place(path, self.names),
                 };
+                if entry.content.shape == Shape::Comment {
+                    self.tell_comment(scene, path, real, Some((&entry, &snapshot)), None);
+                    continue;
+                }
                 let is_own = !is_overview && file == side.file;
                 let after = if is_own {
                     self.find_new_place(scene, side, &snapshot, path, parents)?
@@ -1590,13 +1599,15 @@ impl<'run> Walk<'run> {
         &mut self,
         scene: &Scene,
         path: PathId,
+        shown: PathId,
         old: Option<(&Entry, &Snapshot)>,
         new: Option<(&Entry, &Snapshot)>,
     ) {
-        let owner = self.names.parent(path).unwrap_or(path);
+        let [owner, shown] = [path, shown].map(|path| self.names.parent(path).unwrap_or(path));
         self.tell(Event {
             old: old.map(|(entry, snapshot)| self.piece(snapshot, entry)),
             new: new.map(|(entry, snapshot)| self.piece(snapshot, entry)),
+            shown,
             ..event(scene, ChangeKind::Comment, owner)
         });
     }
