@@ -98,12 +98,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         .map_or(places.start(old), |piece| piece.source.start as usize);
     let inside = places.comments_between(first, area.end).iter();
     expected.drop_comments(places, inside.map(|comment| comment.span));
-    expected.comments.extend(
-        value_places
-            .comments
-            .iter()
-            .map(|comment| value_places.comment_text(comment)),
-    );
+    expected.comments.extend(value_places.tree.comment_texts());
     let becomes_short = root.is_none_or(|root| !value_places.is_block_collection(root))
         && places.is_block_collection(old)
         && places.tree.parent(old).is_some();
@@ -131,16 +126,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         }),
     };
     let (text, checked) = proven.map_err(|problem| {
-        let problem = explain_anchor(places, old, problem);
-        let name = if path.is_empty() {
-            "the document".to_string()
-        } else {
-            path.to_string()
-        };
-        Problem {
-            message: format!("{name} cannot be replaced: {}", problem.message),
-            ..problem
-        }
+        explain_anchor(places, old, problem).during(format!("{} cannot be replaced", path.name()))
     })?;
     let changes = vec![Change {
         document,

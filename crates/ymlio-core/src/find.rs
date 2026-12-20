@@ -71,7 +71,7 @@ impl Tree<'_> {
                 "the alias {} has no anchor before it",
                 excerpt(self.raw(self.node(id).span))
             );
-            Problem::new("unknown-alias", message, "check the name").at(self.place(self.node(id).span.start))
+            Problem::new("unknown-alias", message, "check the name").at(self.place_of(id))
         })
     }
 
@@ -180,7 +180,7 @@ impl Tree<'_> {
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar);
         let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
-        let place = self.place(self.node(map).span.start);
+        let place = self.place_of(map);
         if let Some(key) = keys
             .iter()
             .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))

@@ -63,6 +63,14 @@ impl Path {
         self.0.is_empty()
     }
 
+    pub(crate) fn name(&self) -> String {
+        if self.is_empty() {
+            "the document".into()
+        } else {
+            self.to_string()
+        }
+    }
+
     /// A copy of the path with one more step.
     pub fn join(&self, step: Step) -> Path {
         self.0.iter().cloned().chain([step]).collect()

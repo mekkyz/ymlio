@@ -28,7 +28,7 @@ pub(crate) enum Item<'a> {
 impl<'a> Item<'a> {
     /// The root of a text with one document.
     pub(crate) fn whole(tree: &'a Tree<'a>) -> Item<'a> {
-        match tree.documents().first().and_then(|document| document.root) {
+        match tree.first_root() {
             Some(node) => Item::Value(Source { tree, node }),
             None => Item::Nothing,
         }
@@ -101,14 +101,10 @@ impl<'a> Expected<'a> {
     /// The data of an existing text, to which changes are added.
     pub(crate) fn like(places: &Places<'a>) -> Expected<'a> {
         let tree = places.tree;
-        let roots = tree.documents().iter().filter_map(|document| document.root);
+        let roots = tree.roots();
         let mut expected = Expected::documents(roots.map(|node| Item::Value(Source { tree, node })).collect());
         expected.base = Some(tree);
-        expected.comments = places
-            .comments
-            .iter()
-            .map(|comment| places.comment_text(comment))
-            .collect();
+        expected.comments = places.tree.comment_texts().collect();
         expected
     }
 
@@ -149,9 +145,7 @@ impl<'a> Expected<'a> {
 
     /// Compares documents, data, anchors, aliases and comments.
     pub(crate) fn check(&self, after: &Tree) -> Result<Checked> {
-        if let Some(problem) = after.problems().first() {
-            return Err(problem.clone());
-        }
+        after.check()?;
         let found = after.documents();
         if found.is_empty() && matches!(self.documents.as_slice(), [item] if self.is_empty(*item)) {
             // an empty text counts as one empty document
@@ -206,9 +200,7 @@ impl<'a> Expected<'a> {
 
     fn check_comments(&self, after: &Tree) -> Result<usize> {
         let mut expected = self.comments.clone();
-        let comments = after
-            .comments()
-            .map(|comment| after.raw(comment.span).trim_end_matches([' ', '\t']));
+        let comments = after.comment_texts();
         // expected in neither of the two
         let mut found: Vec<_> = comments.chain(self.dropped.iter().copied()).collect();
         expected.sort_unstable();
@@ -234,7 +226,7 @@ impl<'a> Expected<'a> {
     fn wrong(&self, source: Option<Source>, message: String) -> Problem {
         let problem = Problem::new("other-data", message, MISTAKE);
         match source.filter(|source| self.is_base(source.tree)) {
-            Some(Source { tree, node }) => problem.at(tree.place(tree.node(node).span.start)),
+            Some(Source { tree, node }) => problem.at(tree.place_of(node)),
             None => problem,
         }
     }

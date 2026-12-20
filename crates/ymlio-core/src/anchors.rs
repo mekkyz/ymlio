@@ -74,7 +74,7 @@ impl Anchors {
 
     pub(crate) fn find(tree: &Tree) -> Anchors {
         let mut found = Anchors::default();
-        for root in tree.documents().iter().filter_map(|document| document.root) {
+        for root in tree.roots() {
             let mut names = HashMap::new();
             let mut sum = Sum::default();
             for visit in tree.walk(root) {
@@ -197,7 +197,7 @@ impl<'text> Tree<'text> {
     pub fn unknown_aliases(&self) -> Vec<Problem> {
         let unknown = self.anchors().unknown();
         let mut later = HashMap::new();
-        for root in self.documents().iter().filter_map(|document| document.root) {
+        for root in self.roots() {
             if unknown.is_empty() {
                 break;
             }
@@ -242,7 +242,7 @@ impl<'text> Tree<'text> {
                 self.place(self.node(target).outer_start).line
             );
             let hint = "write the value out, or put the anchor on a smaller part";
-            Problem::new("endless-alias", message, hint).at(self.place(self.node(*id).span.start))
+            Problem::new("endless-alias", message, hint).at(self.place_of(*id))
         };
         self.anchors().endless().iter().map(problem).collect()
     }
@@ -254,7 +254,7 @@ mod tests {
     use crate::{Kind, NodeId, Tree, parse};
 
     fn aliases(tree: &Tree) -> Vec<NodeId> {
-        let roots = tree.documents().iter().filter_map(|document| document.root);
+        let roots = tree.roots();
         roots
             .flat_map(|root| tree.below(root))
             .filter(|id| tree.node(*id).kind == Kind::Alias)

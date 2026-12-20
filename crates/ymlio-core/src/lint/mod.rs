@@ -272,10 +272,10 @@ fn only_for_a_template(tree: &Tree) -> Option<Place> {
     if !has_marks(tree.text()) {
         return None;
     }
-    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let roots = tree.roots();
     let mut actions = roots.flat_map(|root| tree.below(root));
     let action = actions.find(|id| tree.bare_action(*id).is_some_and(is_go_action))?;
-    Some(tree.place(tree.node(action).span.start))
+    Some(tree.place_of(action))
 }
 
 const START: Place = Place {
@@ -316,7 +316,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
         sure_end: tree.text().len(),
     };
     linter.check_syntax();
-    for root in tree.documents().iter().filter_map(|document| document.root) {
+    for root in tree.roots() {
         linter.check_document(root);
     }
     linter.check_double_keys();

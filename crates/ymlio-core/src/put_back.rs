@@ -1,7 +1,7 @@
 //! Puts the files of a split back into the text that they came from.
 
 use crate::change::{Action, Change, Changed, Edit};
-use crate::combine::{File, in_file, push_document, raw_value, without_blank_ends};
+use crate::combine::{File, push_document, raw_value, without_blank_ends};
 use crate::cut::{Cut, Cutter, Pieces, short_list};
 use crate::editor::{NewEntry, adapted_breaks, check_value, insert};
 use crate::entries::{Entry, Places};
@@ -154,7 +154,7 @@ impl Work<'_> {
                 continue;
             };
             let part = changed_part(places, index, file, cut.as_ref(), &given.text)
-                .map_err(|problem| in_file(given, problem))?;
+                .map_err(|problem| problem.during(&given.name))?;
             changed.extend(part);
         }
         if changed.is_empty() {
@@ -269,7 +269,7 @@ impl Work<'_> {
                     action: PartAction::Removed,
                     document: origin.document,
                     path: origin.path.clone(),
-                    place: key.map(|key| places.tree.place(places.node(key).span.start)),
+                    place: key.map(|key| places.tree.place_of(key)),
                 }
             })
             .collect()
@@ -290,10 +290,8 @@ impl Work<'_> {
                     crate::delete::remove(&places, &entry, true)
                 })
             };
-            let (text, checked) = removed.map_err(|problem| Problem {
-                message: format!("the entry of {} cannot be deleted: {}", change.name, problem.message),
-                ..problem
-            })?;
+            let (text, checked) =
+                removed.map_err(|problem| problem.during(format!("the entry of {} cannot be deleted", change.name)))?;
             self.text = text;
             self.checked += checked;
             self.changes.push(Change {
@@ -349,10 +347,8 @@ impl Work<'_> {
             return Ok(());
         }
         for (name, file) in new {
-            self.add_part(&name, file).map_err(|problem| Problem {
-                message: format!("the new file {name} cannot be added: {}", problem.message),
-                ..problem
-            })?;
+            self.add_part(&name, file)
+                .map_err(|problem| problem.during(format!("the new file {name} cannot be added")))?;
         }
         Ok(())
     }
@@ -545,7 +541,7 @@ fn followers(before: &Places, plan: &Plan, text: &str) -> Vec<Note> {
     let followers = pairs.filter_map(|(old, new)| follows(old, new).then_some(old));
     let note = |alias| {
         let message = format!("the alias *{} gets the new value too", before.tree.alias(alias));
-        Note::new(message).at(before.tree.place(before.tree.node(alias).span.start))
+        Note::new(message).at(before.tree.place_of(alias))
     };
     followers.map(note).collect()
 }
@@ -554,7 +550,7 @@ fn aliases_outside(tree: &Tree, plan: &Plan) -> Vec<NodeId> {
     let find = |file: &PlannedFile| tree.find(file.part.document, &file.part.path).ok();
     let parts: HashSet<NodeId> = plan.files().iter().filter_map(find).map(|found| found.value).collect();
     let is_outside = |id: NodeId| !std::iter::successors(Some(id), |id| tree.parent(*id)).any(|id| parts.contains(&id));
-    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let roots = tree.roots();
     let aliases = roots
         .flat_map(|root| tree.below(root))
         .filter(|id| tree.node(*id).kind == Kind::Alias);
@@ -604,10 +600,7 @@ fn has_same_data(places: &Places, file: &PlannedFile, given: &str) -> bool {
     };
     let (old, new) = (parse_plain(&wanted), parse_plain(&file.part.text));
     let mut expected = Expected::documents(vec![Item::whole(&old)]);
-    expected.comments = new
-        .comments()
-        .map(|comment| new.raw(comment.span).trim_end_matches([' ', '\t']))
-        .collect();
+    expected.comments = new.comment_texts().collect();
     old.documents().is_empty() && new.documents().is_empty() || expected.check(&new).is_ok()
 }
 
@@ -758,9 +751,7 @@ fn with_same_end(part: &str, wanted: String) -> String {
 fn normal_part(places: &Places, text: &str, is_document: bool, keeps_directives: bool) -> Result<String> {
     let text = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse_plain(&text);
-    if let Some(problem) = tree.problems().first() {
-        return Err(problem.clone());
-    }
+    tree.check()?;
     let part = Places::new(&tree);
     let filled = filled_documents(&part);
     if filled.len() > 1 {
@@ -819,7 +810,7 @@ fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
         part.filter(|part| part.file.mark.is_none())
     };
     let mut names: HashMap<NodeId, HashSet<String>> = HashMap::new();
-    for root in tree.documents().iter().filter_map(|document| document.root) {
+    for root in tree.roots() {
         for alias in tree.below(root) {
             let Some(part) = tree.anchors().target(alias).and_then(part_of) else {
                 continue;
@@ -830,15 +821,11 @@ fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
             let name = tree.alias(alias);
             let names = names.entry(part.old).or_insert_with(|| {
                 let new = parse_plain(&part.wanted);
-                let nodes = new
-                    .documents()
-                    .iter()
-                    .filter_map(|document| document.root)
-                    .flat_map(|root| new.below(root));
+                let nodes = new.roots().flat_map(|root| new.below(root));
                 nodes.filter_map(|id| new.anchor(id).map(str::to_string)).collect()
             });
             if !names.contains(name) {
-                let place = tree.place(tree.node(alias).span.start);
+                let place = tree.place_of(alias);
                 let message = format!(
                     "{}: the anchor &{name} is gone, but line {} uses it",
                     part.file.name, place.line
@@ -895,10 +882,10 @@ fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOptions) -> Re
             chosen.push(nicest.get(index).cloned().unwrap_or_default());
             continue;
         }
-        chosen.push(best_way(places, changed, index).map_err(|problem| Problem {
-            message: format!("{} cannot be put back: {}", part.file.name, problem.message),
-            ..problem
-        })?);
+        chosen.push(
+            best_way(places, changed, index)
+                .map_err(|problem| problem.during(format!("{} cannot be put back", part.file.name)))?,
+        );
     }
     // each part is right alone, but an alias can follow the change of another one
     let (text, checked) = prove_all(places, changed, &all, &chosen)?;
@@ -973,10 +960,7 @@ fn prove_all(
             .map(|comment| comment.span);
         expected.drop_comments(places, gone);
         expected.areas.push(range);
-        expected.comments.extend(
-            tree.comments()
-                .map(|comment| tree.raw(comment.span).trim_end_matches([' ', '\t'])),
-        );
+        expected.comments.extend(tree.comment_texts());
     }
     expected.prove(places, &edits.concat())
 }
@@ -1025,7 +1009,7 @@ impl ChangedPart<'_, '_> {
         }
         let cut = self.cut?;
         let tree = parse_plain(&self.folded.text);
-        let root = tree.documents().first().and_then(|document| document.root);
+        let root = tree.first_root();
         let is_block = root.is_some_and(|root| tree.node(root).style == Style::Block);
         if is_block != places.is_block_collection(self.old) {
             return None;
@@ -1073,7 +1057,7 @@ impl ChangedPart<'_, '_> {
         }
         let holds = |written: &&String| {
             let tree = parse_plain(written);
-            let root = tree.documents().first().and_then(|document| document.root);
+            let root = tree.first_root();
             tree.problems().is_empty() && root.is_some_and(|root| tree.value(root) == self.wanted)
         };
         let Some(written) = styles.iter().find(holds) else {
@@ -1094,11 +1078,7 @@ impl ChangedPart<'_, '_> {
         let range = self.comment_range(places);
         let old = places.comments_between(range.start as usize, range.end as usize).iter();
         let mut old: Vec<_> = old.map(|comment| places.comment_text(comment)).collect();
-        let mut new: Vec<_> = value
-            .comments
-            .iter()
-            .map(|comment| value.comment_text(comment))
-            .collect();
+        let mut new: Vec<_> = value.tree.comment_texts().collect();
         old.sort_unstable();
         new.sort_unstable();
         if old != new {
@@ -1245,11 +1225,7 @@ fn add_document(places: &Places, value: &str) -> Result<(String, Checked)> {
         expected.documents.pop();
     }
     expected.documents.push(Item::whole(&value_tree));
-    expected.comments.extend(
-        value_tree
-            .comments()
-            .map(|comment| value_tree.raw(comment.span).trim_end_matches([' ', '\t'])),
-    );
+    expected.comments.extend(value_tree.comment_texts());
     expected.areas.push(Span::new(text.len(), text.len()));
     expected.prove(places, &edits)
 }

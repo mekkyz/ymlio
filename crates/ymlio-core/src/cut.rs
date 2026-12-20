@@ -531,7 +531,7 @@ impl<'p, 't> Cutter<'p, 't> {
         if let Err(problem) = self.needed_anchors(vec![target]) {
             return problem;
         }
-        let place = self.places.tree.place(self.places.node(alias).span.start);
+        let place = self.places.tree.place_of(alias);
         let message = format!(
             "the aliases would become more than {} MiB if they were written out, so nothing is written",
             (MOST_WRITTEN + 10 * self.places.text.len() as u64) >> 20
@@ -619,7 +619,7 @@ impl<'p, 't> Cutter<'p, 't> {
         let leads_out = |target: NodeId| !span.contains(places.node(target).outer());
         let text = self.written_out(&with_aliases, value, leads_out, &expected, &mut written);
         let (text, checked) = text.map_err(|problem| self.explain(problem, value))?;
-        let place = places.tree.place(places.node(value).span.start);
+        let place = places.tree.place_of(value);
         let notes = written.into_iter().map(|(name, count)| {
             let places = if count == 1 {
                 String::new()
@@ -645,15 +645,9 @@ impl<'p, 't> Cutter<'p, 't> {
         if matches!(problem.code, "too-large" | "endless-alias" | "unknown-alias") {
             return problem;
         }
-        let place = self.places.tree.place(self.places.node(value).span.start);
-        Problem {
-            message: format!(
-                "this value cannot be written as a text of its own without a change: {}",
-                problem.message
-            ),
-            place: Some(place),
-            ..problem
-        }
+        problem
+            .during("this value cannot be written as a text of its own without a change")
+            .at(self.places.tree.place_of(value))
     }
 
     /// Expands the wanted aliases and proves the result.
@@ -670,20 +664,14 @@ impl<'p, 't> Cutter<'p, 't> {
         if source.anchors().are_unused() {
             return Ok((text.to_string(), expected.check(&tree)?));
         }
-        if let Some(problem) = tree.problems().first() {
-            return Err(problem.clone());
-        }
+        tree.check()?;
         let aliases = |tree: &Tree, root: NodeId| -> Vec<NodeId> {
             tree.below(root)
                 .filter(|id| tree.node(*id).kind == Kind::Alias)
                 .collect()
         };
         let old = aliases(source, value);
-        let new = tree
-            .documents()
-            .first()
-            .and_then(|document| document.root)
-            .map(|root| aliases(&tree, root));
+        let new = tree.first_root().map(|root| aliases(&tree, root));
         let pairs = old.iter().zip(new.unwrap_or_default());
         let open: Vec<_> = pairs
             .filter_map(|(old, new)| Some((*old, source.anchors().target(*old)?, new)))
@@ -760,7 +748,7 @@ impl<'p, 't> Cutter<'p, 't> {
                         "the anchor &{} contains itself, so it cannot be written out",
                         tree.alias(alias)
                     );
-                    let place = tree.place(tree.node(alias).span.start);
+                    let place = tree.place_of(alias);
                     return Err(
                         Problem::new("endless-alias", message, "keep it in one part with all its aliases").at(place),
                     );
@@ -1020,7 +1008,7 @@ pub(crate) fn step_of(places: &Places, entry: &Entry) -> Result<Step> {
         "this key is {}, only a single value can be the name of a part",
         places.tree.describe(key)
     );
-    let place = places.tree.place(places.node(key).span.start);
+    let place = places.tree.place_of(key);
     Err(Problem::new("wrong-key", message, "split the text at another place").at(place))
 }
 

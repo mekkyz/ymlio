@@ -72,9 +72,7 @@ pub(crate) struct Planned<'t> {
 
 pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Planned<'t>> {
     template::check_whole(places)?;
-    if let Some(problem) = places.tree.problems().first() {
-        return Err(problem.clone());
-    }
+    places.tree.check()?;
     let filled = filled_documents(places);
     let at = options.at.filter(|at| !at.is_empty());
     let is_by_document =
@@ -174,7 +172,7 @@ impl<'t> Planner<'_, 't> {
             };
             let name = subject
                 .file_name(pattern)
-                .map_err(|problem| in_document(*number, problem))?;
+                .map_err(|problem| problem.during(format!("document {}", number + 1)))?;
             let place = self.place_of(value, *number);
             self.add(
                 *number,
@@ -205,7 +203,7 @@ impl<'t> Planner<'_, 't> {
         let found = tree.find(document, at)?;
         let collection = tree.resolve(found.value)?;
         if !tree.node(collection).is_collection() {
-            let place = tree.place(tree.node(collection).span.start);
+            let place = tree.place_of(collection);
             return Err(nothing_to_take_apart(place, tree.describe(collection)));
         }
         let entries = self.places.entries(collection);
@@ -238,7 +236,7 @@ impl<'t> Planner<'_, 't> {
                 self.add_folder(document, &entries, entry, &path, &format!("{folder}{key}"))?;
                 continue;
             }
-            let mark = read_mark(self.places, entry.value).map_err(|problem| at_path(&path, problem))?;
+            let mark = read_mark(self.places, entry.value).map_err(|problem| problem.during(&path))?;
             let subject = Subject {
                 places: self.places,
                 value: Some(entry.value),
@@ -252,7 +250,7 @@ impl<'t> Planner<'_, 't> {
                 (None, None) if subject.is_kubernetes_object() => subject.file_name("{kind}-{name}.yml"),
                 (None, None) => subject.file_name("item-{index}.yml"),
             };
-            let name = name.map_err(|problem| at_path(&path, problem))?;
+            let name = name.map_err(|problem| problem.during(&path))?;
             let key = key.unwrap_or(&name);
             let (name, key) = (format!("{folder}{name}"), format!("{folder}{key}"));
             self.add_entry(document, &entries, entry, path, &name, &key, mark)?;
@@ -272,7 +270,7 @@ impl<'t> Planner<'_, 't> {
         const DEEPEST: usize = 100;
         let tree = self.places.tree;
         if folder.matches('/').count() > DEEPEST {
-            let place = tree.place(tree.node(entry.value).span.start);
+            let place = tree.place_of(entry.value);
             let message = format!("the folders are more than {DEEPEST} levels deep");
             return Err(Problem::new("too-deep", message, "use shorter paths in the keys").at(place));
         }
@@ -298,8 +296,7 @@ impl<'t> Planner<'_, 't> {
         if node.kind != Kind::Map {
             let message = format!("{path}: a key with a / at the end is a folder and needs a map with its files");
             return Err(
-                Problem::new("wrong-folder", message, "leave the / out if it is no folder")
-                    .at(tree.place(node.span.start)),
+                Problem::new("wrong-folder", message, "leave the / out if it is no folder").at(tree.place_of(target)),
             );
         }
         self.note_comments(range.start as usize, entry.mark.unwrap_or(entry.start), line, folder);
@@ -330,7 +327,7 @@ impl<'t> Planner<'_, 't> {
             None => Content::Yaml(Box::new(
                 self.cutter
                     .entry(entries, entry.index)
-                    .map_err(|problem| at_path(&path, problem))?,
+                    .map_err(|problem| problem.during(&path))?,
             )),
             Some((Mark::Raw, text)) => Content::Text(tree.value(text).into_owned(), Mark::Raw),
             Some((Mark::Import, text)) => {
@@ -494,20 +491,6 @@ fn nothing_to_take_apart(place: Place, what: &str) -> Problem {
     Problem::new("nothing-to-split", message, "").at(place)
 }
 
-pub(crate) fn at_path(path: &Path, problem: Problem) -> Problem {
-    Problem {
-        message: format!("{path}: {}", problem.message),
-        ..problem
-    }
-}
-
-fn in_document(number: usize, problem: Problem) -> Problem {
-    Problem {
-        message: format!("document {}: {}", number + 1, problem.message),
-        ..problem
-    }
-}
-
 // ---- marks
 
 /// The only key of a map that holds the text of a file.
@@ -527,7 +510,7 @@ fn read_mark(places: &Places, value: NodeId) -> Result<Option<(Mark, NodeId)>> {
         (None, Some(entry)) => (IMPORT_MARK, Mark::Import, entry),
         (None, None) => return Ok(None),
     };
-    let place = tree.place(tree.node(key).span.start);
+    let place = tree.place_of(key);
     if tree.children(value).count() != 2 {
         let message = format!("{name} has to be the only key here");
         return Err(Problem::new("wrong-mark", message, "remove the other keys").at(place));

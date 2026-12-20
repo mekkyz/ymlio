@@ -36,10 +36,8 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     if is_only && let Some((around, _)) = path.split_last() {
         template::check(places, entry.owner, &around)?;
     }
-    let (text, checked) = remove(places, &entry, false).map_err(|problem| Problem {
-        message: format!("{path} cannot be deleted: {}", problem.message),
-        ..problem
-    })?;
+    let (text, checked) =
+        remove(places, &entry, false).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
     let changes = vec![Change {
         document,
         path: path.clone(),
@@ -125,7 +123,7 @@ fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
             continue;
         };
         if inside(target) && !inside(alias) {
-            let place = tree.place(tree.node(alias).span.start);
+            let place = tree.place_of(alias);
             let message = format!("line {} uses the anchor &{} in it", place.line, tree.alias(alias));
             return Err(Problem::new("lost-anchor", message, "change that line first").at(place));
         }

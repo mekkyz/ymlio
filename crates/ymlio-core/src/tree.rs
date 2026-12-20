@@ -291,10 +291,23 @@ impl<'text> Tree<'text> {
 
     /// The tree, or its first mistake as an error.
     pub fn valid(self) -> crate::Result<Self> {
+        self.check()?;
+        Ok(self)
+    }
+
+    pub(crate) fn check(&self) -> crate::Result<()> {
         match self.problems.first() {
             Some(problem) => Err(problem.clone()),
-            None => Ok(self),
+            None => Ok(()),
         }
+    }
+
+    pub(crate) fn roots(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.documents.iter().filter_map(|document| document.root)
+    }
+
+    pub(crate) fn first_root(&self) -> Option<NodeId> {
+        self.documents.first()?.root
     }
 
     /// The line and column of an offset.
@@ -302,6 +315,10 @@ impl<'text> Tree<'text> {
         self.lines
             .get_or_init(|| Lines::new(self.text))
             .place(self.text, at as usize)
+    }
+
+    pub(crate) fn place_of(&self, id: NodeId) -> Place {
+        self.place(self.node(id).span.start)
     }
 
     /// The source of a span, empty if the span is invalid.
@@ -354,6 +371,10 @@ impl<'text> Tree<'text> {
         })
     }
 
+    pub(crate) fn aliases_below(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.below(root).filter(|id| self.node(*id).kind == Kind::Alias)
+    }
+
     /// All comments in source order.
     pub fn comments(&self) -> impl Iterator<Item = Comment> + '_ {
         self.tokens
@@ -371,6 +392,12 @@ impl<'text> Tree<'text> {
                     has_own_line,
                 }
             })
+    }
+
+    /// All comments without trailing blanks.
+    pub(crate) fn comment_texts(&self) -> impl Iterator<Item = &'text str> + '_ {
+        self.comments()
+            .map(|comment| self.raw(comment.span).trim_end_matches([' ', '\t']))
     }
 
     /// The anchors and aliases of the text.

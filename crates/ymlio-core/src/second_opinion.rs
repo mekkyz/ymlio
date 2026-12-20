@@ -97,7 +97,7 @@ mod granit {
                     Step::LEAVE
                 };
                 if theirs.next().as_ref() != Some(&own) {
-                    let place = tree.place(tree.node(id).span.start);
+                    let place = tree.place_of(id);
                     return Err(
                         Problem::new("second-opinion", "a second parser reads this value differently", HINT).at(place),
                     );

@@ -103,7 +103,7 @@ impl Tree<'_> {
     }
 
     fn item_with(&self, around: &Path, list: NodeId, key: &str, wanted: &str) -> Result<usize> {
-        let place = self.place(self.node(list).span.start);
+        let place = self.place_of(list);
         let wrong = |code, message: String| {
             Problem::new(
                 code,
@@ -215,7 +215,7 @@ impl Tree<'_> {
 
     fn entries_in(&self, range: &Range<usize>) -> Vec<OnLine> {
         let mut found = Vec::new();
-        for root in self.documents().iter().filter_map(|document| document.root) {
+        for root in self.roots() {
             let span = self.node(root).outer().range();
             if span.start >= range.end || span.end < range.start {
                 continue;

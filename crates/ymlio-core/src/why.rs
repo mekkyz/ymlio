@@ -116,7 +116,7 @@ pub fn why(tree: &Tree, document: usize, path: &Path) -> Result<Why> {
 }
 
 fn place(tree: &Tree, id: NodeId) -> Place {
-    tree.place(tree.node(id).span.start)
+    tree.place_of(id)
 }
 
 fn follow_alias(tree: &Tree, id: NodeId, way: &mut Vec<Hop>, taken: &mut HashSet<NodeId>) -> Result<NodeId> {
