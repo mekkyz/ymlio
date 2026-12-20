@@ -103,20 +103,14 @@ impl Plan {
         self.notes.push(note);
     }
 
-    /// Adds a YAML file. Refuses a name that some systems take for an existing one.
-    pub fn add_file(&mut self, name: impl Into<String>, part: Part) -> Result<()> {
-        self.add_part(name.into(), part, None)
-    }
-
+    /// Refuses a name that some systems take for an existing one.
     pub(crate) fn add_part(&mut self, name: String, part: Part, mark: Option<Mark>) -> Result<()> {
         self.add_name(&name).map_err(|problem| problem.at(part.place))?;
         self.files.push(PlannedFile { name, part, mark });
         Ok(())
     }
 
-    /// Adds an empty folder.
-    pub fn add_folder(&mut self, name: impl Into<String>) -> Result<()> {
-        let name = name.into();
+    pub(crate) fn add_folder(&mut self, name: String) -> Result<()> {
         self.add_name(&name)?;
         self.folders.push(name);
         Ok(())
@@ -164,21 +158,21 @@ mod tests {
     #[test]
     fn a_plan_has_every_file_only_once() {
         let mut plan = Plan::default();
-        plan.add_file("web.yml", part("a")).unwrap();
-        plan.add_file("sub/web.yml", part("b")).unwrap();
-        plan.add_folder("Größe").unwrap();
-        let problem = plan.add_file("web.yml", part("c")).unwrap_err();
+        plan.add_part("web.yml".into(), part("a"), None).unwrap();
+        plan.add_part("sub/web.yml".into(), part("b"), None).unwrap();
+        plan.add_folder("Größe".into()).unwrap();
+        let problem = plan.add_part("web.yml".into(), part("c"), None).unwrap_err();
         assert_eq!(
             problem.to_string(),
             "line 4, column 1: two parts would become the same file \"web.yml\""
         );
         assert!(
-            plan.add_file("WEB.yml", part("c"))
+            plan.add_part("WEB.yml".into(), part("c"), None)
                 .unwrap_err()
                 .message
                 .contains("on Windows and macOS")
         );
-        assert_eq!(plan.add_folder("größe").unwrap_err().code, "same-file");
+        assert_eq!(plan.add_folder("größe".into()).unwrap_err().code, "same-file");
         assert_eq!(
             plan.files().iter().map(|file| file.name.as_str()).collect::<Vec<_>>(),
             ["web.yml", "sub/web.yml"]

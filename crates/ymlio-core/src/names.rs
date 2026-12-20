@@ -53,7 +53,7 @@ pub fn file_name(key: &str, is_text: bool) -> String {
 }
 
 /// The key that gives this file name again in a split.
-pub fn key_for(name: &str, is_text: bool) -> String {
+pub(crate) fn key_for(name: &str, is_text: bool) -> String {
     if file_name(name, is_text) == clean(name) {
         name.to_string()
     } else {
@@ -61,7 +61,7 @@ pub fn key_for(name: &str, is_text: bool) -> String {
     }
 }
 
-/// The name without `.yml` if a split gives the same file again, otherwise like [`key_for`].
+/// The name without `.yml` if a split gives the same file again, otherwise with `./` in front.
 pub fn short_key(name: &str, is_text: bool) -> String {
     let short = name
         .strip_suffix(".yml")
@@ -179,7 +179,7 @@ pub(crate) fn safe_in_name(value: &str) -> String {
 }
 
 /// Natural order: `document-2.yml` before `document-10.yml`.
-pub fn compare_names(one: &str, two: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_names(one: &str, two: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let (mut one, mut two) = (one, two);
     loop {

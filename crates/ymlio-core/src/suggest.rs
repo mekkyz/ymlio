@@ -370,6 +370,21 @@ mod tests {
     }
 
     #[test]
+    fn paths_of_other_tools_are_understood() {
+        for typed in [
+            ".services.web.ports[0]",
+            "$.services.web.ports[0]",
+            "services[\"web\"].ports[0]",
+            "services/web/ports/0",
+        ] {
+            assert_eq!(from_other_tools(typed).unwrap().to_string(), "services.web.ports[0]");
+        }
+        for typed in ["services.web", "services[0]", ".a | keys", "a//b"] {
+            assert_eq!(from_other_tools(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
     fn paths_are_repaired_or_found_further_down() {
         let text = "x-base: &base {restart: always}\nservices:\n  web: {<<: *base, image: nginx, ports: [80, 443]}\n  \
                     db: {image: postgres}\nspec:\n  containers:\n    - {name: web, args: [a]}\n    - {name: side, env: {A: 1}}\n";

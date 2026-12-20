@@ -20,11 +20,6 @@ impl Size {
         nodes: u64::MAX,
         bytes: u64::MAX,
     };
-
-    /// True if the value contains itself or the size overflowed.
-    pub fn is_endless(self) -> bool {
-        self.nodes == u64::MAX || self.bytes == u64::MAX
-    }
 }
 
 /// The aliases of a text and the anchors they refer to.
@@ -32,7 +27,6 @@ impl Size {
 pub struct Anchors {
     targets: HashMap<NodeId, NodeId>,
     unknown: Vec<NodeId>,
-    endless: Vec<NodeId>,
     /// Only nodes with an anchor.
     sizes: HashMap<NodeId, Size>,
     largest: Size,
@@ -47,16 +41,6 @@ impl Anchors {
     /// Aliases without an anchor before them.
     pub fn unknown(&self) -> &[NodeId] {
         &self.unknown
-    }
-
-    /// Aliases inside the value of their own anchor, which can never be expanded.
-    pub fn endless(&self) -> &[NodeId] {
-        &self.endless
-    }
-
-    /// The node count of the largest document with all aliases expanded. Cheap, nothing is written out.
-    pub fn expanded(&self) -> u64 {
-        self.largest.nodes
     }
 
     /// The size of the largest document with all aliases expanded.
@@ -81,9 +65,6 @@ impl Anchors {
                 if let Visit::Enter(id) = visit {
                     if let Some(target) = names.get(tree.alias(id)).copied() {
                         found.targets.insert(id, target);
-                        if !found.sizes.contains_key(&target) {
-                            found.endless.push(id);
-                        }
                     } else if tree.node(id).kind == Kind::Alias {
                         found.unknown.push(id);
                     }
@@ -184,15 +165,6 @@ impl<'text> Tree<'text> {
         }
     }
 
-    /// The size of a value with all aliases expanded. Nothing is written out.
-    pub fn written_out(&self, id: NodeId) -> Size {
-        let mut sum = Sum::default();
-        for visit in self.walk(id) {
-            sum.add(self, visit, self.anchors());
-        }
-        sum.total.size
-    }
-
     /// A problem for each alias without an anchor. Not part of [`Tree::problems`], a part may refer to another part.
     pub fn unknown_aliases(&self) -> Vec<Problem> {
         let unknown = self.anchors().unknown();
@@ -230,21 +202,6 @@ impl<'text> Tree<'text> {
             Problem::new("unknown-alias", message, hint).at(self.place(alias.span.start))
         };
         unknown.iter().map(problem).collect()
-    }
-
-    /// A problem for each alias inside its own anchor. Valid YAML, but many programs cannot read it.
-    pub fn endless_aliases(&self) -> Vec<Problem> {
-        let problem = |id: &NodeId| {
-            let target = self.anchors().target(*id).unwrap_or(*id);
-            let message = format!(
-                "the alias {} is inside the value of its own anchor on line {}, so the value never ends",
-                excerpt(self.raw(self.node(*id).span)),
-                self.place(self.node(target).outer_start).line
-            );
-            let hint = "write the value out, or put the anchor on a smaller part";
-            Problem::new("endless-alias", message, hint).at(self.place_of(*id))
-        };
-        self.anchors().endless().iter().map(problem).collect()
     }
 }
 
@@ -287,7 +244,6 @@ mod tests {
                 "line 5, column 3: the alias \"*x\" has no anchor before it in this document",
             ]
         );
-        assert!(tree.endless_aliases().is_empty());
     }
 
     #[test]
@@ -311,14 +267,6 @@ mod tests {
                 bytes: long.node(root).span.len() as u64,
             };
             assert_eq!(short.anchors().largest(), expected);
-            assert_eq!(short.anchors().expanded(), expected.nodes);
-            let values = |tree: &Tree| {
-                let root = tree.documents()[0].root.unwrap();
-                tree.entries(root)
-                    .map(|(_, value)| tree.written_out(value))
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(values(&short), values(&long));
         }
     }
 
@@ -346,19 +294,13 @@ mod tests {
 
     #[test]
     fn a_value_that_contains_itself_never_ends() {
-        let tree = parse("a: &a\n  b: &b [*a]\n  c: *b\nd: *b\ne: &e 1\nf: &e [*e]\n")
-            .valid()
-            .unwrap();
-        let aliases = aliases(&tree);
-        assert_eq!(tree.anchors().endless(), [aliases[0], aliases[3]]);
-        assert!(aliases[..3].iter().all(|alias| tree.written_out(*alias).is_endless()));
-        assert!(tree.anchors().largest().is_endless());
-        let problems: Vec<_> = tree.endless_aliases().iter().map(ToString::to_string).collect();
-        assert_eq!(
-            problems[0],
-            "line 2, column 10: the alias \"*a\" is inside the value of its own anchor on line 1, so the value never ends"
-        );
+        let tree = parse("a: &a\n  b: &b [*a]\n  c: *b\nd: *b\n").valid().unwrap();
+        for alias in aliases(&tree) {
+            let target = tree.anchors().target(alias).unwrap();
+            assert_eq!(tree.anchors().size(target), Size::ENDLESS);
+        }
+        assert_eq!(tree.anchors().largest(), Size::ENDLESS);
         let again = parse("a: &e 1\nb: {c: &e 2, d: *e}\n").valid().unwrap();
-        assert!(again.anchors().endless().is_empty() && !again.anchors().largest().is_endless());
+        assert_ne!(again.anchors().largest(), Size::ENDLESS);
     }
 }
