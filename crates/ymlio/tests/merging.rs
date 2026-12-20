@@ -679,6 +679,30 @@ fn nothing_is_changed_if_one_of_the_two_files_cannot_be_written() {
 }
 
 #[test]
+fn it_can_start_in_a_folder_with_other_rules_and_without_rules_of_the_person() {
+    let place = Place::new("subfolder");
+    place.write(".gitattributes", "changes/*.yml merge=union\n");
+    place.git("config core.attributesFile ");
+    let home = place.folder.join("home");
+    fs::write(home.join(".gitconfig"), "[core]\n\tattributesFile =\n").unwrap();
+    let folder = place.file("changes");
+    fs::create_dir(&folder).unwrap();
+    let output = place.run("sh", &["-c", "cd changes && ymlio merge --install"]);
+    let shown = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success() && shown.contains("git uses ymlio now for *.yml and *.yaml"),
+        "{shown}"
+    );
+    assert_eq!(
+        merges(&place, &["a.yml", "changes/a.yml", "changes/a.yaml"]),
+        ["ymlio", "union", "ymlio"]
+    );
+    // for all repositories there is no file that git would read
+    let (code, shown) = place.ymlio("merge --install --global");
+    assert!(code == 2 && shown.contains("core.attributesFile"), "{shown}");
+}
+
+#[test]
 fn an_older_line_is_replaced() {
     let place = Place::new("older-line");
     place.run("git", &["config", "merge.ymlio.driver", "ymlio merge --git %O %A %B"]);
