@@ -39,7 +39,7 @@ pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};
-pub use plan::{Part, Plan, PlannedFile};
+pub use plan::{Mark, Part, Plan, PlannedFile};
 pub use problem::{Advice, Note, Problem, Result};
 pub use proof::{Proof, same_value};
 pub use text::{Place, Span};
