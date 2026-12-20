@@ -518,7 +518,9 @@ fn the_editor_of_the_person_gets_the_part_and_the_terminal() {
         .wait_for("this does not fit")
         .write_editor("grep -q 'image: \\[$' \"$1\" && echo 'image: 5' > \"$1\"");
     terminal.type_keys("e").wait_for("image  5").write_editor("exit 3");
-    terminal.type_keys("e").wait_for("ended with an error, nothing changed");
+    terminal
+        .type_keys("e")
+        .wait_for("ended with an error (exit status 3), nothing changed");
     assert_eq!(terminal.files(), ["editor", "rights", "seen", "shop.yml"]);
 }
 

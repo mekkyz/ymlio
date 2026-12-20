@@ -5,7 +5,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{Source, settle, settle_folder};
-use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes};
+use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, has_value};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
 use crate::writing::write_all;
@@ -43,6 +43,7 @@ struct Count {
     /// Values that are already as they should be.
     same: usize,
     lacking: Vec<Lacking>,
+    templates: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     similar: Option<String>,
 }
@@ -90,6 +91,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
             Err(failure) => failures.push(failure),
         }
     }
+    say_templates(&count.templates);
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -116,6 +118,14 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     Ok(Answer::Fine)
 }
 
+fn say_templates(templates: &[String]) {
+    match templates {
+        [] => {}
+        [template] => say_note(format!("{template} is a template and left out")),
+        _ => say_note(format!("{} are templates and left out", some_of(templates, 3))),
+    }
+}
+
 /// Names documents that `--where` chose and that do not have the value.
 fn say_lacking(documents: &[Lacking], advice: &str) {
     const MOST_SHOWN: usize = 5;
@@ -134,7 +144,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
     let source = Source::read(call, &file.place)?;
     let tree = source.tree()?;
     if tree.is_template() {
-        say_note(format!("{} is a template and left out", file.place));
+        count.templates.push(file.place.clone());
         return Ok(None);
     }
     let in_file = |problem| Failure::from(problem).in_file(&file.place);

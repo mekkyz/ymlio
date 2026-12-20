@@ -1,6 +1,6 @@
 //! The tab key: commands, flags, files, and the keys of the file on the command line.
 
-use super::{Call, command};
+use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::decode;
 use crate::output::{one_line, plural, print_bytes};
@@ -8,11 +8,10 @@ use crate::places::Named;
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, complete};
-use clap_complete::env::Shells;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Step, Tree, is_yaml_name, parse};
+use ymlio_core::{Address, DocumentTitle, Kind, NodeId, Step, Tree, is_yaml_name, parse};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -38,14 +37,19 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
     if std::env::var_os(VARIABLE).is_none_or(|value| value.is_empty()) {
         return false;
     }
-    let line = arguments.iter().skip_while(|word| *word != "--").skip(2);
-    let _ = WORDS.set(line.cloned().collect());
+    let start = arguments.iter().take_while(|word| *word != "--").count() + 1;
+    let (questions, line) = arguments.split_at_checked(start).unwrap_or((arguments, &[]));
+    let line = shells::words_of_bash()
+        .filter(|_| !line.is_empty())
+        .unwrap_or_else(|| line.to_vec());
+    let _ = WORDS.set(line.iter().skip(1).cloned().collect());
     let shell = CompleteEnv::with_factory(command_with_file)
+        .shells(shells::ALL)
         .var(VARIABLE)
         .bin("ymlio")
         .completer("ymlio");
     let folder = std::env::current_dir().ok();
-    let words = std::iter::once("ymlio").chain(arguments.iter().map(String::as_str));
+    let words = std::iter::once("ymlio").chain(questions.iter().chain(&line).map(String::as_str));
     shell.try_complete(words, folder.as_deref()).unwrap_or(true)
 }
 
@@ -73,7 +77,12 @@ fn answer_old_script(words: &[String]) {
     let folder = std::env::current_dir().ok();
     let found = complete(&mut command_with_file(), line, last, folder.as_deref()).unwrap_or_default();
     let mut text = String::new();
-    for candidate in &found {
+    // these scripts can run a name that looks like a command
+    let is_safe = |candidate: &&CompletionCandidate| {
+        let value = candidate.get_value().to_string_lossy();
+        shell_word(&value) == value
+    };
+    for candidate in found.iter().filter(is_safe) {
         let help = candidate.get_help().map(ToString::to_string).unwrap_or_default();
         let help = help.lines().next().unwrap_or_default();
         text.push_str(&format!("{}\t{help}\n", candidate.get_value().to_string_lossy()));
@@ -83,7 +92,7 @@ fn answer_old_script(words: &[String]) {
 
 /// Prints the script for a shell.
 pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
-    let shells = Shells::builtins();
+    let shells = shells::ALL;
     let Some(found) = shells.completer(shell) else {
         let known: Vec<&str> = shells.names().collect();
         let message = format!("SHELL is one of {}, not \"{shell}\"", known.join(", "));
@@ -109,6 +118,8 @@ pub(crate) fn document_completer() -> ArgValueCompleter {
         let word = word.to_string_lossy().to_lowercase();
         let with_file = |tree: &Tree| {
             let titles = (0..tree.documents().len()).map(|number| (number, tree.document_title(number)));
+            let is_typed = |title: &DocumentTitle| !(title.kind.clone() + &title.name).contains(char::is_control);
+            let titles = titles.filter(move |(_, title)| is_typed(title));
             let names = titles.map(|(number, title)| {
                 let name = format!("{}/{}", title.kind, title.name);
                 let name = if title.kind.is_empty() || title.name.is_empty() {
@@ -152,19 +163,15 @@ fn candidate(value: String, help: &str) -> CompletionCandidate {
 
 /// Values below the part of the path that is complete. `ports.0` is easier to type in a shell than `ports[0]`.
 fn paths_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
-    let end = word.rfind(['.', '[']).unwrap_or(0);
-    let (complete, _) = word.split_at_checked(end).unwrap_or_default();
-    let typed = typed_form(word);
-    let mut found: Vec<(String, NodeId)> = children(tree, complete)
-        .into_iter()
-        .filter(|(path, _)| path.starts_with(&typed))
-        .collect();
+    // a shell takes the quotes away, so a key with a dot looks like two
+    let typed = typed_form(word).replace('"', "");
+    let mut found = fitting(tree, &typed);
     if let [(path, value)] = found.as_slice()
         && !tree.children(*value).count().eq(&0)
     {
         // only one fits, so go on with what is in it
         let below = children(tree, path);
-        if *path == typed {
+        if path.replace('"', "") == typed {
             found.clear();
         }
         found.extend(below);
@@ -175,6 +182,28 @@ fn paths_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
         .into_iter()
         .map(|(path, value)| candidate(path, &short_value(tree, value)));
     shown.collect()
+}
+
+/// Goes down as far as the typed text goes, and takes everything there that starts with it.
+fn fitting(tree: &Tree, typed: &str) -> Vec<(String, NodeId)> {
+    let mut above = String::new();
+    loop {
+        let below = children(tree, &above);
+        let is_complete = |path: &str| {
+            let rest = typed.strip_prefix(path.replace('"', "").as_str());
+            rest.is_some_and(|rest| rest.starts_with('.'))
+        };
+        let next = below
+            .iter()
+            .find(|(path, _)| is_complete(path))
+            .map(|(path, _)| path.clone());
+        let starts_so = |(path, _): &(String, NodeId)| path.replace('"', "").starts_with(typed);
+        let found: Vec<_> = below.into_iter().filter(starts_so).collect();
+        match next {
+            Some(next) if found.is_empty() => above = next,
+            _ => return found,
+        }
+    }
 }
 
 fn typed_form(path: &str) -> String {
@@ -261,6 +290,10 @@ mod tests {
                 vec!["services.web.ports.0", "services.web.ports.1"],
             ),
             ("services.web.ports.1", vec!["services.web.ports.1"]),
+            ("a", vec!["\"a.b\"", "\"a.b\".c"]),
+            ("a.b", vec!["\"a.b\".c"]),
+            ("a.b.", vec!["\"a.b\".c"]),
+            ("\"a.b\".c", vec!["\"a.b\".c"]),
             ("x", vec![]),
             ("services.x.y", vec![]),
         ] {

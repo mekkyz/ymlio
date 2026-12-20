@@ -7,7 +7,7 @@ use crate::input::{
     STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, settle, settle_folder,
     shown_name, similar_name,
 };
-use crate::output::{plural, say_note};
+use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
 use crate::search::find_files;
 use clap::Command;
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
-use ymlio_core::{File, Kind, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
+use ymlio_core::{File, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
 
 /// The flags that say how a file is taken apart.
 pub(super) struct PartOptions {
@@ -251,13 +251,7 @@ impl PartFiles {
         if self.left_out.is_empty() {
             return;
         }
-        let mut names = self.left_out.clone();
-        if names.len() > MOST_SHOWN + 1 {
-            let hidden = names.len() - MOST_SHOWN;
-            names.truncate(MOST_SHOWN);
-            names.push(format!("{hidden} more"));
-        }
-        let names = names.join(", ");
+        let names = some_of(&self.left_out, MOST_SHOWN);
         let name = shown_name(name);
         say_note(if self.is_mixed {
             format!("{name} is in the same folder, so files without an entry do not count as new parts: {names}")
@@ -303,21 +297,6 @@ pub(super) fn open_folder(call: &Call, folder: &str) -> Result<()> {
     }
     // another run writes there right now, or one was stopped in the middle
     settle_folder(folder)
-}
-
-/// Every key of a map at the top of a text. `None` if it is no map or has several documents.
-pub(super) fn keys_at_top(text: &str) -> Option<Vec<String>> {
-    let tree = ymlio_core::parse(text);
-    if !tree.problems().is_empty() || tree.is_template() {
-        return None;
-    }
-    let [document] = tree.documents() else { return None };
-    let root = document.root.filter(|root| tree.node(*root).kind == Kind::Map)?;
-    Some(
-        tree.entries(root)
-            .map(|(key, _)| tree.value(key).into_owned())
-            .collect(),
-    )
 }
 
 pub(super) fn parts_of(plan: &Plan) -> String {

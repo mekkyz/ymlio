@@ -159,6 +159,14 @@ pub(crate) fn plural(count: usize, word: &str) -> String {
     }
 }
 
+/// The first ones of some names, and how many more there are.
+pub(crate) fn some_of(names: &[String], most: usize) -> String {
+    match names.get(..most).filter(|_| names.len() > most + 1) {
+        Some(shown) => format!("{} and {} more", shown.join(", "), names.len() - most),
+        None => names.join(", "),
+    }
+}
+
 /// A text on one short line.
 pub(crate) fn one_line(text: &str, longest: usize) -> String {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");

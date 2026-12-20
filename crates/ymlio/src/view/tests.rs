@@ -529,11 +529,11 @@ fn a_part_is_edited_in_its_place() {
 #[test]
 fn the_editor_gets_a_part_or_the_whole_broken_file() {
     let mut player = Player::new(SHOP);
-    player.view.surface.editor = |text| Ok(text.replace("8443:443", "8444:443"));
+    player.view.surface.editor = |text| Ok((text.replace("8443:443", "8444:443"), None));
     player.press("/web ports<enter>e").has("services.web.ports is changed");
     assert_eq!(player.text(), SHOP.replace("8443:443", "8444:443"));
     // what does not fit is kept, and the next try starts with it
-    player.view.surface.editor = |text| Ok(if text == "[\n" { "[1]\n" } else { "[\n" }.into());
+    player.view.surface.editor = |text| Ok((if text == "[\n" { "[1]\n" } else { "[\n" }.into(), None));
     player
         .press("e")
         .has("this does not fit")
@@ -549,9 +549,36 @@ fn the_editor_gets_a_part_or_the_whole_broken_file() {
     assert_eq!(parts.skip(1).collect::<Vec<_>>(), [ports, ports, "[\n", "[1]\n"]);
 
     let mut player = Player::new("a: 1\nb: \"x\n");
-    player.view.surface.editor = |text| Ok(text.replace("\"x", "\"x\""));
+    player.view.surface.editor = |text| Ok((text.replace("\"x", "\"x\""), None));
     player.press("e").has("the file can be read");
     assert_eq!(player.view.surface.edited, [("a: 1\nb: \"x\n".to_string(), 2)]);
+}
+
+#[test]
+fn a_text_that_was_saved_stays_if_the_editor_ends_with_an_error() {
+    let mut player = Player::new(SHOP);
+    player.view.surface.editor = |text| {
+        let problem = Problem::new("editor", "vi ended with an error", "");
+        Ok((text.replace("8443:443", "8444:443"), Some(problem)))
+    };
+    player
+        .press("/web ports<enter>e")
+        .has("your text is not in the file yet")
+        .has("vi ended with an error");
+    assert_eq!(player.text(), SHOP);
+    player.view.surface.editor = |text| Ok((text.into(), None));
+    player.press("e").has("services.web.ports is changed");
+    assert_eq!(player.text(), SHOP.replace("8443:443", "8444:443"));
+    // nothing was saved, so nothing is kept
+    player.view.surface.editor = |text| Ok((text.into(), Some(Problem::new("editor", "vi ended with an error", ""))));
+    player.press("e").has("vi ended with an error").has_not("edit again");
+
+    let mut player = Player::new("a: 1\nb: \"x\n");
+    player.view.surface.editor = |_| Ok(("a: 2\n".into(), Some(Problem::new("editor", "vi ended", ""))));
+    player.press("e").has("vi ended. The text that you saved is here");
+    assert_eq!(player.text(), "a: 2\n");
+    player.press("u");
+    assert_eq!(player.text(), "a: 1\nb: \"x\n");
 }
 
 #[test]

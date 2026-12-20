@@ -336,10 +336,7 @@ impl Entry {
             _ => {}
         }
         if found.is_read_only {
-            return problem(
-                format!("{place} is read-only"),
-                "allow writing to it or choose another target folder",
-            );
+            return problem(format!("{place} is read-only"), "allow writing to it");
         }
         folder
             .check_file_writable(&self.name)

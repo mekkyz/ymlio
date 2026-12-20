@@ -5,6 +5,7 @@ pub(crate) mod completion;
 pub(crate) mod help;
 mod mistakes;
 mod numbers;
+mod shells;
 
 pub(crate) use call::{Call, corrected, shell_word};
 

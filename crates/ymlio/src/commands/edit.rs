@@ -3,7 +3,8 @@
 use super::get::needs_file;
 use super::{Entry, Group, path_word, yaml_file};
 use crate::broken;
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
+use crate::editor::{self, Edited, PrivateFile};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{self, Options};
 use crate::input::{Source, explain, settle, shown_name};
@@ -14,8 +15,7 @@ use clap::Command;
 use signal_hook::consts::SIGINT;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path as Folder, PathBuf};
-use std::process::ExitStatus;
+use std::path::Path as Folder;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -33,8 +33,8 @@ Lines that you do not change stay the same.
 The editor is the one in $VISUAL or $EDITOR. An editor with its own window has to
 wait, for example EDITOR=\"code --wait\". If the text is not valid YAML, you can
 edit it again or give up. FILE is only written when everything fits. If FILE was
-changed in the meantime, it stays as it is and your text is kept in a file next
-to it.
+changed in the meantime, or the editor ended with an error, FILE stays as it is
+and your text is kept in a file next to it.
 
 FILE:LINE is the value in this line. If several documents (---) have the path,
 --document chooses one. In a template (Helm, Jinja), only parts without a
@@ -83,17 +83,30 @@ fn run(call: &Call) -> Result<Answer> {
     let ending = listen(ENDING);
     // some editors use Ctrl-C for themselves, so it must not end the program
     let interrupt = listen(&[SIGINT]);
-    let session = Session::start(&path, &text)?;
-    edit(
+    let Some(editor) = editor::find() else {
+        return Err(Failure::new(
+            "no editor was found, set one, for example: export EDITOR=nano",
+        ));
+    };
+    let file = PrivateFile::new(&file_name(&path), &text)
+        .map_err(|error| Failure::new(format!("no temporary file for the editor: {error}")))?;
+    let answer = edit(
         call,
         &source,
         &tree,
         (document, &path),
         &text,
-        &session,
+        (&editor, &file),
         &ending,
         &interrupt,
-    )
+    );
+    if let Err(error) = file.remove() {
+        let folder = file.folder().display();
+        say(format!(
+            "the temporary folder {folder} could not be removed, remove it yourself: {error}"
+        ));
+    }
+    answer
 }
 
 #[expect(clippy::too_many_arguments, reason = "this is the state of one conversation")]
@@ -103,20 +116,26 @@ fn edit(
     tree: &Tree,
     (document, path): (usize, &Path),
     text: &str,
-    session: &Session,
+    (editor, file): (&str, &PrivateFile),
     ending: &Arc<AtomicBool>,
     interrupt: &Arc<AtomicBool>,
 ) -> Result<Answer> {
     let name = &source.name;
     let stays = format!("{name} stays as it is");
     loop {
-        let (edited, problem) = session.edit();
+        let Edited { text: edited, problem } = file.edit(editor, 1);
         if ending.load(Ordering::Relaxed) && !edited.is_empty() && edited != text.as_bytes() {
             let reason = check_stopped(ending, name).err().unwrap_or_default();
-            return Err(keep_text(name, &edited, reason));
+            return Err(keep_text(call, name, &edited, reason));
         }
         if let Some(problem) = problem {
-            return Err(Failure::new(format!("{problem}, {stays}")));
+            let failure = Failure::new(format!("{problem}, {stays}"));
+            let is_saved = !edited.is_empty() && edited != text.as_bytes();
+            return Err(if is_saved {
+                keep_text(call, name, &edited, failure)
+            } else {
+                failure
+            });
         }
         if edited == text.as_bytes() {
             say(format!("nothing was edited, {stays}"));
@@ -141,7 +160,7 @@ fn edit(
         match ask_again(&[ending, interrupt]) {
             Reply::Yes => {}
             Reply::No => return Err(Failure::new(format!("gave up, {stays}"))),
-            Reply::Nothing => return Err(keep_text(name, &edited, Failure::new(stays))),
+            Reply::Nothing => return Err(keep_text(call, name, &edited, Failure::new(stays))),
         }
     }
 }
@@ -165,18 +184,18 @@ fn save(call: &Call, source: &Source, edited: &[u8], changed: &ymlio_core::Chang
     let name = &source.name;
     let now = match fs::read(name) {
         Ok(now) => now,
-        Err(error) => return Err(keep_text(name, edited, explain(call, name, &error))),
+        Err(error) => return Err(keep_text(call, name, edited, explain(call, name, &error))),
     };
     if now != source.text.as_bytes() {
         let reason = format!("{name} was changed in the meantime and stays as it is now");
-        return Err(keep_text(name, edited, Failure::new(reason)));
+        return Err(keep_text(call, name, edited, Failure::new(reason)));
     }
     let options = Options {
         force: true,
         ..Options::default()
     };
     if let Err(failure) = write_named(name, &changed.text, Some(source.text.as_bytes()), &options) {
-        return Err(keep_text(name, edited, failure));
+        return Err(keep_text(call, name, edited, failure));
     }
     let tree = ymlio_core::parse(&changed.text);
     say_notes(name, &super::changes::plain_notes(&tree, changed.notes.clone()));
@@ -184,8 +203,17 @@ fn save(call: &Call, source: &Source, edited: &[u8], changed: &ymlio_core::Chang
     Ok(Answer::Fine)
 }
 
+/// The command that puts a kept text in the place of the part.
+fn again(call: &Call, kept: &str) -> String {
+    if cfg!(windows) {
+        return format!("run the command again and take the text from {kept}");
+    }
+    let editor = shell_word(&format!("cp {}", shell_word(kept)));
+    format!("EDITOR={editor} {} puts it into the file", call.corrected("", ""))
+}
+
 /// Saves the edited text next to the file, readable only for its owner. The text has to come out somewhere.
-fn keep_text(name: &str, edited: &[u8], mut reason: Failure) -> Failure {
+fn keep_text(call: &Call, name: &str, edited: &[u8], mut reason: Failure) -> Failure {
     let options = Options {
         new_mode: 0o600,
         ..Options::default()
@@ -204,6 +232,7 @@ fn keep_text(name: &str, edited: &[u8], mut reason: Failure) -> Failure {
             if let Some(message) = reason.messages.last_mut() {
                 message.text.push_str(&format!(", your text is in {kept}"));
             }
+            reason = reason.tip(again(call, &kept));
         }
         other => {
             say_line("your text could not be saved, so here it is:");
@@ -216,90 +245,6 @@ fn keep_text(name: &str, edited: &[u8], mut reason: Failure) -> Failure {
     reason
 }
 
-/// An editor with its private file in the folder for temporary files.
-struct Session {
-    editor: String,
-    folder: PathBuf,
-    file: PathBuf,
-}
-
-impl Session {
-    fn start(path: &Path, text: &str) -> Result<Session> {
-        let editor = find_editor()?;
-        let wrong = |error: std::io::Error| Failure::new(format!("no temporary file for the editor: {error}"));
-        let folder = private_folder().map_err(wrong)?;
-        let file = folder.join(file_name(path));
-        let session = Session { editor, folder, file };
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options
-            .open(&session.file)
-            .and_then(|mut file| file.write_all(text.as_bytes()));
-        written.map_err(wrong)?;
-        Ok(session)
-    }
-
-    /// The saved text, also if the editor ended with an error.
-    fn edit(&self) -> (Vec<u8>, Option<String>) {
-        let status = editor_command(&self.editor, &self.file).status();
-        let edited = fs::read(&self.file);
-        let problem = match &status {
-            Ok(status) if status.success() => edited
-                .as_ref()
-                .err()
-                .map(|error| format!("the edited text cannot be read: {error}")),
-            Ok(status) => Some(format!(
-                "the editor {} ended with an error ({})",
-                self.editor,
-                in_words(*status)
-            )),
-            Err(error) => Some(format!("the editor {} ended with an error ({error})", self.editor)),
-        };
-        (edited.unwrap_or_default(), problem)
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.folder) {
-            let folder = self.folder.display();
-            say(format!(
-                "the temporary folder {folder} could not be removed, remove it yourself: {error}"
-            ));
-        }
-    }
-}
-
-fn in_words(status: ExitStatus) -> String {
-    match status.code() {
-        Some(code) => format!("exit status {code}"),
-        None => status.to_string(),
-    }
-}
-
-/// A new folder that only this user can open.
-fn private_folder() -> std::io::Result<PathBuf> {
-    use std::hash::{BuildHasher, Hasher, RandomState};
-    let mut last = std::io::Error::other("no free name was found");
-    for _ in 0..100 {
-        let random = RandomState::new().build_hasher().finish();
-        let folder = std::env::temp_dir().join(format!("ymlio-{random:016x}"));
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        #[cfg(not(unix))]
-        builder.recursive(false);
-        match builder.create(&folder) {
-            Ok(()) => return Ok(folder),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => last = error,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(last)
-}
-
 /// Shows the path in the title of the editor.
 fn file_name(path: &Path) -> String {
     const LONGEST: usize = 60;
@@ -308,86 +253,6 @@ fn file_name(path: &Path) -> String {
     let name = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
     let name: String = name.chars().take(LONGEST).collect();
     format!("{}.yml", if name.is_empty() { "document" } else { &name })
-}
-
-fn find_editor() -> Result<String> {
-    let named = ["VISUAL", "EDITOR"]
-        .into_iter()
-        .filter_map(|variable| std::env::var(variable).ok());
-    if let Some(editor) = named
-        .map(|editor| editor.trim().to_string())
-        .find(|editor| !editor.is_empty())
-    {
-        return Ok(editor);
-    }
-    let usual: &[&str] = if cfg!(windows) {
-        &["notepad.exe"]
-    } else {
-        &["editor", "nano", "vi"]
-    };
-    let folders = std::env::var_os("PATH").unwrap_or_default();
-    let is_there = |name: &&&str| std::env::split_paths(&folders).any(|folder| is_program(&folder.join(name)));
-    match usual.iter().find(is_there) {
-        Some(editor) => Ok((*editor).to_string()),
-        None => Err(Failure::new(
-            "no editor was found, set one, for example: export EDITOR=nano",
-        )),
-    }
-}
-
-#[cfg(unix)]
-fn is_program(file: &Folder) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(file).is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_program(file: &Folder) -> bool {
-    file.is_file()
-}
-
-/// The shell reads the setting, as for git, so that options and quotes work.
-#[cfg(unix)]
-fn editor_command(editor: &str, file: &Folder) -> std::process::Command {
-    let mut command = std::process::Command::new("sh");
-    command.arg("-c").arg(format!("{editor} \"$@\"")).arg(editor).arg(file);
-    command
-}
-
-#[cfg(not(unix))]
-fn editor_command(editor: &str, file: &Folder) -> std::process::Command {
-    // a path with spaces and without quotes
-    let words = if is_program(Folder::new(editor)) {
-        vec![editor.to_string()]
-    } else {
-        split_words(editor)
-    };
-    let (program, options) = words
-        .split_first()
-        .map_or((editor, &[][..]), |(first, rest)| (first.as_str(), rest));
-    let mut command = std::process::Command::new(program);
-    command.args(options).arg(file);
-    command
-}
-
-/// Splits a command at its spaces, but not inside double quotes.
-#[cfg(any(not(unix), test))]
-fn split_words(text: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut is_quoted = false;
-    for letter in text.chars() {
-        match letter {
-            '"' => {
-                is_quoted = !is_quoted;
-                word.get_or_insert_default();
-            }
-            ' ' if !is_quoted => words.extend(word.take()),
-            _ => word.get_or_insert_default().push(letter),
-        }
-    }
-    words.extend(word);
-    words
 }
 
 enum Reply {
@@ -476,17 +341,5 @@ mod tests {
             assert_eq!(file_name(&path.parse().unwrap()), expected);
         }
         assert_eq!(file_name(&"x".repeat(99).parse().unwrap()).len(), 64);
-    }
-
-    #[test]
-    fn an_editor_is_split_at_its_spaces() {
-        for (text, expected) in [
-            ("notepad", vec!["notepad"]),
-            ("code  --wait ", vec!["code", "--wait"]),
-            (r#""C:\Program Files\x" -n"#, vec![r"C:\Program Files\x", "-n"]),
-            (r#"emacsclient -a "" "a b"c"#, vec!["emacsclient", "-a", "", "a bc"]),
-        ] {
-            assert_eq!(split_words(text), expected);
-        }
     }
 }

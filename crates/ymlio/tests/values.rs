@@ -490,6 +490,33 @@ mod editing {
         assert_eq!(place.read("compose.yml.edited"), "'caddy:1.25' # the page\n");
     }
 
+    /// As after `:w` and `:cq` in vi, or if the editor crashes.
+    #[test]
+    fn a_saved_text_is_kept_if_the_editor_fails() {
+        let place = editing("sed -i s/nginx/caddy/ \"$1\"; exit 1");
+        let said = [
+            "ended with an error (exit status 1), compose.yml stays as it is, your text is in compose.yml.edited",
+            "tip: EDITOR='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
+        ];
+        place.run(&["edit", "compose.yml", "services.web"]).expect(2, "", &said);
+        assert_eq!(place.read("compose.yml"), COMPOSE);
+        assert!(
+            place
+                .read("compose.yml.edited")
+                .starts_with("image: 'caddy:1.25' # the page\n")
+        );
+        let mut again = place.command(&["edit", "compose.yml", "services.web"]);
+        assert!(
+            again
+                .env("EDITOR", "cp compose.yml.edited")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(place.read("compose.yml"), COMPOSE.replace("nginx", "caddy"));
+    }
+
     #[test]
     fn nothing_is_written_if_the_editor_fails() {
         for (script, expected) in [

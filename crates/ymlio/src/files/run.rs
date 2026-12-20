@@ -6,6 +6,7 @@ use super::folder::{Folder, Kind as FileKind, Owner, is_in_the_way, set_owner_an
 use super::journal::{Change, Fingerprint, Journal, Left, State};
 use super::name::{CONTROL_FILE, halves, new_copy, old_copy, parents, random};
 use super::{Action, Options, Outcome, Problems, explain, stopped};
+use crate::output::some_of;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Result as IoResult, Write};
@@ -188,7 +189,7 @@ impl<'a> Session<'a> {
             self.notes.push(Note::new(if names.is_empty() {
                 rests
             } else {
-                let names = some_of(&names);
+                let names = some_of(&names, 10);
                 format!("a run of ymlio was stopped in the middle of writing into {path}, its changes are taken back: {names}")
             }));
             self.notes.extend(notes);
@@ -590,15 +591,6 @@ struct Taken {
     notes: Vec<Note>,
     /// The files that are as they were before the run.
     names: Vec<String>,
-}
-
-fn some_of(names: &[String]) -> String {
-    const MOST_SHOWN: usize = 10;
-    let shown = names.get(..MOST_SHOWN).unwrap_or(names).join(", ");
-    match names.len().saturating_sub(MOST_SHOWN) {
-        0 => shown,
-        hidden => format!("{shown} and {hidden} more"),
-    }
 }
 
 /// Brings back the old content of all files, as long as nobody else has changed them, and removes the copies.

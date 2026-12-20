@@ -10,7 +10,6 @@ mod app;
 mod area;
 mod choose;
 mod commands;
-mod editor;
 mod engine;
 mod field;
 mod from_git;
