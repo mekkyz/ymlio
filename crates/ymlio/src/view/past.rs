@@ -51,7 +51,8 @@ pub struct PastChange {
     pub old: Option<String>,
     /// The value after.
     pub new: Option<String>,
-    /// Where it was at that time, if that is another place than today.
+    /// Where it happened, if that is another place than the one somebody asks about: an entry below it, an older key or
+    /// another file.
     pub place: Option<String>,
 }
 
@@ -75,6 +76,9 @@ pub(super) struct PastPage {
 }
 
 const DATE: usize = 10;
+/// A window with so many columns has room for the names of the authors.
+const WIDE: u16 = 100;
+const AUTHOR: u16 = 16;
 /// The rows that tell more about one change.
 const ABOUT: u16 = 8;
 
@@ -220,6 +224,18 @@ impl PastPage {
             let x = 4 + u16::try_from(DATE).unwrap_or(0);
             pen.put(x, y, right, &change.kind, theme.on(theme.base, background));
             let mut x = x + kinds + 2;
+            if let Some(author) = change
+                .commit
+                .as_ref()
+                .map(|commit| clean(&commit.author))
+                .filter(|_| right >= WIDE)
+            {
+                pen.put(x, y, x + AUTHOR, &author, theme.on(theme.faint, background));
+                x += AUTHOR + 2;
+            }
+            if let Some(place) = &change.place {
+                x = pen.put(x, y, right, &format!("{place}  "), theme.on(theme.key, background));
+            }
             let old = theme.error.remove_modifier(Modifier::BOLD);
             if let Some(value) = &change.old {
                 x = pen.put(x, y, right, &one_line(value), theme.on(old, background));
@@ -251,7 +267,7 @@ impl PastPage {
             }
             None => facts.push(("commit", "this change is not committed yet".into())),
         }
-        facts.extend(change.place.iter().map(|place| ("was at", place.clone())));
+        facts.extend(change.place.iter().map(|place| ("place", place.clone())));
         facts.extend(change.old.iter().map(|value| ("before", one_line(value))));
         facts.extend(change.new.iter().map(|value| ("after", one_line(value))));
         let mut y = rows.start + 1;
