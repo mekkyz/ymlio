@@ -1,8 +1,11 @@
 //! The entries of maps and lists with everything that belongs to them: marks, comments and the lines around.
 
-use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, line_start_of_text, slice, text_start};
+use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// A key with its value, or an item of a list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +41,15 @@ pub(crate) struct Places<'text> {
     pub(crate) comments: Vec<Comment>,
     /// The first line break of the text.
     pub(crate) newline: &'text str,
+    /// What was worked out before, because many questions are about the same map.
+    known: RefCell<Known>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Known {
+    entries: HashMap<NodeId, Rc<[Entry]>>,
+    indent_steps: HashMap<usize, usize>,
+    line_starts: Rc<[usize]>,
 }
 
 impl<'text> Places<'text> {
@@ -47,6 +59,7 @@ impl<'text> Places<'text> {
             text: tree.text(),
             comments: tree.comments().collect(),
             newline: first_break(tree.text()),
+            known: RefCell::default(),
         }
     }
 
@@ -55,7 +68,26 @@ impl<'text> Places<'text> {
     }
 
     pub(crate) fn column(&self, at: usize) -> usize {
-        at - line_start_of_text(self.text, at)
+        at - self.line_start(at)
+    }
+
+    /// The start of the line around a place, behind a byte order mark.
+    pub(crate) fn line_start(&self, at: usize) -> usize {
+        let mut known = self.known.borrow_mut();
+        if known.line_starts.is_empty() {
+            let mut next = 0;
+            let after_first = std::iter::from_fn(|| {
+                next = next_line(self.text, next);
+                (next < self.text.len()).then_some(next)
+            });
+            known.line_starts = [text_start(self.text)].into_iter().chain(after_first).collect();
+        }
+        let index = known.line_starts.partition_point(|start| *start <= at);
+        index
+            .checked_sub(1)
+            .and_then(|index| known.line_starts.get(index))
+            .copied()
+            .unwrap_or(at)
     }
 
     pub(crate) fn start(&self, id: NodeId) -> usize {
@@ -109,7 +141,16 @@ impl<'text> Places<'text> {
     // ---- entries
 
     /// All entries of a map or a list, nothing for other values.
-    pub(crate) fn entries(&self, owner: NodeId) -> Vec<Entry> {
+    pub(crate) fn entries(&self, owner: NodeId) -> Rc<[Entry]> {
+        if let Some(entries) = self.known.borrow().entries.get(&owner) {
+            return Rc::clone(entries);
+        }
+        let entries: Rc<[Entry]> = self.find_entries(owner).into();
+        self.known.borrow_mut().entries.insert(owner, Rc::clone(&entries));
+        entries
+    }
+
+    fn find_entries(&self, owner: NodeId) -> Vec<Entry> {
         let node = self.node(owner);
         if !node.is_collection() {
             return Vec::new();
@@ -172,9 +213,10 @@ impl<'text> Places<'text> {
     /// The entry of a value or a key, `None` for the value of a whole document.
     pub(crate) fn entry_of(&self, id: NodeId) -> Option<Entry> {
         let owner = self.tree.parent(id)?;
-        self.entries(owner)
-            .into_iter()
-            .find(|entry| entry.value == id || entry.key == Some(id))
+        let entries = self.entries(owner);
+        // nodes have their numbers in the order of the text
+        let entry = entries.get(entries.partition_point(|entry| entry.value < id))?;
+        (entry.value == id || entry.key == Some(id)).then_some(*entry)
     }
 
     pub(crate) fn is_key(&self, id: NodeId) -> bool {
@@ -214,14 +256,14 @@ impl<'text> Places<'text> {
                 return self.region(self.node(collection).document as usize).span.end as usize;
             };
             let entries = self.entries(owner);
-            let around = entries
-                .iter()
-                .find(|entry| entry.value == collection || entry.key == Some(collection));
-            let Some(entry) = around.filter(|entry| entry.value == collection && !self.is_flow(collection)) else {
+            let Some(entry) = self
+                .entry_of(collection)
+                .filter(|entry| entry.value == collection && !self.is_flow(collection))
+            else {
                 return self.end(collection);
             };
             match entries.get(entry.index + 1) {
-                Some(next) => return self.comment_border(entry, next),
+                Some(next) => return self.comment_border(&entry, next),
                 None => collection = owner,
             }
         }
@@ -230,6 +272,9 @@ impl<'text> Places<'text> {
     /// Decides which comments between two entries belong to the first one and which to the second.
     fn comment_border(&self, previous: &Entry, next: &Entry) -> usize {
         let comments = self.comments_between(self.end(previous.value), next.start);
+        if comments.is_empty() {
+            return next.start;
+        }
         let is_flow = self.is_flow(previous.owner);
         let next_column = self.column(next.start);
         let belongs_to_previous = |comment: &Comment| {
@@ -352,6 +397,15 @@ impl<'text> Places<'text> {
 
     /// How many columns the maps of the text are indented.
     pub(crate) fn indent_step(&self, document: usize) -> usize {
+        if let Some(step) = self.known.borrow().indent_steps.get(&document) {
+            return *step;
+        }
+        let step = self.find_indent_step(document);
+        self.known.borrow_mut().indent_steps.insert(document, step);
+        step
+    }
+
+    fn find_indent_step(&self, document: usize) -> usize {
         let Some(root) = self.root(document) else { return 2 };
         let is_map = |id: NodeId| self.node(id).kind == Kind::Map && self.is_block_collection(id);
         self.tree

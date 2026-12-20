@@ -516,6 +516,39 @@ impl<'p, 't> Cutter<'p, 't> {
         }
     }
 
+    /// Refuses aliases that explode before the first part is cut.
+    pub(crate) fn check_size(&self, entries: &[Entry]) -> Result<()> {
+        let tree = self.places.tree;
+        let mut rest = self.budget;
+        if tree.anchors().are_unused() {
+            return Ok(());
+        }
+        for entry in entries {
+            let span = tree.node(entry.value).outer();
+            for alias in tree.below(entry.value) {
+                let target = tree
+                    .anchors()
+                    .target(alias)
+                    .filter(|target| !span.contains(tree.node(*target).outer()));
+                let size = target
+                    .and_then(|target| self.sizes.get(&target))
+                    .copied()
+                    .unwrap_or_default();
+                rest = rest.checked_sub(size).ok_or_else(|| self.too_large(alias))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn too_large(&self, alias: NodeId) -> Problem {
+        let place = self.places.tree.place(self.places.node(alias).span.start);
+        let message = format!(
+            "the aliases would become more than {} MiB if they were written out, so nothing is written",
+            (MOST_WRITTEN + 10 * self.places.text.len() as u64) >> 20
+        );
+        Problem::new("too-large", message, "keep the anchors and their aliases in one part").at(place)
+    }
+
     /// The value of an entry with its comments.
     pub(crate) fn entry(&mut self, entries: &[Entry], index: usize) -> Result<Cut<'t>> {
         let places = self.places;
@@ -708,18 +741,7 @@ impl<'p, 't> Cutter<'p, 't> {
     /// Refuses aliases that explode before anything is written.
     fn spend(&mut self, alias: NodeId, target: NodeId) -> Result<()> {
         let size = self.sizes.get(&target).copied().unwrap_or_default();
-        let place = self.places.tree.place(self.places.node(alias).span.start);
-        match self.budget.checked_sub(size) {
-            Some(rest) => self.budget = rest,
-            None => {
-                let message = format!(
-                    "the aliases would become more than {} MiB if they were written out, so nothing is written",
-                    (MOST_WRITTEN + 10 * self.places.text.len() as u64) >> 20
-                );
-                let hint = "keep the anchors and their aliases in one part";
-                return Err(Problem::new("too-large", message, hint).at(place));
-            }
-        }
+        self.budget = self.budget.checked_sub(size).ok_or_else(|| self.too_large(alias))?;
         Ok(())
     }
 

@@ -285,7 +285,7 @@ impl Combiner<'_> {
         let places = Places::new(&tree);
         let entries = places.root(0).map(|root| places.entries(root)).unwrap_or_default();
         let wrong = || Problem::new("other-data", "the value would not stay below its name", "");
-        let [entry, last] = entries.as_slice() else {
+        let [entry, last] = &*entries else {
             return Err(wrong());
         };
         let is_key = |id: Option<NodeId>, wanted: &str| id.is_some_and(|id| tree.value(id) == wanted);

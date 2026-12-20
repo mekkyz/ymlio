@@ -19,7 +19,7 @@ use crate::split::{Planned, SplitBy, SplitOptions, filled_documents, path_of_tex
 use crate::text::{Place, Span};
 use crate::tree::{NodeId, Style, Tree};
 use crate::write::{double_quoted, double_quoted_lines, literal, parse_plain, single_quoted};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// How a text was split, and what a missing file means.
 #[derive(Clone, Copy, Debug, Default)]
@@ -207,8 +207,9 @@ impl Work<'_> {
             return Ok(());
         };
         let mut changed = Vec::new();
+        let replaced: HashSet<&str> = self.parts.iter().map(|part| part.name.as_str()).collect();
         for (file, cut) in planned.plan.files().iter().zip(&planned.cuts) {
-            let is_replaced = self.parts.iter().any(|part| part.name == file.name);
+            let is_replaced = replaced.contains(file.name.as_str());
             let Some(given) = self.given.get(&file.name).filter(|_| is_replaced) else {
                 continue;
             };
@@ -413,12 +414,11 @@ impl Work<'_> {
             self.notes.push(Note::new(message));
             return Ok(());
         }
-        let is_added = |name: &str| {
-            self.parts
-                .iter()
-                .any(|part| part.name == name && part.action == PartAction::Added)
-        };
-        let was_there = |name: &str| self.plan.files().iter().any(|file| file.name == name);
+        let added = self.parts.iter().filter(|part| part.action == PartAction::Added);
+        let added: HashSet<&str> = added.map(|part| part.name.as_str()).collect();
+        let old: HashSet<&str> = self.plan.files().iter().map(|file| file.name.as_str()).collect();
+        let is_added = |name: &str| added.contains(name);
+        let was_there = |name: &str| old.contains(name);
         for (name, given) in &self.given {
             let message = match found.get(name.as_str()) {
                 _ if !was_there(name) && !is_added(name) => continue,
@@ -665,6 +665,7 @@ fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
             .iter()
             .find(|part| places.node(part.old).outer().contains(outer) && part.file.mark.is_none())
     };
+    let mut names: HashMap<NodeId, HashSet<String>> = HashMap::new();
     for root in tree.documents().iter().filter_map(|document| document.root) {
         for alias in tree.below(root) {
             let Some(part) = tree.anchors().target(alias).and_then(part_of) else {
@@ -674,13 +675,16 @@ fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
                 continue;
             }
             let name = tree.alias(alias);
-            let new = parse_plain(&part.wanted);
-            let mut nodes = new
-                .documents()
-                .iter()
-                .filter_map(|document| document.root)
-                .flat_map(|root| new.below(root));
-            if !nodes.any(|id| new.anchor(id) == Some(name)) {
+            let names = names.entry(part.old).or_insert_with(|| {
+                let new = parse_plain(&part.wanted);
+                let nodes = new
+                    .documents()
+                    .iter()
+                    .filter_map(|document| document.root)
+                    .flat_map(|root| new.below(root));
+                nodes.filter_map(|id| new.anchor(id).map(str::to_string)).collect()
+            });
+            if !names.contains(name) {
                 let place = tree.place(tree.node(alias).span.start);
                 let message = format!(
                     "{}: the anchor &{name} is gone, but line {} uses it",
@@ -708,16 +712,25 @@ fn put_all(places: &Places, changed: &[ChangedPart]) -> Result<AllPut> {
         .collect();
     let all: Vec<usize> = (0..changed.len()).collect();
     let first = prove_all(places, changed, &all, &nicest);
+    let mut exact = vec![false; changed.len()];
     if let Ok((text, checked)) = &first {
         let tree = parse_plain(text);
         let after = Places::new(&tree);
-        let is_exact = changed.iter().map(|part| part.is_exact_in(&after)).collect::<Vec<_>>();
-        if is_exact.iter().all(|exact| *exact) {
+        let mut cutter = Cutter::new(&after);
+        exact = changed
+            .iter()
+            .map(|part| part.is_exact_in(&after, &mut cutter))
+            .collect();
+        if exact.iter().all(|is_exact| *is_exact) {
             return Ok((text.clone(), *checked, nicest));
         }
     }
     let mut chosen = Vec::new();
     for (index, part) in changed.iter().enumerate() {
+        if exact.get(index) == Some(&true) {
+            chosen.push(nicest.get(index).cloned().unwrap_or_default());
+            continue;
+        }
         chosen.push(best_way(places, changed, index).map_err(|problem| Problem {
             message: format!("{} cannot be put back: {}", part.file.name, problem.message),
             ..problem
@@ -745,7 +758,8 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
         match proven {
             Ok((text, edits)) => {
                 let tree = parse_plain(&text);
-                if part.is_exact_in(&Places::new(&tree)) {
+                let after = Places::new(&tree);
+                if part.is_exact_in(&after, &mut Cutter::new(&after)) {
                     return Ok(edits);
                 }
                 good = good.or(Some(edits));
@@ -989,14 +1003,14 @@ impl ChangedPart<'_, '_> {
     }
 
     /// True if a split of the new text gives the file byte for byte.
-    fn is_exact_in(&self, after: &Places) -> bool {
+    fn is_exact_in(&self, after: &Places, cutter: &mut Cutter) -> bool {
         let source = &self.file.part;
         if let Some(mark) = self.file.mark {
             let found = after.tree.find(source.document, &path_of_text(&source.path, mark));
             return found.is_ok_and(|found| after.tree.value(found.value) == self.wanted);
         }
         let found = after.tree.find(source.document, &source.path);
-        let cut = found.and_then(|found| Cutter::new(after).found(source.document, &found));
+        let cut = found.and_then(|found| cutter.found(source.document, &found));
         cut.is_ok_and(|cut| cut.text == self.wanted)
     }
 }

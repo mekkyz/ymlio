@@ -42,7 +42,20 @@ pub(crate) fn fold(places: &Places, value: NodeId, cut: &Cut, changed: &str) -> 
         written: written_forms(places, value, &old_places),
         edits: Vec::new(),
         found: Vec::new(),
+        anchors: HashMap::new(),
+        part_anchors: HashMap::new(),
     };
+    let document = places.root(places.node(value).document as usize);
+    for id in document.into_iter().flat_map(|root| places.tree.below(root)) {
+        if let Some(name) = places.tree.anchor(id) {
+            folder.anchors.entry(name).or_default().push(id);
+        }
+    }
+    for id in tree.below(root) {
+        if let Some(name) = tree.anchor(id) {
+            folder.part_anchors.entry(name).or_insert(id);
+        }
+    }
     folder.align(value, root);
     if folder.edits.is_empty() {
         return Ok(unfolded());
@@ -91,6 +104,10 @@ struct Folder<'a, 't, 'p> {
     edits: Vec<Edit>,
     /// The place, the name and the anchor of each alias.
     found: Vec<(usize, String, NodeId)>,
+    /// All anchors of the document with the same name, in their order.
+    anchors: HashMap<&'t str, Vec<NodeId>>,
+    /// The first anchor with each name in the part.
+    part_anchors: HashMap<&'p str, NodeId>,
 }
 
 /// Two values at the same place, and the alias that leads to the old one.
@@ -203,19 +220,13 @@ impl Folder<'_, '_, '_> {
 
     /// True if no other anchor with the same name stands between an anchor and the place for its alias.
     fn is_visible(&self, alias: NodeId, target: NodeId, through: Option<NodeId>, new: NodeId) -> bool {
-        let (tree, part) = (self.places.tree, self.part.tree);
-        let name = Some(tree.alias(alias));
+        let name = self.places.tree.alias(alias);
         let place = self.places.start(through.unwrap_or(alias));
-        let root = self.places.root(tree.node(alias).document as usize);
-        let before = root.into_iter().flat_map(|root| tree.below(root));
-        let before = before.take_while(|id| self.places.start(*id) < place);
-        let last = before.filter(|id| tree.anchor(*id) == name).last();
-        let root = self.part.root(0);
-        let mut in_part = root
-            .into_iter()
-            .flat_map(|root| part.below(root))
-            .take_while(|id| *id < new);
-        last == Some(target) && (through.is_none() || !in_part.any(|id| part.anchor(id) == name))
+        let anchors = self.anchors.get(name).map(Vec::as_slice).unwrap_or_default();
+        let before = anchors.partition_point(|id| self.places.start(*id) < place);
+        let last = before.checked_sub(1).and_then(|index| anchors.get(index));
+        let is_hidden = self.part_anchors.get(name).is_some_and(|first| *first < new);
+        last == Some(&target) && (through.is_none() || !is_hidden)
     }
 
     fn has_same_data(&self, old: NodeId, new: NodeId) -> bool {
