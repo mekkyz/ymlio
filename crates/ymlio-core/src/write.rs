@@ -359,7 +359,9 @@ fn is_json_number(text: &str) -> bool {
 // ---- lines
 
 /// Writes a value with one line for each entry, without its comments. Used for values that come as JSON.
+/// `None` for a value that is so deep that its indentation would be longer than the value itself.
 pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
+    const DEEPEST: usize = 100;
     let mut written = String::new();
     // each open map or list with the number of its children
     let mut open: Vec<(Kind, usize)> = Vec::new();
@@ -392,6 +394,9 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
             }
         }
         if node.is_collection() && node.first.is_some() {
+            if open.len() >= DEEPEST {
+                return None;
+            }
             is_on_dash_line &= !is_value;
             open.push((node.kind, 0));
             continue;
@@ -558,6 +563,9 @@ mod tests {
         assert_eq!(found, expected);
         assert_eq!(written("\"x\"", in_lines), "x\n");
         assert_eq!(written("[]", in_lines), "[]\n");
+        let deep = format!("{}1{}", "{a: ".repeat(20_000), "}".repeat(20_000));
+        assert_eq!(written(&deep, in_lines), "", "braces are shorter here");
+        assert_eq!(written(&deep, |tree, id| in_braces(tree, id, Braces::Yaml)), deep);
     }
 
     #[test]
