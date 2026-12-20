@@ -1,0 +1,776 @@
+//! The view as a whole: it waits for keys, hands them to the page that is open, and draws.
+
+use super::Options;
+use super::area::Area;
+use super::engine::{Action, Change};
+use super::field::Field;
+use super::keys;
+use super::look::Layout;
+use super::outline::{EntryId, Holds};
+use super::parts::Parts;
+use super::past::PastPage;
+use super::pen::Pen;
+use super::review::Review;
+use super::session::{Focus, Saved, Session, Tone};
+use super::terminal::{LateAnswer, Screen, Surface};
+use super::theme::Theme;
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui_core::terminal::Frame;
+use std::io;
+use std::time::{Duration, Instant};
+use ymlio_core::{Problem, ReadAs, Result};
+
+/// The smallest window in which everything has its place.
+const SMALLEST: (u16, u16) = (40, 8);
+
+/// What somebody is doing right now.
+pub(super) enum Mode {
+    Look,
+    /// Types words to search. `from` is the entry to go back to.
+    Find {
+        field: Field,
+        from: Option<EntryId>,
+    },
+    /// Types a new value.
+    Value {
+        entry: EntryId,
+        field: Field,
+        read_as: ReadAs,
+        problem: Option<String>,
+    },
+    /// Types a new entry.
+    Add {
+        around: EntryId,
+        field: Field,
+        problem: Option<String>,
+    },
+    /// Edits a part, or the whole text, in its place.
+    Area(Box<Area>),
+    /// Looks at the changes before they are written.
+    Review(Review),
+    /// Is asked what happens to the changes before the view closes.
+    Leave,
+    /// Is asked what to do, because another program has written the file.
+    Outside,
+    /// The text from the editor does not fit. `target` is `None` for the whole text.
+    Broken {
+        target: Change,
+        text: String,
+        problem: Problem,
+    },
+    Keys {
+        top: usize,
+    },
+    Parts(Box<Parts>),
+    Past(Box<PastPage>),
+}
+
+pub(super) struct View<S: Surface> {
+    pub(super) session: Session,
+    pub(super) mode: Mode,
+    pub(super) layout: Layout,
+    pub(super) theme: Theme,
+    pub(super) surface: S,
+    pub(super) options: Options,
+    pub(super) is_over: bool,
+}
+
+/// What `Mode::Broken` asks for next.
+enum Edited {
+    Part(Change, String),
+    Whole,
+}
+
+pub(super) fn run(session: Session, options: &Options) -> io::Result<()> {
+    // the terminal can only be asked before it is taken over
+    let theme = Theme::choose(options.colours);
+    let screen = Screen::open(!options.without_mouse)?;
+    let mut view = View::new(session, theme, screen, options.clone());
+    view.welcome();
+    view.work()
+}
+
+impl<S: Surface> View<S> {
+    pub(super) fn new(session: Session, theme: Theme, surface: S, options: Options) -> View<S> {
+        View {
+            session,
+            mode: Mode::Look,
+            layout: Layout::default(),
+            theme,
+            surface,
+            options,
+            is_over: false,
+        }
+    }
+
+    /// Says at the start what nobody would expect.
+    pub(super) fn welcome(&mut self) {
+        if self.session.outline.problem.is_none() {
+            let text = "changes are only here until s saves them, a closed terminal loses them";
+            self.session.say(Tone::Information, text);
+        }
+    }
+
+    fn work(&mut self) -> io::Result<()> {
+        /// How often the screen looks for an answer that is on its way, and how often for a file that somebody changed.
+        const SOON: Duration = Duration::from_millis(30);
+        const LATER: Duration = Duration::from_millis(700);
+        let mut late = LateAnswer::default();
+        let mut has_looked = Instant::now();
+        while !self.is_over {
+            self.draw()?;
+            loop {
+                if event::poll(if self.is_waiting() { SOON } else { LATER })? {
+                    let mut event = event::read()?;
+                    loop {
+                        if !late.is_part(&event) {
+                            self.take(event);
+                        }
+                        if self.is_over || !event::poll(Duration::ZERO)? {
+                            break;
+                        }
+                        event = event::read()?;
+                    }
+                    break;
+                }
+                let has_answers = self.session.take_answers();
+                let mut is_new = has_answers || self.take_past();
+                if has_looked.elapsed() >= LATER {
+                    has_looked = Instant::now();
+                    let is_looking = matches!(self.mode, Mode::Look);
+                    is_new |= self.session.look_outside(is_looking);
+                }
+                if is_new {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn is_waiting(&self) -> bool {
+        let reads_past = matches!(&self.mode, Mode::Past(page) if page.is_waiting());
+        self.session.is_waiting() || reads_past
+    }
+
+    fn take_past(&mut self) -> bool {
+        match &mut self.mode {
+            Mode::Past(page) => page.take_answer(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn take(&mut self, event: Event) {
+        match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => self.press(key),
+            Event::Mouse(mouse) => self.take_mouse(mouse),
+            Event::Paste(text) => self.paste(&text),
+            _ => {}
+        }
+    }
+
+    pub(super) fn draw(&mut self) -> io::Result<()> {
+        if matches!(self.mode, Mode::Look) && self.layout.has_details {
+            self.session.ask_why();
+        }
+        let View {
+            session,
+            mode,
+            layout,
+            theme,
+            surface,
+            ..
+        } = self;
+        surface.draw(&mut |frame: &mut Frame| {
+            let area = frame.area();
+            let (width, height) = (area.width, area.height);
+            let mut pen = Pen {
+                buffer: frame.buffer_mut(),
+            };
+            let cursor = if width < SMALLEST.0 || height < SMALLEST.1 {
+                pen.put(0, 0, width, "this window is too small,", theme.warning);
+                pen.put(0, 1, width, "40 columns and 8 lines are needed", theme.base);
+                None
+            } else {
+                match mode {
+                    Mode::Review(review) => review.draw(&mut pen, theme, layout, session, (width, height)),
+                    Mode::Keys { top } => keys::draw(&mut pen, theme, layout, top, (width, height)),
+                    Mode::Parts(parts) => parts.draw(&mut pen, theme, layout, session, (width, height)),
+                    Mode::Past(page) => page.draw(&mut pen, theme, layout, session, (width, height)),
+                    _ => super::look::draw(&mut pen, theme, layout, session, mode, (width, height)),
+                }
+            };
+            if let Some(cursor) = cursor {
+                frame.set_cursor_position(cursor);
+            }
+        })
+    }
+
+    /// Says what takes a moment, but only if the text is so long that somebody notices it.
+    pub(super) fn announce(&mut self, text: &str) {
+        if self.session.is_long() {
+            self.session.say(Tone::Information, text);
+            // if this cannot be drawn, the next time tells it
+            let _ = self.draw();
+            self.session.message = None;
+        }
+    }
+
+    pub(super) fn copy(&mut self, text: &str, what: String) {
+        match self.surface.copy(text) {
+            Ok(()) => self.session.say(Tone::Good, what),
+            Err(error) => self.session.say(Tone::Bad, format!("nothing is copied: {error}")),
+        }
+    }
+
+    fn report(&mut self, result: Result<()>) {
+        if let Err(problem) = result {
+            self.session.say_problem(&problem);
+        }
+    }
+
+    // ---- keys
+
+    pub(super) fn press(&mut self, key: KeyEvent) {
+        let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if has_ctrl && key.code == KeyCode::Char('c') {
+            if self.session.is_changed() && !matches!(self.mode, Mode::Leave) {
+                self.mode = Mode::Leave;
+            } else {
+                self.is_over = true;
+            }
+            return;
+        }
+        match std::mem::replace(&mut self.mode, Mode::Look) {
+            Mode::Look => self.press_look(key),
+            Mode::Find { field, from } => self.press_find(key, field, from),
+            Mode::Value {
+                entry, field, read_as, ..
+            } => self.press_value(key, entry, field, read_as),
+            Mode::Add { around, field, .. } => self.press_add(key, around, field),
+            Mode::Area(area) => self.press_area(key, area),
+            Mode::Review(review) => self.press_review(key, review),
+            Mode::Leave => match key.code {
+                KeyCode::Char('s') => self.start_review(),
+                KeyCode::Char('x') => self.is_over = true,
+                KeyCode::Esc => {}
+                _ => self.mode = Mode::Leave,
+            },
+            Mode::Outside => match key.code {
+                KeyCode::Char('r') => {
+                    self.announce("making your changes in the new file …");
+                    match self.session.repeat_on_new_file() {
+                        Ok(()) => {
+                            let message = self.session.message.take();
+                            self.start_review();
+                            self.session.message = message;
+                        }
+                        Err(problem) => self.session.say_problem(&problem),
+                    }
+                }
+                KeyCode::Esc => self.session.say(Tone::Information, "nothing is written"),
+                _ => self.mode = Mode::Outside,
+            },
+            Mode::Broken { target, text, problem } => match key.code {
+                KeyCode::Char('e') | KeyCode::Enter => self.edit_outside(Edited::Part(target, text)),
+                KeyCode::Esc => self.session.say(Tone::Information, "nothing changed"),
+                _ => self.mode = Mode::Broken { target, text, problem },
+            },
+            Mode::Keys { top } => match key.code {
+                KeyCode::Down | KeyCode::Char('j') => self.mode = Mode::Keys { top: top + 1 },
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.mode = Mode::Keys {
+                        top: top.saturating_sub(1),
+                    }
+                }
+                _ => {}
+            },
+            Mode::Parts(parts) => self.press_parts(key, parts),
+            Mode::Past(page) => self.press_past(key, page),
+        }
+    }
+
+    fn press_look(&mut self, key: KeyEvent) {
+        let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let has_shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let page = isize::try_from(self.layout.page()).unwrap_or(1);
+        let is_tree = self.session.focus == Focus::Tree;
+        self.session.message = None;
+        match key.code {
+            KeyCode::Char(letter) if has_ctrl => match letter {
+                'd' => self.session.move_by(page / 2),
+                'u' => self.session.move_by(-page / 2),
+                'r' => self.redo(),
+                'z' => self.undo(),
+                's' => self.start_review(),
+                'f' => self.start_finding(),
+                _ => {}
+            },
+            KeyCode::Down if has_shift => self.session.go_beside(true),
+            KeyCode::Up if has_shift => self.session.go_beside(false),
+            KeyCode::Char('J') => self.session.go_beside(true),
+            KeyCode::Char('K') => self.session.go_beside(false),
+            KeyCode::Down | KeyCode::Char('j') => self.session.move_by(1),
+            KeyCode::Up | KeyCode::Char('k') => self.session.move_by(-1),
+            KeyCode::PageDown => self.session.move_by(page),
+            KeyCode::PageUp => self.session.move_by(-page),
+            KeyCode::Home | KeyCode::Char('g') => self.session.move_by(isize::MIN),
+            KeyCode::End | KeyCode::Char('G') => self.session.move_by(isize::MAX),
+            KeyCode::Tab | KeyCode::BackTab => self.session.change_side(),
+            KeyCode::Right if !is_tree => self.layout.scroll_sideways(4),
+            KeyCode::Left if !is_tree => self.layout.scroll_sideways(-4),
+            KeyCode::Right => self.go_in(),
+            KeyCode::Left => self.session.go_out(),
+            KeyCode::Char(' ') => self.open_or_close(),
+            KeyCode::Char('+') => self.session.set_all_open(true),
+            KeyCode::Char('-') => self.session.set_all_open(false),
+            KeyCode::Enter => self.enter(),
+            KeyCode::Char('/') => self.start_finding(),
+            KeyCode::Char('n') => self.go_to_match(true),
+            KeyCode::Char('N') => self.go_to_match(false),
+            KeyCode::Char('w') => self.session.go_to_trap(),
+            KeyCode::Char('c') => {
+                let changed = self.session.changed_entries();
+                self.session.go_to_next(&changed, true, "change");
+            }
+            KeyCode::Char('i') => self.start_area(),
+            KeyCode::Char('e') => self.start_editor(),
+            KeyCode::Char('a') => self.start_adding(),
+            KeyCode::Char('d') | KeyCode::Delete => self.delete(),
+            KeyCode::Char('t') => {
+                if let Some(here) = self.session.here {
+                    self.announce(CHECKING);
+                    let result = self.session.make_text(here);
+                    self.report(result);
+                }
+            }
+            KeyCode::Char('u') => self.undo(),
+            KeyCode::Char('U') => self.redo(),
+            KeyCode::Char('s') => self.start_review(),
+            KeyCode::Char('p') => self.start_parts(),
+            KeyCode::Char('h') => self.start_past(),
+            KeyCode::Char('y') => self.copy_path(),
+            KeyCode::Char('Y') => self.copy_value(),
+            KeyCode::Char('?') | KeyCode::F(1) => self.mode = Mode::Keys { top: 0 },
+            KeyCode::Esc => self.session.forget_words(),
+            KeyCode::Char('q') if self.session.is_changed() => self.mode = Mode::Leave,
+            KeyCode::Char('q') => self.is_over = true,
+            _ => {}
+        }
+    }
+
+    fn go_in(&mut self) {
+        let Some(here) = self.session.here else { return };
+        if !self.session.outline.entry(here).is_collection() {
+            return;
+        }
+        if self.session.is_open(here) {
+            self.session.move_by(1);
+        } else {
+            self.session.set_open(here, true);
+        }
+    }
+
+    fn open_or_close(&mut self) {
+        let Some(here) = self.session.here else { return };
+        if self.session.outline.entry(here).is_collection() {
+            let is_open = self.session.is_open(here);
+            self.session.set_open(here, !is_open);
+        }
+    }
+
+    fn go_to_match(&mut self, is_down: bool) {
+        let found = self.session.found.clone();
+        self.session.go_to_next(&found, is_down, "match");
+        if !found.is_empty() {
+            // the last line says it anyway
+            self.session.message = None;
+        }
+    }
+
+    /// Opens what is closed, follows an alias, or changes a value.
+    pub(super) fn enter(&mut self) {
+        let Some(here) = self.session.here else { return };
+        let entry = self.session.outline.entry(here);
+        if entry.is_collection() && self.session.focus == Focus::Tree {
+            return self.open_or_close();
+        }
+        if entry.holds == Holds::Alias {
+            let Some(target) = self.session.outline.target(here) else {
+                let text = format!("there is no anchor for {}", entry.text);
+                return self.session.say(Tone::Warning, text);
+            };
+            let text = format!(
+                "{} points here: {}",
+                entry.text,
+                self.session.outline.path_for_people(target)
+            );
+            self.session.choose(target);
+            return self.session.say(Tone::Information, text);
+        }
+        let has_lines = entry.is_collection() || entry.is_block_text || entry.text.contains('\n');
+        if has_lines {
+            return self.start_area();
+        }
+        if let Err(problem) = self.session.check_can_change(here) {
+            return self.session.say_problem(&problem);
+        }
+        let field = self.session.field_for(here);
+        self.session.choose(here);
+        self.start_value(here, field, ReadAs::LikeBefore);
+    }
+
+    // ---- searching
+
+    fn start_finding(&mut self) {
+        let from = self.session.here;
+        self.session.start_finding();
+        self.mode = Mode::Find {
+            field: Field::default(),
+            from,
+        };
+    }
+
+    fn press_find(&mut self, key: KeyEvent, mut field: Field, from: Option<EntryId>) {
+        match key.code {
+            KeyCode::Esc => {
+                self.session.forget_words();
+                if let Some(from) = from {
+                    self.session.choose(from);
+                }
+                return;
+            }
+            KeyCode::Enter => return self.session.stop_finding(),
+            KeyCode::Down | KeyCode::Tab => self.go_to_match(true),
+            KeyCode::Up | KeyCode::BackTab => self.go_to_match(false),
+            _ => {
+                let before = field.text().to_string();
+                field.press(&key);
+                if field.text() != before {
+                    self.session.find(field.text());
+                }
+            }
+        }
+        self.mode = Mode::Find { field, from };
+    }
+
+    // ---- one value
+
+    fn start_value(&mut self, entry: EntryId, field: Field, read_as: ReadAs) {
+        match self.session.check_can_change(entry) {
+            Ok((document, path)) => {
+                let action = Action::Set {
+                    value: field.text().into(),
+                    read_as,
+                };
+                self.session.ask_for_draft(Change { document, path, action });
+                self.mode = Mode::Value {
+                    entry,
+                    field,
+                    read_as,
+                    problem: None,
+                };
+            }
+            Err(problem) => self.session.say_problem(&problem),
+        }
+    }
+
+    fn press_value(&mut self, key: KeyEvent, entry: EntryId, mut field: Field, read_as: ReadAs) {
+        match key.code {
+            KeyCode::Esc => {
+                self.session.forget_draft();
+                self.session.say(Tone::Information, "nothing changed");
+            }
+            KeyCode::Enter => {
+                self.announce(CHECKING);
+                if let Err(problem) = self.session.set(entry, field.text(), read_as) {
+                    self.mode = Mode::Value {
+                        entry,
+                        field,
+                        read_as,
+                        problem: Some(problem.to_string()),
+                    };
+                }
+            }
+            KeyCode::Tab => {
+                let other = if self.is_text(entry) {
+                    ReadAs::Yaml
+                } else {
+                    ReadAs::Text
+                };
+                let next = if read_as == ReadAs::LikeBefore {
+                    other
+                } else {
+                    ReadAs::LikeBefore
+                };
+                self.start_value(entry, field, next);
+            }
+            _ => {
+                field.press(&key);
+                self.start_value(entry, field, read_as);
+            }
+        }
+    }
+
+    fn is_text(&self, entry: EntryId) -> bool {
+        self.session.outline.entry(entry).holds == Holds::Text && self.session.trap(entry).is_none()
+    }
+
+    // ---- new entries
+
+    fn start_adding(&mut self) {
+        match self.session.place_for_new_entry() {
+            Ok(around) => {
+                self.session.forget_draft();
+                self.mode = Mode::Add {
+                    around,
+                    field: Field::default(),
+                    problem: None,
+                };
+            }
+            Err(problem) => self.session.say_problem(&problem),
+        }
+    }
+
+    fn press_add(&mut self, key: KeyEvent, around: EntryId, mut field: Field) {
+        match key.code {
+            KeyCode::Esc => {
+                self.session.forget_draft();
+                return self.session.say(Tone::Information, "nothing changed");
+            }
+            KeyCode::Enter => {
+                self.announce(CHECKING);
+                let result = self.session.add(around, field.text());
+                if let Err(problem) = result {
+                    self.mode = Mode::Add {
+                        around,
+                        field,
+                        problem: Some(problem.to_string()),
+                    };
+                }
+                return;
+            }
+            _ => {
+                field.press(&key);
+            }
+        }
+        self.ask_for_new_entry(around, &field);
+        self.mode = Mode::Add {
+            around,
+            field,
+            problem: None,
+        };
+    }
+
+    fn ask_for_new_entry(&mut self, around: EntryId, field: &Field) {
+        match self.session.new_entry(around, field.text()) {
+            Ok(change) if !field.text().trim().is_empty() => self.session.ask_for_draft(change),
+            _ => self.session.forget_draft(),
+        }
+    }
+
+    fn delete(&mut self) {
+        let Some(here) = self.session.here else { return };
+        self.announce(CHECKING);
+        let result = self.session.delete(here);
+        self.report(result);
+    }
+
+    fn undo(&mut self) {
+        self.announce("taking the last change back …");
+        let result = self.session.undo();
+        self.report(result);
+    }
+
+    fn redo(&mut self) {
+        self.announce("making the change again …");
+        let result = self.session.redo();
+        self.report(result);
+    }
+
+    // ---- several lines
+
+    fn start_area(&mut self) {
+        match self.session.start_area() {
+            Ok(area) => {
+                self.layout.text_left = 0;
+                self.session.checked = None;
+                self.session.ask_for_check(area.text());
+                self.mode = Mode::Area(Box::new(area));
+            }
+            Err(problem) => self.session.say_problem(&problem),
+        }
+    }
+
+    fn press_area(&mut self, key: KeyEvent, mut area: Box<Area>) {
+        let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        self.session.message = None;
+        match key.code {
+            KeyCode::Esc if area.is_changed() && !area.is_warned => {
+                area.is_warned = true;
+                self.session
+                    .say(Tone::Warning, "esc again throws this text away, ctrl-s keeps it");
+            }
+            KeyCode::Esc => return self.session.say(Tone::Information, "nothing changed"),
+            KeyCode::Char('s') if has_ctrl => {
+                self.announce(CHECKING);
+                match self.session.finish_area(&area) {
+                    Ok(()) => return,
+                    Err(problem) => self.session.say_problem(&problem),
+                }
+            }
+            _ => {
+                if area.press(&key) {
+                    self.session.ask_for_check(area.text());
+                }
+            }
+        }
+        self.mode = Mode::Area(area);
+    }
+
+    // ---- the editor of the person
+
+    fn start_editor(&mut self) {
+        let outline = &self.session.outline;
+        if outline.problem.is_some() || outline.entries.is_empty() {
+            return self.edit_outside(Edited::Whole);
+        }
+        let Some(here) = self.session.here else { return };
+        let target = self.session.check_can_change(here).and_then(|(document, path)| {
+            let before = self.session.edit_text(document, &path)?;
+            let action = Action::Edit {
+                before: before.clone(),
+                after: String::new(),
+            };
+            Ok((Change { document, path, action }, before))
+        });
+        match target {
+            Ok((target, text)) => self.edit_outside(Edited::Part(target, text)),
+            Err(problem) => self.session.say_problem(&problem),
+        }
+    }
+
+    fn edit_outside(&mut self, edited: Edited) {
+        let (text, line) = match &edited {
+            Edited::Part(_, text) => (text.clone(), 1),
+            Edited::Whole => (self.session.outline.text.clone(), self.session.line + 1),
+        };
+        let text = match self.surface.edit(&text, line) {
+            Ok(text) => text,
+            Err(problem) => return self.session.say_problem(&problem),
+        };
+        match edited {
+            Edited::Whole => match self.session.commit_text(text) {
+                Ok(is_new) => self.session.say_state(is_new),
+                Err(problem) => self.session.say_problem(&problem),
+            },
+            Edited::Part(target, _) => {
+                if let Err(problem) = self.session.replace_part(&target, text.clone()) {
+                    self.mode = Mode::Broken { target, text, problem };
+                }
+            }
+        }
+    }
+
+    // ---- saving
+
+    pub(super) fn start_review(&mut self) {
+        if !self.session.is_changed() {
+            return self
+                .session
+                .say(Tone::Information, "nothing to save, the file is as it was");
+        }
+        if self.session.is_changed_outside {
+            self.mode = Mode::Outside;
+            return;
+        }
+        self.session.message = None;
+        self.mode = Mode::Review(Review::new(&mut self.session, &self.theme));
+    }
+
+    fn press_review(&mut self, key: KeyEvent, mut review: Review) {
+        match key.code {
+            KeyCode::Enter => {
+                return match self.session.save() {
+                    Ok(Saved::Written) => {}
+                    Ok(Saved::ChangedOutside) => self.mode = Mode::Outside,
+                    Err(problem) => self.session.say_problem(&problem),
+                };
+            }
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.session.message = None;
+                return;
+            }
+            KeyCode::Char('y') => match review.commands.clone() {
+                Some(commands) => self.copy(&commands.join("\n"), "the command is in the clipboard".into()),
+                None => self
+                    .session
+                    .say(Tone::Information, "there is no command for these changes"),
+            },
+            _ => review.scroll(&key),
+        }
+        self.mode = Mode::Review(review);
+    }
+
+    fn copy_path(&mut self) {
+        let Some(path) = self.session.here.and_then(|here| self.session.outline.path(here)) else {
+            return self.session.say(Tone::Information, "no path leads here");
+        };
+        self.copy(&path.to_string(), format!("the path {path} is in the clipboard"));
+    }
+
+    fn copy_value(&mut self) {
+        let Some(here) = self.session.here else { return };
+        let entry = self.session.outline.entry(here);
+        let value = if entry.is_collection() {
+            let text = self.session.outline.path(here).map(|path| (entry.document, path));
+            let text = text.map(|(document, path)| self.session.edit_text(document, &path));
+            match text {
+                Some(Ok(text)) => text,
+                _ => return self.session.say(Tone::Warning, "this part cannot be copied as a text"),
+            }
+        } else {
+            entry.text.to_string()
+        };
+        let lines = match value.lines().count() {
+            0 | 1 => String::new(),
+            count => format!(", {count} lines"),
+        };
+        self.copy(&value, format!("the value is in the clipboard{lines}"));
+    }
+
+    /// Takes a text that was pasted. It is never read as keys.
+    fn paste(&mut self, text: &str) {
+        match &mut self.mode {
+            Mode::Find { field, .. } => {
+                field.insert(text);
+                let typed = field.text().to_string();
+                self.session.find(&typed);
+            }
+            Mode::Value {
+                entry, field, read_as, ..
+            } => {
+                field.insert(text.trim_end_matches(['\n', '\r']));
+                let (entry, field, read_as) = (*entry, field.clone(), *read_as);
+                self.start_value(entry, field, read_as);
+            }
+            Mode::Add { around, field, problem } => {
+                field.insert(text.trim_end_matches(['\n', '\r']));
+                *problem = None;
+                let (around, field) = (*around, field.clone());
+                self.ask_for_new_entry(around, &field);
+            }
+            Mode::Area(area) => {
+                area.insert(text);
+                let text = area.text();
+                self.session.ask_for_check(text);
+            }
+            Mode::Parts(parts) => parts.paste(text),
+            _ => self
+                .session
+                .say(Tone::Information, "to paste a text, open a value or a part first"),
+        }
+    }
+}
+
+pub(super) const CHECKING: &str = "checking that nothing else changes …";

@@ -1,0 +1,537 @@
+//! The thread that reads and changes the text. A change of a long file takes a moment, and typing must not wait for it.
+
+use super::outline::{Holds, Outline};
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use ymlio_core::lint::{Finding, Rule, check, lint};
+use ymlio_core::why::{Why, why};
+use ymlio_core::{
+    Editor, Note, Path, Plan, Problem, ReadAs, Result, SetOptions, SplitBy, SplitOptions, Step, Tree, parse,
+};
+
+/// What happens to one entry.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Action {
+    /// A value is written, in an existing or in a new place.
+    Set {
+        value: String,
+        read_as: ReadAs,
+    },
+    Delete,
+    /// The part was edited as a text. `before` is what it was.
+    Edit {
+        before: String,
+        after: String,
+    },
+}
+
+/// One change as a person thinks of it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Change {
+    pub(super) document: usize,
+    pub(super) path: Path,
+    pub(super) action: Action,
+}
+
+impl Change {
+    pub(super) fn make(&self, editor: &mut Editor) -> Result<()> {
+        let Change { document, path, action } = self;
+        match action {
+            Action::Set { value, read_as } => {
+                let options = SetOptions {
+                    read_as: *read_as,
+                    creates_path: false,
+                };
+                editor.set(*document, path, value, options)?
+            }
+            Action::Delete => editor.delete(*document, path)?,
+            Action::Edit { after, .. } => editor.replace(*document, path, after)?,
+        };
+        Ok(())
+    }
+}
+
+/// What the lines will look like with the value that is typed right now.
+#[derive(Clone, Debug)]
+pub(super) struct Draft {
+    /// The first line that becomes another one, the first one is 0.
+    pub(super) first: usize,
+    /// How many lines go.
+    pub(super) old_lines: usize,
+    /// The lines that come, as a text of their own.
+    pub(super) new_lines: Vec<String>,
+    /// What is new in them: from a place in the first line to a place in the last one.
+    pub(super) start: usize,
+    pub(super) end: usize,
+    /// What the value is now, in words.
+    pub(super) words: String,
+    /// Not all programs read the value in the same way.
+    pub(super) is_trap: bool,
+}
+
+/// What a split of the text would write.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct SplitWish {
+    pub(super) by_document: bool,
+    pub(super) at: Option<Path>,
+    pub(super) names: Option<String>,
+}
+
+pub(super) enum Question {
+    /// Takes this text from now on.
+    Read(String),
+    Change(Change),
+    /// The number comes back with the answer, so that an old answer is not taken for a new one.
+    Draft(u64, Change),
+    /// Reads a text that is typed right now, and says what is wrong with it.
+    Check(u64, String),
+    EditText(usize, Path),
+    Split(SplitWish),
+    Why(u64, usize, Path),
+    /// Makes these changes to a text and says if the result is the text of today.
+    Repeat(String, Vec<Change>),
+}
+
+/// The text after a change.
+#[derive(Debug)]
+pub(super) struct Reading {
+    pub(super) outline: Outline,
+    pub(super) notes: Vec<Note>,
+}
+
+pub(super) enum Answer {
+    Read(Result<Box<Reading>>),
+    Traps(Vec<Finding>),
+    Draft(u64, Result<Draft>),
+    Check(u64, Box<Outline>),
+    EditText(Result<String>),
+    Split(Result<Box<Plan>>),
+    Why(u64, Result<Box<Why>>),
+    Repeat(bool),
+}
+
+pub(super) struct Engine {
+    questions: Sender<Question>,
+    answers: Receiver<Answer>,
+}
+
+impl Engine {
+    /// Starts the thread. The first answer is the outline of the text.
+    pub(super) fn start(text: String) -> Engine {
+        let (questions, open) = channel();
+        let (ready, answers) = channel();
+        std::thread::spawn(move || work(text, &open, &ready));
+        Engine { questions, answers }
+    }
+
+    pub(super) fn ask(&self, question: Question) {
+        // without the thread there is no answer, and the one who waits for it finds out
+        let _ = self.questions.send(question);
+    }
+
+    /// An answer that is ready.
+    pub(super) fn answer(&self) -> Option<Answer> {
+        self.answers.try_recv().ok()
+    }
+
+    /// Waits for the next answer.
+    pub(super) fn wait(&self) -> Result<Answer> {
+        self.answers.recv().map_err(|_| mistake())
+    }
+}
+
+fn mistake() -> Problem {
+    Problem::new(
+        "mistake",
+        "this did not work because of a mistake in ymlio",
+        "nothing was written, please report it",
+    )
+}
+
+/// Runs something that must not take the whole program down with it.
+fn careful<Value>(work: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(mistake()))
+}
+
+/// Why the thread stops working on a text.
+enum Next {
+    Text(String, Vec<Note>),
+    End,
+}
+
+fn work(first: String, questions: &Receiver<Question>, answers: &Sender<Answer>) {
+    let mut text = first;
+    let mut notes = Vec::new();
+    let mut open = VecDeque::new();
+    loop {
+        let tree = parse(&text);
+        let outline = careful(|| Ok(Outline::new(&tree)));
+        let reading = outline.map(|outline| {
+            Box::new(Reading {
+                outline,
+                notes: std::mem::take(&mut notes),
+            })
+        });
+        if answers.send(Answer::Read(reading)).is_err() {
+            return;
+        }
+        match serve(&tree, &mut open, questions, answers) {
+            Next::Text(new, new_notes) => (text, notes) = (new, new_notes),
+            Next::End => return,
+        }
+    }
+}
+
+fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Question>, answers: &Sender<Answer>) -> Next {
+    let mut has_traps = false;
+    loop {
+        loop {
+            match questions.try_recv() {
+                Ok(question) => open.push_back(question),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Next::End,
+            }
+        }
+        let Some(question) = open.pop_front() else {
+            if !std::mem::replace(&mut has_traps, true) {
+                let traps = careful(|| Ok(find_traps(tree))).unwrap_or_default();
+                if answers.send(Answer::Traps(traps)).is_err() {
+                    return Next::End;
+                }
+            } else if let Ok(question) = questions.recv() {
+                open.push_back(question);
+            } else {
+                return Next::End;
+            }
+            continue;
+        };
+        let answer = match question {
+            Question::Read(text) => return Next::Text(text, Vec::new()),
+            Question::Change(change) => match careful(|| make(tree, &change)) {
+                Ok((text, notes)) => return Next::Text(text, notes),
+                Err(problem) => Answer::Read(Err(problem)),
+            },
+            // only the newest one counts
+            Question::Draft(..) if open.iter().any(|other| matches!(other, Question::Draft(..))) => continue,
+            Question::Check(..) if open.iter().any(|other| matches!(other, Question::Check(..))) => continue,
+            Question::Why(..) if open.iter().any(|other| matches!(other, Question::Why(..))) => continue,
+            Question::Draft(number, change) => Answer::Draft(number, careful(|| draft(tree, &change))),
+            Question::Check(number, text) => {
+                let outline = careful(|| Ok(Outline::new(&parse(&text))));
+                Answer::Check(number, Box::new(outline.unwrap_or_default()))
+            }
+            Question::EditText(document, path) => Answer::EditText(careful(|| valid(tree)?.edit_text(document, &path))),
+            Question::Split(wish) => Answer::Split(careful(|| split(tree, &wish)).map(Box::new)),
+            Question::Why(number, document, path) => {
+                Answer::Why(number, careful(|| why(tree, document, &path)).map(Box::new))
+            }
+            Question::Repeat(text, changes) => {
+                Answer::Repeat(careful(|| repeat(&text, &changes)).is_ok_and(|text| text == tree.text()))
+            }
+        };
+        if answers.send(answer).is_err() {
+            return Next::End;
+        }
+    }
+}
+
+fn valid<'tree, 'text>(tree: &'tree Tree<'text>) -> Result<&'tree Tree<'text>> {
+    match tree.problems().first() {
+        Some(problem) => Err(problem.clone()),
+        None => Ok(tree),
+    }
+}
+
+/// The traps that `ymlio lint` finds too, so a comment in the file can allow them here as well.
+fn find_traps(tree: &Tree) -> Vec<Finding> {
+    let report = lint(tree.text().as_bytes(), &[]);
+    report.map(|report| report.findings).unwrap_or_else(|_| check(tree))
+}
+
+/// Makes a change and proves it, with the second opinion.
+fn make(tree: &Tree, change: &Change) -> Result<(String, Vec<Note>)> {
+    let mut editor = Editor::new(tree)?;
+    change.make(&mut editor)?;
+    let changed = editor.finish()?;
+    Ok((changed.text, changed.notes))
+}
+
+fn repeat(text: &str, changes: &[Change]) -> Result<String> {
+    let tree = parse(text);
+    let mut editor = Editor::new(&tree)?;
+    for change in changes {
+        change.make(&mut editor)?;
+    }
+    Ok(editor.text().to_string())
+}
+
+fn split(tree: &Tree, wish: &SplitWish) -> Result<Plan> {
+    tree.plan_split(&SplitOptions {
+        by: if wish.by_document {
+            SplitBy::Document
+        } else {
+            SplitBy::Key
+        },
+        at: wish.at.as_ref(),
+        name_pattern: wish.names.as_deref(),
+        ..SplitOptions::default()
+    })
+}
+
+/// Works out the lines that a change would give. Only the change that is made in the end is proven by the second parser.
+fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
+    let mut editor = Editor::new(tree)?;
+    change.make(&mut editor)?;
+    let (old, new) = (tree.text(), editor.text());
+    let (mut start, mut end) = different(old, new);
+    let old_end = old.len() - (new.len() - end);
+    let is_at_line_start = |text: &str, at: usize| at == 0 || text.as_bytes().get(at - 1) == Some(&b'\n');
+    let line_start = old
+        .get(..start)
+        .map_or(0, |before| before.rfind('\n').map_or(0, |at| at + 1));
+    // a new line starts like the one below it, so it looks as if only its rest were new
+    let same_start = new.get(line_start..start).unwrap_or_default();
+    let is_moved = start == old_end && new.get(start..end).is_some_and(|piece| piece.ends_with(same_start));
+    if is_moved && is_at_line_start(new, end - same_start.len()) {
+        (start, end) = (line_start, end - same_start.len());
+    }
+    let old_end = old.len() - (new.len() - end);
+    // whole new lines leave the one below them as it is
+    let adds_lines = start == line_start && is_at_line_start(new, end) && is_at_line_start(old, old_end) && end > start;
+    let line_end = |text: &str, at: usize| {
+        let rest = text.get(at..).unwrap_or_default();
+        at + rest.find('\n').unwrap_or(rest.len())
+    };
+    let (old_last, new_last) = if adds_lines {
+        (old_end, end - 1)
+    } else {
+        (line_end(old, old_end), line_end(new, end))
+    };
+    let old_piece = old.get(line_start..old_last).unwrap_or_default();
+    let new_piece = new.get(line_start..new_last.max(line_start)).unwrap_or_default();
+    let last_line_start = new
+        .get(..end.min(new_last))
+        .and_then(|before| before.rfind('\n'))
+        .map_or(0, |at| at + 1);
+    let (words, is_trap) = describe(new, change);
+    Ok(Draft {
+        first: old.get(..line_start).unwrap_or_default().matches('\n').count(),
+        old_lines: if adds_lines {
+            old_piece.matches('\n').count()
+        } else {
+            old_piece.matches('\n').count() + 1
+        },
+        new_lines: new_piece
+            .split('\n')
+            .map(|line| line.trim_end_matches('\r').to_string())
+            .collect(),
+        start: start - line_start,
+        end: end.min(new_last).saturating_sub(last_line_start.max(line_start)),
+        words,
+        is_trap,
+    })
+}
+
+/// The piece of the new text that is different from the old one.
+pub(super) fn different(old: &str, new: &str) -> (usize, usize) {
+    let same = old.bytes().zip(new.bytes()).take_while(|(one, two)| one == two).count();
+    let start = (0..=same)
+        .rev()
+        .find(|at| old.is_char_boundary(*at) && new.is_char_boundary(*at))
+        .unwrap_or(0);
+    let most = old.len().min(new.len()) - start;
+    let pairs = old.bytes().rev().zip(new.bytes().rev());
+    let same = pairs.take(most).take_while(|(one, two)| one == two).count();
+    let behind = (0..=same).rev().find(|count| new.is_char_boundary(new.len() - count));
+    (start, new.len() - behind.unwrap_or(0))
+}
+
+/// What the new value is for the programs that read it.
+fn describe(new: &str, change: &Change) -> (String, bool) {
+    let tree = parse(new);
+    let is_new_item = change.path.steps().last() == Some(&Step::NewItem);
+    let found = if is_new_item {
+        let around = change.path.split_last().map(|(around, _)| around).unwrap_or_default();
+        let list = tree.find(change.document, &around).ok().map(|found| found.value);
+        list.and_then(|list| tree.children(list).last())
+    } else {
+        tree.find(change.document, &change.path).ok().map(|found| found.value)
+    };
+    let Some(value) = found else {
+        return (String::new(), false);
+    };
+    // the value alone with its key says the same as the whole text, and that does not take long
+    let key = change
+        .path
+        .steps()
+        .iter()
+        .rev()
+        .find_map(Step::as_key)
+        .unwrap_or_default();
+    let alone = format!(
+        "{}: {}\n",
+        ymlio_core::json::string(key),
+        tree.raw(tree.node(value).outer())
+    );
+    let tree = parse(&alone);
+    if let Some(trap) = check(&tree).first() {
+        return (trap.message.clone(), trap.rule != Rule::UnknownAlias);
+    }
+    let outline = Outline::new(&tree);
+    let entry = outline.entry(1);
+    let words = match entry.holds {
+        _ if entry.is_quoted && !entry.text.contains('\n') => "a text, it stands in quotes",
+        Holds::Text => "a text",
+        Holds::Number => "a number",
+        Holds::Date => "a date",
+        _ => return (outline.describe(1), false),
+    };
+    (words.into(), false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(path: &str, value: &str) -> Change {
+        Change {
+            document: 0,
+            path: path.parse().unwrap(),
+            action: Action::Set {
+                value: value.into(),
+                read_as: ReadAs::LikeBefore,
+            },
+        }
+    }
+
+    fn draft_of(text: &str, path: &str, value: &str) -> Draft {
+        draft(&parse(text), &change(path, value)).unwrap()
+    }
+
+    /// The lines of a text with a draft put into them.
+    fn with_draft(text: &str, draft: &Draft) -> Vec<String> {
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
+        lines.splice(draft.first..draft.first + draft.old_lines, draft.new_lines.clone());
+        lines
+    }
+
+    #[test]
+    fn a_draft_shows_the_lines_that_come() {
+        let text = "a:\n  b: \"3.9\" # c\n  d: [1, 2]\ne: 1\n";
+        for (path, value) in [
+            ("a.b", "3.10"),
+            ("a.d", "5"),
+            ("a.d[+]", "5"),
+            ("a.new", "x"),
+            ("z", "{a: 1}"),
+            ("e", "[1, 2]"),
+            ("a.b", "ä"),
+            ("a.d", "[1,\n  2]"),
+        ] {
+            let draft = draft_of(text, path, value);
+            let tree = parse(text);
+            let mut editor = Editor::new(&tree).unwrap();
+            change(path, value).make(&mut editor).unwrap();
+            assert_eq!(
+                with_draft(text, &draft),
+                editor.text().lines().collect::<Vec<_>>(),
+                "{path}"
+            );
+        }
+        let draft = draft_of(text, "a.b", "3.10");
+        assert_eq!(
+            (draft.first, draft.old_lines, draft.new_lines.as_slice()),
+            (1, 1, ["  b: \"3.10\" # c".to_string()].as_slice())
+        );
+        assert_eq!(draft.new_lines[0].get(draft.start..draft.end), Some("10"));
+        let draft = draft_of("a:\n  - x: 1\nb: 2\n", "a[+]", "y");
+        assert_eq!(
+            (draft.first, draft.old_lines, draft.new_lines.as_slice()),
+            (2, 0, ["  - y".to_string()].as_slice())
+        );
+        let draft = draft_of("a:\n    - 1\n  # c\nb: 2\n", "a[+]", "y");
+        assert_eq!(
+            (draft.old_lines, draft.new_lines.as_slice()),
+            (0, ["    - y".to_string()].as_slice())
+        );
+    }
+
+    #[test]
+    fn a_draft_says_what_the_value_is() {
+        for (path, value, words, is_trap) in [
+            ("text", "no", "a text, it stands in quotes", false),
+            ("number", "8", "a number", false),
+            ("number", "true", "true or false", false),
+            (
+                "number",
+                "no",
+                "Programs with YAML 1.1 read no as false, others read it as text.",
+                true,
+            ),
+            ("number", "~", "empty", false),
+            ("number", "[1, 2]", "list, 2 items", false),
+            ("list[+]", "x", "a text", false),
+            ("new", "2026-12-20", "a date", false),
+        ] {
+            let draft = draft_of("text: x\nnumber: 1\nlist: [1]\n", path, value);
+            assert_eq!(
+                (draft.words.as_str(), draft.is_trap),
+                (words, is_trap),
+                "{path} {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_thread_reads_changes_and_looks_for_traps() {
+        let engine = Engine::start("a: no\nb: 1\n".into());
+        let Answer::Read(Ok(reading)) = engine.wait().unwrap() else {
+            panic!("the outline comes first")
+        };
+        assert_eq!(reading.outline.entries.len(), 3);
+        let Answer::Traps(traps) = engine.wait().unwrap() else {
+            panic!("then the traps")
+        };
+        assert_eq!(traps.len(), 1);
+        engine.ask(Question::Change(change("b", "2")));
+        let Answer::Read(Ok(reading)) = engine.wait().unwrap() else {
+            panic!("a change gives a new outline")
+        };
+        assert_eq!(reading.outline.text, "a: no\nb: 2\n");
+        engine.ask(Question::Change(change("c.d", "2")));
+        let answers = [engine.wait().unwrap(), engine.wait().unwrap()];
+        assert!(
+            answers
+                .iter()
+                .any(|answer| matches!(answer, Answer::Read(Err(problem)) if problem.code == "missing-steps"))
+        );
+    }
+
+    #[test]
+    fn only_the_newest_draft_is_worked_out() {
+        let mut open: VecDeque<_> = ["1", "2", "3"]
+            .into_iter()
+            .map(|value| Question::Draft(7, change("a", value)))
+            .collect();
+        let (questions, no_more) = channel();
+        let (ready, answers) = channel();
+        std::thread::spawn(move || {
+            let text = "a: 0\n";
+            serve(&parse(text), &mut open, &no_more, &ready);
+        });
+        let Answer::Draft(7, Ok(draft)) = answers.recv().unwrap() else {
+            panic!("a draft is ready")
+        };
+        assert_eq!(draft.new_lines, ["a: 3"]);
+        assert!(matches!(answers.recv().unwrap(), Answer::Traps(_)));
+        drop(questions);
+        assert!(answers.recv().is_err());
+    }
+
+    #[test]
+    fn changes_can_be_repeated() {
+        let changes = [change("a", "2"), change("b", "x")];
+        assert_eq!(repeat("a: 1\n", &changes).unwrap(), "a: 2\nb: x\n");
+    }
+}
