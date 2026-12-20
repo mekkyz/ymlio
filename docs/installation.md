@@ -9,7 +9,7 @@ Version 1.0 is not released yet, and these ways only work after that. The shorte
 | macOS | x86_64, aarch64 | macOS 11 or newer |
 | Windows | x86_64, aarch64 | Windows 10 or newer |
 
-It is one program without other files. `ymlio log`, `ymlio merge --install` and the older values in the view need `git`.
+It is one program without other files. `ymlio log` and the older values in the view need `git`.
 
 ## The script
 

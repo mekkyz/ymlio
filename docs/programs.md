@@ -5,7 +5,7 @@
 | Code | Meaning |
 |---|---|
 | 0 | fine |
-| 1 | a difference, a finding, a conflict or a failed test of a patch |
+| 1 | a difference, a finding or a failed test of a patch |
 | 2 | wrong use or an error, nothing was written |
 
 Data goes to standard output and messages to standard error. In a pipe, on a build server (`CI`) or with `NO_COLOR` there are no
@@ -113,7 +113,7 @@ ymlio diff compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
 ```
 
-`git diff --no-ext-diff` shows the lines again. For the merge of git, see [merge](merge.md#as-the-merge-of-git).
+`git diff --no-ext-diff` shows the lines again.
 
 ## JSON Patch
 

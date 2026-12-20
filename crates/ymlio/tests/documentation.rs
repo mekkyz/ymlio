@@ -285,7 +285,7 @@ fn mentioned_commands_and_flags_exist() {
             }
         }
     }
-    assert!(count > 30, "only {count} mentioned commands were found");
+    assert!(count > 25, "only {count} mentioned commands were found");
 }
 
 /// The name that GitHub gives to a heading.
