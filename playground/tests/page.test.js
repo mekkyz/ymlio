@@ -24,6 +24,13 @@ const value = (tab, editor) => tab.$eval(`#${editor} textarea`, (field) => field
 const until = (tab, selector, words) =>
   tab.waitForFunction((selector, words) => document.querySelector(selector)?.textContent.replace(/\s+/g, " ").includes(words), {}, selector, words);
 const names = (tab) => tab.$$eval("#names [role=tab]", (tabs) => tabs.map((one) => one.textContent));
+/** The page works while somebody types, so it shows halves for a moment. */
+const untilNames = (tab, expected) =>
+  tab.waitForFunction(
+    (expected) => JSON.stringify([...document.querySelectorAll("#names [role=tab]")].map((one) => one.textContent)) === expected,
+    {},
+    JSON.stringify(expected),
+  );
 
 /** Selects a piece of a text, as a person does it before typing. */
 const mark = (tab, editor, piece) =>
@@ -73,8 +80,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
 
   page("typing in the file changes the parts", async (tab) => {
     await type(tab, "whole", "  db:", "  cache:\n    image: redis:8\n\n  db:");
-    await until(tab, "#names", "cache.yml");
-    assert.deepEqual(await names(tab), ["web.yml", "api.yml", "cache.yml", "db.yml"]);
+    await untilNames(tab, ["web.yml", "api.yml", "cache.yml", "db.yml"]);
     await tab.select("#place select", "");
     await until(tab, "#names", "volumes.yml");
     assert.equal(await text(tab, "#apart"), "ymlio split compose.yml -o parts");
