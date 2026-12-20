@@ -25,11 +25,14 @@ body:
       label: What should have happened?
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: version
     attributes:
-      label: The output of "ymlio version"
-      placeholder: ymlio version 1.0.0
+      label: Both lines of "ymlio version"
+      placeholder: |
+        ymlio version 1.0.0
+        built for windows on x86_64
+      render: text
     validations:
       required: true
   - type: input
