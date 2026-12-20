@@ -96,7 +96,7 @@ fn reading_goes_on_after_a_mistake() {
         .collect();
     assert_eq!(codes, [("reserved-character", 1), ("text-after-value", 2), ("tab", 4)]);
     let keys: Vec<_> = tree.entries(root(&tree)).map(|(key, _)| tree.value(key)).collect();
-    assert_eq!(keys, ["a", "b", "c", "e"]);
+    assert_eq!(keys, ["a", "b", "c", "d", "e"]);
     let many = "a: [\n".repeat(50);
     let few = parse_with(
         &many,
@@ -168,6 +168,16 @@ fn templates_are_read_only_if_it_is_needed() {
         !parse("a: \"{{ x }}\"\n").is_template(),
         "this is valid without a template"
     );
+    for (text, is_template) in [
+        ("if: ${{ contains(x, 'a: b') }}\n", false),
+        ("a: \"{{ x }}\"\nb: c: d\n", false),
+        ("{{ if x }}\na: 1\n{{ end }}\nb: c: d\n", true),
+        ("{{ if x\na: 1\n", false),
+    ] {
+        let tree = parse(text);
+        assert!(!tree.problems().is_empty(), "{text}");
+        assert_eq!(tree.is_template(), is_template, "{text}");
+    }
     let never = parse_with(
         CHART,
         Options {
@@ -283,4 +293,114 @@ fn damaged_texts_keep_every_byte() {
             }
         }
     }
+}
+
+#[test]
+fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
+    for (text, code, line, column) in [
+        ("a: b\u{85}c\n", "old-line-break", 1, 5),
+        ("# c\u{2028}a: 1\n", "old-line-break", 1, 4),
+        ("a: \"b\u{2029}\"\n", "old-line-break", 1, 6),
+        ("a: &x.y 1\n", "unusual-anchor-name", 1, 4),
+        ("- &ä 1\n- *ä\n", "unusual-anchor-name", 1, 3),
+        ("[a, ?b]\n", "mark-in-brackets", 1, 5),
+        ("{a: :b}\n", "mark-in-brackets", 1, 5),
+        ("--- |\na\n", "text-without-indentation", 2, 1),
+        ("[a, : b]\n", "empty-key-in-brackets", 1, 5),
+        ("{:}\n", "empty-key-in-brackets", 1, 2),
+        ("a\n...\n\u{FEFF}b\n", "late-byte-order-mark", 3, 1),
+    ] {
+        for is_strict in [false, true] {
+            let options = Options {
+                is_strict,
+                ..Options::default()
+            };
+            let tree = parse_with(text, options).valid().unwrap();
+            assert_eq!(first(tree.remarks()), (code, line, column), "{text:?}");
+        }
+    }
+    for text in [
+        "\u{FEFF}a: 1\n",
+        ": b\n",
+        "a: \"\\L\"\n",
+        "a: &x-y_1 1\n",
+        "a?: ?b\n",
+        "[a?b]\n",
+        "--- |\n a\n",
+        "--- |\n",
+    ] {
+        assert_eq!(parse(text).valid().unwrap().remarks(), [], "{text:?}");
+    }
+}
+
+#[test]
+fn an_action_right_behind_a_key_stands_for_the_value() {
+    let tree = parse("{{- if x }}\na:{{- y }}\nb: :{{- z }}\n{{- end }}\n")
+        .valid()
+        .unwrap();
+    let nodes: Vec<_> = tree
+        .below(root(&tree))
+        .skip(1)
+        .map(|id| {
+            (
+                tree.node(id).style,
+                tree.value(id).into_owned(),
+                tree.node(id).has_action,
+            )
+        })
+        .collect();
+    let expected = [
+        (Style::Plain, "a", false),
+        (Style::Empty, "", true),
+        (Style::Plain, "b", false),
+        (Style::Plain, ":{{- z }}", true),
+    ];
+    assert_eq!(
+        nodes,
+        expected.map(|(style, value, has)| (style, value.to_string(), has))
+    );
+}
+
+#[test]
+fn a_byte_order_mark_in_the_middle_is_a_mistake() {
+    for (text, line, column) in [
+        ("a: 1\n\u{FEFF}b: 2\n", 2, 1),
+        ("---\n\u{FEFF}b: 2\n", 2, 1),
+        ("a: b\u{FEFF}c\n", 1, 5),
+        ("a: |\n  b\u{FEFF}c\n", 2, 4),
+    ] {
+        assert_eq!(
+            first(parse(text).problems()),
+            ("byte-order-mark", line, column),
+            "{text:?}"
+        );
+    }
+    for text in [
+        "\u{FEFF}a: 1\n",
+        "a: 1\n...\n\u{FEFF}---\nb: 2\n",
+        "a: \"\u{FEFF}\" # \u{FEFF}\n",
+    ] {
+        assert_eq!(parse(text).problems(), [], "{text:?}");
+    }
+}
+
+/// Found by the fuzzer: characters that Rust calls white, but that belong to a value.
+#[test]
+fn only_blanks_are_cut_off_after_a_mistake() {
+    let tree = parse("a:\u{85}\n  b: 1\nc: \u{2028}\n  d: 2\n");
+    assert!(!tree.problems().is_empty() && tree.is_covered());
+    for id in tree.below(root(&tree)) {
+        let node = tree.node(id);
+        assert_eq!(node.span.is_empty(), node.style == Style::Empty, "{node:?}");
+    }
+}
+
+#[test]
+fn an_action_above_an_item_is_not_in_it() {
+    let tree = parse("a:\n  {{- if x }}\n  - -u\n  - {{ y }}\n  {{- end }}\n  - z\n")
+        .valid()
+        .unwrap();
+    let (_, list) = tree.entries(tree.documents()[0].root.unwrap()).next().unwrap();
+    let found: Vec<_> = tree.children(list).map(|item| tree.node(item).has_action).collect();
+    assert_eq!(found, [false, true, false]);
 }

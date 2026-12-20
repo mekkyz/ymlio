@@ -3,8 +3,11 @@
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
+use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::HashSet;
+
+const THE_KEY: &str = "the key";
 
 /// What is at the end of a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,10 +63,11 @@ impl Tree<'_> {
             });
             found = next.map_err(|problem| {
                 let here: Path = path.steps().iter().take(depth + 1).cloned().collect();
-                Problem {
-                    message: format!("there is nothing at {here}: {}", problem.message),
-                    ..problem
-                }
+                let message = match problem.message.strip_prefix(THE_KEY) {
+                    Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
+                    _ => format!("there is nothing at {here}: {}", problem.message),
+                };
+                Problem { message, ..problem }
             })?;
         }
         Ok(found)
@@ -75,7 +79,10 @@ impl Tree<'_> {
             return Ok(id);
         }
         self.anchors().target(id).ok_or_else(|| {
-            let message = format!("the alias *{} has no anchor before it", self.alias(id));
+            let message = format!(
+                "the alias {} has no anchor before it",
+                excerpt(self.raw(self.node(id).span))
+            );
             Problem::new("unknown-alias", message, "check the name").at(self.place(self.node(id).span.start))
         })
     }
@@ -85,7 +92,8 @@ impl Tree<'_> {
         self.reading(key).yaml11 == Meaning::Merge || self.tag(key) == Meaning::Merge.tag()
     }
 
-    fn child(&self, collection: NodeId, step: &Step) -> Result<Found> {
+    /// Takes one step from a map or a list that is no alias.
+    pub(crate) fn child(&self, collection: NodeId, step: &Step) -> Result<Found> {
         let node = self.node(collection);
         let problem =
             |code, message: String, hint: &str| Err(Problem::new(code, message, hint).at(self.place(node.span.start)));
@@ -160,12 +168,7 @@ impl Tree<'_> {
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
         let first = entries.next();
         if let (Some((first, _)), Some((second, _))) = (first, entries.next()) {
-            let [first, second] = [first, second].map(|key| self.place(self.node(key).span.start));
-            let message = format!(
-                "the key is there twice, on line {} and on line {}",
-                first.line, second.line
-            );
-            return Err(Problem::new("double-key", message, "remove one of them").at(second));
+            return Err(self.double_key_problem(THE_KEY, first, second));
         }
         Ok(first)
     }
@@ -317,9 +320,13 @@ mod tests {
             (
                 "twice",
                 "double-key",
-                "line 9, column 1: there is nothing at twice: the key is there twice, on line 8 and on line 9",
+                "line 9, column 1: the key twice is there twice, on line 8 and on line 9",
             ),
-            ("lost.x", "unknown-alias", "the alias *lost has no anchor before it"),
+            (
+                "lost.x",
+                "unknown-alias",
+                r#"the alias "*lost" has no anchor before it"#,
+            ),
         ] {
             let problem = find(text, path).unwrap_err();
             assert!(

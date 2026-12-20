@@ -1,15 +1,19 @@
 //! The text between documents: marks and lines with `%`.
 
 use super::{Expected, Margin, Parsed, Parser, State, fault};
-use crate::text::{Span, offset};
+use crate::text::{BYTE_ORDER_MARK, Span, offset};
 use crate::tree::{Document, TagPrefix, TokenKind};
-
-const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 impl Parser<'_> {
     pub(super) fn between_documents(&mut self) -> Parsed {
         loop {
             if self.is_at_byte_order_mark() {
+                if self.position > 0 {
+                    let message =
+                        "some programs read this mark U+FEFF as a text, because it is not at the start of the file";
+                    let hint = "remove it, it often stays when files are joined";
+                    self.note(self.position, "late-byte-order-mark", message, hint);
+                }
                 self.take(TokenKind::ByteOrderMark, self.position + BYTE_ORDER_MARK.len());
                 self.line_start = self.position;
             }
@@ -43,7 +47,7 @@ impl Parser<'_> {
     }
 
     fn is_at_byte_order_mark(&self) -> bool {
-        self.position == self.line_start && self.has(self.position, BYTE_ORDER_MARK)
+        self.position == self.line_start && self.has(self.position, BYTE_ORDER_MARK.as_bytes())
     }
 
     fn no_open_directives(&mut self) -> Parsed {
@@ -184,7 +188,7 @@ impl Parser<'_> {
                 start,
                 "wrong-directive",
                 "this line needs the form %TAG !name! prefix",
-                "",
+                "write it in this form, or remove the line",
             ),
         }
     }

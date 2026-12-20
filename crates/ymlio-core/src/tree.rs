@@ -16,7 +16,7 @@ pub enum TokenKind {
     Break,
     /// A comment from its `#` to the end of the line.
     Comment,
-    /// Template actions that are no part of a value.
+    /// Template actions that are no part of a value, and branches that are not read.
     Template,
     /// The mark at the start of some files from Windows.
     ByteOrderMark,
@@ -398,6 +398,18 @@ pub struct Walk<'tree, 'text> {
     tree: &'tree Tree<'text>,
     root: NodeId,
     next: Option<Visit>,
+}
+
+impl Walk<'_, '_> {
+    /// Leaves everything out that is in the node that was entered last.
+    pub(crate) fn leave_out(&mut self, id: NodeId) {
+        let node = self.tree.node(id);
+        self.next = if id == self.root {
+            None
+        } else {
+            node.next.map(Visit::Enter).or(node.parent.map(Visit::Leave))
+        };
+    }
 }
 
 impl Iterator for Walk<'_, '_> {

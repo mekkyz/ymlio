@@ -1,16 +1,19 @@
 //! The parser. It keeps its own stack, so deep nesting cannot overflow.
 
 mod block;
+mod branches;
 mod characters;
 mod documents;
 mod flow;
+mod mistakes;
 mod recover;
 mod scalar;
-mod template;
+pub(crate) mod template;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, TagPrefix, Token, TokenKind, Tree};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// When `{{ }}`, `{% %}` and `{# #}` are read as actions of a template.
@@ -63,15 +66,41 @@ pub fn parse(text: &str) -> Tree<'_> {
 /// Reads a text with options.
 pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
     if options.templates == Templates::Always {
-        return Parser::new(text, options, true).parse();
+        return parse_template(text, options);
     }
-    let tree = Parser::new(text, options, false).parse();
-    let has_marks = || text.contains("{{") || text.contains("{%");
-    if options.templates == Templates::Never || tree.problems.is_empty() || !has_marks() {
+    let plain = Parser::new(text, options, Reading::Plain).parse();
+    if options.templates == Templates::Never || plain.problems.is_empty() || !template::has_marks(text) {
+        return plain;
+    }
+    let template = parse_template(text, options);
+    // the same mistake has nothing to do with the actions
+    if template.problems.first() == plain.problems.first() {
+        plain
+    } else {
+        template
+    }
+}
+
+fn parse_template(text: &str, options: Options) -> Tree<'_> {
+    let tree = Parser::new(text, options, Reading::Template).parse();
+    if tree.problems.is_empty() || !template::has_definition(text) {
         return tree;
     }
-    Parser::new(text, options, true).parse()
+    let other = Parser::new(text, options, Reading::WithoutDefinitions).parse();
+    if other.problems.is_empty() { other } else { tree }
 }
+
+/// How the actions of a template are read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reading {
+    /// As normal text.
+    Plain,
+    Template,
+    /// Everything between `{{ define }}` and its `{{ end }}` is one action, because it is written somewhere else.
+    WithoutDefinitions,
+}
+
+const MOST_REMARKS: usize = 100;
 
 type Parsed<Value = ()> = Result<Value, Box<Fault>>;
 
@@ -109,11 +138,14 @@ struct Restart {
     tokens: usize,
 }
 
+impl From<Finding> for Box<Fault> {
+    fn from(finding: Finding) -> Box<Fault> {
+        Box::new(Fault { finding, restart: None })
+    }
+}
+
 fn fault<Value>(at: usize, code: &'static str, message: impl Into<String>, hint: impl Into<String>) -> Parsed<Value> {
-    Err(Box::new(Fault {
-        finding: Finding::new(at, code, message, hint),
-        restart: None,
-    }))
+    Err(Finding::new(at, code, message, hint).into())
 }
 
 /// The anchor and the tag before a node.
@@ -244,8 +276,16 @@ struct Parser<'text> {
     text: &'text str,
     bytes: &'text [u8],
     options: Options,
-    is_template: bool,
+    reading: Reading,
     actions: Vec<Span>,
+    /// What each action has to do with the others.
+    links: Vec<template::Link>,
+    /// Where each `if` starts, by the number of its action.
+    starts: HashMap<usize, branches::Start>,
+    /// The action with the `else`, if it was the last thing before this place.
+    other_branch: Option<usize>,
+    /// This is only one branch of a larger text.
+    is_branch: bool,
     position: usize,
     line: usize,
     line_start: usize,
@@ -287,17 +327,22 @@ fn is_flow_mark(byte: Option<u8>) -> bool {
 }
 
 impl<'text> Parser<'text> {
-    fn new(text: &'text str, options: Options, is_template: bool) -> Parser<'text> {
+    fn new(text: &'text str, options: Options, reading: Reading) -> Parser<'text> {
+        let (actions, links) = match reading {
+            Reading::Plain => (Vec::new(), Vec::new()),
+            Reading::Template => template::read(text),
+            Reading::WithoutDefinitions => template::read_without_definitions(text),
+        };
         Parser {
             text,
             bytes: text.as_bytes(),
             options,
-            is_template,
-            actions: if is_template {
-                template::find_actions(text.as_bytes())
-            } else {
-                Vec::new()
-            },
+            reading,
+            actions,
+            links,
+            starts: HashMap::new(),
+            other_branch: None,
+            is_branch: false,
             position: 0,
             line: 1,
             line_start: 0,
@@ -329,7 +374,7 @@ impl<'text> Parser<'text> {
                 "split it with another program",
             ));
         }
-        characters::check(self.text, &self.tokens, &mut self.problems);
+        characters::check(self.text, &self.tokens, &mut self.problems, &mut self.remarks);
         let lines = OnceLock::new();
         let placed = |finding: Finding| {
             let place = lines.get_or_init(|| Lines::new(self.text)).place(self.text, finding.at);
@@ -344,7 +389,7 @@ impl<'text> Parser<'text> {
             documents: self.documents,
             problems,
             remarks,
-            is_template: self.is_template,
+            is_template: self.reading != Reading::Plain,
             lines,
             anchors: OnceLock::new(),
         }
@@ -416,6 +461,11 @@ impl<'text> Parser<'text> {
             .count()
     }
 
+    /// The `-` before an item.
+    fn is_dash(&self, at: usize) -> bool {
+        self.byte(at) == Some(b'-') && is_space(self.byte(at + 1))
+    }
+
     /// `---` or `...` at this place, which has to be the start of a line.
     fn is_mark_at(&self, at: usize) -> bool {
         (self.has(at, b"---") || self.has(at, b"...")) && is_space(self.byte(at + 3))
@@ -476,18 +526,23 @@ impl<'text> Parser<'text> {
         self.position = end;
         if !matches!(kind, Space | Break | Comment | Template | Unread) {
             self.solid_end = end;
+            self.other_branch = None;
         }
     }
 
     fn remark(&mut self, at: usize, code: &'static str, message: &str, hint: &str) -> Parsed {
-        const MOST_REMARKS: usize = 100;
         if self.options.is_strict {
             return fault(at, code, message, hint);
         }
+        self.note(at, code, message, hint);
+        Ok(())
+    }
+
+    /// A remark on something that YAML 1.2.2 allows, but that older programs read differently.
+    fn note(&mut self, at: usize, code: &'static str, message: &str, hint: &str) {
         if self.remarks.len() < MOST_REMARKS {
             self.remarks.push(Finding::new(at, code, message, hint));
         }
-        Ok(())
     }
 
     /// Skips everything without a meaning. Returns true if a new line was started.
@@ -508,11 +563,13 @@ impl<'text> Parser<'text> {
                     };
                     let is_alone = self.margin().is_some();
                     let is_after = matches!(self.state, State::AfterNode | State::InBrackets);
-                    let has_no_text = self.has(at, b"{{-") || self.slice(at, end).contains("nindent");
+                    let has_no_text =
+                        self.has(at, b"{{-") || self.slice(at, end).contains("nindent") || self.is_silent(at, end);
                     if !is_alone && !is_after && !has_no_text {
                         return Ok(is_new_line);
                     }
-                    self.has_seen_action = true;
+                    self.has_seen_action |= !self.is_silent(at, end);
+                    self.note_branches(at, end);
                     self.take(TokenKind::Template, end);
                 }
                 _ => return Ok(is_new_line),

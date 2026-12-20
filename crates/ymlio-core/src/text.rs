@@ -5,6 +5,9 @@ use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
+/// The mark at the start of some files from Windows.
+pub(crate) const BYTE_ORDER_MARK: &str = "\u{FEFF}";
+
 /// A piece of a text, counted in bytes: from the first one to the one after the last.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Span {
@@ -84,16 +87,38 @@ impl Lines {
         Lines { starts }
     }
 
+    /// The line of a place, the first one is 1.
+    pub fn line(&self, at: usize) -> usize {
+        self.starts.partition_point(|start| *start as usize <= at).max(1)
+    }
+
     /// Line and column of a place in the same text.
     pub fn place(&self, text: &str, at: usize) -> Place {
         let at = at.min(text.len());
-        let line = self.starts.partition_point(|start| *start as usize <= at).max(1);
-        let start = self.starts.get(line - 1).map_or(0, |start| *start as usize);
+        let line = self.line(at);
+        let mut start = self.starts.get(line - 1).map_or(0, |start| *start as usize);
+        if start == 0 && text.starts_with(BYTE_ORDER_MARK) {
+            // no editor shows it or counts it as a column
+            start = BYTE_ORDER_MARK.len();
+        }
         let before = text.as_bytes().get(start..at).unwrap_or_default();
         Place {
             offset: at,
             line,
             column: 1 + before.iter().filter(|byte| **byte & 0xC0 != 0x80).count(),
+        }
+    }
+
+    /// The same for a place behind one that is known, without counting a very long line from its start again.
+    pub(crate) fn place_behind(&self, text: &str, known: Place, at: usize) -> Place {
+        let between = text.get(known.offset..at);
+        match between.filter(|_| known.offset > 0 && self.line(at) == known.line) {
+            Some(between) => Place {
+                offset: at,
+                line: known.line,
+                column: known.column + between.chars().count(),
+            },
+            None => self.place(text, at),
         }
     }
 }
@@ -166,13 +191,14 @@ pub(crate) fn is_dangerous(character: char) -> bool {
     character.is_control() || turns_direction || matches!(character, '\u{2028}' | '\u{2029}' | '\u{FEFF}')
 }
 
-fn push_escape(shown: &mut String, character: char) {
+pub(crate) fn push_escape(shown: &mut String, character: char) {
     // writing into a String cannot fail
     let _ = match character {
         '\n' => write!(shown, "\\n"),
         '\r' => write!(shown, "\\r"),
         '\t' => write!(shown, "\\t"),
         character if character.is_ascii() => write!(shown, "\\x{:02x}", u32::from(character)),
+        character if character > '\u{FFFF}' => write!(shown, "\\U{:08x}", u32::from(character)),
         character => write!(shown, "\\u{:04x}", u32::from(character)),
     };
 }
@@ -227,6 +253,21 @@ mod tests {
                 column: 1
             }
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let text = "\u{FEFF}a: 1\n\u{FEFF}b";
+        let place = |at| {
+            let found = Lines::new(text).place(text, at);
+            (found.line, found.column)
+        };
+        assert_eq!([0, 3, 6, 11].map(place), [(1, 1), (1, 1), (1, 4), (2, 2)]);
+        let lines = Lines::new(text);
+        for (known, at) in [(0, 6), (3, 6), (6, 6), (6, 11), (8, 11), (11, 3)] {
+            let expected = lines.place(text, at);
+            assert_eq!(lines.place_behind(text, lines.place(text, known), at), expected);
+        }
     }
 
     #[test]
