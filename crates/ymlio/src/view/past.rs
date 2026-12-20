@@ -107,14 +107,6 @@ impl PastPage {
         true
     }
 
-    #[cfg(test)]
-    pub(super) fn wait(&mut self) {
-        while self.is_waiting() {
-            self.take_answer();
-            std::thread::yield_now();
-        }
-    }
-
     pub(super) fn scroll(&mut self, by: isize) {
         self.go_to(self.row.saturating_add_signed(by.signum()));
     }

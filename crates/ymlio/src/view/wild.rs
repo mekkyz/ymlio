@@ -64,7 +64,7 @@ impl Surface for Paper {
     }
 }
 
-pub(super) fn key_named(name: &str) -> Option<KeyEvent> {
+fn key_named(name: &str) -> Option<KeyEvent> {
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
     if let Some(letter) = name.strip_prefix("ctrl-") {
         return Some(KeyEvent::new(
@@ -267,16 +267,27 @@ fn step(view: &mut View<Paper>, bytes: &mut Bytes) {
     take(view, event);
 }
 
-fn keys_of(name: &str) -> Vec<KeyEvent> {
-    let named = name
-        .strip_prefix('<')
-        .and_then(|name| name.strip_suffix('>'))
-        .and_then(key_named);
-    let letter = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE);
-    named.map_or_else(|| name.chars().map(letter).collect(), |key| vec![key])
+/// A name such as <enter> is one key, everything else is typed letter by letter.
+pub(super) fn keys_of(keys: &str) -> Vec<KeyEvent> {
+    let mut found = Vec::new();
+    let mut rest = keys;
+    while let Some(letter) = rest.chars().next() {
+        let named = rest.strip_prefix('<').and_then(|rest| rest.split_once('>'));
+        let (key, behind) = match named.and_then(|(name, behind)| Some((key_named(name)?, behind))) {
+            Some(found) => found,
+            None => {
+                let key = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::NONE);
+                (key, rest.strip_prefix(letter).unwrap())
+            }
+        };
+        found.push(key);
+        rest = behind;
+    }
+    found
 }
 
-fn take(view: &mut View<Paper>, event: Event) {
+/// Waits for every answer and draws the page.
+pub(super) fn take(view: &mut View<Paper>, event: Event) {
     view.take(event);
     while view.session.is_waiting() {
         view.session.take_answers();
