@@ -1,6 +1,6 @@
 //! The tab key: commands, flags, files, and the keys of the file on the command line.
 
-use super::command;
+use super::{Call, command};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::decode;
 use crate::output::{one_line, plural, print_bytes};
@@ -64,11 +64,12 @@ fn answer_old_script(words: &[String]) {
 }
 
 /// Prints the script for a shell.
-pub(crate) fn print_script(shell: &str) -> Result<Answer> {
+pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
     let shells = Shells::builtins();
     let Some(found) = shells.completer(shell) else {
-        let known = shells.names().collect::<Vec<_>>().join(", ");
-        return Err(Failure::wrong_use(format!("SHELL is one of {known}, not \"{shell}\"")));
+        let known: Vec<&str> = shells.names().collect();
+        let message = format!("SHELL is one of {}, not \"{shell}\"", known.join(", "));
+        return Err(call.unknown_word(message, shell, &known));
     };
     let mut script = Vec::new();
     found

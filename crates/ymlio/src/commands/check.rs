@@ -80,7 +80,7 @@ fn run(call: &Call) -> Result<Answer> {
     source.text = without_old_header(&source.text).to_string();
     let tree = source.tree()?;
     let plan = options.plan(call, &source, &tree, &[])?;
-    open_folder(&folder)?;
+    open_folder(call, &folder)?;
     let (mut misfits, mut failures) = (Vec::new(), Vec::new());
     for file in plan.files() {
         match compare_part(&folder, file) {

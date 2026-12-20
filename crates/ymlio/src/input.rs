@@ -54,13 +54,18 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
 
 /// A file in the same folder whose name is close to a wrong one.
 fn similar_file(name: &str) -> Option<String> {
+    similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name))
+}
+
+/// Something else in the same folder whose name is close to a wrong one.
+pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Option<String> {
     let path = Path::new(name);
     let wrong = path.file_name()?.to_str()?;
     let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty());
     let entries = fs::read_dir(folder.unwrap_or(Path::new("."))).ok()?;
     let names: Vec<String> = entries
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| is_yaml_name(name))
+        .filter_map(|entry| Some(entry.ok()?.path()).filter(|path| is_wanted(path)))
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
         .collect();
     let same_start =
         |name: &&str| name.rsplit_once('.').map(|(start, _)| start) == wrong.rsplit_once('.').map(|(start, _)| start);

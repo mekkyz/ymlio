@@ -69,7 +69,10 @@ fn run(call: &Call) -> Result<Answer> {
         Some(name) => Format::ALL
             .into_iter()
             .find(|format| format.name() == name)
-            .ok_or_else(|| Failure::wrong_use(format!("--format is text, json, github or sarif, not \"{name}\"")))?,
+            .ok_or_else(|| {
+                let message = format!("--format is text, json, github or sarif, not \"{name}\"");
+                call.unknown_word(message, &name, &Format::ALL.map(Format::name))
+            })?,
         None => Format::default(),
     };
     let wrong_rule = |problem: Problem| Failure::wrong_use(format!("--ignore: {}", problem.message)).tip(problem.hint);

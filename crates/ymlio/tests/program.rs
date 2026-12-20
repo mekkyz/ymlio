@@ -58,7 +58,7 @@ fn only_the_name_is_wrong_use_in_a_script() {
 
 #[test]
 fn mistakes_come_with_the_whole_corrected_command() {
-    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("parts/web.txt", "x\n")]);
     let before = place.all();
     for (arguments, messages) in [
         (
@@ -114,6 +114,53 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["flag needs an argument: --at", "See 'ymlio split --help'"],
         ),
         (vec!["get", "compose.yml"], vec!["PATH is missing", "compose.yml:14"]),
+        (
+            vec!["split", "compose.yml", "--by", "documnt"],
+            vec!["did you mean ymlio split compose.yml --by document"],
+        ),
+        (
+            vec!["diff", "compose.yml", "compose.yml", "--format=jsn"],
+            vec!["did you mean ymlio diff compose.yml compose.yml --format=json"],
+        ),
+        (
+            vec!["lint", "compose.yml", "--format", "sarfi"],
+            vec!["did you mean ymlio lint compose.yml --format sarif"],
+        ),
+        (vec!["completion", "bsh"], vec!["did you mean ymlio completion bash"]),
+        (
+            vec!["check", "compose.yml", "part"],
+            vec!["there is no folder part", "did you mean ymlio check compose.yml parts"],
+        ),
+        (
+            vec![
+                "set",
+                "compose.yml",
+                "name",
+                "x",
+                "--where",
+                "services.db.image=postgre",
+            ],
+            vec!["did you mean ymlio set compose.yml name x --where services.db.image=postgres"],
+        ),
+        (
+            vec!["set", "*.yml", "name", "x", "--where", "services.db.image=postgre"],
+            vec![
+                "none of the 1 file",
+                "did you mean ymlio set '*.yml' name x --where services.db.image=postgres",
+            ],
+        ),
+        (
+            vec!["merge", "compse.yml", "compose.yml", "parts/web.txt"],
+            vec!["there is no file compse.yml", "the version that both others come from"],
+        ),
+        (
+            vec!["--them", "dark", "compose.yml"],
+            vec!["did you mean ymlio --theme dark compose.yml"],
+        ),
+        (
+            vec!["--theme", "blue", "compose.yml"],
+            vec!["--theme is dark, light or terminal"],
+        ),
         (vec!["get"], vec!["FILE is missing"]),
         (
             vec!["get", "compose.yml", "a", "b"],

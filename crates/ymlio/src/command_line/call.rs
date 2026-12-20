@@ -3,6 +3,7 @@
 use crate::failure::{Failure, Result};
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use ymlio_core::suggest::closest;
 
 pub(crate) struct Call {
     name: &'static str,
@@ -62,6 +63,15 @@ impl Call {
     /// The whole command with another word in place of a wrong one.
     pub(crate) fn corrected(&self, wrong: &str, right: &str) -> String {
         corrected(&self.arguments, wrong, right)
+    }
+
+    /// Refuses a word that is none of the known ones, with the command that was probably meant.
+    pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
+        let failure = Failure::wrong_use(message);
+        match closest(typed, known.iter().copied()) {
+            Some(similar) => failure.tip(self.did_you_mean(typed, similar)),
+            None => failure,
+        }
     }
 
     pub(crate) fn did_you_mean(&self, wrong: &str, right: &str) -> String {

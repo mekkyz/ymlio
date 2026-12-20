@@ -27,5 +27,5 @@ fn define(command: Command) -> Command {
 }
 
 fn run(call: &Call) -> Result<Answer> {
-    completion::print_script(&call.needed("shell", "SHELL")?)
+    completion::print_script(call, &call.needed("shell", "SHELL")?)
 }
