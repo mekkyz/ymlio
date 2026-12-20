@@ -1,5 +1,6 @@
 //! Reading and changing values in one file: get, set, delete, patch, paths, why and edit.
 
+#[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};
@@ -541,6 +542,7 @@ fn braces_without_quotes_are_a_template_action() {
     assert_eq!(place.read("play.yml"), "vars:\n  port: \"{{ http_port }}\"\n");
 }
 
+#[cfg(test)]
 #[cfg(unix)]
 mod editing {
     use super::*;

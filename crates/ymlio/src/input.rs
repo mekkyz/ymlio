@@ -14,14 +14,12 @@ use ymlio_core::{Tree, is_yaml_name, parse, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
-/// The name of a file in messages.
 pub(crate) fn shown_name(name: &str) -> &str {
     if name == STANDARD_INPUT { "standard input" } else { name }
 }
 
 static STOPPED_RUNS: Mutex<StoppedRuns> = Mutex::new(StoppedRuns::new());
 
-/// The content of a named file or of standard input.
 pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     if name != STANDARD_INPUT {
         note_stopped(name);
@@ -78,7 +76,6 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
     Err(Failure::new(message).tip(format!("send a file to it: {} - < file.yml", command.trim_end())))
 }
 
-/// Why a file cannot be read, with the name that was probably meant.
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     if Path::new(name).is_dir() {
         return Failure::new(format!("{name} is a folder")).tip("name a file in it");
@@ -117,7 +114,6 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
 }
 
 pub(crate) struct Source {
-    /// The name as it was typed.
     pub(crate) name: String,
     pub(crate) text: String,
 }

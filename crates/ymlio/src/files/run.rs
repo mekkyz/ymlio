@@ -27,7 +27,6 @@ pub(super) struct Session<'a> {
     control: Result<Control, Error>,
     /// New levels of the target folder, they are removed if nothing was written. The outer ones first.
     temporary: Vec<PathBuf>,
-    /// True if the next run has to repair something.
     is_unfinished: bool,
     notes: Vec<Note>,
     options: &'a Options<'a>,
@@ -423,7 +422,6 @@ impl Run<'_> {
         Ok(file)
     }
 
-    /// Gives all files their new content, one after the other.
     fn commit(&mut self, entries: &[Entry], mut interruption: Option<Interruption>) -> Result<(), Problem> {
         for (step, entry) in changed_files(entries).enumerate() {
             if let Some((_, action)) = interruption.as_mut().filter(|(steps, _)| *steps == step) {
@@ -695,7 +693,6 @@ pub(super) fn of_another_user(control: &str) -> Problem {
     Problem::new("unfinished", message, hint)
 }
 
-/// Adds to a problem whether the folder is as it was before.
 fn with_rest(mut problem: Problem, rest: Vec<Problem>) -> Problems {
     if rest.is_empty() {
         problem.message.push_str(" (nothing was changed)");

@@ -1,5 +1,6 @@
 //! One change in all files of a folder or a pattern.
 
+#[cfg(test)]
 mod workplace;
 
 use workplace::Workplace;

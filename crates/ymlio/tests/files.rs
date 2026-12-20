@@ -1,5 +1,6 @@
 //! Commands for several files: split, combine, check, diff and lint.
 
+#[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};

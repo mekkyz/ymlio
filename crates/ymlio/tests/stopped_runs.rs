@@ -1,5 +1,6 @@
 //! Runs that are stopped or killed, and several runs at the same time.
 
+#[cfg(test)]
 mod workplace;
 
 use workplace::Workplace;
@@ -36,6 +37,7 @@ fn a_stopped_split_changes_nothing() {
 }
 
 /// Kills a run in the middle of writing. The files had `a: 1`, and the run wanted 777 there.
+#[cfg(test)]
 #[cfg(unix)]
 fn killed_in_the_middle(start: &[&str]) -> Workplace {
     use std::process::Stdio;

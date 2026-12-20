@@ -24,7 +24,6 @@ pub(crate) struct Edited {
     pub(crate) problem: Option<String>,
 }
 
-/// The editor in `$VISUAL` or `$EDITOR`, or a usual one of the system.
 pub(crate) fn find() -> Option<String> {
     let named = ["VISUAL", "EDITOR"]
         .into_iter()
@@ -65,7 +64,7 @@ impl PrivateFile {
         &self.folder
     }
 
-    /// Waits until the editor ends. The first line is 1.
+    /// Waits until the editor ends. `line` counts from 1.
     pub(crate) fn edit(&self, editor: &str, line: usize) -> Edited {
         let words = words_of(editor);
         let name = words.first().map(|program| Path::new(program).file_stem());
@@ -144,7 +143,6 @@ fn in_words(status: ExitStatus) -> String {
     }
 }
 
-/// The place of a program, with the endings that Windows adds.
 fn in_path(name: &str) -> Option<PathBuf> {
     let has_folder = name.contains('/') || cfg!(windows) && name.contains('\\');
     let folders: Vec<PathBuf> = if has_folder {

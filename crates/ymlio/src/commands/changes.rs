@@ -4,7 +4,7 @@ use super::many;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{one_line, print_text, say_notes};
+use crate::output::{one_line, plural, print_text, say_notes};
 use crate::places::{Choice, Wanted};
 use crate::preview::Changes;
 use crate::writing::save;
@@ -26,7 +26,6 @@ impl Work {
     }
 }
 
-/// What a call wants to change.
 pub(super) struct Request {
     pub(super) steps: Vec<Work>,
     pub(super) choice: Choice,
@@ -189,48 +188,67 @@ pub(super) fn check_value(
     value: &str,
     options: SetOptions,
 ) -> Result<()> {
-    let name = source.shown_name();
-    if let Ok(found) = tree.find(document, path) {
-        if let Some(action) = tree.bare_action(found.value) {
-            let is_go = is_go_action(action);
-            if is_go || options.read_as == ReadAs::LikeBefore {
-                let line = tree.place(tree.node(found.value).span.start).line;
-                let message = format!(
-                    "{path}: the template action {} on line {line} belongs to this value",
-                    one_line(action, 60)
-                );
-                let failure = Failure::new(message).in_file(name);
-                return Err(if is_go {
-                    failure.tip("change the template itself")
-                } else {
-                    let words = [name, &path.to_string(), action].map(shell_word).join(" ");
-                    failure
-                        .tip(format!("ymlio set {words} --text puts it in quotes"))
-                        .tip(format!("{} replaces it", call.with("--yaml")))
-                });
+    match tree.find(document, path) {
+        Ok(found) => {
+            check_action(call, source, tree, path, found.value, options.read_as)?;
+            if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
+                check_collection(call, source, tree, path, found.value, value)?;
             }
+            Ok(())
         }
-        let count = entries(tree, found.value);
-        if count > 0 && options.read_as == ReadAs::LikeBefore && is_single(value) && !path.is_empty() {
-            let (what, word) = if tree.node(found.value).kind == Kind::Map {
-                ("a map", "key")
-            } else {
-                ("a list", "item")
-            };
-            let message = format!(
-                "{path} is {what} with {}, and {} would replace all of it",
-                crate::output::plural(count, word),
-                one_line(value, 30)
-            );
-            return Err(Failure::new(message)
-                .in_file(name)
-                .tip(format!("{} replaces it", call.with("--yaml"))));
-        }
+        Err(_) if options.creates_path => Ok(()),
+        Err(_) => check_new_key(call, source, tree, (document, path), wanted),
+    }
+}
+
+fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: NodeId, read_as: ReadAs) -> Result<()> {
+    let Some(action) = tree.bare_action(old) else {
+        return Ok(());
+    };
+    let is_go = is_go_action(action);
+    if !is_go && read_as != ReadAs::LikeBefore {
         return Ok(());
     }
-    if options.creates_path {
+    let line = tree.place(tree.node(old).span.start).line;
+    let message = format!(
+        "{path}: the template action {} on line {line} belongs to this value",
+        one_line(action, 60)
+    );
+    let name = source.shown_name();
+    let failure = Failure::new(message).in_file(name);
+    if is_go {
+        return Err(failure.tip("change the template itself"));
+    }
+    let words = [name, &path.to_string(), action].map(shell_word).join(" ");
+    Err(failure
+        .tip(format!("ymlio set {words} --text puts it in quotes"))
+        .tip(format!("{} replaces it", call.with("--yaml"))))
+}
+
+fn check_collection(call: &Call, source: &Source, tree: &Tree, path: &Path, old: NodeId, value: &str) -> Result<()> {
+    let (what, count) = match tree.node(old).kind {
+        Kind::Map => ("a map", plural(tree.entries(old).count(), "key")),
+        Kind::List => ("a list", plural(tree.children(old).count(), "item")),
+        Kind::Scalar | Kind::Alias => return Ok(()),
+    };
+    if tree.children(old).next().is_none() || !is_single(value) {
         return Ok(());
     }
+    let value = one_line(value, 30);
+    let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
+    Err(Failure::new(message)
+        .in_file(source.shown_name())
+        .tip(format!("{} replaces it", call.with("--yaml"))))
+}
+
+fn check_new_key(
+    call: &Call,
+    source: &Source,
+    tree: &Tree,
+    (document, path): (usize, &Path),
+    wanted: &Wanted,
+) -> Result<()> {
+    let name = source.shown_name();
     let typed = match wanted {
         Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
     };
@@ -270,14 +288,6 @@ pub(super) fn similar_key(tree: &Tree, document: usize, path: &Path) -> Option<(
     let keys: Vec<String> = keys.map(|(key, _)| tree.value(key).into_owned()).collect();
     let similar = typing_mistake(key, keys.iter().map(String::as_str))?;
     Some((similar.to_string(), key.to_string()))
-}
-
-fn entries(tree: &Tree, value: NodeId) -> usize {
-    match tree.node(value).kind {
-        Kind::Map => tree.entries(value).count(),
-        Kind::List => tree.children(value).count(),
-        Kind::Scalar | Kind::Alias => 0,
-    }
 }
 
 fn is_single(value: &str) -> bool {

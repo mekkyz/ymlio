@@ -1,5 +1,6 @@
 //! The help, mistakes on the command line, and what reaches a terminal or a pipe.
 
+#[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};

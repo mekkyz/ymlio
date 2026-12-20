@@ -270,7 +270,6 @@ fn without_group(mode: u32) -> u32 {
     mode & 0o707 | (mode & 0o007) << 3
 }
 
-/// True if both files belong to the same person.
 pub(crate) fn has_same_owner(first: &File, second: &File) -> bool {
     matches!((fstat(first), fstat(second)), (Ok(first), Ok(second)) if first.st_uid == second.st_uid)
 }

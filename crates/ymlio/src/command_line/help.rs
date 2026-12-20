@@ -13,7 +13,6 @@ const TRY: &[&str] = &[
     "ymlio split compose.yml --at services -o services",
 ];
 
-/// What `ymlio --help` shows.
 pub(crate) fn front_page(ink: Ink) -> String {
     let mut page =
         String::from("Takes YAML files apart and puts them together again.\nWhat you do not touch stays as it is.\n\n");
@@ -89,7 +88,6 @@ fn page(name: &str, ink: Ink) -> Option<String> {
     Some(lines.join("\n") + "\n")
 }
 
-/// Puts headings and the names of flags in colours.
 fn painted(line: &str, ink: Ink) -> String {
     if !ink.is_on() {
         return line.to_string();
@@ -119,7 +117,6 @@ pub(crate) fn say_front_page() {
     say_line(front_page(Ink::for_messages()).trim_end_matches('\n'));
 }
 
-/// The flags of a command as its help shows them.
 pub(crate) fn flags(entry: &Entry) -> String {
     let page = page(entry.name, Ink::off()).unwrap_or_default();
     let options = page.split("\nOptions:\n").nth(1).unwrap_or_default();

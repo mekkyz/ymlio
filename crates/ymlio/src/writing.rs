@@ -76,7 +76,6 @@ fn say_where_it_is(place: &Path, end: &str) {
     }
 }
 
-/// Writes the new text of a file and says what is different now.
 pub(crate) fn save(name: &str, before: &str, after: &str) -> Result<()> {
     let options = Options {
         force: true,
@@ -124,7 +123,6 @@ fn mode_of(_name: &str) -> u32 {
     0o644
 }
 
-/// An error if the person stopped the program.
 pub(crate) fn check_stopped(stop: &AtomicBool, name: &str) -> Result<()> {
     if stop.load(Ordering::Relaxed) {
         Err(Failure::new(format!("stopped, {name} stays as it is")))

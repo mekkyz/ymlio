@@ -1,4 +1,4 @@
-//! A folder with files, in which the tests run the built program.
+//! A folder with files, in which the tests run the built program. It needs `cfg(test)`, or clippy refuses `unwrap`.
 #![allow(dead_code, reason = "each test program uses only a part of it")]
 
 use std::collections::BTreeMap;

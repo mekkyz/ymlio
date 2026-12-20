@@ -19,7 +19,6 @@ pub(crate) struct FoundFile {
     pub(crate) is_named: bool,
 }
 
-/// What stands between folders in a pattern.
 const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
 pub(crate) fn is_pattern(text: &str) -> bool {
@@ -166,7 +165,6 @@ fn walk(folder: &Path, before: &str, visit: &mut impl FnMut(&str, Met)) -> std::
     Ok(())
 }
 
-/// Leaves out the files that a pattern of `--exclude` fits.
 pub(crate) fn exclude(found: &mut Vec<FoundFile>, patterns: &[String]) {
     found.retain(|file| !patterns.iter().any(|pattern| is_excluded(&file.place, pattern)));
 }
@@ -224,7 +222,6 @@ pub(crate) fn fixed_folder(pattern: &str) -> String {
     }
 }
 
-/// All files and folders that fit a pattern, sorted by name.
 fn matches(pattern: &str) -> Vec<String> {
     let mut parts = pattern.split(BETWEEN_FOLDERS).peekable();
     let mut found = vec![String::new()];

@@ -40,7 +40,6 @@ impl fmt::Display for Fingerprint {
     }
 }
 
-/// How far a run is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum State {
     /// The notes are not complete, and nothing else is done yet.
@@ -72,7 +71,6 @@ impl State {
     }
 }
 
-/// One file of a run.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Change {
     /// Part of the names of its copies.
