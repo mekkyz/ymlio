@@ -5,6 +5,7 @@ use super::outline::Outline;
 use super::pen::{Pen, clean, columns, width16};
 use super::session::Session;
 use super::theme::Theme;
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui_core::style::{Modifier, Style};
 use ymlio_core::preview::{Hunk, Preview, Side};
@@ -42,7 +43,7 @@ impl Review {
     pub(super) fn new(session: &mut Session, theme: &Theme) -> Review {
         let commands = session.commands();
         let preview = Preview::new(&session.saved, &session.outline.text, AROUND);
-        let digits = session.outline.line_count().to_string().len().max(3);
+        let digits = session.outline.digits();
         let mut lines = Vec::new();
         for hunk in &preview.hunks {
             lines.push(Line::default());
@@ -118,14 +119,8 @@ impl Review {
         if let Some((tone, text)) = &session.message {
             cover(pen, theme, height - 2, width, &clean(text), tone_style(theme, *tone));
         } else if hidden > 0 {
-            let lines = if hidden == 1 { "line" } else { "lines" };
-            pen.put(
-                1,
-                height - 2,
-                width,
-                &format!("{hidden} more {lines} below"),
-                theme.faint,
-            );
+            let text = format!("{} below", plural(hidden, "more line"));
+            pen.put(1, height - 2, width, &text, theme.faint);
         }
         let mut keys = vec![Key::new("esc", "back", KeyCode::Esc)];
         if session.can_save() {

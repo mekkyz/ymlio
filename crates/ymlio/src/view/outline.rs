@@ -356,6 +356,11 @@ impl Outline {
         self.line_starts.len()
     }
 
+    /// How many digits a line number has on the screen.
+    pub(super) fn digits(&self) -> usize {
+        self.line_count().to_string().len().max(3)
+    }
+
     /// The first line is 0.
     pub(super) fn line_of(&self, at: usize) -> usize {
         self.line_starts.partition_point(|start| *start <= at).saturating_sub(1)
@@ -397,6 +402,12 @@ impl Outline {
     /// A single document is not shown as an entry of its own.
     pub(super) fn is_hidden(&self, id: EntryId) -> bool {
         self.entry(id).is_document() && !self.has_several_documents()
+    }
+
+    /// How far the tree moves an entry in.
+    pub(super) fn level(&self, id: EntryId) -> usize {
+        let hidden = usize::from(!self.has_several_documents());
+        self.entry(id).depth.saturating_sub(hidden)
     }
 
     pub(super) fn children(&self, id: EntryId) -> impl Iterator<Item = EntryId> + '_ {

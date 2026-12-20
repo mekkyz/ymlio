@@ -4,7 +4,9 @@ use super::Options;
 use super::outline::{EntryId, Holds, first_line};
 use super::past::PastQuestion;
 use super::pen::clean;
+use super::plural_is;
 use super::session::{Saved, Session, Tone};
+use crate::output::plural;
 use std::io::{self, BufRead, Write};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::{Path, ReadAs, Result};
@@ -104,9 +106,9 @@ impl Plain<'_> {
         let outline = &self.session.outline;
         let traps = match self.session.trapped.len() {
             0 => String::new(),
-            count => format!(", {}", many(count, "trap", "traps")),
+            count => format!(", {}", plural(count, "trap")),
         };
-        let lines = many(outline.line_count(), "line", "lines");
+        let lines = plural(outline.line_count(), "line");
         let text = format!("{}, {lines}{traps}. Type help for the commands.", self.session.name);
         self.say(&text)?;
         if let Some(problem) = self.session.outline.problem.clone() {
@@ -153,7 +155,7 @@ impl Plain<'_> {
             let text = format!("{name}, line {line}: {}", self.describe(self.at, ""));
             return self.say(&text);
         }
-        let count = many(self.list.len(), "entry", "entries");
+        let count = entries(self.list.len());
         self.say(&format!("{name}, {count}:"))?;
         (self.said, self.is_found) = (0, false);
         self.read_out()
@@ -398,7 +400,7 @@ impl Plain<'_> {
     }
 
     fn read_found(&mut self, what: &str) -> io::Result<Next> {
-        let count = many(self.list.len(), "entry", "entries");
+        let count = entries(self.list.len());
         self.say(&format!("{count} {what}."))?;
         (self.said, self.is_found) = (0, true);
         self.read_out()?;
@@ -472,12 +474,7 @@ impl Plain<'_> {
         self.session.choose(self.at);
         match super::parts::split_plainly(&mut self.session, folder.trim()) {
             Ok((count, folder)) => {
-                let files = if count == 1 {
-                    "1 file is".into()
-                } else {
-                    format!("{count} files are")
-                };
-                self.say(&format!("{files} in {folder}."))?;
+                self.say(&format!("{} in {folder}.", plural_is(count, "file")))?;
             }
             Err(problem) => {
                 self.session.say_problem(&problem);
@@ -509,7 +506,7 @@ impl Plain<'_> {
         };
         self.say(&format!(
             "{}, the newest one first.",
-            many(past.changes.len(), "change", "changes")
+            plural(past.changes.len(), "change")
         ))?;
         for change in past.changes.iter().take(MOST_SHOWN) {
             let when = match &change.commit {
@@ -530,6 +527,10 @@ impl Plain<'_> {
     }
 }
 
-fn many(count: usize, one: &str, more: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { more })
+fn entries(count: usize) -> String {
+    if count == 1 {
+        "1 entry".into()
+    } else {
+        format!("{count} entries")
+    }
 }

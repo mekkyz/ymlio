@@ -457,7 +457,7 @@ impl<S: Surface> View<S> {
         if let Err(problem) = self.session.check_can_change(here) {
             return self.session.say_problem(&problem);
         }
-        let field = self.session.field_for(here);
+        let field = Field::new(&entry.text);
         self.session.choose(here);
         self.start_value(here, field, ReadAs::LikeBefore);
     }
@@ -593,9 +593,7 @@ impl<S: Surface> View<S> {
                 }
                 return;
             }
-            _ => {
-                field.press(&key);
-            }
+            _ => field.press(&key),
         }
         self.ask_for_new_entry(around, &field);
         self.mode = Mode::Add {

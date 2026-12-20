@@ -1,17 +1,19 @@
 //! The page that takes a map, a list or the documents apart: it shows every file first, and enter writes them.
 
 use super::app::{Mode, SENT, View};
+use super::commands::quoted;
 use super::engine::{Answer, Question, SplitWish};
 use super::field::Field;
-use super::look::{FileLine, Key, Layout, cover, first_row, foot, tone_style};
+use super::look::{FileLine, Key, Layout, cover, first_row, foot, row_background, tone_style};
 use super::outline::Outline;
 use super::pen::{Pen, clean, width16};
-use super::session::{Session, Tone, one_problem};
+use super::plural_is;
+use super::session::{Session, Tone, one_problem, with_hint};
 use super::terminal::{Surface, undisturbed};
 use super::theme::Theme;
 use crate::files::{self, Action, Planned};
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui_core::style::Style;
 use std::path::Path as Folder;
 use std::time::Duration;
 use ymlio_core::{Plan, Problem, Result, parse};
@@ -70,31 +72,24 @@ impl Parts {
     }
 
     fn command(&self, session: &Session) -> String {
-        use super::commands::quoted;
-        let mut command = format!("ymlio split {}", quoted(&session.name));
-        if let Some(at) = &self.wish.at {
-            command.push_str(&format!(" --at {}", quoted(&at.to_string())));
-        }
-        if let Some(names) = &self.wish.names {
-            command.push_str(&format!(" --name {}", quoted(names)));
-        }
-        format!("{command} -o {}", quoted(self.folder_name()))
+        let (file, folder) = (quoted(&session.name), quoted(self.folder_name()));
+        format!("ymlio split {file}{} -o {folder}", self.flags())
     }
 
     fn command_back(&self, session: &Session) -> String {
-        use super::commands::quoted;
-        let mut command = format!(
-            "ymlio combine {} --into {}",
-            quoted(self.folder_name()),
-            quoted(&session.name)
-        );
+        let (file, folder) = (quoted(&session.name), quoted(self.folder_name()));
+        format!("ymlio combine {folder} --into {file}{}", self.flags())
+    }
+
+    fn flags(&self) -> String {
+        let mut flags = String::new();
         if let Some(at) = &self.wish.at {
-            command.push_str(&format!(" --at {}", quoted(&at.to_string())));
+            flags.push_str(&format!(" --at {}", quoted(&at.to_string())));
         }
         if let Some(names) = &self.wish.names {
-            command.push_str(&format!(" --name {}", quoted(names)));
+            flags.push_str(&format!(" --name {}", quoted(names)));
         }
-        command
+        flags
     }
 
     fn folder_name(&self) -> &str {
@@ -172,12 +167,7 @@ impl Parts {
 
     fn summary(&self) -> (String, Tone) {
         if let Some(problem) = &self.problem {
-            let hint = if problem.hint.is_empty() {
-                String::new()
-            } else {
-                format!(", {}", problem.hint)
-            };
-            return (format!("{problem}{hint}"), Tone::Bad);
+            return (with_hint(problem), Tone::Bad);
         }
         let (new, other, same) = (
             self.count(Action::Create),
@@ -198,11 +188,7 @@ impl Parts {
                 Tone::Good,
             );
         }
-        let mut text = if new == 1 {
-            "1 new file".to_string()
-        } else {
-            format!("{new} new files")
-        };
+        let mut text = plural(new, "new file");
         if same > 0 {
             text.push_str(&format!(", {same} are there already"));
         }
@@ -351,11 +337,7 @@ impl Parts {
         }
         for ((number, part), y) in parts.zip(rows) {
             let is_chosen = number == self.row;
-            let background = if is_chosen { theme.chosen } else { Style::new() };
-            if is_chosen {
-                pen.fill(0..right + 1, y, background);
-                pen.set(0, y, '▌', theme.on(theme.accent, background));
-            }
+            let background = row_background(pen, theme, y, right + 1, is_chosen);
             let (word, style) = match part.action {
                 Action::Create => ("new", theme.good),
                 Action::Overwrite => ("other", theme.warning),
@@ -373,14 +355,7 @@ impl Parts {
             return;
         }
         for (line, y) in (self.text_top..part.outline.line_count()).zip(rows) {
-            FileLine {
-                outline: &part.outline,
-                line,
-                background: Style::new(),
-                left: 0,
-                marked: Vec::new(),
-            }
-            .draw(pen, theme, self.list + 2, y, width);
+            FileLine::new(&part.outline, line).draw(pen, theme, self.list + 2, y, width);
         }
     }
 }
@@ -539,11 +514,7 @@ impl<S: Surface> View<S> {
             .write_files(parts.folder_name(), parts.planned(), overwrites)
         {
             Ok(written) => {
-                let files = match written {
-                    1 => "1 file is".to_string(),
-                    count => format!("{count} files are"),
-                };
-                let back = parts.command_back(&self.session);
+                let (files, back) = (plural_is(written, "file"), parts.command_back(&self.session));
                 let text = format!("{files} in {}, changes come back with {back}", parts.folder_name());
                 self.session.say(Tone::Good, text);
                 true

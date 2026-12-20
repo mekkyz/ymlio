@@ -6,9 +6,11 @@ use super::engine::Draft;
 use super::field::Field;
 use super::outline::{Class, EntryId, Holds, Outline};
 use super::pen::{Pen, clean, columns, width, width16, wrap};
+use super::plural_is;
 use super::search::hits;
 use super::session::{Focus, Session, Tone};
 use super::theme::{Depth, Theme};
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_core::style::{Modifier, Style};
 use std::ops::Range;
@@ -64,8 +66,7 @@ impl Layout {
         };
         let last = (self.text_top + usize::from(self.text_rows)).min(outline.line_count());
         let longest = (self.text_top..last).map(size).max().unwrap_or(0);
-        let digits = outline.line_count().to_string().len().max(3);
-        let room = self.text.len().saturating_sub(digits + 4);
+        let room = self.text.len().saturating_sub(outline.digits() + 4);
         self.text_left = self.text_left.min(longest.saturating_sub(room));
     }
 
@@ -90,6 +91,16 @@ fn keep(top: usize, line: usize, height: usize, total: usize) -> usize {
 pub(super) fn first_row(top: usize, chosen: usize, room: usize, total: usize) -> usize {
     let top = top.min(chosen).min(total.saturating_sub(room));
     top.max((chosen + 1).saturating_sub(room))
+}
+
+/// Marks the row of a list if it is the chosen one, and returns the style behind its letters.
+pub(super) fn row_background(pen: &mut Pen, theme: &Theme, y: u16, right: u16, is_chosen: bool) -> Style {
+    if !is_chosen {
+        return Style::new();
+    }
+    pen.fill(0..right, y, theme.chosen);
+    pen.set(0, y, '▌', theme.on(theme.accent, theme.chosen));
+    theme.chosen
 }
 
 /// The piece of a line that is on the screen, with so much around it that words at its edges are still found.
@@ -275,7 +286,17 @@ pub(super) struct FileLine<'a> {
     pub(super) marked: Vec<(Range<usize>, Style)>,
 }
 
-impl FileLine<'_> {
+impl<'a> FileLine<'a> {
+    pub(super) fn new(outline: &'a Outline, line: usize) -> FileLine<'a> {
+        FileLine {
+            outline,
+            line,
+            background: Style::new(),
+            left: 0,
+            marked: Vec::new(),
+        }
+    }
+
     /// Returns the next column.
     pub(super) fn draw(&self, pen: &mut Pen, theme: &Theme, x: u16, y: u16, right: u16) -> u16 {
         let start = self.outline.line_start(self.line);
@@ -324,28 +345,19 @@ impl Page<'_, '_> {
             right.push((format!("mistake in line {}", line + 1), theme.error));
         }
         if session.is_changed() {
-            right.push((count(session.difference.lines, "line", "changed"), theme.warning));
+            let lines = plural(session.difference.lines, "line");
+            right.push((format!("{lines} changed"), theme.warning));
         }
         if session.is_changed_outside {
             right.push(("changed outside".into(), theme.error));
         }
-        match session.trapped.len() {
-            0 => {}
-            1 => right.push(("1 trap".into(), theme.warning)),
-            traps => right.push((format!("{traps} traps"), theme.warning)),
+        if !session.trapped.is_empty() {
+            right.push((plural(session.trapped.len(), "trap"), theme.warning));
         }
         if self.outline().is_template {
             right.push(("template".into(), theme.word));
         }
-        let lines = self.outline().line_count();
-        right.push((
-            if lines == 1 {
-                "1 line".into()
-            } else {
-                format!("{lines} lines")
-            },
-            theme.faint,
-        ));
+        right.push((plural(self.outline().line_count(), "line"), theme.faint));
         let size: usize = right.iter().map(|(text, _)| width(text) + 3).sum();
         let edge = self.width.saturating_sub(u16::try_from(size + 1).unwrap_or(u16::MAX));
         let mut x = self.pen.put(1, 0, edge, &session.name, theme.accent.patch(theme.bar));
@@ -452,9 +464,7 @@ impl Page<'_, '_> {
             self.pen.set(0, y, '▌', theme.on(theme.accent, background));
         }
         // a very deep entry still shows its name
-        let level = entry
-            .depth
-            .saturating_sub(usize::from(!outline.has_several_documents()));
+        let level = outline.level(id);
         let deepest = usize::from(right.saturating_sub(10)) / 2;
         let mut x = 1 + 2 * u16::try_from(level.min(deepest)).unwrap_or(0);
         let is_open = session.is_open(id) || session.shows_found();
@@ -557,7 +567,7 @@ impl Page<'_, '_> {
             };
             self.pen.set(x, y, shown, style.patch(back));
         }
-        let digits = self.outline().line_count().to_string().len().max(3);
+        let digits = self.outline().digits();
         let style = if is_part { theme.base } else { theme.faint };
         let number = format!("{number:>digits$}");
         let x = self.pen.put(x + 1, y, layout.text.end, &number, theme.on(style, back));
@@ -763,11 +773,9 @@ impl Page<'_, '_> {
             let left = (to_cursor + 1).saturating_sub(room);
             let end = match checked.filter(|outline| outline.line(row) == text) {
                 Some(outline) => FileLine {
-                    outline,
-                    line: row,
                     background: theme.bar,
                     left,
-                    marked: Vec::new(),
+                    ..FileLine::new(outline, row)
                 }
                 .draw(self.pen, theme, x, y, right),
                 None => {
@@ -1133,15 +1141,13 @@ impl Page<'_, '_> {
                 Some(self.ask_for_text(layout, line, &format!("add to {place}"), field, &note, style))
             }
             Mode::Leave => {
-                let lines = session.difference.lines;
-                let verb = if lines == 1 { "is" } else { "are" };
-                let changed = count(lines, "changed line", "");
+                let changed = plural_is(session.difference.lines, "changed line");
                 let text = if session.is_gone() {
                     format!("{} is gone, and its text is only here.", session.name)
                 } else if session.can_save() {
-                    format!("{changed} {verb} not written to {}.", session.name)
+                    format!("{changed} not written to {}.", session.name)
                 } else {
-                    format!("{changed} {verb} only here, a text from standard input cannot be saved.")
+                    format!("{changed} only here, a text from standard input cannot be saved.")
                 };
                 self.ask("not saved yet", &text);
                 None
@@ -1270,11 +1276,6 @@ pub(super) fn tone_style(theme: &Theme, tone: Tone) -> Style {
         Tone::Warning => theme.warning,
         Tone::Bad => theme.error,
     }
-}
-
-fn count(number: usize, what: &str, behind: &str) -> String {
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {what}{plural} {behind}").trim_end().to_string()
 }
 
 pub(super) fn lines_in_words(first: usize, last: usize) -> String {

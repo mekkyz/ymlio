@@ -2,14 +2,14 @@
 
 use super::Options;
 use super::field::Field;
-use super::look::{FileLine, Key, Layout, first_row, foot};
+use super::look::{FileLine, Key, Layout, first_row, foot, row_background};
 use super::outline::Outline;
 use super::pen::{Pen, clean, width, width16};
 use super::search::{has, words_of};
 use super::terminal::{LateAnswer, Screen, Surface};
 use super::theme::Theme;
+use crate::output::plural;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
-use ratatui_core::style::Style;
 use ratatui_core::terminal::Frame;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -238,10 +238,10 @@ impl<'f> Chooser<'f> {
         self.list = (width * 2 / 5).clamp(20, 60);
         pen.fill(0..width, 0, bar);
         let x = pen.put(1, 0, width, "which file?  ", theme.accent.patch(bar));
-        let count = match (self.field.text().is_empty(), self.all.len()) {
-            (true, 1) => "1 YAML file".into(),
-            (true, count) => format!("{count} YAML files"),
-            (false, count) => format!("{} of {count}", self.shown.len()),
+        let count = if self.field.text().is_empty() {
+            plural(self.all.len(), "YAML file")
+        } else {
+            format!("{} of {}", self.shown.len(), self.all.len())
         };
         pen.put_right(x, 0, width - 1, &count, theme.faint.patch(bar));
         let end = width.saturating_sub(width16(&count) + 3);
@@ -253,14 +253,7 @@ impl<'f> Chooser<'f> {
         let outline = self.shown.get(self.row).and_then(|number| self.known.get(number));
         if let Some(outline) = outline {
             for (line, y) in (0..outline.line_count()).zip(1..height - 1) {
-                FileLine {
-                    outline,
-                    line,
-                    background: Style::new(),
-                    left: 0,
-                    marked: Vec::new(),
-                }
-                .draw(&mut pen, theme, self.list + 2, y, width);
+                FileLine::new(outline, line).draw(&mut pen, theme, self.list + 2, y, width);
             }
         }
         let keys = vec![
@@ -289,11 +282,7 @@ impl<'f> Chooser<'f> {
         for ((row, number), y) in self.shown.iter().enumerate().skip(self.top).zip(rows) {
             let Some(file) = self.all.get(*number) else { continue };
             let is_chosen = row == self.row;
-            let background = if is_chosen { theme.chosen } else { Style::new() };
-            if is_chosen {
-                pen.fill(0..self.list, y, background);
-                pen.set(0, y, '▌', theme.on(theme.accent, background));
-            }
+            let background = row_background(pen, theme, y, self.list, is_chosen);
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let folder = file.parent().filter(|folder| !folder.as_os_str().is_empty());
             let folder = folder

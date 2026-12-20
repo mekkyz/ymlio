@@ -184,16 +184,8 @@ fn closest(colour: Rgb) -> Color {
         let part = |one: u8, two: u8| u32::from(one.abs_diff(two)).pow(2);
         part(colour.0, other.0) + part(colour.1, other.1) + part(colour.2, other.2)
     };
-    let cube = (16..232u8).map(|index| {
-        let place = index - 16;
-        let step = |number: u8| STEPS.get(usize::from(number % 6)).copied().unwrap_or(0);
-        (index, (step(place / 36), step(place / 6), step(place)))
-    });
-    let greys = (232..=255u8).map(|index| {
-        let grey = 8 + (index - 232) * 10;
-        (index, (grey, grey, grey))
-    });
-    let best = cube.chain(greys).min_by_key(|(_, other)| distance(*other));
+    let all = (16..=255).filter_map(|index| Some((index, rgb_of(Color::Indexed(index))?)));
+    let best = all.min_by_key(|(_, other)| distance(*other));
     Color::Indexed(best.map_or(16, |(index, _)| index))
 }
 
