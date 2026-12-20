@@ -7,7 +7,9 @@
 #![forbid(unsafe_code)]
 
 mod anchors;
+mod find;
 mod parser;
+mod path;
 mod problem;
 pub mod reader;
 pub mod text;
@@ -15,7 +17,9 @@ mod tree;
 mod value;
 
 pub use anchors::Anchors;
+pub use find::Found;
 pub use parser::{Options, Templates, parse, parse_with};
+pub use path::{Path, Position, Step};
 pub use problem::{Advice, Note, Problem, Result};
 pub use text::{Place, Span};
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};
