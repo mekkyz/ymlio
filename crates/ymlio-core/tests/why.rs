@@ -1,0 +1,175 @@
+//! Why a value is what it is, from outside.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
+
+use ymlio_core::lint::Rule;
+use ymlio_core::why::{Way, Why, why};
+use ymlio_core::{Tree, parse};
+
+fn ask(text: &str, path: &str) -> Why {
+    why(&parse(text).valid().unwrap(), 0, &path.parse().unwrap()).unwrap()
+}
+
+fn lines(text: &str, path: &str) -> Vec<String> {
+    ask(text, path)
+        .to_string()
+        .lines()
+        .map(|line| line.trim().to_string())
+        .collect()
+}
+
+#[test]
+fn each_group_of_programs_says_what_it_reads() {
+    for (value, expected) in [
+        (
+            "no",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): false",
+                "YAML 1.2 (npm yaml): the text \"no\"",
+            ],
+        ),
+        (
+            "010",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): the number 8",
+                "YAML 1.2 (npm yaml): the number 10",
+            ],
+        ),
+        (
+            "1e3",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): the text \"1e3\"",
+                "YAML 1.2 (npm yaml): the number 1000",
+            ],
+        ),
+        (
+            "2001-12-14",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): a date",
+                "YAML 1.2 (npm yaml): the text \"2001-12-14\"",
+            ],
+        ),
+        (
+            "y",
+            vec!["some programs with YAML 1.1: true", "all others: the text \"y\""],
+        ),
+        ("\"no\"", vec!["every program: the text \"no\""]),
+        ("3.10", vec!["every program: the number 3.1"]),
+        ("1.5e+300", vec!["every program: the number 1.5e300"]),
+        ("~", vec!["every program: nothing (null)"]),
+        ("", vec!["every program: nothing (null)"]),
+        ("True", vec!["every program: true"]),
+        ("{a: 1}", vec!["every program: a map with 1 key"]),
+        ("[1, 2]", vec!["every program: a list with 2 items"]),
+        ("!!str no", vec!["every program: the text \"no\""]),
+        ("!!int '7'", vec!["every program: \"7\" as int, because of its tag"]),
+        ("!Ref web", vec!["only programs that know its tag: \"web\""]),
+        ("\"a\\tb\"", vec!["every program: the text \"a\\tb\""]),
+    ] {
+        let readers: Vec<_> = ask(&format!("k: {value}\n"), "k")
+            .readers
+            .iter()
+            .map(|reader| format!("{}: {}", reader.programs, reader.reads))
+            .collect();
+        assert_eq!(readers, expected, "{value}");
+    }
+}
+
+const SHARED: &str = "\
+x-base: &base
+  debug: no
+  level: 1
+more: &more {level: 2, color: red}
+web:
+  <<: [*base, *more]
+  level: 3
+db:
+  <<: *base
+copy: *more
+";
+
+#[test]
+fn the_way_of_a_value_has_lines() {
+    assert_eq!(
+        lines(SHARED, "web.debug"),
+        [
+            "web.debug: no",
+            "line 2, column 10",
+            "YAML 1.1 (PyYAML, Ansible, Ruby): false",
+            "YAML 1.2 (npm yaml): the text \"no\"",
+            "comes from &base in line 1, through << in line 6",
+            "&base is used in line 9 too, so a change here changes it there",
+            "Write \"no\" in quotes if it is a text, or false if it is a switch.",
+        ]
+    );
+    let own = ask(SHARED, "web.level");
+    assert!(own.way.is_empty());
+    assert_eq!(own.hidden.iter().map(|place| place.line).collect::<Vec<_>>(), [3, 4]);
+    let copied = ask(SHARED, "copy.color");
+    assert_eq!(
+        (copied.way[0].way, copied.way[0].place.line, copied.way[0].target.line),
+        (Way::Alias, 10, 4)
+    );
+    assert_eq!(
+        copied.shared[0]
+            .places
+            .iter()
+            .map(|place| place.line)
+            .collect::<Vec<_>>(),
+        [6]
+    );
+    let whole = ask(SHARED, "copy");
+    assert_eq!((whole.way.len(), whole.place.line), (1, 4));
+    let root = lines(SHARED, "");
+    assert_eq!(
+        root[..3],
+        [
+            "the whole document",
+            "line 1, column 1",
+            "every program: a map with 5 keys"
+        ]
+    );
+}
+
+#[test]
+fn merge_keys_in_merge_keys_are_followed() {
+    let text = "a: &a {one: 1}\nb: &b\n  <<: *a\n  two: 2\nc:\n  <<: *b\nd: {<<: {<<: *a, two: 3}}\n";
+    let hops = |path: &str| {
+        let way = ask(text, path).way;
+        way.iter()
+            .map(|hop| (hop.place.line, hop.target.line, hop.anchor.clone()))
+            .collect::<Vec<_>>()
+    };
+    let name = |name: &str| Some(name.to_string());
+    assert_eq!(hops("c.one"), [(6, 2, name("b")), (3, 1, name("a"))]);
+    assert_eq!(hops("d.one"), [(7, 7, None), (7, 1, name("a"))]);
+    assert_eq!(hops("b.two"), []);
+    let shown = lines(text, "d.two").join("\n");
+    assert!(
+        shown.contains("comes from the map in line 7, through << in line 7"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_advice_knows_the_key() {
+    let advice = |text: &str, path: &str| ask(text, path).advice.map(|(rule, _)| rule);
+    assert_eq!(advice("version: 1.0\n", "version"), Some(Rule::LostZero));
+    assert_eq!(advice("tags: [1.0]\n", "tags[0]"), Some(Rule::LostZero));
+    assert_eq!(advice("price: 1.0\n", "price"), None);
+    assert_eq!(advice("mode: 0644\n", "/mode"), None);
+    assert_eq!(advice("a: 'no'\n", "a"), None);
+}
+
+#[test]
+fn wrong_paths_and_endless_anchors_are_no_trap() {
+    let tree: Tree = parse("a: &a {<<: *a, b: &b [*b]}\n").valid().unwrap();
+    let problem = why(&tree, 0, &"a.c".parse().unwrap()).unwrap_err();
+    assert_eq!(problem.code, "no-such-key");
+    assert_eq!(why(&tree, 0, &"a.b[0][0][0]".parse().unwrap()).unwrap().way.len(), 3);
+    assert_eq!(
+        why(&tree, 1, &"a".parse().unwrap()).unwrap_err().code,
+        "no-such-document"
+    );
+    let shown = ask("\"\\e[31m\": \"\\e[31m\\n\"\n", "\"\x1b[31m\"").to_string();
+    assert!(!shown.contains('\x1b'), "{shown}");
+}
