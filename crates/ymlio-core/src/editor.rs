@@ -15,7 +15,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{
-    Put, Site, Value, WAYS, Way, comment_in_brackets, edit, place_into_nothing, text_in_brackets, with_value,
+    Put, Site, Value, Way, comment_in_brackets, edit, first_possible, place_into_nothing, text_in_brackets, with_value,
 };
 use crate::reader::{Form, Meaning, Reading, has_old_break};
 use crate::template;
@@ -152,26 +152,20 @@ pub(crate) fn first_proven(
     expected: &Expected,
     edits: impl Fn(Way) -> Result<Vec<Edit>>,
 ) -> Result<(String, Checked)> {
-    let mut first_problem: Option<Problem> = None;
-    for way in WAYS {
-        match edits(way).and_then(|edits| expected.prove(places, &edits)) {
-            Ok(proven) => return Ok(proven),
-            Err(problem) if problem.code == "no-way" => {}
-            Err(problem) => first_problem = first_problem.or(Some(problem)),
-        }
-    }
-    Err(first_problem.unwrap_or_else(crate::put::no_way))
+    first_possible(|way| expected.prove(places, &edits(way)?))
 }
 
-/// Block text at the end of a file needs a line break.
-fn with_last_break(places: &Places, value: &Value, mut edits: Vec<Edit>) -> Vec<Edit> {
-    let needs_break = value.root.is_some_and(|root| {
-        let leaf = value.places.last_leaf(root);
-        value.places.is_block_text(leaf) && value.places.text.ends_with(['\n', '\r'])
-    });
-    if let Some(last) = edits
-        .last_mut()
-        .filter(|edit| needs_break && edit.span.end as usize == places.text.len())
+/// Adds the line break that block text needs at the end of a file.
+pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
+    let tree = parse_plain(value);
+    let value_places = Places::new(&tree);
+    let ends_with_text = value_places
+        .root(0)
+        .is_some_and(|root| value_places.is_block_text(value_places.last_leaf(root)));
+    if let Some(last) = edits.last_mut()
+        && last.span.end as usize == places.text.len()
+        && ends_with_text
+        && value.ends_with(['\n', '\r'])
     {
         last.text.push_str(places.newline);
     }
@@ -192,7 +186,7 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
     first_proven(places, &expected, |way| {
         let edits = Put::new(places, old).edits(value, way)?;
         with_value(value, way, false, |value| {
-            Ok(with_last_break(places, value, edits.clone()))
+            Ok(with_last_break(places, value.places.text, edits.clone()))
         })
         .or(Ok(edits))
     })
@@ -557,9 +551,7 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
 /// The style of the old value comes first.
 fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> {
     let style = old.map(|old| places.node(old).style);
-    let is_in_brackets = old
-        .and_then(|old| places.tree.parent(old))
-        .is_some_and(|around| places.is_flow(around));
+    let is_in_brackets = old.is_some_and(|old| places.is_in_brackets(old));
     let spot = if is_in_brackets { Spot::Brackets } else { Spot::Value };
     let is_one_line = count_breaks(text) == 0;
     let has_own_tag = old.is_some_and(|old| keeps_tag(places.tree, old));
@@ -753,10 +745,8 @@ fn wrapped(places: &Places, document: usize, step: &Step, value: &str) -> Result
 
 fn entries_text(places: &Places, document: usize, entries: &[NewEntry]) -> Result<String> {
     let trees: Vec<_> = entries.iter().map(|entry| parse_plain(&entry.value)).collect();
-    let mut first_problem = None;
-    for way in WAYS {
+    first_possible(|way| {
         let mut text = String::new();
-        let mut is_possible = true;
         for entry in entries {
             let site = Site {
                 parent_column: Some(0),
@@ -765,25 +755,14 @@ fn entries_text(places: &Places, document: usize, entries: &[NewEntry]) -> Resul
                 key_comment: String::new(),
                 newline: places.newline,
             };
-            match with_value(&entry.value, way, false, |value| {
+            let written = with_value(&entry.value, way, false, |value| {
                 Ok(entry_text(entry.key.as_deref(), value, site))
-            }) {
-                Ok(written) => text.push_str(&(written + places.newline)),
-                Err(problem) => {
-                    is_possible = false;
-                    first_problem = first_problem.or(Some(problem).filter(|problem| problem.code != "no-way"));
-                }
-            }
+            })?;
+            text.push_str(&(written + places.newline));
         }
-        if !is_possible {
-            continue;
-        }
-        match check_entries(&text, entries, &trees) {
-            Ok(()) => return Ok(text),
-            Err(problem) => first_problem = first_problem.or(Some(problem)),
-        }
-    }
-    Err(first_problem.unwrap_or_else(crate::put::no_way))
+        check_entries(&text, entries, &trees)?;
+        Ok(text)
+    })
 }
 
 /// Aliases may point to anchors outside of these entries.

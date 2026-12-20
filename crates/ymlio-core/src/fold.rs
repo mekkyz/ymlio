@@ -65,11 +65,7 @@ pub(crate) fn fold(places: &Places, value: NodeId, cut: &Cut, changed: &str) -> 
 
 /// The blanks before each alias, and those before a comment next to it.
 fn written_forms(places: &Places, value: NodeId, old: &Places) -> HashMap<NodeId, (String, String)> {
-    let aliases = |places: &Places, root: NodeId| -> Vec<NodeId> {
-        let below = places.tree.below(root);
-        below.filter(|id| places.node(*id).kind == Kind::Alias).collect()
-    };
-    let found = old.root(0).map(|root| aliases(old, root)).unwrap_or_default();
+    let found = old.root(0).into_iter().flat_map(|root| old.tree.aliases_below(root));
     let form = |(alias, in_part): (NodeId, NodeId)| {
         let entry = old.entry_of(in_part).filter(|entry| entry.value == in_part)?;
         let (start, end) = (old.start(in_part), old.end(in_part));
@@ -86,7 +82,7 @@ fn written_forms(places: &Places, value: NodeId, old: &Places) -> HashMap<NodeId
         (!gap.contains(['\n', '\r', '#']))
             .then(|| (alias, (gap.to_string(), slice(old.text, end, comment).to_string())))
     };
-    aliases(places, value).into_iter().zip(found).filter_map(form).collect()
+    places.tree.aliases_below(value).zip(found).filter_map(form).collect()
 }
 
 struct Folder<'a, 't, 'p> {
@@ -140,8 +136,7 @@ impl Folder<'_, '_, '_> {
     }
 
     fn has_alias(&self, id: NodeId) -> bool {
-        let tree = self.places.tree;
-        tree.below(id).any(|id| tree.node(id).kind == Kind::Alias)
+        self.places.tree.aliases_below(id).next().is_some()
     }
 
     fn pairs_of_map(&self, old: NodeId, new: NodeId, through: Option<NodeId>, open: &mut Vec<Pair>) {

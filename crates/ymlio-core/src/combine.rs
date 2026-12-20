@@ -11,7 +11,7 @@ use crate::parser::parse;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::{Proof, same_value};
-use crate::put::{Site, WAYS, with_value};
+use crate::put::{Site, Way, first_possible, with_value};
 use crate::split::{RAW_MARK, filled_documents, mark_of};
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
@@ -251,8 +251,7 @@ impl Combiner<'_> {
 
     /// Uses the nicest way in which the entry stays separate from what follows.
     fn written(&self, key: &str, value: &str) -> Result<String> {
-        let mut first_problem = None;
-        for way in WAYS {
+        let written = first_possible(|way| {
             let site = Site {
                 parent_column: Some(self.column),
                 indent: self.column + 2,
@@ -262,19 +261,11 @@ impl Combiner<'_> {
             };
             let written = with_value(value, way, false, |value| {
                 Ok(entry_text(Some(key), value, site) + self.newline)
-            });
-            let problem = match written {
-                Ok(written) => match self.check_entry(&written, key, value) {
-                    Ok(()) => return Ok(written),
-                    Err(problem) => problem,
-                },
-                Err(problem) if problem.code == "no-way" => continue,
-                Err(problem) => problem,
-            };
-            first_problem = first_problem.or(Some(problem));
-        }
-        let problem = first_problem.unwrap_or_else(crate::put::no_way);
-        Err(problem.during("the file cannot be added without a change"))
+            })?;
+            self.check_entry(&written, key, value)?;
+            Ok(written)
+        });
+        written.map_err(|problem| problem.during("the file cannot be added without a change"))
     }
 
     /// Parses the entry with one more key below it.
@@ -303,7 +294,7 @@ impl Combiner<'_> {
 
 fn check_value(expected: &Tree, places: &Places, found: NodeId) -> Result<usize> {
     match Item::whole(expected) {
-        Item::Value(source) if !places_absent(expected, source.node) => {
+        Item::Value(source) if !expected.node(source.node).outer().is_empty() => {
             same_value(expected, source.node, places.tree, found)
         }
         _ if places.is_absent(found) => Ok(1),
@@ -313,10 +304,6 @@ fn check_value(expected: &Tree, places: &Places, found: NodeId) -> Result<usize>
             "",
         )),
     }
-}
-
-fn places_absent(tree: &Tree, id: NodeId) -> bool {
-    tree.node(id).outer().is_empty()
 }
 
 pub(crate) fn raw_value(text: &str) -> Result<String> {
@@ -359,11 +346,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
             checked.nodes += same_value(base.tree, old, after, found)?;
         }
     }
-    let mut comments: Vec<String> = base
-        .comments
-        .iter()
-        .map(|comment| base.comment_text(comment).to_string())
-        .collect();
+    let mut comments: Vec<String> = base.tree.comment_texts().map(str::to_string).collect();
     for (new, found) in added.iter().zip(new) {
         let key = found
             .key
@@ -377,11 +360,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
         }
         let value = parse_plain(&new.value);
         checked.nodes += 1 + check_value(&value, &places, found.value)?;
-        comments.extend(
-            value
-                .comments()
-                .map(|comment| value.raw(comment.span).trim_end_matches([' ', '\t']).to_string()),
-        );
+        comments.extend(value.comment_texts().map(str::to_string));
     }
     let mut found: Vec<_> = places.tree.comment_texts().collect();
     found.sort_unstable();
@@ -453,7 +432,7 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
 
 /// The stream must end with a line break.
 pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> Result<()> {
-    with_value(value, WAYS[0], false, |value| {
+    with_value(value, Way::AsItIs, false, |value| {
         let places = value.places;
         if places.has_directives(0) {
             if !stream.is_empty() {

@@ -5,7 +5,7 @@ use crate::reader::{Form, Meaning, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Nested merge keys can grow without limit.
@@ -67,7 +67,7 @@ struct Open {
     /// A key that still waits for its value.
     key: Option<(NodeId, ValueId)>,
     merged: Vec<ValueId>,
-    keys: HashMap<usize, ()>,
+    keys: HashSet<usize>,
 }
 
 impl<'tree> Data<'tree> {
@@ -160,7 +160,7 @@ impl<'tree> Collector<'tree> {
                         entries: Vec::new(),
                         key: None,
                         merged: Vec::new(),
-                        keys: HashMap::new(),
+                        keys: HashSet::new(),
                     });
                     continue;
                 }
@@ -208,7 +208,7 @@ impl<'tree> Collector<'tree> {
             around.merged.extend(sources);
             return Ok(());
         }
-        if around.keys.insert(self.data.meaning(key), ()).is_some() {
+        if !around.keys.insert(self.data.meaning(key)) {
             let message = format!("the key {} is there twice", self.data.show(key));
             let place = tree.place_of(key_node);
             return Err(Problem::new("double-key", message, "remove one of them").at(place));
@@ -242,7 +242,7 @@ impl<'tree> Collector<'tree> {
                     let place = tree.place_of(collection.node);
                     return Err(Problem::new("too-large", message, "").at(place));
                 }
-                if collection.keys.insert(self.data.meaning(*key), ()).is_none() {
+                if collection.keys.insert(self.data.meaning(*key)) {
                     collection.entries.push((*key, *value));
                 }
             }
