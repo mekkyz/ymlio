@@ -1,0 +1,320 @@
+//! Reads new values and decides how they are written.
+
+use super::ReadAs;
+use crate::entries::Places;
+use crate::expected::Expected;
+use crate::json;
+use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
+use crate::parser::parse;
+use crate::problem::{Advice, Note, Problem, Result};
+use crate::reader::{Form, Meaning, Reading, has_old_break};
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::value::expand_tag;
+use crate::write::{
+    Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, literal, parse_plain, shortened,
+    single_quoted,
+};
+
+pub(super) fn empty_value() -> Problem {
+    let hint = "write \"\" for an empty text or null for no value";
+    Problem::new("empty-value", "the new value is empty", hint)
+}
+
+/// `old` is `None` for a new entry.
+pub(super) fn new_value(
+    places: &Places,
+    old: Option<NodeId>,
+    text: &str,
+    read_as: ReadAs,
+) -> Result<(String, Vec<Note>)> {
+    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| is_text(places, old));
+    if read_as == ReadAs::Text || replaces_text {
+        if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
+            return Err(empty_value());
+        }
+        return text_value(places, old, text, read_as);
+    }
+    let value = adapted_breaks(text, places.newline);
+    let tree = parse(&value);
+    let value = match check_value(&tree, "the new value: ")? {
+        None => return Err(empty_value()),
+        Some(_) => as_json(places, &tree).unwrap_or_else(|| value.clone()),
+    };
+    let tree = parse_plain(&value);
+    let Some(root) = tree.first_root() else {
+        return Err(empty_value());
+    };
+    let mut notes: Vec<_> = misread_note(&tree, root).into_iter().collect();
+    let Some(old) = old else { return Ok((value, notes)) };
+    if notes.is_empty() {
+        notes.extend(type_note(places.tree, old, &tree, root));
+    }
+    let kept = with_old_style(places, old, &Places::new(&tree), root);
+    Ok((kept, notes))
+}
+
+/// Returns the root, `None` for an empty text.
+pub(crate) fn check_value(tree: &Tree, before: &str) -> Result<Option<NodeId>> {
+    if let Some(problem) = tree.problems().first() {
+        let message = format!("{before}{}", problem.message);
+        return Err(Problem {
+            message,
+            ..problem.clone()
+        });
+    }
+    if tree.is_template() {
+        let message = format!("{before}this is a template and not YAML");
+        return Err(Problem::new("template", message, "write it into the template yourself"));
+    }
+    let documents = tree.documents();
+    if documents.len() > 1 {
+        return Err(Problem::new(
+            "several-documents",
+            "this is more than one document",
+            "remove the lines with ---",
+        ));
+    }
+    let Some(document) = documents.first() else {
+        return Ok(None);
+    };
+    if tree.tokens().iter().any(|token| token.kind == TokenKind::Directive) {
+        let message = "the new text must not have lines that start with %";
+        return Err(Problem::new("directive", message, "remove them"));
+    }
+    Ok(document.root.filter(|root| !tree.node(*root).outer().is_empty()))
+}
+
+/// Uses the line breaks of the surrounding text if that does not change the data.
+pub(crate) fn adapted_breaks(text: &str, newline: &str) -> String {
+    let adapted = with_breaks(text, newline);
+    if adapted == text {
+        return adapted;
+    }
+    let (before, after) = (parse(text), parse(&adapted));
+    let places = Places::new(&before);
+    let expected = Expected::like(&places);
+    if expected.check(&after).is_ok() {
+        adapted
+    } else {
+        text.to_string()
+    }
+}
+
+/// Also true for a custom tag such as `!Sub`. Not for `yes`, which some programs read as a switch.
+fn is_text(places: &Places, id: NodeId) -> bool {
+    let tree = places.tree;
+    let id = tree.resolve(id).unwrap_or(id);
+    let reading = tree.reading(id);
+    let is_other = tree.node(id).is_plain() && reading.yaml11 != Meaning::Text;
+    tree.node(id).kind == Kind::Scalar && (tree.is_tagged(id, "str") && !is_other || keeps_tag(tree, id))
+}
+
+/// Tags that say more than the type of the value.
+fn keeps_tag(tree: &Tree, id: NodeId) -> bool {
+    tree.explicit_tag(id).is_some_and(|tag| {
+        let name = tag.strip_prefix("tag:yaml.org,2002:");
+        name.is_none_or(|name| matches!(name, "str" | "binary")) && tag != "!"
+    })
+}
+
+fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
+    if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
+        return Ok((with_properties(places, old, text), Vec::new()));
+    }
+    for candidate in text_styles(places, old, text) {
+        let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
+        if !holds_text(&value, text) {
+            continue;
+        }
+        let needs_note = read_as == ReadAs::LikeBefore && is_other_in_yaml(text);
+        let note = needs_note.then(|| {
+            let message = format!(
+                "the old value is a text, so {} is written as a text too",
+                shortened(text)
+            );
+            Note::new(message).advise(Advice::ReadAsYaml)
+        });
+        return Ok((value, note.into_iter().collect()));
+    }
+    Err(Problem::new(
+        "wrong-character",
+        "the new value has characters that YAML cannot hold",
+        "leave them out",
+    ))
+}
+
+/// The style of the old value comes first.
+fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> {
+    let style = old.map(|old| places.node(old).style);
+    let is_in_brackets = old.is_some_and(|old| places.is_in_brackets(old));
+    let spot = if is_in_brackets { Spot::Brackets } else { Spot::Value };
+    let is_one_line = count_breaks(text) == 0;
+    let has_own_tag = old.is_some_and(|old| keeps_tag(places.tree, old));
+    let mut styles = Vec::new();
+    if is_json(places) {
+        return vec![json::string_for_file(text)];
+    }
+    if has_old_break(text) {
+        // only an escape is safe for programs that treat U+0085 as a line break
+        return vec![double_quoted(text)];
+    }
+    match style {
+        Some(Style::Double) => {}
+        _ if !is_one_line && !is_in_brackets => styles.push(literal(text)),
+        Some(Style::Single) => styles.push(single_quoted(text)),
+        _ if is_one_line && (can_be_plain(text, spot) || has_own_tag) => styles.push(text.to_string()),
+        _ => {}
+    }
+    styles.push(double_quoted(text));
+    styles
+}
+
+/// Keeps the anchor and the tag of the old value.
+fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
+    let Some(old) = old.filter(|old| places.node(*old).kind == Kind::Scalar) else {
+        return text.to_string();
+    };
+    let node = places.node(old);
+    let mut properties = String::new();
+    if let Some(anchor) = node.anchor {
+        properties = format!("{} ", places.tree.raw(anchor));
+    }
+    if let Some(span) = node.tag.filter(|_| keeps_tag(places.tree, old)) {
+        let tag = places.tree.explicit_tag(old).unwrap_or_default();
+        let raw = places.tree.raw(span);
+        let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
+        properties.push_str(&if is_known {
+            raw.to_string()
+        } else {
+            independent_tag(&tag)
+        });
+        properties.push(' ');
+    }
+    properties + text
+}
+
+fn is_quoted_alone(text: &str) -> bool {
+    let tree = parse_plain(text);
+    let root = tree.first_root();
+    let is_whole = |root: NodeId| tree.raw(tree.node(root).span) == text.trim();
+    tree.problems().is_empty()
+        && root.is_some_and(|root| matches!(tree.node(root).style, Style::Single | Style::Double) && is_whole(root))
+}
+
+fn holds_text(value: &str, text: &str) -> bool {
+    let tree = parse_plain(value);
+    let root = tree.first_root();
+    let holds = |root: NodeId| {
+        tree.node(root).kind == Kind::Scalar
+            && tree.value(root) == text
+            && (tree.is_tagged(root, "str") && !tree.reading(root).needs_quotes() || keeps_tag(&tree, root))
+    };
+    tree.problems().is_empty()
+        && tree.documents().len() == 1
+        && tree.comments().next().is_none()
+        && root.is_some_and(holds)
+}
+
+/// True if YAML would not read it as text.
+fn is_other_in_yaml(text: &str) -> bool {
+    let tree = parse_plain(text);
+    let Some(root) = tree.first_root() else {
+        return false;
+    };
+    tree.problems().is_empty() && (!tree.is_tagged(root, "str") || tree.reading(root).yaml11 != Meaning::Text)
+}
+
+/// An unquoted value that programs read differently than it looks.
+fn misread_note(tree: &Tree, id: NodeId) -> Option<Note> {
+    if !tree.node(id).is_plain() {
+        return None;
+    }
+    let text = tree.value(id);
+    let reading = tree.reading(id);
+    let lost_zeros = reading.form == Form::Fraction && text.ends_with('0') && !text.contains(['e', 'E']);
+    let short = text.trim_end_matches('0');
+    let message = if lost_zeros && !short.ends_with('.') {
+        format!("{text} is read as the number {short}")
+    } else if reading.form == Form::LeadingZero {
+        format!("programs with YAML 1.1 read {text} as an octal number")
+    } else if reading.yaml12 == Meaning::Text && reading.yaml11 != Meaning::Text {
+        format!(
+            "programs with YAML 1.1 read {text} as {}, others as a text",
+            meaning_in_words(&reading)
+        )
+    } else {
+        return None;
+    };
+    Some(Note::new(message).advise(Advice::KeepAsText))
+}
+
+fn meaning_in_words(reading: &Reading) -> &'static str {
+    match reading.yaml11 {
+        Meaning::Boolean(_) => "true or false",
+        Meaning::Date => "a date",
+        Meaning::Null => "an empty value",
+        Meaning::Merge | Meaning::Default => "a special mark",
+        Meaning::Integer(_) | Meaning::Float(_) => "a number",
+        Meaning::Text => "a text",
+    }
+}
+
+fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<Note> {
+    let is_single = |tree: &Tree, id: NodeId| tree.node(id).kind == Kind::Scalar;
+    if !is_single(old_tree, old) || !is_single(tree, new) {
+        return None;
+    }
+    let name = |tag: &str| match tag.strip_prefix("tag:yaml.org,2002:") {
+        Some("str") => "a text".to_string(),
+        Some("int" | "float") => "a number".to_string(),
+        Some("bool") => "true or false".to_string(),
+        Some("null") => String::new(),
+        _ => format!("of the type {tag}"),
+    };
+    let (before, after) = (name(&old_tree.tag(old)), name(&tree.tag(new)));
+    if before == after || before.is_empty() || after.is_empty() {
+        return None;
+    }
+    let advice = if before == "a text" {
+        ", put it in quotes to keep it a text"
+    } else {
+        ""
+    };
+    Some(Note::new(format!("the value was {before} and is now {after}{advice}")))
+}
+
+pub(super) fn as_json(places: &Places, value: &Tree) -> Option<String> {
+    let root = value.documents().first()?.root?;
+    (is_json(places) && value.comments().next().is_none()).then(|| in_braces(value, root, Braces::Json))?
+}
+
+/// Keeps the old anchor, and the old quotes if both values are text.
+pub(super) fn with_old_style(places: &Places, old: NodeId, value: &Places, root: NodeId) -> String {
+    let (old_node, node) = (places.node(old), value.node(root));
+    let mut text = value.text.to_string();
+    let is_plain_text = node.is_plain() && !value.tree.reading(root).needs_quotes() && node.anchor.is_none();
+    if is_plain_text && value.comments.is_empty() && !value.tree.value(root).contains('\n') {
+        match old_node.style {
+            Style::Single => text = single_quoted(&value.tree.value(root)),
+            Style::Double => text = double_quoted(&value.tree.value(root)),
+            _ => {}
+        }
+    }
+    let Some(anchor) = old_node
+        .anchor
+        .filter(|_| node.anchor.is_none() && node.kind != Kind::Alias)
+    else {
+        return text;
+    };
+    let is_below = value.is_block_collection(root) && !value.has_properties(root);
+    let mut start = 0;
+    while start < text.len() && is_blank_line(&text, start) {
+        start = next_line(&text, start);
+    }
+    let separator = if is_below { places.newline } else { " " };
+    format!(
+        "{}{separator}{}",
+        places.tree.raw(anchor),
+        slice(&text, start, text.len())
+    )
+}
