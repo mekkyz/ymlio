@@ -25,12 +25,15 @@ use std::sync::{Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 use ymlio_core::{Problem, Result};
 
+/// The saved text, and why the editor ended if it ended with an error.
+pub(super) type Edited = Result<(String, Option<Problem>)>;
+
 /// Where the view is drawn. The tests have one without a terminal.
 pub(super) trait Surface {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()>;
     /// Lets somebody edit a text in another program, which gets the terminal for this time. The saved text also comes back
     /// if the program ended with an error.
-    fn edit(&mut self, text: &str, line: usize) -> Result<(String, Option<Problem>)>;
+    fn edit(&mut self, text: &str, line: usize) -> Edited;
     /// Sends a text to the clipboard of the terminal. Nobody can know if it is allowed there.
     fn copy(&mut self, text: &str) -> io::Result<()>;
     /// Moves the hidden cursor.
@@ -63,7 +66,7 @@ impl Surface for Screen {
         self.terminal.draw(draw).map(|_| ())
     }
 
-    fn edit(&mut self, text: &str, line: usize) -> Result<(String, Option<Problem>)> {
+    fn edit(&mut self, text: &str, line: usize) -> Edited {
         give_back();
         let edited = edit(text, line);
         let is_back = enter(self.has_mouse).and_then(|()| self.terminal.clear());
@@ -94,7 +97,7 @@ impl Drop for Screen {
     }
 }
 
-fn edit(text: &str, line: usize) -> Result<(String, Option<Problem>)> {
+fn edit(text: &str, line: usize) -> Edited {
     let problem = |message: String| Problem::new("editor", message, "the variable EDITOR names your editor");
     let editor = editor::find().ok_or_else(|| problem("no editor was found".into()))?;
     let file = PrivateFile::new("part.yml", text)

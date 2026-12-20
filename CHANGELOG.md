@@ -87,6 +87,11 @@ contradicted each other in some places, so not all of them could stay. These are
 | `TestIntoWrongUse` | A broken part is named `broken/a.yml`, not "all.yml: a.yml" | The same: this is the file to open |
 | `TestGetCommand`, `TestSetRefusesAndWritesNothing` (branch with the way back) | Several documents with the same path are listed with number, kind, name and line, and `--document` is named | The list of the other branch. The old message only told to split the file |
 | `TestSetRefusesAndWritesNothing` (branch with templates) | If only the last key is missing, `set` adds it | The rule of the other branch |
+| `TestCombineAsksBeforeItOverwrites`, `TestWritingFollowsTheNamedLink`, `TestExamplesOfHelp` | `combine -o` asks for `--force` too, and keys such as `dev` are no proof that ymlio wrote a file. At least one value has to be the content of an input, or one key its full name | A file that somebody wrote by hand is not lost |
+| `TestIntoWrongUse` | `combine -o FILE --dry-run` shows the changed lines | What overwrites a file can be tried before |
+| `TestOldCalls`, `TestSplitToStandardOutput` | The key of a text without an ending is the name of the file, so `importtest` stays `importtest` | Version 0.1 did it like this, and a `Dockerfile` keeps its name |
+| `TestEditorFails` | A text that was saved is kept in a file if the editor ends with an error | Nobody loses an hour of work after a crash |
+| `TestLintLeavesTemplatesAlone` | `{{ x }}` without quotes is a finding | PyYAML, and so Ansible, cannot read such a file |
 | `TestOldCalls` (branch with templates) | `combine` asks for `--force` before it overwrites a file that is not from ymlio | The rule of the other branch. The last input is not lost if somebody forgets the output |
 | `TestCheckCommand`, `TestSplitAtPath` (branch with templates) | `check` also names files without an entry | The rule of the other branch. A new part that nobody put back is noticed |
 | `TestMessagesShowHiddenCharacters` (branch with templates) | The calls of the other branch, with `EDITOR=false` | `set` can add keys now, so this test opened a real editor |

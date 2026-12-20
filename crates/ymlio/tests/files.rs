@@ -723,7 +723,7 @@ fn a_stopped_split_changes_nothing() {
 }
 
 /// Kills a run in the middle of writing. The files hold `a: 1`, and the killed run wanted 777 there.
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn killed_in_the_middle(start: &[&str]) -> Workplace {
     use std::process::Stdio;
     for count in [300, 1200, 4800] {
