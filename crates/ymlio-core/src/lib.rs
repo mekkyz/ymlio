@@ -8,6 +8,7 @@
 
 mod anchors;
 mod change;
+mod cut;
 mod entries;
 mod expected;
 mod find;
@@ -17,14 +18,18 @@ mod path;
 mod plan;
 mod problem;
 mod proof;
+mod put;
 pub mod reader;
 pub mod second_opinion;
+mod template;
 pub mod text;
 mod tree;
 mod value;
+mod write;
 
 pub use anchors::Anchors;
 pub use change::{Action, Change, Changed, Edit, apply};
+pub use cut::Shown;
 pub use find::Found;
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};
