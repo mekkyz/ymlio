@@ -191,7 +191,8 @@ impl Repository {
         {
             return Err(wrong());
         }
-        let argument = format!("--since={text}");
+        let start_of_day = if is_day(text) { " 00:00" } else { "" };
+        let argument = format!("--since={text}{start_of_day}");
         let answer = self.git.run(&["rev-parse", argument.as_str()].map(OsStr::new))?;
         let answer = String::from_utf8_lossy(&answer);
         let time = answer
@@ -763,6 +764,16 @@ fn has_time_word(text: &str) -> bool {
         .any(|word| words.contains(&word))
 }
 
+/// True for a text that names a day and no time. Git would take the time of the clock for it, so the same question would have
+/// another answer in the evening than in the morning.
+fn is_day(text: &str) -> bool {
+    let times = ["ago", "now", "noon", "midnight", "tea", "am", "pm"];
+    let text = text.trim().to_ascii_lowercase();
+    let mut words = text.split(|character: char| !character.is_ascii_alphabetic());
+    let is_number = text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'@');
+    !text.contains(':') && !is_number && !words.any(|word| times.contains(&word))
+}
+
 /// A file or a folder in a folder.
 #[derive(Clone, Debug)]
 struct FolderItem {
@@ -834,6 +845,24 @@ mod tests {
         assert_eq!(items[0].id, "ab".repeat(20));
         assert_eq!(read_items(&content[..60], 20).len(), 1, "a damaged folder ends early");
         assert!(read_items(b"100644 x", 20).is_empty());
+    }
+
+    #[test]
+    fn a_day_is_told_from_a_time() {
+        for day in ["2026-08-01", "Aug 1 2026", "2026/08/01", "yesterday", "last friday"] {
+            assert!(is_day(day), "{day}");
+        }
+        for time in [
+            "2026-08-01 12:30",
+            "2 weeks ago",
+            "now",
+            "5pm yesterday",
+            "1785535200",
+            "@1785535200",
+            "noon",
+        ] {
+            assert!(!is_day(time), "{time}");
+        }
     }
 
     #[test]
