@@ -1,0 +1,493 @@
+//! The entries of maps and lists with everything that belongs to them: marks, comments and the lines around.
+
+use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, slice, text_line_start};
+use crate::problem::Result;
+use crate::text::Span;
+use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
+
+/// A key with its value, or an item of a list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Entry {
+    /// The map or the list around.
+    pub(crate) owner: NodeId,
+    pub(crate) index: usize,
+    /// `None` for an item of a list.
+    pub(crate) key: Option<NodeId>,
+    pub(crate) value: NodeId,
+    /// The start of the key, its question mark or the dash.
+    pub(crate) start: usize,
+    /// The place after the colon or the dash. `None` for an item in brackets and for a key without a colon.
+    pub(crate) mark: Option<usize>,
+}
+
+/// Where a document is, with the comments around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Region {
+    /// From its first comment to the next document.
+    pub(crate) span: Span,
+    /// Where its value may start: after the `---`, or at its first line with `%`.
+    pub(crate) content_start: usize,
+    /// Where its value has to end: before the `...` or the next document.
+    pub(crate) content_end: usize,
+}
+
+/// A tree with its comments and questions about who owns what.
+#[derive(Clone, Debug)]
+pub(crate) struct Places<'text> {
+    pub(crate) tree: &'text Tree<'text>,
+    pub(crate) text: &'text str,
+    pub(crate) comments: Vec<Comment>,
+    /// The first line break of the text.
+    pub(crate) newline: &'text str,
+}
+
+impl<'text> Places<'text> {
+    pub(crate) fn new(tree: &'text Tree<'text>) -> Places<'text> {
+        Places {
+            tree,
+            text: tree.text(),
+            comments: tree.comments().collect(),
+            newline: first_break(tree.text()),
+        }
+    }
+
+    pub(crate) fn node(&self, id: NodeId) -> &'text Node {
+        self.tree.node(id)
+    }
+
+    pub(crate) fn column(&self, at: usize) -> usize {
+        at - text_line_start(self.text, at)
+    }
+
+    pub(crate) fn start(&self, id: NodeId) -> usize {
+        self.node(id).outer_start as usize
+    }
+
+    pub(crate) fn end(&self, id: NodeId) -> usize {
+        self.node(id).span.end as usize
+    }
+
+    pub(crate) fn is_block_collection(&self, id: NodeId) -> bool {
+        self.node(id).style == Style::Block
+    }
+
+    pub(crate) fn is_block_text(&self, id: NodeId) -> bool {
+        matches!(self.node(id).style, Style::Literal | Style::Folded)
+    }
+
+    pub(crate) fn is_flow(&self, id: NodeId) -> bool {
+        self.node(id).style == Style::Flow
+    }
+
+    /// True for a value without any character, not even an anchor.
+    pub(crate) fn is_absent(&self, id: NodeId) -> bool {
+        self.node(id).outer().is_empty()
+    }
+
+    pub(crate) fn has_properties(&self, id: NodeId) -> bool {
+        self.node(id).outer_start < self.node(id).span.start
+    }
+
+    pub(crate) fn root(&self, document: usize) -> Option<NodeId> {
+        self.tree.documents().get(document)?.root
+    }
+
+    /// The comments that start between two places.
+    pub(crate) fn comments_between(&self, start: usize, end: usize) -> &[Comment] {
+        let place = |at: usize| {
+            self.comments
+                .partition_point(|comment| (comment.span.start as usize) < at)
+        };
+        self.comments
+            .get(place(start)..place(end.max(start)))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn comment_text(&self, comment: &Comment) -> &'text str {
+        self.tree.raw(comment.span).trim_end_matches([' ', '\t'])
+    }
+
+    // ---- entries
+
+    /// All entries of a map or a list, nothing for other values.
+    pub(crate) fn entries(&self, owner: NodeId) -> Vec<Entry> {
+        let node = self.node(owner);
+        if !node.is_collection() {
+            return Vec::new();
+        }
+        let mut children = self.tree.children(owner);
+        let mut at = node.span.start as usize;
+        let mut found = Vec::new();
+        while let Some(first) = children.next() {
+            let (key, value) = match node.kind {
+                Kind::Map => (Some(first), children.next().unwrap_or(first)),
+                _ => (None, first),
+            };
+            let (start, mark) = self.marks(at, key, node.style);
+            at = self.end(value);
+            found.push(Entry {
+                owner,
+                index: found.len(),
+                key,
+                value,
+                start,
+                mark,
+            });
+        }
+        found
+    }
+
+    /// The start of the entry after a place, and the place after its colon or dash.
+    fn marks(&self, after: usize, key: Option<NodeId>, style: Style) -> (usize, Option<usize>) {
+        use TokenKind::{CloseList, CloseMap, Colon, Comma, Dash, OpenList, OpenMap};
+        let tokens = self.tree.tokens();
+        let first = tokens.partition_point(|token| token.span.end as usize <= after);
+        let mut rest = tokens.get(first..).unwrap_or_default().iter();
+        let is_open = |kind: TokenKind| style == Style::Flow && matches!(kind, OpenMap | OpenList);
+        let mut has_opened = false;
+        let start = rest.find(|token| {
+            if !has_opened && is_open(token.kind) {
+                has_opened = true;
+                return token.span.start as usize > after;
+            }
+            !is_gap(token.kind) && token.kind != Comma
+        });
+        let Some(start) = start else { return (after, None) };
+        let place = start.span.start as usize;
+        let Some(key) = key else {
+            return (place, (start.kind == Dash).then_some(start.span.end as usize));
+        };
+        if start.kind == Colon && self.is_absent(key) {
+            return (place, Some(start.span.end as usize));
+        }
+        let key_end = self.end(key);
+        let next = tokens.partition_point(|token| token.span.end as usize <= key_end);
+        let after_key = tokens.get(next..).unwrap_or_default().iter();
+        let mark = after_key
+            .take_while(|token| !matches!(token.kind, CloseList | CloseMap))
+            .find(|token| !is_gap(token.kind))
+            .filter(|token| token.kind == Colon);
+        (place, mark.map(|token| token.span.end as usize))
+    }
+
+    /// The entry of a value or a key, `None` for the value of a whole document.
+    pub(crate) fn entry_of(&self, id: NodeId) -> Option<Entry> {
+        let owner = self.tree.parent(id)?;
+        self.entries(owner)
+            .into_iter()
+            .find(|entry| entry.value == id || entry.key == Some(id))
+    }
+
+    pub(crate) fn is_key(&self, id: NodeId) -> bool {
+        self.entry_of(id).is_some_and(|entry| entry.key == Some(id))
+    }
+
+    // ---- comments of entries
+
+    /// The range of the comments that belong to an entry: above, inside and after it.
+    pub(crate) fn comment_range(&self, entries: &[Entry], index: usize) -> Span {
+        let (Some(entry), next) = (entries.get(index), entries.get(index + 1)) else {
+            return Span::default();
+        };
+        let previous = index.checked_sub(1).and_then(|index| entries.get(index));
+        let from = match previous {
+            Some(previous) => self.comment_border(previous, entry),
+            None => self.first_comment_of(entry.owner),
+        };
+        let to = match next {
+            Some(next) => self.comment_border(entry, next),
+            None => self.last_comment_of(entry.owner),
+        };
+        Span::new(from, to)
+    }
+
+    fn first_comment_of(&self, collection: NodeId) -> usize {
+        match self.entry_of(collection) {
+            None => self.region(self.node(collection).document as usize).span.start as usize,
+            Some(entry) if entry.key == Some(collection) => self.start(collection),
+            Some(entry) => entry.mark.unwrap_or_else(|| self.start(collection)),
+        }
+    }
+
+    fn last_comment_of(&self, mut collection: NodeId) -> usize {
+        loop {
+            let Some(owner) = self.tree.parent(collection) else {
+                return self.region(self.node(collection).document as usize).span.end as usize;
+            };
+            let entries = self.entries(owner);
+            let around = entries
+                .iter()
+                .find(|entry| entry.value == collection || entry.key == Some(collection));
+            let Some(entry) = around.filter(|entry| entry.value == collection && !self.is_flow(collection)) else {
+                return self.end(collection);
+            };
+            match entries.get(entry.index + 1) {
+                Some(next) => return self.comment_border(entry, next),
+                None => collection = owner,
+            }
+        }
+    }
+
+    /// Decides which comments between two entries belong to the first one and which to the second.
+    fn comment_border(&self, previous: &Entry, next: &Entry) -> usize {
+        let comments = self.comments_between(self.end(previous.value), next.start);
+        let is_flow = self.is_flow(previous.owner);
+        let next_column = self.column(next.start);
+        let belongs_to_previous = |comment: &Comment| {
+            !comment.has_own_line || !is_flow && self.column(comment.span.start as usize) > next_column
+        };
+        let first = comments
+            .iter()
+            .rposition(belongs_to_previous)
+            .map_or(0, |index| index + 1);
+        let (before, rest) = comments.split_at_checked(first).unwrap_or_default();
+        let Some(comment) = rest.first() else { return next.start };
+        let start = comment.span.start as usize;
+        let end_before = before
+            .last()
+            .map_or(self.end(previous.value), |comment| comment.span.end as usize);
+        if is_flow || self.has_blank_line(end_before, start) {
+            return start;
+        }
+        // comments directly below the previous entry belong to it if an empty line follows them
+        let ends = rest.iter().map(|comment| comment.span.end as usize);
+        let starts = rest.iter().skip(1).map(|comment| comment.span.start as usize);
+        ends.zip(starts.chain([next.start]))
+            .find(|(end, after)| self.has_blank_line(*end, *after))
+            .map_or(start, |(_, after)| after)
+    }
+
+    /// True if an empty line is between two places.
+    pub(crate) fn has_blank_line(&self, start: usize, end: usize) -> bool {
+        // block text ends after its line break
+        let needed = if start > 0 && slice(self.text, start - 1, start) == "\n" {
+            1
+        } else {
+            2
+        };
+        count_breaks(slice(self.text, start, end)) >= needed
+    }
+
+    // ---- documents
+
+    /// Where a document is with its comments.
+    pub(crate) fn region(&self, number: usize) -> Region {
+        let documents = self.tree.documents();
+        let Some(document) = documents.get(number) else {
+            let whole = Span::new(text_line_start(self.text, self.text.len().min(3)), self.text.len());
+            return Region {
+                span: whole,
+                content_start: whole.start as usize,
+                content_end: whole.end as usize,
+            };
+        };
+        let border = |number: usize| -> usize {
+            let Some(next) = documents.get(number) else {
+                return self.text.len();
+            };
+            let Some(previous) = number.checked_sub(1).and_then(|number| documents.get(number)) else {
+                return text_line_start(self.text, self.text.len().min(3));
+            };
+            if !previous.has_end_mark {
+                return next.span.start as usize;
+            }
+            line_end(self.text, self.end_mark(previous.span.end as usize) + 3)
+        };
+        let span = Span::new(border(number), border(number + 1));
+        let is_bare = document.has_start_mark && !self.has_directives(number);
+        let content_start = if is_bare {
+            document.span.start as usize + 3
+        } else if document.has_start_mark {
+            document.span.start as usize
+        } else {
+            span.start as usize
+        };
+        let content_end = if document.has_end_mark {
+            self.end_mark(document.span.end as usize)
+        } else {
+            span.end as usize
+        };
+        Region {
+            span,
+            content_start,
+            content_end,
+        }
+    }
+
+    /// The start of the `...` after a document.
+    fn end_mark(&self, after: usize) -> usize {
+        let tokens = self.tree.tokens();
+        let first = tokens.partition_point(|token| (token.span.start as usize) < after);
+        let mut rest = tokens.get(first..).unwrap_or_default().iter();
+        rest.find(|token| token.kind == TokenKind::DocumentEnd)
+            .map_or(self.text.len(), |token| token.span.start as usize)
+    }
+
+    /// True if a document has lines with `%`.
+    pub(crate) fn has_directives(&self, number: usize) -> bool {
+        let Some(document) = self.tree.documents().get(number) else {
+            return false;
+        };
+        slice(self.text, document.span.start as usize, self.text.len()).starts_with('%') && document.has_start_mark
+    }
+
+    // ---- indentation
+
+    /// How many columns the maps of the text are indented.
+    pub(crate) fn indent_step(&self, document: usize) -> usize {
+        let Some(root) = self.root(document) else { return 2 };
+        let is_map = |id: NodeId| self.node(id).kind == Kind::Map && self.is_block_collection(id);
+        self.tree
+            .below(root)
+            .filter(|id| is_map(*id))
+            .find_map(|id| {
+                let around = self.tree.parent(id).filter(|around| is_map(*around))?;
+                let step = self.node(id).indent.checked_sub(self.node(around).indent)?;
+                (step > 1 && !self.is_key(id)).then_some(step as usize)
+            })
+            .unwrap_or(2)
+    }
+
+    /// True if nothing but blanks is before an entry on its line.
+    pub(crate) fn has_own_line(&self, entry: &Entry) -> bool {
+        is_first_on_line(self.text, entry.start)
+    }
+
+    /// The end of a value without the line break that belongs to a block of text.
+    pub(crate) fn end_without_break(&self, id: NodeId) -> usize {
+        let end = self.end(id);
+        if !self.is_block_text(id) {
+            return end;
+        }
+        let body = slice(self.text, 0, end);
+        let body = body.strip_suffix('\n').unwrap_or(body);
+        body.strip_suffix('\r')
+            .unwrap_or(body)
+            .len()
+            .max(self.node(id).span.start as usize + 1)
+    }
+
+    /// The last value inside a value that is written by indentation. What follows the value follows this one.
+    pub(crate) fn last_leaf(&self, id: NodeId) -> NodeId {
+        let mut leaf = id;
+        while let (true, Some(last)) = (self.is_block_collection(leaf), self.node(leaf).last) {
+            leaf = last;
+        }
+        leaf
+    }
+
+    /// Finds an entry by its path, not through an alias.
+    pub(crate) fn find(&self, document: usize, path: &crate::path::Path) -> Result<crate::find::Found> {
+        self.tree.find(document, path)
+    }
+}
+
+/// Tokens that stand between two others without a meaning of their own.
+pub(crate) fn is_gap(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Space | TokenKind::Break | TokenKind::Comment | TokenKind::Template | TokenKind::ByteOrderMark
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    /// Each entry as its start, and the text after its mark.
+    fn describe(text: &str, path: &str) -> Vec<String> {
+        let tree = parse(text).valid().unwrap();
+        let places = Places::new(&tree);
+        let owner = tree.find(0, &path.parse().unwrap()).unwrap().value;
+        let show = |entry: &Entry| {
+            let from = entry.mark.unwrap_or(places.start(entry.value));
+            format!(
+                "{}|{}",
+                slice(text, entry.start, from),
+                slice(text, from, places.end(entry.value))
+            )
+        };
+        places.entries(owner).iter().map(show).collect()
+    }
+
+    #[test]
+    fn entries_know_their_marks() {
+        assert_eq!(
+            describe("a: 1\n? b\n: 2\n? c\n? # x\n: 3\n: 4\n&x d : 5\n", ""),
+            ["a:| 1", "? b\n:| 2", "? c|", "? # x\n:| 3", ":| 4", "&x d :| 5"]
+        );
+        assert_eq!(describe("- 1\n-\n- - 2\n", ""), ["-| 1", "-|", "-| - 2"]);
+        assert_eq!(describe("x:\n- 1\n- 2\n", "x"), ["-| 1", "-| 2"]);
+        assert_eq!(
+            describe("[1, {a: 2}, [3], b: 4, ]", ""),
+            ["|1", "|{a: 2}", "|[3]", "|b: 4"]
+        );
+        assert_eq!(
+            describe("{a: 1, \"b\":2, c, ? d, : 3, e: , ? , {}: 1 }", ""),
+            ["a:| 1", "\"b\":|2", "c|", "? d|", ":| 3", "e:|", "?|", "{}:| 1"]
+        );
+        assert_eq!(describe("[[[1]], {{a: 1}: 2}]", "[0]"), ["|[1]"]);
+        assert_eq!(describe("[a: 1, ? b : 2, : 3]", "[1]"), ["? b :| 2"]);
+        assert_eq!(describe("[a: 1, ? b : 2, : 3]", "[2]"), [":| 3"]);
+    }
+
+    /// The comments of each entry of a map or a list.
+    fn comments(text: &str, path: &str) -> Vec<String> {
+        let tree = parse(text).valid().unwrap();
+        let places = Places::new(&tree);
+        let owner = tree.find(0, &path.parse().unwrap()).unwrap().value;
+        let entries = places.entries(owner);
+        let of_entry = |index| {
+            let range = places.comment_range(&entries, index);
+            let found = places.comments_between(range.start as usize, range.end as usize);
+            found
+                .iter()
+                .map(|comment| places.comment_text(comment))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        (0..entries.len()).map(of_entry).collect()
+    }
+
+    #[test]
+    fn every_comment_belongs_to_one_entry() {
+        let text =
+            "# 1\na: # 2\n  # 3\n  b: 1 # 4\n  # 5\n\n  # 6\n  c: 2\n   # 7\n# 8\n\n# 9\nd: 3 # 10\n# 11\ne: 4\n# 12\n";
+        assert_eq!(
+            comments(text, ""),
+            ["# 1 # 2 # 3 # 4 # 5 # 6 # 7 # 8", "# 9 # 10", "# 11 # 12"]
+        );
+        assert_eq!(comments(text, "a"), ["# 2 # 3 # 4 # 5", "# 6 # 7 # 8"]);
+        assert_eq!(
+            comments("[ # 1\n  a, # 2\n  # 3\n  b # 4\n] # 5\n", ""),
+            ["# 1 # 2", "# 3 # 4 # 5"]
+        );
+        assert_eq!(comments("a: |\n  x\n\n# 1\nb: 1\n", ""), ["", "# 1"]);
+        assert_eq!(comments("a: |\n  x\n# 1\n\nb: 1\n", ""), ["# 1", ""]);
+    }
+
+    #[test]
+    fn documents_have_their_comments() {
+        let text = "\u{FEFF}# 0\n---\n# 1\na: 1\n# 2\n--- # 3\nb: 2\n... # 4\n# 5\n%YAML 1.2\n---\nc: 3\n...\n# 6\n";
+        let tree = parse(text).valid().unwrap();
+        let places = Places::new(&tree);
+        let shown: Vec<_> = (0..3)
+            .map(|number| {
+                let region = places.region(number);
+                (
+                    slice(text, region.span.start as usize, region.span.end as usize),
+                    slice(text, region.content_start, region.content_end),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("# 0\n---\n# 1\na: 1\n# 2\n", "\n# 1\na: 1\n# 2\n"),
+                ("--- # 3\nb: 2\n... # 4", " # 3\nb: 2\n"),
+                ("\n# 5\n%YAML 1.2\n---\nc: 3\n...\n# 6\n", "%YAML 1.2\n---\nc: 3\n"),
+            ]
+        );
+    }
+}
