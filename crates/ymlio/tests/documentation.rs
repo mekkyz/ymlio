@@ -1,0 +1,395 @@
+//! Runs every command of the README and of the pages in `docs`, and compares the output with the one that they show.
+//! `YMLIO_RENEW=1 cargo test --test documentation` writes the real output into the pages, so look at the difference then.
+#![cfg(unix)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test may panic"
+)]
+
+mod workplace;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use workplace::Workplace;
+
+/// The folder of the whole project.
+fn project() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn is_renewing() -> bool {
+    std::env::var_os("YMLIO_RENEW").is_some()
+}
+
+/// All pages that people write by hand, the name counts from the folder of the project.
+fn pages() -> BTreeMap<String, String> {
+    let mut names: Vec<String> = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
+        .map(String::from)
+        .to_vec();
+    names.push("packaging/README.md".into());
+    for entry in fs::read_dir(project().join("docs")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".md") {
+            names.push(format!("docs/{name}"));
+        }
+    }
+    let read = |name: String| (name.clone(), fs::read_to_string(project().join(name)).unwrap());
+    names.into_iter().map(read).collect()
+}
+
+/// A piece of a page: text, or a block between two lines with three backticks.
+struct Piece {
+    language: Option<String>,
+    /// The line above the block, if it is a comment that nobody sees.
+    mark: String,
+    text: String,
+}
+
+fn pieces(page: &str) -> Vec<Piece> {
+    let mut pieces = vec![Piece {
+        language: None,
+        mark: String::new(),
+        text: String::new(),
+    }];
+    let mut last_line = "";
+    for line in page.split_inclusive('\n') {
+        let open = pieces.last_mut().unwrap();
+        let fence = line.trim().strip_prefix("```");
+        match (fence, &open.language) {
+            (Some(language), None) => {
+                open.text.push_str(line);
+                let mark = last_line.trim().to_owned();
+                pieces.push(Piece {
+                    language: Some(language.to_owned()),
+                    mark: if mark.starts_with("<!--") { mark } else { String::new() },
+                    text: String::new(),
+                });
+            }
+            (Some(_), Some(_)) => pieces.push(Piece {
+                language: None,
+                mark: String::new(),
+                text: line.to_owned(),
+            }),
+            _ => open.text.push_str(line),
+        }
+        last_line = line;
+    }
+    pieces
+}
+
+/// What stands between `<!-- KEY: ` and ` -->`.
+fn marked<'mark>(mark: &'mark str, key: &str) -> Option<&'mark str> {
+    mark.strip_prefix("<!-- ")?
+        .strip_suffix(" -->")?
+        .strip_prefix(key)?
+        .strip_prefix(": ")
+}
+
+/// A folder for one page, with a history of git that is the same on every computer.
+struct Shell {
+    place: Workplace,
+    tools: Workplace,
+}
+
+impl Shell {
+    fn new() -> Shell {
+        let tools = Workplace::new(&[]);
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ymlio"), tools.path("ymlio")).unwrap();
+        Shell {
+            place: Workplace::new(&[]),
+            tools,
+        }
+    }
+
+    /// The output and the messages of one line, in the order in which a person sees them.
+    fn run(&self, line: &str) -> String {
+        let path = format!(
+            "{}:{}",
+            self.tools.path("").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let output = Command::new("bash")
+            .args(["--norc", "-c", &format!("exec 2>&1\n{line}")])
+            .current_dir(self.place.path(""))
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", self.tools.path(""))
+            .env("TMPDIR", self.tools.path(""))
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .env("EDITOR", "false")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"))
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "init.defaultBranch")
+            .env("GIT_CONFIG_VALUE_0", "main")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    }
+}
+
+/// Runs the commands of a page from top to bottom and gives back the page with the real output.
+fn played(name: &str, page: &str) -> String {
+    let shell = Shell::new();
+    let mut result = String::new();
+    for piece in pieces(page) {
+        match piece.language.as_deref() {
+            None => {
+                for hidden in piece.text.split("<!-- run\n").skip(1) {
+                    let lines = hidden.split("\n-->").next().unwrap();
+                    let output = shell.run(&format!("set -e\n{lines}"));
+                    assert_eq!(output, "", "{name}: the hidden commands say something");
+                }
+            }
+            Some("console") => {
+                assert!(
+                    piece.text.starts_with("$ "),
+                    "{name}: a block with commands starts with $"
+                );
+                for step in format!("\n{}", piece.text).split("\n$ ").skip(1) {
+                    let line = step.lines().next().unwrap();
+                    result.push_str(&format!("$ {line}\n{}", shell.run(line)));
+                }
+                continue;
+            }
+            Some(_) => {
+                if let Some(file) = marked(&piece.mark, "file") {
+                    shell.place.write(file, &piece.text);
+                }
+            }
+        }
+        result.push_str(&piece.text);
+    }
+    result
+}
+
+#[test]
+fn every_command_gives_the_output_of_the_page() {
+    let mut count = 0;
+    let mut wrong = Vec::new();
+    for (name, page) in pages() {
+        let played = played(&name, &page);
+        count += page.matches("\n$ ").count();
+        if played == page {
+            continue;
+        }
+        if is_renewing() {
+            fs::write(project().join(&name), played).unwrap();
+            continue;
+        }
+        let first = page
+            .lines()
+            .zip(played.lines())
+            .position(|(shown, real)| shown != real)
+            .unwrap_or(0);
+        let shown: Vec<&str> = page.lines().skip(first).take(6).collect();
+        let real: Vec<&str> = played.lines().skip(first).take(6).collect();
+        wrong.push(format!(
+            "{name}:{} shows\n{}\nbut the program says\n{}\n",
+            first + 1,
+            shown.join("\n"),
+            real.join("\n")
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(count > 80, "only {count} commands were found");
+}
+
+/// A block with commands that cannot run in a test has to say why.
+#[test]
+fn every_other_command_says_why_it_is_not_run() {
+    for (name, page) in pages() {
+        for piece in pieces(&page) {
+            let is_command = matches!(piece.language.as_deref(), Some("sh" | "bash" | "powershell" | "shell"));
+            let reason = marked(&piece.mark, "not run");
+            assert!(
+                !is_command || reason.is_some_and(|reason| reason.len() > 5),
+                "{name}: no reason above\n{}",
+                piece.text
+            );
+            assert_ne!(
+                piece.language.as_deref(),
+                Some(""),
+                "{name}: a block without a language\n{}",
+                piece.text
+            );
+        }
+    }
+}
+
+/// The words in `code` that stand in a line of text.
+fn code_spans(text: &str) -> Vec<String> {
+    let in_line = |line: &str| -> Vec<String> { line.split('`').skip(1).step_by(2).map(String::from).collect() };
+    text.lines().flat_map(in_line).collect()
+}
+
+/// Commands and flags that a page only mentions exist too.
+#[test]
+fn mentioned_commands_and_flags_exist() {
+    let place = Workplace::new(&[]);
+    let front = place.run(&["--help"]).output;
+    let commands: BTreeSet<&str> = front
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.split_once("  "))
+        .map(|(name, _)| name)
+        .filter(|name| name.chars().all(char::is_alphabetic))
+        .collect();
+    assert!(commands.len() > 15, "{commands:?}");
+    let mut count = 0;
+    for (name, page) in pages() {
+        // the tests of the old version are told with old messages
+        let page = page.split("### Tests of the Go version").next().unwrap();
+        for piece in pieces(page) {
+            let mentioned = if piece.language.is_none() {
+                code_spans(&piece.text)
+            } else if marked(&piece.mark, "not run").is_some() {
+                piece.text.lines().map(String::from).collect()
+            } else {
+                continue;
+            };
+            for code in mentioned {
+                let code = format!(" {code}");
+                let Some((_, call)) = code.split_once(" ymlio ") else {
+                    continue;
+                };
+                let call = call.split(" | ").next().unwrap();
+                let first = call.split(' ').next().unwrap();
+                let is_file = first.contains('.') || first.chars().any(char::is_uppercase) || first.starts_with('-');
+                assert!(
+                    commands.contains(first) || is_file,
+                    "{name}: there is no command {first} in `{code}`"
+                );
+                let help = if is_file {
+                    front.clone()
+                } else {
+                    place.run(&[first, "--help"]).output
+                };
+                for flag in call.split([' ', '=']).filter(|word| word.starts_with("--")) {
+                    assert!(help.contains(flag), "{name}: there is no {flag} in `{code}`");
+                }
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 30, "only {count} mentioned commands were found");
+}
+
+/// The name that GitHub gives to a heading.
+fn anchor(heading: &str) -> String {
+    heading
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|letter| letter.is_alphanumeric() || matches!(letter, ' ' | '-' | '_'))
+        .map(|letter| if letter == ' ' { '-' } else { letter })
+        .collect()
+}
+
+#[test]
+fn every_link_leads_to_a_place_that_is_there() {
+    let anchors = |page: &str| -> BTreeSet<String> {
+        let texts = pieces(page).into_iter().filter(|piece| piece.language.is_none());
+        let lines: Vec<String> = texts
+            .flat_map(|piece| piece.text.lines().map(String::from).collect::<Vec<_>>())
+            .collect();
+        lines
+            .iter()
+            .filter(|line| line.starts_with('#'))
+            .map(|line| anchor(line))
+            .collect()
+    };
+    let mut count = 0;
+    for (name, page) in pages() {
+        let text: String = pieces(&page)
+            .into_iter()
+            .filter(|piece| piece.language.is_none())
+            .map(|piece| piece.text)
+            .collect();
+        let folder = project().join(&name).parent().unwrap().to_owned();
+        for link in text.split("](").skip(1) {
+            let link = link.split(')').next().unwrap();
+            if link.starts_with("https://") {
+                continue;
+            }
+            let (file, place) = link.split_once('#').unwrap_or((link, ""));
+            let target = if file.is_empty() {
+                project().join(&name)
+            } else {
+                folder.join(file)
+            };
+            assert!(target.exists(), "{name}: there is no {link}");
+            if !place.is_empty() {
+                let content = fs::read_to_string(target).unwrap();
+                assert!(anchors(&content).contains(place), "{name}: there is no {link}");
+            }
+            count += 1;
+        }
+    }
+    assert!(count > 20, "only {count} links were found");
+}
+
+/// The pages in `docs/commands` are exactly what `ymlio docs` writes.
+#[test]
+fn the_pages_of_the_commands_are_the_help() {
+    let folder = project().join("docs/commands");
+    if is_renewing() {
+        fs::remove_dir_all(&folder).unwrap();
+        let status = Command::new(env!("CARGO_BIN_EXE_ymlio"))
+            .arg("docs")
+            .arg(&folder)
+            .status();
+        assert!(status.unwrap().success());
+    }
+    let place = Workplace::new(&[]);
+    place.run(&["docs", "pages"]).expect(0, "", &[]);
+    let written: BTreeMap<String, String> = place
+        .all()
+        .into_iter()
+        .filter_map(|(name, text)| Some((name.strip_prefix("pages/")?.to_owned(), text)))
+        .filter(|(name, _)| !name.is_empty())
+        .collect();
+    let mut kept = BTreeMap::new();
+    for entry in fs::read_dir(&folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        kept.insert(name, fs::read_to_string(path).unwrap());
+    }
+    for (name, text) in &written {
+        assert_eq!(kept.get(name), Some(text), "{name} is not the help of today");
+    }
+    assert_eq!(
+        kept.keys().collect::<Vec<_>>(),
+        written.keys().collect::<Vec<_>>(),
+        "the names of the pages"
+    );
+}
+
+/// The pages name every rule of `ymlio lint`.
+#[test]
+fn the_page_about_lint_has_every_rule() {
+    let place = Workplace::new(&[("a.yml", "a: no\n")]);
+    let report = place.run(&["lint", "--format", "sarif", "a.yml"]).output;
+    let rules: Vec<&str> = report
+        .split("{\"id\": \"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect();
+    assert!(rules.len() > 8, "{rules:?}");
+    let page = fs::read_to_string(project().join("docs/lint.md")).unwrap();
+    for rule in rules {
+        assert!(
+            page.contains(&format!("\n## {rule}\n")),
+            "docs/lint.md has no part about {rule}"
+        );
+    }
+}
