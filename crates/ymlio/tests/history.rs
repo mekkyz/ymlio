@@ -738,6 +738,75 @@ fn a_file_renamed_on_one_side_and_changed_on_the_other() {
 }
 
 #[test]
+fn a_key_renamed_in_the_merge_itself() {
+    let repository = Repository::new("merge-own-rename");
+    repository.commit("Alice", "first", &[("a.yml", COMPOSE)]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "side", &[("a.yml", &COMPOSE.replace("1.27", "1.28"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "main", &[("a.yml", &COMPOSE.replace("shop", "store"))]);
+    let merged = COMPOSE.replace("1.27", "1.28").replace("web:", "frontend:");
+    repository.merge("Dave", "merge", "side", &[("a.yml", &merged)]);
+    expect(
+        &repository,
+        "a.yml",
+        "services.frontend.image",
+        &[
+            "Dave renamed services.frontend from a.yml services.web (3 of 3)",
+            "Bob changed services.web.image: nginx:1.27 -> nginx:1.28",
+            "Alice added services.web.image: nginx:1.27",
+        ],
+    );
+}
+
+/// Nobody renamed the key on the side that has the new name, so the merge has to say where the value comes from.
+#[test]
+fn a_value_from_another_key_of_the_other_side() {
+    let repository = Repository::new("merge-other-key");
+    repository.commit("Alice", "first", &[("a.yml", "old: value-1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "side", &[("a.yml", "old: value-2\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "main", &[("a.yml", "new: value-3\n")]);
+    repository.merge("Dave", "merge", "side", &[("a.yml", "new: value-2\n")]);
+    expect(
+        &repository,
+        "a.yml",
+        "new",
+        &[
+            "Dave renamed new from a.yml old (1 of 1)",
+            "Bob changed old: value-1 -> value-2",
+            "Alice added old: value-1",
+        ],
+    );
+}
+
+#[test]
+fn a_file_deleted_on_one_side_and_kept_by_the_merge() {
+    let repository = Repository::new("merge-deleted");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: 1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.delete("a.yml");
+    repository.commit("Bob", "delete", &[]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "main", &[("a.yml", "a: 2\nb: 1\n")]);
+    repository.merge("Dave", "merge", "side", &[("a.yml", "a: 3\n")]);
+    // the new value is different from both sides, and b is gone as on the side of Bob
+    expect(
+        &repository,
+        "a.yml",
+        "a",
+        &[
+            "Dave changed a: 2 -> 3",
+            "Carol changed a: 1 -> 2",
+            "Bob removed a: 1",
+            "Alice added a: 1",
+        ],
+    );
+    expect(&repository, "a.yml", "b", &["Bob removed b: 1", "Alice added b: 1"]);
+}
+
+#[test]
 fn many_merges_one_after_another() {
     let repository = Repository::new("merge-many");
     let text = |numbers: &[usize]| {
