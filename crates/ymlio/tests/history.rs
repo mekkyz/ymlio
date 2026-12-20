@@ -1152,6 +1152,28 @@ fn a_key_renamed_in_the_merge_itself() {
     );
 }
 
+/// The side added the value under the name that the key had before both new ones.
+#[test]
+fn a_key_renamed_twice_while_a_side_added_a_value() {
+    let repository = Repository::new("merge-renamed-twice");
+    let web =
+        |name: &str, user: &str| format!("x:\n  {name}:\n    image: nginx:1.27\n    host: example.org\n{user}y: 1\n");
+    let user = "    user: shop\n";
+    repository.commit("Alice", "first", &[("a.yml", &web("api", ""))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "user", &[("a.yml", &web("api", user))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "job", &[("a.yml", &web("job", ""))]);
+    repository.commit("Dave", "site", &[("a.yml", &web("site", ""))]);
+    repository.merge("Erin", "merge", "side", &[("a.yml", &web("site", user))]);
+    let expected = [
+        "Dave renamed x.site from a.yml x.job (2 of 2)",
+        "Carol renamed x.job from a.yml x.api (2 of 2)",
+        "Bob added x.api.user: shop",
+    ];
+    expect(&repository, "a.yml", "x.site.user", &expected);
+}
+
 /// Nobody renamed the key on the side that has the new name, so the merge has to say where the value comes from.
 #[test]
 fn a_value_from_another_key_of_the_other_side() {

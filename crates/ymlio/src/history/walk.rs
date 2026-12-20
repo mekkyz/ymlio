@@ -1369,19 +1369,22 @@ impl<'run> Walk<'run> {
         })
     }
 
-    /// Lists the new names that were only assumed and that no other commit explains.
+    /// Lists the new names that were only assumed and that no other commit explains. The ones that explain it are shown.
     fn check_assumptions(&mut self) {
         let mut assumptions = std::mem::take(&mut self.assumptions);
         assumptions.sort_by_key(|assumption| assumption.position);
         for assumption in assumptions.into_iter().rev() {
-            let mut known = HashSet::from([assumption.new]);
-            for event in self.events.iter().skip(assumption.position) {
+            // each place that the value had on the way, with the events that lead to it
+            let mut known: HashMap<_, Vec<usize>> = HashMap::from([(assumption.new, Vec::new())]);
+            for (number, event) in self.events.iter().enumerate().skip(assumption.position) {
                 let Some(before) = &event.before else {
                     continue;
                 };
-                for (file, path) in known.clone() {
+                for ((file, path), mut way) in known.clone() {
                     if file == event.file && self.names.contains(event.path, path) {
-                        known.insert((before.file, self.names.transfer(path, event.path, before.path)));
+                        let place = (before.file, self.names.transfer(path, event.path, before.path));
+                        way.push(number);
+                        known.entry(place).or_insert(way);
                     }
                 }
             }
@@ -1391,9 +1394,21 @@ impl<'run> Walk<'run> {
                 assumption.event.path,
                 assumption.event.kind,
             );
-            if !known.contains(&assumption.old) && self.told.insert(key) {
+            if let Some(way) = known.remove(&assumption.old) {
+                way.into_iter().for_each(|number| self.show_hidden(number));
+            } else if self.told.insert(key) {
                 self.events.insert(assumption.position, assumption.event);
             }
+        }
+    }
+
+    /// Lists a new name that was hidden, because the value was not there at that time.
+    fn show_hidden(&mut self, number: usize) {
+        if let Some(event) = self.events.get_mut(number)
+            && event.is_hidden
+        {
+            let key = (event.commit, event.file, event.path, event.kind);
+            event.is_hidden = !self.told.insert(key);
         }
     }
 
@@ -1838,12 +1853,7 @@ impl<'run> Walk<'run> {
             }
         }
         for number in shown {
-            if let Some(event) = self.events.get_mut(number)
-                && event.is_hidden
-            {
-                let key = (event.commit, event.file, event.path, event.kind);
-                event.is_hidden = !self.told.insert(key);
-            }
+            self.show_hidden(number);
         }
         self.events.retain(|event| !event.is_hidden);
     }
