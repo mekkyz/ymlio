@@ -1,7 +1,7 @@
 //! Paths to a value, in the own syntax or as a JSON Pointer.
 
 use crate::problem::{Problem, Result};
-use crate::text::{excerpt, is_dangerous};
+use crate::text::{excerpt, is_dangerous, on_one_line};
 use std::fmt;
 use std::str::FromStr;
 
@@ -249,6 +249,26 @@ fn read_item(text: &str) -> Option<(Typed, &str)> {
     Some((Typed::Item { key, value }, after))
 }
 
+/// Reads what stands behind a `\` in a quoted key, in the form in which a path is written. Any other letter stands for
+/// itself, and the `\` too.
+fn escaped(text: &str) -> Option<(char, &str)> {
+    let mut characters = text.chars();
+    let character = characters.next()?;
+    let digits = match character {
+        '"' | '\\' => return Some((character, characters.as_str())),
+        'n' => return Some(('\n', characters.as_str())),
+        'r' => return Some(('\r', characters.as_str())),
+        't' => return Some(('\t', characters.as_str())),
+        'x' => 2,
+        'u' => 4,
+        'U' => 8,
+        _ => return None,
+    };
+    let (number, after) = characters.as_str().split_at_checked(digits)?;
+    let number = u32::from_str_radix(number, 16).ok().and_then(char::from_u32)?;
+    Some((number, after))
+}
+
 /// Reads a key in double quotes and returns the text after it.
 fn quoted_key(text: &str) -> Option<(String, &str)> {
     let mut key = String::new();
@@ -257,7 +277,13 @@ fn quoted_key(text: &str) -> Option<(String, &str)> {
     loop {
         match characters.next()? {
             '"' => return Some((key, characters.as_str())),
-            '\\' if characters.as_str().starts_with(['"', '\\']) => key.extend(characters.next()),
+            '\\' => match escaped(characters.as_str()) {
+                Some((character, after)) => {
+                    key.push(character);
+                    characters = after.chars();
+                }
+                None => key.push('\\'),
+            },
             character => key.push(character),
         }
     }
@@ -270,10 +296,10 @@ impl fmt::Display for Path {
             .0
             .iter()
             .map(|step| {
-                if let Step::Pointer(token) = step {
-                    Some(token)
-                } else {
-                    None
+                match step {
+                    // a pointer has no way to write a line break that stays on its line
+                    Step::Pointer(token) if !token.contains(is_dangerous) => Some(token),
+                    _ => None,
                 }
             })
             .collect();
@@ -291,7 +317,8 @@ impl fmt::Display for Path {
                     formatter.write_str(if is_first { "" } else { "." })?;
                     // a / at the start is kept free for JSON Pointer
                     if needs_quotes(key) || is_first && key.starts_with('/') {
-                        write!(formatter, "\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""))?;
+                        let key = key.replace('\\', "\\\\").replace('"', "\\\"");
+                        write!(formatter, "\"{}\"", on_one_line(&key))?;
                     } else {
                         formatter.write_str(key)?;
                     }
@@ -333,6 +360,11 @@ mod tests {
             ("größe.日本", vec![key("größe"), key("日本")]),
             (r#""say \"hi\"".x"#, vec![key("say \"hi\""), key("x")]),
             (r#""a\\b""#, vec![key("a\\b")]),
+            (
+                r#""a\nb\tc\x1b\u2028\U000e0041""#,
+                vec![key("a\nb\tc\x1b\u{2028}\u{e0041}")],
+            ),
+            (r#""a\wb\x1""#, vec![key("a\\wb\\x1")]),
             (r#"a."[0]""#, vec![key("a"), key("[0]")]),
             (r#""""#, vec![key("")]),
             (r#""/pets"./x"#, vec![key("/pets"), key("/x")]),

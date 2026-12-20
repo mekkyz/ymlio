@@ -11,7 +11,7 @@ use crate::lines::{
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, edit};
-use crate::text::{Span, break_length, excerpt};
+use crate::text::{Span, break_length, excerpt, on_one_line};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{independent_tag, parse_plain};
 use std::borrow::Cow;
@@ -1055,7 +1055,8 @@ pub(crate) fn steps_in_words(count: usize) -> String {
 /// A list of names for a message.
 pub(crate) fn short_list(names: &[String]) -> String {
     const MOST_SHOWN: usize = 8;
-    let shown = names.iter().take(MOST_SHOWN).cloned().collect::<Vec<_>>().join(", ");
+    let shown = names.iter().take(MOST_SHOWN).map(|name| on_one_line(name));
+    let shown = shown.collect::<Vec<_>>().join(", ");
     if names.len() > MOST_SHOWN {
         format!("{shown} and {} more", names.len() - MOST_SHOWN)
     } else {

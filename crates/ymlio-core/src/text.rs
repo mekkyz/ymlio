@@ -165,6 +165,22 @@ pub fn visible(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// A text with an escape for everything that could change the terminal or start a new line, for a name in a message.
+pub fn on_one_line(text: &str) -> Cow<'_, str> {
+    if !text.contains(is_dangerous) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len() + 8);
+    for character in text.chars() {
+        if is_dangerous(character) {
+            push_escape(&mut shown, character);
+        } else {
+            shown.push(character);
+        }
+    }
+    Cow::Owned(shown)
+}
+
 /// The beginning of a text in quotes and on one line, for a message.
 pub fn excerpt(text: &str) -> String {
     const LONGEST: usize = 30;
