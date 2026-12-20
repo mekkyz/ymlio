@@ -9,10 +9,7 @@ mod system;
 
 #[cfg(all(test, unix))]
 pub(crate) use system::tests::WITHOUT_LINKS;
-pub(crate) use system::{
-    Folder, check_writable, create_private_file, create_private_folder, has_same_owner, is_in_the_way, is_mine,
-    set_owner_and_mode,
-};
+pub(crate) use system::{Folder, check_writable, has_same_owner, is_in_the_way, set_owner_and_mode};
 
 /// What has a name, without following a link.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

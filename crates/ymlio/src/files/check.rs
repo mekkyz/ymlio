@@ -1,7 +1,6 @@
 //! Everything that can be known about a plan before the first write.
 
 use super::folder::{self, Folder, Found, Kind};
-use super::journal::Fingerprint;
 use super::name::{clean, folded, parents, shown};
 use super::{Action, Expected, Outcome, Planned, Problems, Written, explain};
 use std::collections::{BTreeMap, BTreeSet};
@@ -289,7 +288,6 @@ impl Entry {
         match (&self.what, &self.expected) {
             (What::Nothing, _) => Ok(Action::Unchanged),
             (_, Expected::Content(_)) => Err(changed(place, "removed")),
-            (_, Expected::Print(Some(_))) => Err(changed_since(place, "removed")),
             _ => Ok(Action::Create),
         }
     }
@@ -331,10 +329,6 @@ impl Entry {
         }
         match &self.expected {
             Expected::Content(expected) if *expected != content => return Err(changed(place, "changed")),
-            Expected::Print(None) => return Err(changed_since(place, "created")),
-            Expected::Print(Some(print)) if *print != Fingerprint::of(&content) => {
-                return Err(changed_since(place, "changed"));
-            }
             Expected::Anything if !force => {
                 let message = format!("{place} exists already with other content");
                 return Err(Problem::new("exists", message, "use --force to overwrite it"));
@@ -371,12 +365,6 @@ pub(super) fn changed(place: &str, what: &str) -> Problem {
         format!("{place} was {what} in the meantime"),
         "look at it and run the command again",
     )
-}
-
-/// The same for a write that is taken back.
-fn changed_since(place: &str, what: &str) -> Problem {
-    let hint = "look at it first, or use --force to put the old content back anyway";
-    Problem::new("changed", format!("{place} was {what} after ymlio wrote it"), hint)
 }
 
 /// The name for messages, with the target folder in front.
