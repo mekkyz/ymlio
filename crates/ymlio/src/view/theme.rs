@@ -232,8 +232,17 @@ impl Theme {
         let letter = |colour| readable(colour, background, CONTRAST);
         let colour = |colour| Style::new().fg(show(letter(colour)));
         let bold = |name| colour(name).add_modifier(Modifier::BOLD);
-        let behind = |colour, share| Style::new().bg(show(mix(background, letter(colour), share)));
+        let behind = |colour, share| Style::new().bg(show(mix(background, colour, share)));
         let grey = |share| Style::new().bg(show(mix(background, letters, share)));
+        // 256 colours have no faint red and green, so the letters of a changed line are coloured and not what is behind them
+        let is_exact = depth == Depth::All;
+        let changed = |name, share| if is_exact { behind(name, share) } else { colour(name) };
+        let (old_mark, new_mark, new_line) = if is_exact {
+            (Modifier::BOLD, Modifier::BOLD, Modifier::empty())
+        } else {
+            (Modifier::REVERSED, Modifier::REVERSED | Modifier::BOLD, Modifier::BOLD)
+        };
+        let hit = behind(palette.warning, 0.34).add_modifier(Modifier::BOLD);
         Theme {
             depth,
             base: Style::new(),
@@ -251,11 +260,15 @@ impl Theme {
             chosen: behind(palette.key, 0.24),
             chosen_beside: grey(0.10),
             bar: grey(0.07),
-            hit: behind(palette.warning, 0.34).add_modifier(Modifier::BOLD),
-            old: behind(palette.bad, 0.13),
-            old_words: behind(palette.bad, 0.40).add_modifier(Modifier::BOLD),
-            new: behind(palette.good, 0.13),
-            new_words: behind(palette.good, 0.36).add_modifier(Modifier::BOLD),
+            hit: if is_exact {
+                hit
+            } else {
+                hit.add_modifier(Modifier::UNDERLINED)
+            },
+            old: changed(palette.bad, 0.13),
+            old_words: changed(palette.bad, 0.40).add_modifier(old_mark),
+            new: changed(palette.good, 0.13).add_modifier(new_line),
+            new_words: changed(palette.good, 0.36).add_modifier(new_mark),
         }
     }
 
@@ -343,6 +356,23 @@ mod tests {
             // the bars at the top and at the bottom must not swallow the faint letters
             let on_bar = contrast(rgb(theme.faint.fg), rgb(theme.bar.bg));
             assert!(on_bar >= wanted - 0.6, "{name}: {on_bar:.2}");
+        }
+    }
+
+    #[test]
+    fn old_and_new_lines_differ_with_any_number_of_colours() {
+        for (_, background) in BACKGROUNDS {
+            for depth in [Depth::Many, Depth::All] {
+                let theme = Theme::mixed(background, if is_dark(background) { DARK.1 } else { LIGHT.1 }, depth);
+                assert!(
+                    theme.old != theme.new && theme.old_words != theme.new_words,
+                    "{background:?} {depth:?}"
+                );
+                assert!(theme.hit != theme.chosen, "{background:?} {depth:?}");
+            }
+        }
+        for theme in [Theme::of_the_terminal(), Theme::without_colours()] {
+            assert!(theme.old != theme.new && theme.old_words != theme.new_words && theme.hit != theme.chosen);
         }
     }
 
