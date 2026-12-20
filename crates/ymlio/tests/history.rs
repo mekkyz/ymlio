@@ -2580,6 +2580,33 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
         notes.starts_with("error: a.yml: there is nothing at nothing: the keys are a, b, and no older version has it"),
         "{notes}"
     );
+    // what only the history knows is said too
+    repository.commit(
+        "Bob",
+        "shared",
+        &[("m.yml", "c: &c {image: x}\nweb: {<<: *c}\nenv: [A=1]\n")],
+    );
+    repository.commit(
+        "Bob",
+        "twice",
+        &[("m.yml", "web: {image: x}\nenv: [A=1]\na: 3\na: 6\n")],
+    );
+    for (path, expected) in [
+        (
+            "web.\"<<\".image",
+            "error: a value that comes through << has a path without it\n\n  tip: did you mean ymlio log m.yml web.image\n",
+        ),
+        ("env.A", "\n\n  tip: did you mean ymlio log m.yml 'env[A=]'\n"),
+    ] {
+        let (code, _, notes) = run(&["m.yml", path]);
+        assert!(code == Some(2) && notes.contains(expected), "{notes}");
+    }
+    let (_, text, _) = run(&["m.yml:3"]);
+    assert!(
+        text.starts_with("m.yml a (key number 1)\n") && text.contains("added  3"),
+        "{text}"
+    );
+    assert!(run(&["m.yml:4"]).1.contains("added  6"));
     // everything in a pipe is whole and on one line
     let long = "x".repeat(300);
     repository.commit("Carol", &long, &[("a.yml", &format!("a: {long}\n"))]);

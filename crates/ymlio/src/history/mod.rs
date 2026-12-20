@@ -399,7 +399,7 @@ fn without_merge_keys(wanted: &[Wanted]) -> Vec<Wanted> {
 
 fn explain_merge_key(path: &str) -> Problem {
     let message = "a value that comes through << has a path without it";
-    Problem::new("no-such-key", message, format!("did you mean {path}"))
+    Problem::new("merge-key", message, format!("did you mean {path}"))
 }
 
 /// The first few names, and how many more there are.
