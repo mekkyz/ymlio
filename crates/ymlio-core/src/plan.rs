@@ -2,7 +2,9 @@
 
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
+use crate::proof::Proof;
 use crate::text::{Place, excerpt};
+use std::collections::{BTreeMap, HashMap};
 
 /// A piece of a text that stands as a text of its own.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -17,6 +19,17 @@ pub struct Part {
     pub text: String,
     /// What is worth knowing about it.
     pub notes: Vec<Note>,
+    /// Shows that it holds the same data and comments as the place where it comes from.
+    pub proof: Proof,
+}
+
+/// How a part that is no YAML stands in the whole text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    /// Its text is below `__RAW`.
+    Raw,
+    /// Its text comes from the file that `__IMPORT` names.
+    Import,
 }
 
 /// One file that would be written.
@@ -26,6 +39,29 @@ pub struct PlannedFile {
     pub name: String,
     /// What it holds.
     pub part: Part,
+    /// `None` for YAML.
+    pub mark: Option<Mark>,
+}
+
+/// A map or a list whose entries become files.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Origin {
+    pub(crate) document: usize,
+    pub(crate) path: Path,
+    pub(crate) keys: Vec<String>,
+    pub(crate) is_list: bool,
+    pub(crate) has_routes: bool,
+}
+
+/// What the way back needs to know about a plan.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Origins {
+    pub(crate) is_by_document: bool,
+    pub(crate) pattern: Option<String>,
+    /// Leads from a folder to the map or the list with its files, an empty name is the target folder itself.
+    pub(crate) folders: BTreeMap<String, Origin>,
+    /// Files that are not YAML are parts here.
+    pub(crate) has_texts: bool,
 }
 
 /// Everything that would be written. Nothing is written yet, so it can be shown, refused or done as a whole.
@@ -33,6 +69,10 @@ pub struct PlannedFile {
 pub struct Plan {
     files: Vec<PlannedFile>,
     folders: Vec<String>,
+    notes: Vec<Note>,
+    /// All names in small letters, to find two that are the same.
+    names: HashMap<String, String>,
+    origins: Origins,
 }
 
 impl Plan {
@@ -46,37 +86,51 @@ impl Plan {
         &self.folders
     }
 
-    /// The notes of all files.
+    /// The notes of all files, and the ones about comments without a place.
     pub fn notes(&self) -> impl Iterator<Item = &Note> {
-        self.files.iter().flat_map(|file| &file.part.notes)
+        self.files.iter().flat_map(|file| &file.part.notes).chain(&self.notes)
     }
 
-    /// Adds a file. Two names that some systems take for the same file are refused.
+    /// Where each folder comes from.
+    pub(crate) fn origins(&self) -> &Origins {
+        &self.origins
+    }
+
+    pub(crate) fn set_origins(&mut self, origins: Origins) {
+        self.origins = origins;
+    }
+
+    pub(crate) fn add_note(&mut self, note: Note) {
+        self.notes.push(note);
+    }
+
+    /// Adds a file with YAML. Two names that some systems take for the same file are refused.
     pub fn add_file(&mut self, name: impl Into<String>, part: Part) -> Result<()> {
-        let name = name.into();
-        self.check_is_new(&name).map_err(|problem| problem.at(part.place))?;
-        self.files.push(PlannedFile { name, part });
+        self.add_part(name.into(), part, None)
+    }
+
+    pub(crate) fn add_part(&mut self, name: String, part: Part, mark: Option<Mark>) -> Result<()> {
+        self.add_name(&name).map_err(|problem| problem.at(part.place))?;
+        self.files.push(PlannedFile { name, part, mark });
         Ok(())
     }
 
     /// Adds a folder that stays empty.
     pub fn add_folder(&mut self, name: impl Into<String>) -> Result<()> {
         let name = name.into();
-        self.check_is_new(&name)?;
+        self.add_name(&name)?;
         self.folders.push(name);
         Ok(())
     }
 
-    fn check_is_new(&self, name: &str) -> Result<()> {
-        let small = name.to_lowercase();
-        let mut names = self.files.iter().map(|file| &file.name).chain(&self.folders);
-        let Some(other) = names.find(|other| other.to_lowercase() == small) else {
+    fn add_name(&mut self, name: &str) -> Result<()> {
+        let Some(other) = self.names.insert(name.to_lowercase(), name.to_string()) else {
             return Ok(());
         };
         let message = if other == name {
             format!("two parts would become the same file {}", excerpt(name))
         } else {
-            let (name, other) = (excerpt(name), excerpt(other));
+            let (name, other) = (excerpt(name), excerpt(&other));
             format!("{name} and {other} are the same file on Windows and macOS")
         };
         Err(Problem::new(
@@ -104,6 +158,7 @@ mod tests {
             place,
             text: text.into(),
             notes,
+            proof: Proof::same(&crate::parse("a"), &crate::parse("a")).unwrap(),
         }
     }
 

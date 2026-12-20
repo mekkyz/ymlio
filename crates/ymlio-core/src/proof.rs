@@ -1,5 +1,6 @@
 //! The comparison of two texts before one of them may be written.
 
+use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::text::excerpt;
@@ -43,6 +44,34 @@ impl Proof {
         })
     }
 
+    /// Asks the second parser about texts that were compared with what they should hold.
+    pub(crate) fn of(checked: Checked, texts: &[&Tree]) -> Result<Proof> {
+        let mut second_opinion = SecondOpinion::Agrees;
+        for tree in texts {
+            second_opinion = second_opinion.and(second_opinion::ask(tree)?);
+        }
+        Ok(Proof {
+            nodes: checked.nodes,
+            comments: checked.comments,
+            second_opinion,
+        })
+    }
+
+    /// A comparison with a text that the second parser knows already.
+    pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
+        Proof {
+            nodes: checked.nodes,
+            comments: checked.comments,
+            second_opinion,
+        }
+    }
+
+    /// Asks the second parser about one more text.
+    pub(crate) fn with(self, tree: &Tree) -> Result<Proof> {
+        let second_opinion = self.second_opinion.and(second_opinion::ask(tree)?);
+        Ok(Proof { second_opinion, ..self })
+    }
+
     /// How many nodes were compared.
     pub fn nodes(&self) -> usize {
         self.nodes
@@ -69,7 +98,7 @@ impl Proof {
     }
 }
 
-const MISTAKE: &str = "nothing was written, this is a mistake in ymlio, please report it";
+pub(crate) const MISTAKE: &str = "nothing was written, this is a mistake in ymlio, please report it";
 
 /// Compares two values with everything in them and returns the number of nodes: kinds, tags, values, order, names of
 /// anchors and aliases, and what programs with YAML 1.1 and 1.2 read. How a value is written may be different.
@@ -81,7 +110,7 @@ pub fn same_value(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Resu
             (None, None) => return Ok(count),
             (Some(Visit::Enter(old)), Some(Visit::Enter(new))) => {
                 count += 1;
-                if let Some(message) = difference(before, old, after, new) {
+                if let Some(message) = difference(before, old, after, new, false) {
                     return Err(other_data(before, old, message));
                 }
             }
@@ -98,7 +127,8 @@ fn other_data(before: &Tree, id: NodeId, message: String) -> Problem {
     Problem::new("other-data", message, MISTAKE).at(before.place(before.node(id).span.start))
 }
 
-fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Option<String> {
+/// What is different between two nodes, without looking at what is in them. A copy has no anchor.
+pub(crate) fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId, is_copy: bool) -> Option<String> {
     let (old_node, new_node) = (before.node(old), after.node(new));
     if old_node.kind != new_node.kind {
         return Some(format!("{} becomes {}", before.describe(old), after.describe(new)));
@@ -126,8 +156,9 @@ fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Option<S
             excerpt(&old_value)
         ));
     }
-    if before.anchor(old) != after.anchor(new) {
-        let [old, new] = [before.anchor(old), after.anchor(new)].map(|name| excerpt(name.unwrap_or_default()));
+    let anchor = before.anchor(old).filter(|_| !is_copy);
+    if anchor != after.anchor(new) {
+        let [old, new] = [anchor, after.anchor(new)].map(|name| excerpt(name.unwrap_or_default()));
         return Some(format!("the anchor changes from {old} to {new}"));
     }
     (old_node.has_action != new_node.has_action).then(|| "an action of the template moves".into())
