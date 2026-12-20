@@ -62,6 +62,15 @@ pub(crate) fn line_start_of_text(text: &str, at: usize) -> usize {
 
 pub(crate) const BYTE_ORDER_MARK: &str = "\u{FEFF}";
 
+/// The start of a text behind its byte order mark.
+pub(crate) fn text_start(text: &str) -> usize {
+    if text.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK.len()
+    } else {
+        0
+    }
+}
+
 /// All lines with their line breaks.
 pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut at = 0;
@@ -183,6 +192,10 @@ mod tests {
         assert_eq!(with_breaks(text, "\n"), "a\n\nb \n\t c");
         assert_eq!(lines("").count(), 0);
         assert_eq!(line_start_of_text("\u{FEFF}a: 1", 4), 3);
+        assert_eq!(
+            (text_start("\u{FEFF}a"), text_start("|\n  x"), text_start("")),
+            (3, 0, 0)
+        );
     }
 
     #[test]

@@ -146,8 +146,12 @@ impl<'t> Places<'t> {
     }
 
     /// The lines of a whole document with all its comments, without the `---` if nothing needs it.
-    pub(crate) fn pieces_of_document(&self, document: usize) -> Pieces<'t> {
-        let region = self.region(document);
+    /// With `is_for_value`, the lines with `%` are left out too.
+    pub(crate) fn pieces_of_document(&self, document: usize, is_for_value: bool) -> Pieces<'t> {
+        let mut region = self.region(document);
+        if is_for_value {
+            region.content_start = self.after_start_mark(document);
+        }
         let mut pieces = Pieces::default();
         let (mut start, end) = (region.content_start, region.content_end);
         self.add_comments(&mut pieces, region.span.start as usize, start, 0);
@@ -163,7 +167,7 @@ impl<'t> Places<'t> {
             .filter(|root| !self.is_absent(*root))
             .map(|root| self.end(root));
         let last = comments.last().map(|comment| comment.span.end as usize).max(value_end);
-        let has_directives = self.has_directives(document);
+        let has_directives = self.has_directives(document) && !is_for_value;
         let last = last.or(has_directives.then_some(end)).unwrap_or(start);
         while start < last && !has_directives && is_blank_line(self.text, start) {
             start = next_line(self.text, start);
@@ -512,11 +516,20 @@ impl<'p, 't> Cutter<'p, 't> {
 
     /// A whole document with its comments.
     pub(crate) fn document(&mut self, number: usize) -> Result<Cut<'t>> {
+        self.document_in(number, false)
+    }
+
+    /// The value of a document with its comments, in a form that can stand inside of another text.
+    pub(crate) fn value_of_document(&mut self, number: usize) -> Result<Cut<'t>> {
+        self.document_in(number, true)
+    }
+
+    fn document_in(&mut self, number: usize, is_for_value: bool) -> Result<Cut<'t>> {
         let places = self.places;
         let region = places.region(number).span;
         let comments = places.comments_between(region.start as usize, region.end as usize);
         let root = places.root(number).filter(|root| !places.is_absent(*root));
-        self.part(places.pieces_of_document(number), root, comments)
+        self.part(places.pieces_of_document(number, is_for_value), root, comments)
     }
 
     /// The value at a path with its comments, the whole document for an empty path.

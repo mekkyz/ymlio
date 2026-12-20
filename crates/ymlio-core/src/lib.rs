@@ -8,6 +8,7 @@
 
 mod anchors;
 mod change;
+mod combine;
 mod cut;
 mod delete;
 mod edit_text;
@@ -35,6 +36,7 @@ mod write;
 
 pub use anchors::Anchors;
 pub use change::{Action, Change, Changed, Edit, apply};
+pub use combine::{File, combine, combine_documents, extend};
 pub use cut::Shown;
 pub use delete::delete_order;
 pub use editor::{Editor, ReadAs, SetOptions};

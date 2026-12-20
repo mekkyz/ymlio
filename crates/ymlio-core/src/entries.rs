@@ -1,6 +1,6 @@
 //! The entries of maps and lists with everything that belongs to them: marks, comments and the lines around.
 
-use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, line_start_of_text, slice};
+use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, line_start_of_text, slice, text_start};
 use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
@@ -274,7 +274,7 @@ impl<'text> Places<'text> {
     pub(crate) fn region(&self, number: usize) -> Region {
         let documents = self.tree.documents();
         let Some(document) = documents.get(number) else {
-            let whole = Span::new(line_start_of_text(self.text, self.text.len().min(3)), self.text.len());
+            let whole = Span::new(text_start(self.text), self.text.len());
             return Region {
                 span: whole,
                 content_start: whole.start as usize,
@@ -286,7 +286,7 @@ impl<'text> Places<'text> {
                 return self.text.len();
             };
             let Some(previous) = number.checked_sub(1).and_then(|number| documents.get(number)) else {
-                return line_start_of_text(self.text, self.text.len().min(3));
+                return text_start(self.text);
             };
             if !previous.has_end_mark {
                 return next.span.start as usize;
@@ -312,6 +312,24 @@ impl<'text> Places<'text> {
             content_start,
             content_end,
         }
+    }
+
+    /// The place after the `---` of a document, or its start without one.
+    pub(crate) fn after_start_mark(&self, number: usize) -> usize {
+        let region = self.region(number);
+        let Some(document) = self
+            .tree
+            .documents()
+            .get(number)
+            .filter(|document| document.has_start_mark)
+        else {
+            return region.span.start as usize;
+        };
+        let tokens = self.tree.tokens();
+        let first = tokens.partition_point(|token| token.span.start < document.span.start);
+        let mut rest = tokens.get(first..).unwrap_or_default().iter();
+        rest.find(|token| token.kind == TokenKind::DocumentStart)
+            .map_or(region.content_start, |token| token.span.end as usize)
     }
 
     /// The start of the `...` after a document.
