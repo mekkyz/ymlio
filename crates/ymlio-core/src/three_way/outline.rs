@@ -82,17 +82,19 @@ impl Region {
             end,
         })
     }
+}
 
-    /// An element as it would be written at the left border.
-    pub(super) fn normal<'a>(&self, source: &Source<'a>, element: &Element) -> Cow<'a, str> {
-        let text = slice(source.text, element.start, element.end);
-        if element.entry.is_none() {
+impl Element {
+    /// The text without so many columns at the start of each line.
+    pub(super) fn normal<'a>(&self, source: &Source<'a>, margin: usize) -> Cow<'a, str> {
+        let text = slice(source.text, self.start, self.end);
+        if self.entry.is_none() {
             return Cow::Borrowed(text.trim());
         }
-        if self.column == 0 {
+        if margin == 0 {
             Cow::Borrowed(text)
         } else {
-            Cow::Owned(move_left(text, self.column, false))
+            Cow::Owned(move_left(text, margin, false))
         }
     }
 }
@@ -158,7 +160,7 @@ mod tests {
         let source = Source::new(&tree, &mut Meanings::default());
         let region = Region::new(&source, source.roots()[0], 0, text.len())?;
         let name = |element: &Element| if element.entry.is_some() { "= " } else { "- " };
-        let show = |element: &Element| format!("{}{}", name(element), &text[element.start..element.end]);
+        let show = |element: &Element| format!("{}{}", name(element), slice(text, element.start, element.end));
         Some(region.elements.iter().map(show).collect())
     }
 

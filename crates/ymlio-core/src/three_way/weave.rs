@@ -1,9 +1,9 @@
 //! Puts the result together, entry by entry: what one side changed comes from there, and what both changed at the same
 //! place is a conflict.
 
-use super::align::{Name, fill, in_order, pair_items, pair_once};
+use super::align::{Identity, fill, in_order, pair_items, pair_once};
 use super::outline::{Element, Region, content_end};
-use super::proof::DEEPEST;
+use super::proof::{DEEPEST, is_right_sum};
 use super::side::{Key, Side, Source, Three};
 use super::steps::{Pairs, Step, divide, steps};
 use super::writer::{Piece, Writer};
@@ -52,6 +52,8 @@ impl Unit {
 struct Place<'p, 'a> {
     source: &'p Source<'a>,
     region: &'p Region,
+    /// What has to go from each line before it is compared. Nothing if all three texts have the same columns.
+    margin: usize,
 }
 
 impl<'a> Place<'_, 'a> {
@@ -67,7 +69,7 @@ impl<'a> Place<'_, 'a> {
     fn normal(&self, range: Range<usize>, counts_empty: bool) -> Vec<(bool, Cow<'a, str>)> {
         let elements = self.elements(range).iter();
         elements
-            .map(|element| (element.entry.is_some(), self.region.normal(self.source, element)))
+            .map(|element| (element.entry.is_some(), element.normal(self.source, self.margin)))
             .filter(|(_, text)| counts_empty || !text.is_empty())
             .collect()
     }
@@ -143,9 +145,12 @@ impl<'s, 'a> Weaver<'s, 'a> {
     where
         's: 'p,
     {
-        self.sources
-            .zip(regions)
-            .map(|(source, region)| Place { source, region })
+        let is_same = regions.map(|region| region.column).are_same();
+        self.sources.zip(regions).map(|(source, region)| Place {
+            source,
+            region,
+            margin: if is_same { 0 } else { region.column },
+        })
     }
 
     /// Merges everything in three maps or three lists.
@@ -214,15 +219,15 @@ impl<'s, 'a> Weaver<'s, 'a> {
             with_lines(places.base, other, pairs.into_iter().filter_map(place).collect())
         };
         let (ours, theirs) = (pairs(Side::Ours), pairs(Side::Theirs));
-        let mut chosen = Chosen::default();
+        let mut gaps: Three<Vec<Identity>> = Three::default();
+        let mut written = Vec::new();
+        let names = |place: Place, range: Range<usize>| -> Vec<Identity> {
+            let entries = place.elements(range).iter().filter_map(|element| element.entry);
+            entries.map(|entry| place.source.identity(entry.value)).collect()
+        };
         for step in steps(places.map(|place| place.region.elements.len()), &ours, &theirs) {
             let gap = match step {
                 Step::Same(place) => {
-                    let names = places.zip(place).map(|(place, index)| self.identity(place, index));
-                    // an item that both changed is new, if it has no name
-                    if let Some(side) = names.decide() {
-                        chosen.add(names.of(side));
-                    }
                     self.same(regions, place, column, writer, depth)?;
                     continue;
                 }
@@ -231,35 +236,26 @@ impl<'s, 'a> Weaver<'s, 'a> {
             for part in divide(&gap, &ours, &theirs) {
                 match decide(&places, &part) {
                     Some(side) => {
-                        let range = part.of(side);
-                        let place = places.of(side);
-                        range.clone().for_each(|index| chosen.add(self.identity(place, index)));
-                        self.take(place, range, column, writer)?;
+                        let found = places.zip(part.clone()).map(|(place, range)| names(place, range));
+                        gaps.base.extend(found.base);
+                        gaps.ours.extend(found.ours);
+                        gaps.theirs.extend(found.theirs);
+                        written.extend(names(places.of(side), part.clone().of(side)));
+                        self.take(places.of(side), part.of(side), column, writer)?;
                     }
                     None => self.conflict(places, part, column, writer)?,
                 }
             }
         }
-        // both sides can have added the same item at different places
-        let most = |place: Place| {
-            let mut numbers = Chosen::default();
-            (0..place.region.elements.len()).for_each(|index| numbers.add(self.identity(place, index)));
-            numbers
+        // both sides can have added the same item at different places, or one moved what the other one removed
+        let number = |names: &[Identity], name: &Identity| names.iter().filter(|other| *other == name).count();
+        let all: HashSet<&Identity> = gaps.as_ref().into_iter().flatten().collect();
+        let is_right = |name: &&Identity| {
+            let numbers = gaps.as_ref().map(|names| number(names, name));
+            let after = number(&written, name);
+            is_right_sum(numbers, after) && (after < 2 || after <= numbers.ours.max(numbers.theirs))
         };
-        let (ours, theirs) = (most(places.ours), most(places.theirs));
-        let is_doubled = chosen
-            .0
-            .iter()
-            .any(|(item, number)| *number > 1 && ours.number(item).max(theirs.number(item)) < *number);
-        if is_doubled { Err(Unclear) } else { Ok(()) }
-    }
-
-    fn identity(&self, place: Place, index: usize) -> Option<Identity> {
-        let item = place.region.elements.get(index)?.entry?.value;
-        Some(match place.source.name(item) {
-            Some(name) => Identity::Name(name),
-            None => Identity::Meaning(place.source.meaning(item)),
-        })
+        if all.iter().all(is_right) { Ok(()) } else { Err(Unclear) }
     }
 
     /// Takes some elements as one side has them.
@@ -348,7 +344,7 @@ impl<'s, 'a> Weaver<'s, 'a> {
         let places = self.places(regions);
         let normal = places
             .zip(elements)
-            .map(|(place, element)| place.region.normal(place.source, &element));
+            .map(|(place, element)| element.normal(place.source, place.margin));
         if let Some(side) = normal.decide() {
             let index = index.of(side);
             return self.take(places.of(side), index..index + 1, column, writer);
@@ -847,28 +843,6 @@ fn has_same_new_key(keys: &Three<Vec<Option<Key>>>, ours: &Pairs, theirs: &Pairs
     let (ours, theirs) = (places(&keys.ours, ours, theirs), places(&keys.theirs, theirs, ours));
     ours.iter()
         .any(|(key, before)| theirs.get(key).is_some_and(|other| other != before))
-}
-
-/// How often each item was written.
-#[derive(Default)]
-struct Chosen(HashMap<Identity, usize>);
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Identity {
-    Name(Name),
-    Meaning(usize),
-}
-
-impl Chosen {
-    fn add(&mut self, item: Option<Identity>) {
-        if let Some(item) = item {
-            *self.0.entry(item).or_insert(0) += 1;
-        }
-    }
-
-    fn number(&self, item: &Identity) -> usize {
-        self.0.get(item).copied().unwrap_or(0)
-    }
 }
 
 /// The side that changed something in these elements. Empty lines only count if nothing else is different.
