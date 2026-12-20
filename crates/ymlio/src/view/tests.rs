@@ -341,6 +341,27 @@ fn a_long_line_can_be_read_to_its_end() {
 }
 
 #[test]
+fn a_huge_line_with_thousands_of_matches_is_drawn_at_once() {
+    let text = format!("a: \"{}\"\nb: [{}]\n", "x ".repeat(100_000), "no, ".repeat(5_000));
+    let mut player = Player::new(&text);
+    let start = std::time::Instant::now();
+    player
+        .press("/x<enter><tab>")
+        .has("a: \"x x x")
+        .press("jG")
+        .has("no, no");
+    for _ in 0..30 {
+        player.press("<right>");
+    }
+    // without care it takes hours
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
 fn an_alias_leads_to_its_anchor() {
     let mut player = Player::new(SHOP);
     player
