@@ -234,3 +234,37 @@ fn every_pair_of_texts_can_be_compared() {
         }
     }
 }
+
+/// Every repair is tried: it can be read, another parser reads it in the same way, and its places are in the old text.
+#[test]
+fn every_repair_of_a_random_text_holds_its_promise() {
+    let mut numbers = Numbers(11);
+    let mut count = 0;
+    for _ in 0..150 {
+        let mut text = String::new();
+        for _ in 0..numbers.below(24) {
+            text.push_str(numbers.pick(WORDS));
+            text.push_str(numbers.pick(JOINTS));
+        }
+        let repairs = parse(&text).repairs();
+        assert!(repairs.len() <= 3);
+        for repair in repairs {
+            count += 1;
+            let tree = parse(&repair.text);
+            assert!(tree.problems().is_empty() && repair.text != text, "{text:?}");
+            assert!(
+                tree.is_template() || ymlio_core::second_opinion::ask(&tree).is_ok(),
+                "{text:?}"
+            );
+            assert!(!repair.causes.is_empty() && repair.causes.len() <= 5);
+            for cause in &repair.causes {
+                let place = cause.place.unwrap();
+                assert!(
+                    text.is_char_boundary(place.offset) && place.offset <= text.len(),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+    assert!(count > 80, "{count}");
+}
