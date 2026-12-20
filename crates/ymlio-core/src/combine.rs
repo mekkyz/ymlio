@@ -5,7 +5,7 @@ use crate::cut::Cutter;
 use crate::editor::{adapted_breaks, common_break, entry_text};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
-use crate::lines::{move_right, next_line, slice};
+use crate::lines::{lines, move_right, next_line, slice};
 use crate::names::{clean, key_for};
 use crate::parser::parse;
 use crate::path::{Path, Step};
@@ -96,6 +96,10 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     let mut added = Vec::new();
     for file in files {
         let new = work.entry(file).map_err(|problem| in_file(file, problem))?;
+        let above: Option<&Added> = added.last();
+        if above.is_some_and(|above| ends_at_key_column(&above.written, column)) {
+            text.push_str(newline);
+        }
         text.push_str(&new.written);
         added.push(new);
     }
@@ -128,6 +132,14 @@ fn ends_with_comment(base: &Places, column: usize) -> bool {
         last.is_some_and(|comment| base.has_blank_line(comment.span.end as usize, base.text.len()));
     !is_followed_by_gap
         && last.is_some_and(|comment| comment.has_own_line && base.column(comment.span.start as usize) <= column)
+}
+
+/// True if an entry ends with a comment in the column of the keys. Block text cannot have one further right.
+fn ends_at_key_column(written: &str, column: usize) -> bool {
+    lines(written).last().is_some_and(|line| {
+        let comment = line.trim_start_matches(' ');
+        comment.starts_with('#') && line.len() - comment.len() <= column
+    })
 }
 
 pub(crate) fn in_file(file: &File, problem: Problem) -> Problem {
@@ -768,6 +780,27 @@ mod tests {
         ] {
             let problem = extend(existing, &file).unwrap_err().to_string();
             assert!(problem.contains(expected), "{existing:?}: {problem}");
+        }
+    }
+
+    #[test]
+    fn the_last_comment_of_a_file_stays_with_it() {
+        let next = File::yaml("b.yml", "x: 1\n");
+        for (text, expected) in [
+            (">\n folded\n# end\n", "a.yml: >\n folded\n# end\n\nb.yml:\n  x: 1\n"),
+            (
+                ">\n folded\n# end\n\n\n",
+                "a.yml: >\n folded\n# end\n\nb.yml:\n  x: 1\n",
+            ),
+            ("|\n  # text\n", "a.yml: |\n  # text\nb.yml:\n  x: 1\n"),
+            ("a: 1\n# end\n", "a.yml:\n  a: 1\n  # end\nb.yml:\n  x: 1\n"),
+        ] {
+            let combined = combine(&[File::yaml("a.yml", text), next.clone()]).unwrap().text;
+            assert_eq!(combined, expected, "{text:?}");
+            let tree = parse(&combined);
+            let plan = tree.plan_split(&crate::SplitOptions::default()).unwrap();
+            let parts: Vec<_> = plan.files().iter().map(|file| file.part.text.trim_end()).collect();
+            assert_eq!(parts, [text.trim_end(), "x: 1"], "{text:?}");
         }
     }
 
