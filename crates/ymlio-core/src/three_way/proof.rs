@@ -1014,10 +1014,13 @@ impl<'a> Merge<'a> {
         };
         let [ours, theirs] = known.each_ref().map(|owners| number(owners));
         let base = owners(self.sources.base);
-        // if their number is right, one can stand above only one of two new entries
-        let total = |owners: &[Owner<'a>]| count(owners.iter().map(|owner| owner.comment));
-        let totals = Three::new(total(&base), total(&known[0]), total(&known[1]));
-        let total = total(&after);
+        // if the number of this comment is right, it can stand above only one of two new entries
+        let total = |source: &Source<'a>| {
+            let comments = source.places.comments.iter().filter(|comment| comment.has_own_line);
+            count(comments.map(|comment| source.places.comment_text(comment)))
+        };
+        let totals = self.sources.map(total);
+        let total = total(self.after);
         let is_exact = |comment: &str| {
             let numbers = totals.as_ref().map(|all| all.get(comment).copied().unwrap_or(0));
             total.get(comment).copied().unwrap_or(0) + numbers.base == numbers.ours + numbers.theirs
@@ -1038,19 +1041,23 @@ impl<'a> Merge<'a> {
             if here >= least {
                 continue;
             }
-            let has_other_name = known.iter().enumerate().any(|(side, owners)| {
-                let mut same = owners
+            // the entry is gone, or it has another name now
+            let mut is_explained = |side: usize, owner: &Owner| {
+                let Some(value) = partner(side, owner.value) else {
+                    return true;
+                };
+                let mut others = after
+                    .iter()
+                    .filter(|other| other.comment == pair.0 && other.name != pair.1);
+                others.any(|other| other.value == value)
+            };
+            let explained = known.iter().enumerate().map(|(side, owners)| {
+                let same = owners
                     .iter()
                     .filter(|owner| owner.comment == pair.0 && owner.name == pair.1);
-                same.any(|owner| {
-                    let value = partner(side, owner.value);
-                    let mut others = after
-                        .iter()
-                        .filter(|other| other.comment == pair.0 && other.name != pair.1);
-                    value.is_some_and(|value| others.any(|other| other.value == value))
-                })
+                same.filter(|owner| is_explained(side, owner)).count()
             });
-            if !has_other_name {
+            if here + explained.max().unwrap_or(0) < least {
                 return Err(wrong(format!(
                     "the comment {} would not be above its entry",
                     excerpt(pair.0)

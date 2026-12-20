@@ -256,6 +256,26 @@ fn both_can_add_an_entry_below_the_same_comment() {
 }
 
 #[test]
+fn a_comment_stays_if_its_entry_goes() {
+    is_clean(
+        "a: 1\n# old text\n# b: 1\n# on c\nc: 1\n\nd: 1\n",
+        "a: 1\n# old text\n# b: 1\n\nd: 1\n",
+        "a: 1\n# new text\n# b: 1\n# on c\nc: 1\n\nd: 1\n",
+        "a: 1\n# new text\n# b: 1\n\nd: 1\n",
+        false,
+    );
+    // both add an entry below the same block of comments, where there was none before
+    let base = "a:\n  b: 1\n  # about x\n  # x: 1\n\nz: 1\n";
+    let with = |name: &str| base.replace("# x: 1\n", &format!("# x: 1\n  # on {name}\n  {name}: 1\n"));
+    let merged = merge(base, &with("m"), &with("n"));
+    assert!(!merged.has_conflicts(), "{}", text(&merged));
+    assert_eq!(
+        text(&merged),
+        base.replace("# x: 1\n", "# x: 1\n  # on m\n  m: 1\n  # on n\n  n: 1\n")
+    );
+}
+
+#[test]
 fn a_moved_entry_with_a_new_name_goes_to_its_new_place() {
     is_clean("a: 1\nb: 2\n", "x: 1\nb: 2\n", "b: 2\na: 1\n", "b: 2\nx: 1\n", false);
     is_clean(
