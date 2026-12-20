@@ -592,6 +592,34 @@ fn a_part_is_edited_in_its_place() {
 }
 
 #[test]
+fn the_editor_gets_a_part_or_the_whole_broken_file() {
+    let mut player = Player::new(SHOP);
+    player.view.surface.editor = |text| Ok(text.replace("8443:443", "8444:443"));
+    player.press("/web ports<enter>e").has("services.web.ports is changed");
+    assert_eq!(player.text(), SHOP.replace("8443:443", "8444:443"));
+    // what does not fit is kept, and the next try starts with it
+    player.view.surface.editor = |text| Ok(if text == "[\n" { "[1]\n" } else { "[\n" }.into());
+    player
+        .press("e")
+        .has("this does not fit")
+        .press("x")
+        .has("this does not fit")
+        .press("<esc>")
+        .has("nothing changed");
+    player.press("ee").has("services.web.ports is changed").has("ports  1");
+    player.view.surface.editor = |_| Err(Problem::new("editor", "vi ended with an error", ""));
+    player.press("e").has("vi ended with an error");
+    let parts = player.view.surface.edited.iter().map(|(text, _)| text.as_str());
+    let ports = "- \"8080:80\"\n- \"8444:443\"\n";
+    assert_eq!(parts.skip(1).collect::<Vec<_>>(), [ports, ports, "[\n", "[1]\n"]);
+
+    let mut player = Player::new("a: 1\nb: \"x\n");
+    player.view.surface.editor = |text| Ok(text.replace("\"x", "\"x\""));
+    player.press("e").has("the file can be read");
+    assert_eq!(player.view.surface.edited, [("a: 1\nb: \"x\n".to_string(), 2)]);
+}
+
+#[test]
 fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
     let text = "name: shop\nweb:\n  image: x\n  ports:\n    - \"80:80\n    - 443:443\n";
     let mut player = Player::new(text);
@@ -665,7 +693,7 @@ fn the_code_of_a_template_stays() {
 fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
     let text = "web:\n  image: one\n  port: 80\n  # the second\n  image: two\n";
     let mut player = Player::new(text);
-    player.has("image  twice").has("1 trap").has("p take apart");
+    player.has("image  twice").has("2 traps").has("p take apart");
     player
         .press("w")
         .has("trap 1 of 2: image is in line 5 too, programs take only one of them");

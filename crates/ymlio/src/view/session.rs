@@ -108,6 +108,8 @@ pub(super) struct Session {
     written: Option<usize>,
 
     pub(super) traps: Vec<Trap>,
+    /// The entries with a trap or with a key that is there twice.
+    pub(super) trapped: Vec<EntryId>,
     pub(super) draft: Option<Result<Draft>>,
     pub(super) checked: Option<Box<Outline>>,
     pub(super) why: Option<Box<Why>>,
@@ -147,6 +149,7 @@ impl Session {
             undone: Vec::new(),
             written: Some(0),
             traps: Vec::new(),
+            trapped: Vec::new(),
             draft: None,
             checked: None,
             why: None,
@@ -221,6 +224,7 @@ impl Session {
                 self.waits_for_traps = false;
                 self.outline.mark_double_keys(&double_keys);
                 self.traps = self.traps_of(findings);
+                self.trapped = self.entries_with_traps();
             }
             Answer::Draft(number, draft) if self.waits_for_draft == Some(number) => {
                 self.waits_for_draft = None;
@@ -340,6 +344,7 @@ impl Session {
         (self.checked, self.waits_for_check) = (None, None);
         (self.why, self.why_entry, self.waits_for_why) = (None, None, None);
         self.traps.clear();
+        self.trapped.clear();
         self.waits_for_traps = true;
         self.wait_until(|session| !session.waits_for_traps);
         self.line = self.line.min(self.outline.line_count().saturating_sub(1));
@@ -633,7 +638,7 @@ impl Session {
     }
 
     pub(super) fn go_to_trap(&mut self) {
-        let traps = self.entries_with_traps();
+        let traps = self.trapped.clone();
         self.go_to_next(&traps, true, "trap");
         if let (Some((_, text)), Some(warning)) = (self.message.take(), self.here.and_then(|here| self.warning(here))) {
             self.say(Tone::Warning, format!("{text}: {warning}"));
@@ -642,10 +647,15 @@ impl Session {
         }
     }
 
-    /// The entries with a trap or a key that is there twice.
-    pub(super) fn entries_with_traps(&self) -> Vec<EntryId> {
+    fn entries_with_traps(&self) -> Vec<EntryId> {
         let mut entries: Vec<_> = self.traps.iter().map(|trap| trap.entry).collect();
-        entries.extend((0..self.outline.entries.len()).filter(|id| self.outline.entry(*id).is_double));
+        let double = self
+            .outline
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.is_double);
+        entries.extend(double.map(|(id, _)| id));
         entries.sort_unstable();
         entries.dedup();
         entries
