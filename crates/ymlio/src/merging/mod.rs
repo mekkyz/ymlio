@@ -7,6 +7,7 @@ mod setup;
 pub use setup::{Place as SetupPlace, Report as SetupReport, install, uninstall};
 
 use crate::files::{Options, Problems, read_file, write_file};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use ymlio_core::text::{decode, visible};
 use ymlio_core::three_way::{Labels, Merged, Origin, Way, merge};
@@ -42,8 +43,18 @@ pub struct Answer {
     pub notes: Vec<Note>,
 }
 
+/// The name of standard input.
+const INPUT: &str = "-";
+
 fn read(file: &Path) -> Result<String> {
-    let bytes = read_file(file)?;
+    let bytes = if file == Path::new(INPUT) {
+        let mut bytes = Vec::new();
+        let read = std::io::stdin().lock().read_to_end(&mut bytes);
+        read.map_err(|error| Problem::new("file-access", format!("standard input cannot be read: {error}"), ""))?;
+        bytes
+    } else {
+        read_file(file)?
+    };
     let text = decode(&bytes).map_err(|problem| Problem {
         message: format!("{}: {}", file.display(), problem.message),
         ..problem
@@ -53,10 +64,6 @@ fn read(file: &Path) -> Result<String> {
 
 /// Merges three files and writes the result, if it has a place.
 pub fn merge_files(request: &Request) -> Result<Answer, Problems> {
-    if !request.base.exists() {
-        let message = format!("there is no file {}", request.base.display());
-        return Err(Problem::new("no-base", message, NO_BASE).into());
-    }
     let (base, ours, theirs) = (read(&request.base)?, read(&request.ours)?, read(&request.theirs)?);
     let merged = merge(&base, &ours, &theirs);
     let (our_name, their_name) = (shown(&request.ours), shown(&request.theirs));
@@ -95,11 +102,15 @@ pub fn merge_files(request: &Request) -> Result<Answer, Problems> {
     })
 }
 
-const NO_BASE: &str = "the first file is the version that both others come from, because without it nobody can tell who \
-                       changed what; for a chart you get it with 'helm show values CHART --version OLD', and for a file \
-                       in git with 'git show COMMIT:FILE'";
+/// What helps if the first file is not there.
+pub const NO_BASE: &str = "the first file is the version that both others come from, without it nobody can tell who \
+                           changed what: 'git show COMMIT:FILE' prints an old version, and for a chart 'helm show \
+                           values CHART --version OLD'";
 
 fn shown(file: &Path) -> String {
+    if file == Path::new(INPUT) {
+        return "standard input".into();
+    }
     visible(&file.to_string_lossy()).into_owned()
 }
 

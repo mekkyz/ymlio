@@ -24,14 +24,7 @@ impl Place {
         for part in ["bin", "home", "work"] {
             fs::create_dir_all(folder.join(part)).unwrap();
         }
-        let program = Path::new(env!("CARGO_BIN_EXE_ymlio"))
-            .with_file_name("examples")
-            .join("merge");
-        assert!(
-            program.exists(),
-            "the example merge is only there after 'cargo test' without --test"
-        );
-        std::os::unix::fs::symlink(program, folder.join("bin/ymlio")).unwrap();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ymlio"), folder.join("bin/ymlio")).unwrap();
         let mut path = folder.join("bin").into_os_string();
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
@@ -221,7 +214,7 @@ fn without_a_base_nothing_is_guessed() {
         "{shown}"
     );
     let (code, shown) = place.ymlio("merge o.yml o.yml");
-    assert!(code == 2 && shown.contains("three files"), "{shown}");
+    assert!(code == 2 && shown.contains("THEIRS is missing"), "{shown}");
 }
 
 #[test]

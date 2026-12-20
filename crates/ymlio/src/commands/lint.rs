@@ -1,15 +1,16 @@
 //! `ymlio lint`: values that programs read in another way than people.
 
 use super::{Entry, Group, option};
+use crate::broken::{Broken, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read, shown_name};
-use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_note};
+use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note};
 use crate::search::find_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::Problem;
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
-use ymlio_core::text::visible;
+use ymlio_core::text::{self, visible};
+use ymlio_core::{Problem, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -84,7 +85,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("there are no .yml or .yaml files to look at"));
     }
     let (mut checked, mut templates) = (Vec::new(), 0);
-    let mut excerpts = Vec::new();
+    let (mut excerpts, mut broken) = (Vec::new(), Vec::new());
     for name in &names {
         let content = match read(call, name) {
             Ok(content) => content,
@@ -114,6 +115,12 @@ fn run(call: &Call) -> Result<Answer> {
             ));
             continue;
         }
+        if report.findings.iter().any(|finding| finding.rule == Rule::Syntax) {
+            // there is a finding for each mistake already, this is only the best explanation
+            let is_wanted = broken.len() < MOST_EXPLAINED;
+            let text = text::decode(&content).ok().filter(|_| is_wanted);
+            broken.push(text.and_then(|text| explain(name, &parse(text))));
+        }
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(
                 name,
@@ -131,8 +138,33 @@ fn run(call: &Call) -> Result<Answer> {
     } else {
         print_bytes(excerpts.concat().as_bytes())?;
     }
+    say_explanations(broken);
     Failure::all(failures)?;
     Ok(say_summary(&checked, names.len() - templates))
+}
+
+/// So many broken files are explained, because each one takes a moment.
+const MOST_EXPLAINED: usize = 10;
+
+/// The cause and a possible repair of each broken file, for people.
+fn say_explanations(broken: Vec<Option<Broken>>) {
+    let hidden = broken.len().saturating_sub(MOST_EXPLAINED);
+    for broken in broken.into_iter().flatten() {
+        say(&broken.message);
+        let explained = Failure::from(broken);
+        let lines = explained
+            .messages
+            .iter()
+            .flat_map(|message| message.lines(Ink::for_messages()));
+        lines.for_each(|line| say_line(&line));
+        say("");
+    }
+    if hidden > 0 {
+        let files = plural(hidden, "more broken file");
+        say(format!(
+            "{files} without an explanation here, 'ymlio lint FILE' gives it"
+        ));
+    }
 }
 
 /// Every file only once, sorted by name. What cannot be found is an error at the end, so that the rest is checked.

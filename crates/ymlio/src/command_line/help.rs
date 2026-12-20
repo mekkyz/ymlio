@@ -17,10 +17,21 @@ const TRY: &[&str] = &[
 pub(crate) fn front_page(ink: Ink) -> String {
     let mut page =
         String::from("Takes YAML files apart and puts them together again.\nWhat you do not touch stays as it is.\n\n");
-    let file = ink.paint(Colour::Heading, "ymlio FILE");
-    page.push_str(&format!(
-        "  {file}   look around in a file and change it, with keys or the mouse\n"
-    ));
+    let ways = [
+        (
+            "ymlio FILE",
+            "look around in a file and change it, with keys or the mouse",
+        ),
+        ("ymlio FILE --plain", "the same in questions and answers, line by line"),
+        (
+            "ymlio FILE | grep x",
+            "every path with its value, if no person is there",
+        ),
+    ];
+    for (way, text) in ways {
+        let space = " ".repeat(22_usize.saturating_sub(way.len()));
+        page.push_str(&format!("  {}{space}{text}\n", ink.paint(Colour::Heading, way)));
+    }
     for group in Group::ALL {
         page.push_str(&format!("\n{}\n", ink.paint(Colour::Grey, group.title())));
         let entries = ALL.iter().filter(|entry| entry.group == Some(group));
@@ -40,6 +51,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          The file name - is standard input. Data and messages never mix.\n  \
+         ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
          Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.\n  \
          ymlio COMMAND --help says more about a command.\n",
         ink.paint(Colour::Grey, "Good to know")

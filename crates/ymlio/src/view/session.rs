@@ -14,10 +14,13 @@ use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::suggest::closest;
 use ymlio_core::why::Why;
-use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Result, Step, parse, same_value};
+use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Repair, Result, Step, parse, same_value};
 
 /// From this size on a text takes so long that nobody should wait for what can come later.
 const LONG: usize = if cfg!(test) { 20_000 } else { 300_000 };
+
+/// Up to this size the possible repairs are there at once. For others they come a moment after the first screen.
+const SMALL: usize = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Focus {
@@ -110,6 +113,12 @@ pub(super) struct Session {
     pub(super) traps: Vec<Trap>,
     /// The entries with a trap or with a key that is there twice.
     pub(super) trapped: Vec<EntryId>,
+    /// What to do about a broken text, the best one first.
+    pub(super) repairs: Vec<Repair>,
+    /// What a broken text looks like if it is no YAML.
+    pub(super) looks_like: Option<&'static str>,
+    /// The broken text whose repair was made, and which one it was, so that the next time another one is made.
+    tried: Option<(String, usize)>,
     pub(super) draft: Option<Result<Draft>>,
     pub(super) checked: Option<Box<Outline>>,
     pub(super) why: Option<Box<Why>>,
@@ -121,6 +130,7 @@ pub(super) struct Session {
     waits_for_check: Option<u64>,
     waits_for_why: Option<u64>,
     waits_for_traps: bool,
+    waits_for_repairs: bool,
 
     pub(super) message: Option<(Tone, String)>,
     pub(super) is_changed_outside: bool,
@@ -150,6 +160,9 @@ impl Session {
             written: Some(0),
             traps: Vec::new(),
             trapped: Vec::new(),
+            repairs: Vec::new(),
+            looks_like: None,
+            tried: None,
             draft: None,
             checked: None,
             why: None,
@@ -159,6 +172,7 @@ impl Session {
             waits_for_check: None,
             waits_for_why: None,
             waits_for_traps: false,
+            waits_for_repairs: false,
             message: None,
             is_changed_outside: false,
         };
@@ -226,6 +240,10 @@ impl Session {
                 self.traps = self.traps_of(findings);
                 self.trapped = self.entries_with_traps();
             }
+            Answer::Repairs(words, repairs) => {
+                self.waits_for_repairs = false;
+                (self.looks_like, self.repairs) = (words, repairs);
+            }
             Answer::Draft(number, draft) if self.waits_for_draft == Some(number) => {
                 self.waits_for_draft = None;
                 self.draft = Some(draft);
@@ -247,6 +265,7 @@ impl Session {
     /// Something is still on its way that the screen will show.
     pub(super) fn is_waiting(&self) -> bool {
         self.waits_for_traps
+            || self.waits_for_repairs
             || [self.waits_for_draft, self.waits_for_check, self.waits_for_why]
                 .iter()
                 .any(Option::is_some)
@@ -347,6 +366,11 @@ impl Session {
         self.trapped.clear();
         self.waits_for_traps = true;
         self.wait_until(|session| !session.waits_for_traps);
+        (self.looks_like, self.repairs) = (None, Vec::new());
+        self.waits_for_repairs = self.outline.problem.is_some();
+        if self.outline.text.len() < SMALL {
+            self.wait_until(|session| !session.waits_for_repairs);
+        }
         self.line = self.line.min(self.outline.line_count().saturating_sub(1));
         self.here = self.here.filter(|here| *here < self.outline.entries.len());
         self.found = search::find(&self.outline, &self.words).entries;
@@ -758,6 +782,48 @@ impl Session {
         self.focus = Focus::Text;
         self.go_to_line(self.outline.line_of(at));
         Ok(true)
+    }
+
+    /// The best possible repair in words: the line if it is another one than the line of the mistake, and what to do.
+    pub(super) fn repair_in_words(&self) -> Option<String> {
+        let repair = self.repairs.get(self.next_repair())?;
+        let line = |problem: &Problem| problem.place.map_or(1, |place| place.line);
+        let here = self.outline.problem.as_ref().map(line);
+        let causes = repair.causes.iter().map(|cause| {
+            let place = Some(line(cause)).filter(|line| Some(*line) != here);
+            let place = place.map(|line| format!("line {line}, {}: ", cause.message));
+            format!("{}{}", place.unwrap_or_default(), cause.hint)
+        });
+        Some(causes.collect::<Vec<_>>().join(", then "))
+    }
+
+    /// The repair that was made and taken back is not offered again before all others.
+    fn next_repair(&self) -> usize {
+        let tried = self.tried.as_ref().filter(|(text, _)| *text == self.outline.text);
+        tried.map_or(0, |(_, number)| (number + 1) % self.repairs.len().max(1))
+    }
+
+    /// Makes the possible repair. It is a change like all others, so it can be taken back and is only written with `s`.
+    pub(super) fn repair(&mut self) -> Result<()> {
+        if self.outline.problem.is_none() {
+            self.say(Tone::Information, "the file can be read, there is nothing to repair");
+            return Ok(());
+        }
+        let number = self.next_repair();
+        let (Some(words), Some(repair)) = (self.repair_in_words(), self.repairs.get(number).cloned()) else {
+            let text = match self.looks_like {
+                Some(words) => format!("there is no repair, because this looks like {words}"),
+                None if self.waits_for_repairs => "a repair is still looked for".into(),
+                None => "no repair was found, i opens the place".into(),
+            };
+            self.say(Tone::Information, text);
+            return Ok(());
+        };
+        self.tried = Some((self.outline.text.clone(), number));
+        self.commit_text(repair.text)?;
+        let text = format!("the possible repair is made, look at it, u takes it back: {words}");
+        self.say(Tone::Good, text);
+        Ok(())
     }
 
     fn take_text(&mut self, text: String) -> Result<()> {

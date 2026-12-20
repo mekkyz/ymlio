@@ -640,22 +640,31 @@ impl Page<'_, '_> {
                     format!(", {}", problem.hint)
                 };
                 let text = clean(&format!("{}{hint}", problem.message));
-                self.below(x, y + 1, end, layout.text.end, &text)
+                if let Some(words) = session.looks_like {
+                    let text = format!("this is no YAML, it looks like {words}");
+                    return self.below(x, y + 1, end, layout.text.end, &text, theme.error);
+                }
+                let y = self.below(x, y + 1, end, layout.text.end, &text, theme.error);
+                let Some(words) = session.repair_in_words() else {
+                    return y;
+                };
+                let text = clean(&format!("possible repair, r makes it: {words}"));
+                self.below(x, y, end, layout.text.end, &text, theme.good)
             }
             _ => y + 1,
         }
     }
 
     /// Writes what is wrong below a line.
-    fn below(&mut self, x: u16, mut y: u16, end: u16, right: u16, text: &str) -> u16 {
+    fn below(&mut self, x: u16, mut y: u16, end: u16, right: u16, text: &str, style: Style) -> u16 {
         let room = usize::from(right.saturating_sub(x + 3));
         for (number, piece) in wrap(text, room).into_iter().enumerate() {
             if y >= end {
                 break;
             }
             let start = if number == 0 { "▲ " } else { "  " };
-            let x = self.pen.put(x, y, right, start, self.theme.error);
-            self.pen.put(x, y, right, &piece, self.theme.error);
+            let x = self.pen.put(x, y, right, start, style);
+            self.pen.put(x, y, right, &piece, style);
             y += 1;
         }
         y
@@ -990,6 +999,13 @@ impl Page<'_, '_> {
             Mode::Broken { .. } => vec![
                 Key::letter("e", "edit again"),
                 Key::new("esc", "give up, change nothing", escape),
+            ],
+            _ if session.outline.problem.is_some() && !session.repairs.is_empty() => vec![
+                Key::letter("r", "possible repair"),
+                Key::letter("i", "edit here"),
+                Key::letter("e", "editor"),
+                Key::new("tab", "other side", tab).rank(1),
+                Key::letter("/", "find").rank(2),
             ],
             _ if session.outline.problem.is_some() => vec![
                 Key::letter("i", "repair here"),

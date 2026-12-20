@@ -33,7 +33,7 @@ pub use past::{History, Past, PastChange, PastCommit, PastQuestion};
 pub use theme::Colours;
 
 use session::Session;
-use std::io::{IsTerminal, Read, stdin, stdout};
+use std::io::{Read, stdin, stdout};
 use std::path::{Path, PathBuf};
 use ymlio_core::{Problem, Result, text};
 
@@ -57,8 +57,7 @@ pub struct Options {
 /// True if a person sits in front of a terminal. No terminal, or a build server, means a script, which never gets the view
 /// and no questions either.
 pub fn has_person() -> bool {
-    let is_set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    stdout().is_terminal() && !is_set("CI")
+    crate::output::is_person_reading()
 }
 
 /// Questions and answers are also better for a terminal that can do nothing else. Who always wants them sets `YMLIO_PLAIN`.

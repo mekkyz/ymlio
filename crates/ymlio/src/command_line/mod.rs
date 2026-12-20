@@ -10,6 +10,7 @@ pub(crate) use call::{Call, corrected, shell_word};
 
 use crate::commands::{ALL, Entry, look};
 use crate::failure::{Answer, Failure, Result};
+use crate::view::Options;
 use clap::{ArgAction, Command};
 use std::process::ExitCode;
 
@@ -46,7 +47,7 @@ pub fn run() -> ExitCode {
 
 fn start(arguments: Vec<String>) -> Result<Answer> {
     let Some(first) = arguments.first().cloned() else {
-        return look::without_file();
+        return look::without_file(&Options::default());
     };
     if let Some(entry) = ALL.iter().find(|entry| entry.name == first) {
         return run_entry(entry, arguments);

@@ -18,6 +18,7 @@ add KEY: VALUE adds an entry, in a list add VALUE. delete removes the open entry
 undo takes the last change back, redo makes it again.
 traps lists values that programs read in another way than people.
 apart FOLDER takes the open map apart into files. history reads out the older values.
+repair makes the possible repair of a file that cannot be read.
 changes reads out what is changed. save asks and writes the file. quit ends.
 ";
 const MOST_SHOWN: usize = 30;
@@ -102,7 +103,15 @@ impl Plain<'_> {
                 "The file cannot be read from line {line}: {}. {}",
                 problem.message, problem.hint
             );
-            return self.say(text.trim_end());
+            self.say(text.trim_end())?;
+            if let Some(words) = self.session.looks_like {
+                return self.say(&format!("This is no YAML, it looks like {words}."));
+            }
+            if let Some(words) = self.session.repair_in_words() {
+                let text = format!("Possible repair: {words}. Type repair to make it, nothing is written before save.");
+                return self.say(&text);
+            }
+            return Ok(());
         }
         self.say("Nothing is written before you type save. A closed terminal loses your changes.")
     }
@@ -195,6 +204,18 @@ impl Plain<'_> {
         self.session.message = None;
         match word {
             "" => return Ok(Next::Show),
+            "repair" => {
+                if let Err(problem) = self.session.repair() {
+                    self.session.say_problem(&problem);
+                }
+                self.at = 0;
+                self.say_message()?;
+                return Ok(if self.session.outline.problem.is_none() {
+                    Next::Show
+                } else {
+                    Next::Wait
+                });
+            }
             "q" | "quit" if self.session.is_changed() && rest != "now" => {
                 let text = format!(
                     "{}. Type save to write the file, or quit now to leave without it.",

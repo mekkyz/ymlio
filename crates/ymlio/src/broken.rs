@@ -4,12 +4,13 @@
 use std::fmt;
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
-use ymlio_core::{Problem, Repair, Tree};
+use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree};
 
 /// Everything to say about one broken file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Broken {
-    /// The file, the line of the cause and one sentence, such as `web.yml:3: a colon is missing after "ports"`.
+    /// The file, the line of the cause and one sentence, such as `web.yml:3: a colon is missing after "ports"`. It starts
+    /// with `line 3: ` if the text has no name.
     pub message: String,
     /// The lines below it. Empty lines divide them.
     pub rows: Vec<Row>,
@@ -20,6 +21,8 @@ pub struct Broken {
 pub enum Row {
     /// A sentence.
     Text(String),
+    /// What helps if there is no repair.
+    Tip(String),
     /// A line of the file as it is.
     Old(String),
     /// The same line after the repair.
@@ -39,6 +42,12 @@ const MOST_LINES: usize = 2;
 /// ```
 pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let problem = tree.problems().first()?;
+    if let Some(words) = tree.looks_like() {
+        return Some(Broken {
+            message: message(name, problem, &format!("this is no YAML, it looks like {words}")),
+            rows: Vec::new(),
+        });
+    }
     let repairs = tree.repairs();
     let Some((best, others)) = repairs.split_first() else {
         return Some(without_repair(name, tree, problem));
@@ -66,30 +75,64 @@ pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
             problem.message
         )));
     }
+    // a repair with the same words says nothing new
+    let mut known = vec![advice(best)];
     for other in others {
-        let causes: Vec<String> = other
-            .causes
-            .iter()
-            .map(|cause| format!("{}: {}", sentence(cause), cause.hint))
-            .collect();
-        rows.push(text(format!("Another possible repair, {}", causes.join(", then "))));
+        let advice = advice(other);
+        if !known.contains(&advice) {
+            rows.push(text(format!("Another possible repair, {advice}")));
+            known.push(advice);
+        }
     }
     Some(Broken {
-        message: visible(&format!("{name}:{}: {}", line(first), first.message)).into_owned(),
+        message: message(name, first, &first.message),
         rows,
     })
 }
 
+/// All causes with what to do, in one sentence.
+fn advice(repair: &Repair) -> String {
+    let causes = repair.causes.iter();
+    let causes: Vec<String> = causes
+        .map(|cause| format!("{}: {}", sentence(cause), cause.hint))
+        .collect();
+    causes.join(", then ")
+}
+
+fn message(name: &str, problem: &Problem, what: &str) -> String {
+    let line = problem.place.map_or(1, |place| place.line);
+    let place = if name.is_empty() {
+        format!("line {line}")
+    } else {
+        format!("{name}:{line}")
+    };
+    visible(&format!("{place}: {what}")).into_owned()
+}
+
 fn without_repair(name: &str, tree: &Tree, problem: &Problem) -> Broken {
     let what = if tree.is_template() {
-        "this template cannot be read"
+        "without its actions, this template is not valid YAML"
     } else {
         "this is not valid YAML"
     };
-    let line = problem.place.map_or(1, |place| place.line);
+    let mut rows = Vec::new();
+    if !problem.hint.is_empty() {
+        rows.push(Row::Tip(visible(&problem.hint).into_owned()));
+    }
+    if tree.text().len() > LARGEST_FOR_REPAIRS {
+        let size = LARGEST_FOR_REPAIRS >> 20;
+        rows.push(text(format!(
+            "No repair was looked for, because the file is larger than {size} MB."
+        )));
+    }
+    let what = if name.is_empty() {
+        problem.message.clone()
+    } else {
+        format!("{what}: {}", problem.message)
+    };
     Broken {
-        message: visible(&format!("{name}:{line}: {what}: {}", problem.message)).into_owned(),
-        rows: vec![text(format!("tip: {}", problem.hint))],
+        message: message(name, problem, &what),
+        rows,
     }
 }
 
@@ -160,6 +203,7 @@ impl fmt::Display for Row {
         match self {
             Row::Text(text) if text.is_empty() => Ok(()),
             Row::Text(text) => write!(formatter, "  {text}"),
+            Row::Tip(tip) => write!(formatter, "  tip: {tip}"),
             Row::Old(line) => write!(formatter, "  - {line}"),
             Row::New(line) => write!(formatter, "  + {line}"),
         }
@@ -168,11 +212,11 @@ impl fmt::Display for Row {
 
 impl fmt::Display for Broken {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(formatter, "{}", self.message)?;
-        for row in &self.rows {
-            write!(formatter, "\n{row}")?;
+        formatter.write_str(&self.message)?;
+        if !self.rows.is_empty() {
+            formatter.write_str("\n")?;
         }
-        Ok(())
+        self.rows.iter().try_for_each(|row| write!(formatter, "\n{row}"))
     }
 }
 
@@ -243,7 +287,38 @@ mod tests {
         );
         let template = "{{ if x }}\na: [{]}\n  b: ?x\n c\n- d: ]\n{{ end }}\n";
         let broken = explain("web.yml", &parse(template)).unwrap();
-        assert!(broken.message.contains("this template cannot be read: "), "{broken}");
+        assert!(broken.message.contains("this template is not valid YAML: "), "{broken}");
+    }
+
+    #[test]
+    fn the_same_sentence_is_said_once() {
+        let said = said("a:\n\tb: 1\n\tc: 2\n");
+        assert_eq!(said.matches("a tab is used").count(), 1, "{said}");
+        assert!(!said.contains("Another possible repair"), "{said}");
+    }
+
+    #[test]
+    fn a_foreign_text_gets_one_sentence() {
+        let said = said("import yaml\nx = {'a': 1}\nprint(x[\n");
+        assert!(said.ends_with("this is no YAML, it looks like program code"), "{said}");
+        assert_eq!(said.lines().count(), 1);
+    }
+
+    #[test]
+    fn a_text_without_a_name_starts_with_its_line() {
+        let broken = explain("", &parse("a: [\n")).unwrap();
+        assert!(broken.message.starts_with("line 1: "), "{broken}");
+    }
+
+    #[test]
+    fn a_huge_file_says_that_nobody_looked_for_a_repair() {
+        let text = format!("a: \"x\nb: 1\n# {}\n", "x".repeat(LARGEST_FOR_REPAIRS));
+        let broken = explain("web.yml", &parse(&text)).unwrap();
+        let last = broken.rows.last().unwrap().to_string();
+        assert_eq!(
+            last,
+            "  No repair was looked for, because the file is larger than 8 MB."
+        );
     }
 
     #[test]

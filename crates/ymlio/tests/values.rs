@@ -396,13 +396,16 @@ fn broken_files_name_their_line() {
     place.run(&["get", "broken.yml", "a"]).expect(
         2,
         "",
-        &["broken.yml: this is not valid YAML: line 2, column 5: ", "\n  tip: "],
+        &[
+            "error: broken.yml:2: ",
+            "\n\n  possible repair: ",
+            "\n  + 2 | b: \"c: d\"\n",
+            "Nothing was written.\n",
+        ],
     );
-    place.run(&["get", "chart.yaml", "a"]).expect(
-        2,
-        "",
-        &["chart.yaml: this template cannot be read: without its actions"],
-    );
+    place
+        .run(&["get", "chart.yaml", "a"])
+        .expect(2, "", &["chart.yaml:4: ", "possible repair: "]);
     std::fs::write(place.path("wide.yml"), b"\xff\xfea\x00").unwrap();
     std::fs::write(place.path("image.png"), b"a\n\x89PNG").unwrap();
     place

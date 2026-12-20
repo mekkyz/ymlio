@@ -44,6 +44,7 @@ const RIGHT: &[Group] = &[
             ("d", "delete it"),
             ("t", "a text, with quotes"),
             ("u  U", "undo, redo"),
+            ("r", "possible repair"),
         ],
     ),
     (
