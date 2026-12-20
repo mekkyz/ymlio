@@ -178,7 +178,7 @@ pub(crate) fn is_dangerous(character: char) -> bool {
     character.is_control() || turns_direction || matches!(character, '\u{2028}' | '\u{2029}' | '\u{FEFF}')
 }
 
-fn push_escape(shown: &mut String, character: char) {
+pub(crate) fn push_escape(shown: &mut String, character: char) {
     // writing into a String cannot fail
     let _ = match character {
         '\n' => write!(shown, "\\n"),
