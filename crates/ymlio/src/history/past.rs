@@ -367,7 +367,10 @@ fn older_files(
 ) -> Result<Vec<OlderFile>> {
     let before = walk.repository.raw_commit(commit)?.parents;
     let mut found = Vec::new();
-    if !parents.is_empty() && before.len() < 2 {
+    // with one commit before it, the listed one has the same content
+    if let ([_], [listed]) = (before.as_slice(), parents)
+        && !matches!(walk.version(file, *listed)?, Version::Absent)
+    {
         return Ok(found);
     }
     let scene = Scene {
