@@ -1,7 +1,7 @@
 //! What the history needs from a repository: commits, the versions of a file, and which files a commit changed.
 
 use super::git::{Git, ObjectKind, Objects, existing_folder};
-use super::graph::{Listed, simplify};
+use super::graph::{Kept, Listed, simplify};
 use super::names::Names;
 use super::snapshot::{Reading, Snapshot};
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -51,6 +51,8 @@ struct Node {
     commit: Rc<Commit>,
     parents: Vec<CommitId>,
     order: Order,
+    /// The time of the oldest commit before it.
+    began: i64,
 }
 
 /// Children always come before their parents.
@@ -294,7 +296,13 @@ impl Repository {
         });
         if let Some((_, history)) = self.file_list.get_mut(file.0 as usize) {
             let order = Order::FIRST;
-            history.nodes.insert(NOT_COMMITTED, Node { commit, parents, order });
+            let node = Node {
+                commit,
+                parents,
+                order,
+                began: i64::MAX,
+            };
+            history.nodes.insert(NOT_COMMITTED, node);
         }
         Ok(())
     }
@@ -445,6 +453,11 @@ impl Repository {
         found
     }
 
+    /// The time of the oldest commit in the history of a file before this one.
+    pub(super) fn began(&self, file: FileId, commit: CommitId) -> Option<i64> {
+        self.node(file, commit).map(|node| node.began)
+    }
+
     pub(super) fn is_on_main_line(&mut self, commit: CommitId) -> Result<bool> {
         let line = match self.main_line.take() {
             Some(line) => line,
@@ -482,7 +495,8 @@ impl Repository {
         }
         let contents = self.contents_of(file, &listed)?;
         let mut mistake = None;
-        let found = simplify(&listed, &contents, |merge, sides| {
+        let time = |commit: CommitId| known.get(&commit).map_or(i64::MAX, |commit: &Rc<Commit>| commit.time);
+        let found = simplify(&listed, &contents, time, |merge, sides| {
             let side = self.side_on_main_line(merge, sides);
             side.unwrap_or_else(|problem| {
                 mistake = Some(problem);
@@ -495,7 +509,8 @@ impl Repository {
         let mut nodes = Vec::new();
         // no parent may have a later time than its child, also if a clock was wrong
         let mut latest: HashMap<CommitId, i64> = HashMap::new();
-        for (number, parents) in found {
+        for Kept { id, parents, began } in found {
+            let number = id;
             let Some(commit) = known.remove(&number) else {
                 continue;
             };
@@ -513,7 +528,13 @@ impl Repository {
                 time,
                 rank: std::cmp::Reverse(self.ranks),
             };
-            nodes.push((number, Node { commit, parents, order }));
+            let node = Node {
+                commit,
+                parents,
+                order,
+                began,
+            };
+            nodes.push((number, node));
         }
         Ok(nodes)
     }

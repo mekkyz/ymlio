@@ -4632,3 +4632,39 @@ fn a_removed_value_did_not_go_where_something_else_is() {
     let image = ask(&repository, "a.yml", "web.image");
     assert_eq!(lines(&image)[0], "Bob removed web.image: image-1 to a.yml front.image");
 }
+
+/// The main line got a copy of a file that had been written on a branch, so the branch has its history.
+#[test]
+fn a_copy_on_the_main_line_does_not_hide_the_original() {
+    for copy in ["one: 2\ntwo: 2\nlast: 1\n", "one: 2\ntwo: 2\nlast: 1\n# a copy\n"] {
+        let repository = Repository::new("original-on-a-branch");
+        repository.commit("Alice", "something else", &[("other", "x")]);
+        repository.git(&["switch", "-qc", "beta"]);
+        repository.commit("Bob", "first", &[("a.yml", "one: 1\ntwo: 1\nlast: 1\n")]);
+        repository.commit("Bob", "one", &[("a.yml", "one: 2\ntwo: 1\nlast: 1\n")]);
+        repository.commit("Carol", "two", &[("a.yml", "one: 2\ntwo: 2\nlast: 1\n")]);
+        repository.git(&["switch", "-q", "main"]);
+        repository.commit("Dave", "a copy", &[("a.yml", copy)]);
+        repository.git(&["switch", "-q", "beta"]);
+        repository.merge(
+            "Erin",
+            "main into beta",
+            "main",
+            &[("a.yml", "one: 2\ntwo: 2\nlast: 1\n")],
+        );
+        repository.git(&["switch", "-q", "main"]);
+        repository.merge(
+            "Frank",
+            "beta into main",
+            "beta",
+            &[("a.yml", "one: 2\ntwo: 2\nlast: 1\n")],
+        );
+        let expected = [
+            "Carol changed two: 1 -> 2",
+            "Bob changed one: 1 -> 2",
+            "Bob added : 3 values",
+        ];
+        expect(&repository, "a.yml", "", &expected);
+        expect_list_like_paths(&repository, "a.yml");
+    }
+}
