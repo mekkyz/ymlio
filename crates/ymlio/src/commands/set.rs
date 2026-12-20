@@ -2,7 +2,7 @@
 
 use super::changes::{Request, Work, change_file};
 use super::{Entry, Group, dry_run, many, switch, yaml_file};
-use crate::command_line::{Call, completion};
+use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
@@ -83,7 +83,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     match rest {
         [] if steps.is_empty() => return Err(Failure::wrong_use("PATH is missing")),
-        [_] if steps.is_empty() => return Err(Failure::wrong_use("VALUE is missing")),
+        [path] if steps.is_empty() => return Err(without_value(call, path)),
         _ => {}
     }
     for pair in rest.chunks(2) {
@@ -117,4 +117,20 @@ fn run(call: &Call) -> Result<Answer> {
         return many::change_files(call, &named.file, &request);
     }
     change_file(call, &named.file, &request)
+}
+
+/// Other programs take `PATH=VALUE` as one word.
+fn without_value(call: &Call, path: &str) -> Failure {
+    let failure = Failure::wrong_use("VALUE is missing");
+    match path
+        .split_once('=')
+        .filter(|(path, _)| !path.is_empty() && !path.contains('['))
+    {
+        Some((left, value)) => failure.tip(format!(
+            "did you mean {} {}",
+            call.corrected(path, left),
+            shell_word(value)
+        )),
+        None => failure,
+    }
 }

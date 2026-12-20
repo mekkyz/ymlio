@@ -121,6 +121,20 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["get", "compose.yml", "a..b"],
             vec!["has no key after the dot", "See 'ymlio get --help'"],
         ),
+        (
+            vec!["set", "compose.yml", "services.web.image=a b"],
+            vec![
+                "VALUE is missing",
+                "did you mean ymlio set compose.yml services.web.image 'a b'",
+            ],
+        ),
+        (
+            vec!["split", "compose.yml", "services"],
+            vec![
+                "names of parts go behind --only",
+                "--at services takes apart what is below it",
+            ],
+        ),
         (vec!["completion", "tcsh"], vec!["SHELL is one of bash"]),
         (vec!["get", ".", "a"], vec![". is a folder", "name a file in it"]),
     ] {

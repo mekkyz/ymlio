@@ -71,9 +71,9 @@ fn run(call: &Call) -> Result<Answer> {
     let mut only = call.values("only");
     let more_names = call.values("names");
     if let (Some(name), true) = (more_names.first(), only.is_empty()) {
-        return Err(Failure::wrong_use(format!(
-            "only one file can be split at a time, names of parts go behind --only, not \"{name}\" alone"
-        )));
+        let message = "only one file can be split at a time, and names of parts go behind --only";
+        let tip = format!("--only {name} writes only this part, --at {name} takes apart what is below it");
+        return Err(Failure::wrong_use(message).tip(tip));
     }
     only.extend(more_names);
     for other in ["output", "dry-run", "force"] {
