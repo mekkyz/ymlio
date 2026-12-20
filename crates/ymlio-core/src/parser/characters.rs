@@ -1,10 +1,10 @@
-//! Characters that YAML does not allow, or that not all programs read in the same way.
+//! Finds characters that YAML forbids or that programs read differently.
 
 use super::{Finding, MOST_REMARKS};
 use crate::reader::is_old_break;
 use crate::tree::{Token, TokenKind};
 
-/// Adds a problem for each character that is not allowed, and sorts all problems by their place.
+/// Sorts all problems by position afterwards.
 pub(super) fn check(text: &str, tokens: &[Token], problems: &mut Vec<Finding>, remarks: &mut Vec<Finding>) {
     const MOST_PROBLEMS: usize = 20;
     for (at, character) in text.char_indices() {

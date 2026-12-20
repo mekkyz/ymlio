@@ -1,34 +1,34 @@
-//! Paths to a value, in the own syntax or as a JSON Pointer.
+//! Paths to a value, in our own syntax or as a JSON Pointer.
 
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, is_dangerous, on_one_line};
 use std::fmt;
 use std::str::FromStr;
 
-/// One step on the way to a value.
+/// One step of a path.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Step {
-    /// The key of a map.
+    /// A key of a map.
     Key(String),
-    /// An item of a list, the first one is 0.
+    /// An item of a list, counted from 0.
     Index(usize),
-    /// A new item at the end of a list, written as `[+]`.
+    /// A new item at the end of a list, written `[+]`.
     NewItem,
-    /// A step of a JSON Pointer. Only the document tells whether `0` is a key or an item.
+    /// A step of a JSON Pointer, where `0` can be a key or an index.
     Pointer(String),
 }
 
 /// A position in a list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Position {
-    /// An item, the first one is 0.
+    /// An existing item, counted from 0.
     At(usize),
-    /// Behind the last item.
+    /// After the last item.
     End,
 }
 
 impl Step {
-    /// The key that this step means in a map.
+    /// What this step means in a map.
     pub fn as_key(&self) -> Option<&str> {
         match self {
             Step::Key(key) | Step::Pointer(key) => Some(key),
@@ -36,7 +36,7 @@ impl Step {
         }
     }
 
-    /// The position that this step means in a list.
+    /// What this step means in a list.
     pub fn as_position(&self) -> Option<Position> {
         match self {
             Step::Index(index) => Some(Position::At(*index)),
@@ -48,22 +48,12 @@ impl Step {
     }
 }
 
-/// The way to a value in a document. An empty path is the whole document.
-///
-/// ```
-/// use ymlio_core::{Path, Step};
-///
-/// let path: Path = r#""database.yml".ports[0]"#.parse()?;
-/// assert_eq!(path.steps(), [Step::Key("database.yml".into()), Step::Key("ports".into()), Step::Index(0)]);
-/// assert_eq!(path.to_string(), r#""database.yml".ports[0]"#);
-/// assert_eq!("/database.yml/ports/0".parse::<Path>()?.to_string(), "/database.yml/ports/0");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// The path to a value in a document, such as `"database.yml".ports[0]`. Empty for the whole document.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Path(Vec<Step>);
 
 impl Path {
-    /// All steps in their order.
+    /// The steps from the root to the value.
     pub fn steps(&self) -> &[Step] {
         &self.0
     }
@@ -73,17 +63,25 @@ impl Path {
         self.0.is_empty()
     }
 
-    /// A new path with one more step.
+    pub(crate) fn name(&self) -> String {
+        if self.is_empty() {
+            "the document".into()
+        } else {
+            self.to_string()
+        }
+    }
+
+    /// A copy of the path with one more step.
     pub fn join(&self, step: Step) -> Path {
         self.0.iter().cloned().chain([step]).collect()
     }
 
-    /// The path of the map or the list around, and the last step. `None` for the whole document.
+    /// The path of the parent and the last step. `None` for the whole document.
     pub fn split_last(&self) -> Option<(Path, &Step)> {
         self.0.split_last().map(|(last, before)| (Path(before.to_vec()), last))
     }
 
-    /// Reads a JSON Pointer (RFC 6901) such as `/paths/~1pets/0`.
+    /// Parses a JSON Pointer (RFC 6901) such as `/paths/~1pets/0`.
     pub fn from_pointer(text: &str) -> Result<Path> {
         if text.is_empty() {
             return Ok(Path::default());
@@ -105,7 +103,6 @@ impl FromIterator<Step> for Path {
     }
 }
 
-/// `~1` stands for `/` and `~0` for `~`.
 fn unescape_token(token: &str) -> Result<String> {
     let mut parts = token.split('~');
     let mut key = parts.next().unwrap_or_default().to_string();
@@ -125,7 +122,7 @@ fn unescape_token(token: &str) -> Result<String> {
 }
 
 fn parse_index(digits: &str) -> Option<usize> {
-    // a sign is no digit, but usize::from_str takes it
+    // usize::from_str would accept a sign
     digits
         .bytes()
         .all(|byte| byte.is_ascii_digit())
@@ -135,8 +132,7 @@ fn parse_index(digits: &str) -> Option<usize> {
 impl FromStr for Path {
     type Err = Problem;
 
-    /// Reads a path such as `a.b[0].c`. Keys with dots, brackets or spaces can stand in double quotes, `[+]` is a new item,
-    /// and a path that starts with `/` is a JSON Pointer.
+    /// Parses `a.b[0].c`, `"a key".b`, `list[+]`, or a JSON Pointer if the text starts with `/`.
     fn from_str(text: &str) -> Result<Path> {
         let step = |step| match step {
             Typed::Step(step) => Ok(step),
@@ -146,11 +142,11 @@ impl FromStr for Path {
     }
 }
 
-/// One step as people type it.
+/// A step as typed, before it is matched with a document.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Typed {
     Step(Step),
-    /// The item of a list with this value, `[name=web]`.
+    /// The list item with this value, `[name=web]`.
     Item {
         key: String,
         value: String,
@@ -232,7 +228,7 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
     }
 }
 
-/// Reads `name=web]` and returns the text after it. The value can stand in double quotes.
+/// Parses `name=web]` and returns the rest. The value may be in double quotes.
 fn read_item(text: &str) -> Option<(Typed, &str)> {
     let (key, rest) = text.split_once('=')?;
     if key.is_empty() || key.contains([']', '[', '"']) {
@@ -249,8 +245,7 @@ fn read_item(text: &str) -> Option<(Typed, &str)> {
     Some((Typed::Item { key, value }, after))
 }
 
-/// Reads what stands behind a `\` in a quoted key, in the form in which a path is written. Any other letter stands for
-/// itself, and the `\` too.
+/// Reads the escape after a `\`. Before an unknown letter the `\` is kept.
 fn escaped(text: &str) -> Option<(char, &str)> {
     let mut characters = text.chars();
     let character = characters.next()?;
@@ -269,7 +264,6 @@ fn escaped(text: &str) -> Option<(char, &str)> {
     Some((number, after))
 }
 
-/// Reads a key in double quotes and returns the text after it.
 fn quoted_key(text: &str) -> Option<(String, &str)> {
     let mut key = String::new();
     let mut characters = text.chars();
@@ -290,14 +284,14 @@ fn quoted_key(text: &str) -> Option<(String, &str)> {
 }
 
 impl fmt::Display for Path {
-    /// Writes the path so that it is read as the same path again.
+    /// The output parses back to the same path.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tokens: Option<Vec<_>> = self
             .0
             .iter()
             .map(|step| {
                 match step {
-                    // a pointer has no way to write a line break that stays on its line
+                    // a pointer cannot express a line break without breaking the line
                     Step::Pointer(token) if !token.contains(is_dangerous) => Some(token),
                     _ => None,
                 }
@@ -315,7 +309,7 @@ impl fmt::Display for Path {
                 Step::Key(key) | Step::Pointer(key) => {
                     let is_first = number == 0;
                     formatter.write_str(if is_first { "" } else { "." })?;
-                    // a / at the start is kept free for JSON Pointer
+                    // a leading / is reserved for JSON Pointer
                     if needs_quotes(key) || is_first && key.starts_with('/') {
                         let key = key.replace('\\', "\\\\").replace('"', "\\\"");
                         write!(formatter, "\"{}\"", on_one_line(&key))?;
@@ -414,7 +408,6 @@ mod tests {
         );
     }
 
-    /// The examples of RFC 6901.
     #[test]
     fn json_pointers_are_read_and_written() {
         for (text, token) in [

@@ -1,17 +1,17 @@
-//! What is allowed in a template. Only the template knows what its actions write, so in doubt the answer is no.
+//! Limits what can be changed in a template. If the effect of an action is unclear, the answer is no.
 
 use crate::entries::{Places, is_gap};
 use crate::find::Found;
-use crate::lines::line_end;
+use crate::lines::{is_line_start, line_end, lines};
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::write::parse_plain;
 
 impl Tree<'_> {
-    /// The text of a value such as `{{ name }}` without quotes. YAML reads it as a map whose key is a map, and nobody means
-    /// that. `None` in a file that is read as a template, because such a value is an action there.
+    /// An unquoted `{{ name }}`, which YAML reads as a map in a map. `None` in a template, where it is an action.
     pub fn bare_action(&self, value: NodeId) -> Option<&str> {
         let is_flow_map = |id: NodeId| {
             let node = self.node(id);
@@ -38,20 +38,19 @@ pub fn is_go_action(action: &str) -> bool {
     content.starts_with(['.', '$', '(']) || FUNCTIONS.contains(&first)
 }
 
-/// True if a text has actions on lines of their own. Then only its result has to be YAML, and a change that makes the text
-/// itself readable could break the template.
+/// True if actions have lines of their own. Then only the rendered text has to be YAML.
 pub(crate) fn has_lines_with_actions(text: &str) -> bool {
     let is_action = |line: &str| line.starts_with("{{") || line.starts_with("{%");
-    crate::lines::lines(text).any(|line| is_action(line.trim_start()))
+    lines(text).any(|line| is_action(line.trim_start()))
 }
 
-/// The line of the first `<% %>` in a text, as Ruby on Rails has them. They are no YAML.
+/// The line of the first `<% %>`, as in Ruby on Rails.
 pub fn first_ruby_action(text: &str) -> Option<usize> {
     let has_action = |line: &str| line.split_once("<%").is_some_and(|(_, rest)| rest.contains("%>"));
-    Some(1 + crate::lines::lines(text).position(has_action)?)
+    Some(1 + lines(text).position(has_action)?)
 }
 
-/// Finds a value that can be changed at its own place, not through an alias and not in an action.
+/// Refuses values behind an alias and values with an action.
 pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Found> {
     let found = places.tree.find(document, path)?;
     if let Some(alias) = found.alias {
@@ -63,7 +62,7 @@ pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Fo
 
 pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
     let tree = places.tree;
-    let line = |id: NodeId| tree.place(tree.node(id).span.start).line;
+    let line = |id: NodeId| tree.place_of(id).line;
     let name = if tree.node(alias).kind == Kind::Alias {
         tree.alias(alias)
     } else {
@@ -81,24 +80,24 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
         ),
     };
     let hint = "a change there counts for every place with this alias";
-    Problem::new("through-alias", message, hint).at(tree.place(tree.node(alias).span.start))
+    Problem::new("through-alias", message, hint).at(tree.place_of(alias))
 }
 
-/// Refuses a value that has an action in it, or an action behind it that can add something to it.
+/// Refuses a value with an action in it, or with one after it that could add to it.
 pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
     let is_open = is_open(places, Some(value).filter(|value| !places.is_absent(*value)));
     check_actions(places, value, path, is_open)
 }
 
-/// Refuses a new value that would take in what an action behind the old one writes.
+/// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
-    let tree = crate::write::parse_plain(new);
+    let tree = parse_plain(new);
     let value = Places::new(&tree);
     let root = value.root(0).filter(|root| !value.is_absent(*root));
     check_actions(places, old, path, is_open(&value, root))
 }
 
-/// True if the next lines could add something to a value.
+/// True if the next lines could add to the value.
 fn is_open(places: &Places, value: Option<NodeId>) -> bool {
     // an anchor or a tag alone can belong to what an action writes below it
     let is_open = |style| matches!(style, Style::Block | Style::Literal | Style::Folded | Style::Empty);
@@ -111,11 +110,7 @@ fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> 
     }
     let actions = find_actions(places.text.as_bytes());
     let wrong = |action: &Span, effect: &str| {
-        let name = if path.is_empty() {
-            "the document".to_string()
-        } else {
-            path.to_string()
-        };
+        let name = path.name();
         let place = places.tree.place(action.start);
         let shown = shortened_action(places.tree.raw(*action));
         let line = place.line;
@@ -138,7 +133,7 @@ fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> 
     }
 }
 
-/// From the colon or the dash in front of a value to the end of its last line, without a comment there.
+/// From the colon or the dash to the end of the last line, without a comment there.
 fn own_range(places: &Places, value: NodeId) -> (usize, usize) {
     let Some(entry) = places.entry_of(value) else {
         let region = places.region(places.node(value).document as usize).span;
@@ -148,7 +143,7 @@ fn own_range(places: &Places, value: NodeId) -> (usize, usize) {
     if places.is_flow(entry.owner) {
         return (start, end);
     }
-    let last = if crate::lines::is_line_start(places.text, end) {
+    let last = if is_line_start(places.text, end) {
         end
     } else {
         line_end(places.text, end)
@@ -157,7 +152,7 @@ fn own_range(places: &Places, value: NodeId) -> (usize, usize) {
     (start, comment.map_or(last, |comment| comment.span.start as usize))
 }
 
-/// The place of the next token that is more than a blank, a comment or an action.
+/// Skips blanks, comments and actions.
 fn next_content(places: &Places, at: usize) -> usize {
     let tokens = places.tree.tokens();
     let first = tokens.partition_point(|token| (token.span.start as usize) < at);
@@ -172,7 +167,7 @@ fn is_in_comment(places: &Places, action: Span) -> bool {
     token.is_some_and(|token| token.kind == TokenKind::Comment)
 }
 
-/// Conditions, loops, variables and comments write nothing themselves.
+/// Conditions, loops, variables and comments print nothing.
 fn is_silent(action: &str) -> bool {
     const GO: [&str; 8] = ["if", "else", "end", "range", "with", "define", "break", "continue"];
     const JINJA: [&str; 16] = [
@@ -213,7 +208,7 @@ fn shortened_action(action: &str) -> String {
     }
 }
 
-/// Refuses new actions in a template, they could change what the ones around them do.
+/// New actions could change what the ones around them do.
 pub(crate) fn check_new_text(places: &Places, text: &str) -> Result<()> {
     if !places.tree.is_template() {
         return Ok(());
@@ -233,7 +228,6 @@ pub(crate) fn check_new_text(places: &Places, text: &str) -> Result<()> {
     ))
 }
 
-/// A template cannot be taken apart.
 pub(crate) fn check_whole(places: &Places) -> Result<()> {
     if !places.tree.is_template() {
         return Ok(());

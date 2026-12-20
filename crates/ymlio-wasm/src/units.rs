@@ -1,7 +1,7 @@
-//! Places in a text as JavaScript counts them, in units of UTF-16.
+//! Positions as JavaScript counts them, in UTF-16 code units.
 
 pub(crate) struct Units {
-    /// The unit of every byte and of the end, `None` for a text with only ASCII, where both are the same.
+    /// The unit of each byte offset, `None` for ASCII text, where both are the same.
     units: Option<Vec<u32>>,
 }
 
@@ -20,7 +20,6 @@ impl Units {
         Units { units: Some(units) }
     }
 
-    /// The unit where the character of this byte starts.
     pub(crate) fn at(&self, byte: usize) -> usize {
         match &self.units {
             None => byte,

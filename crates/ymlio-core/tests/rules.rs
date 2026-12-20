@@ -1,4 +1,4 @@
-//! One small text for each rule of YAML, with the events that the official test suite would write for it.
+//! A small text for each rule of YAML, with events in the notation of the official test suite.
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -12,7 +12,7 @@ mod events;
 use ymlio_core::second_opinion::{self, SecondOpinion};
 use ymlio_core::{Options, parse, parse_with};
 
-/// The events on one line, without the ones for the whole text and without a single document around them.
+/// Without the events for the stream and for a single document.
 fn events_of(text: &str) -> String {
     for is_strict in [false, true] {
         let options = Options {

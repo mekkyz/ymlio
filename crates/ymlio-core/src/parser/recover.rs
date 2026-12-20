@@ -1,11 +1,11 @@
-//! Going on after a mistake, to find more of them in one run.
+//! Continues after a mistake to find more of them.
 
 use super::{Around, Expected, Fault, Finding, Next, Parser, Restart, State, is_break};
 use crate::find::plural;
 use crate::text::line_start;
 use crate::tree::TokenKind;
 
-/// A line such as `port: 80`, inside of a text that was not closed.
+/// A line such as `port: 80` inside text that was never closed.
 pub(super) fn is_like_key(line: &str) -> bool {
     let line = line.trim_start().trim_start_matches("- ");
     line.split_once(':').is_some_and(|(key, value)| {
@@ -21,7 +21,7 @@ impl Parser<'_> {
         let Fault { finding, restart } = fault;
         let mut from = finding.at;
         let is_second_value = finding.code == "second-value";
-        // one conflict has three marks, so the first one says it all
+        // a conflict has three markers, the first one is enough
         let is_known = finding.code == "merge-conflict" && self.problems.iter().any(|known| known.code == finding.code);
         if !is_known {
             self.problems.push(finding);
@@ -72,7 +72,7 @@ impl Parser<'_> {
         };
     }
 
-    /// The start of the next line that fits to one of the open maps and lists.
+    /// The next line that fits one of the open collections.
     fn end_of_damage(&self, from: usize, only_this_line: bool) -> usize {
         let mut at = self.next_line(from);
         while !only_this_line && !self.is_at_end(at) && !self.is_mark_at(at) && !self.is_line_fitting(at) {
@@ -92,7 +92,7 @@ impl Parser<'_> {
             return is_dash || self.starts_with_key(at);
         }
         let spaces = super::column(spaces);
-        // the columns only grow, so deep nesting costs no time here
+        // columns only increase, so a binary search keeps deep nesting fast
         let first = self.frames.partition_point(|frame| frame.column < spaces);
         let mut same = self
             .frames
@@ -109,8 +109,7 @@ impl Parser<'_> {
         })
     }
 
-    /// A quote that was forgotten is closed by the next one far below. Then the mistake is shown where the quote was
-    /// opened.
+    /// An unclosed quote is closed by the next one far below. Moves the problem to where it was opened.
     fn blame_quote(&self, fault: &mut Fault) {
         let is_gap = |kind| {
             matches!(
@@ -148,7 +147,7 @@ impl Parser<'_> {
         });
     }
 
-    /// A bracket that was forgotten swallows the keys below it. Then the mistake is shown where the bracket was opened.
+    /// An unclosed bracket swallows the keys below. Moves the problem to where it was opened.
     fn blame_bracket(&self, fault: &mut Fault) {
         let Some(frame) = self.frames.iter().find(|frame| frame.around.is_flow()) else {
             return;

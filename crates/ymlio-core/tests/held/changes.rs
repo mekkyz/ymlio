@@ -1,9 +1,9 @@
-//! Setting, editing and deleting: the data is the old data with exactly this change, and all other lines stay.
+//! Set, edit and delete change exactly one place in the data and keep all other lines.
 
 use super::*;
 use ymlio_core::{Editor, ReadAs, SetOptions};
 
-/// What a change may touch, in the old text.
+/// What a change may touch in the old text.
 struct Around<'t> {
     before: &'t str,
     behind: &'t str,
@@ -18,7 +18,7 @@ impl Around<'_> {
     }
 }
 
-/// The end of the last leaf that comes before a node, also before its key and its dash.
+/// The end of the last leaf before a node, its key and its dash.
 fn end_before(tree: &Tree, node_id: NodeId) -> usize {
     let mut first = node_id;
     if let Some(around) = tree.parent(node_id)
@@ -40,7 +40,7 @@ fn end_before(tree: &Tree, node_id: NodeId) -> usize {
     leaves.map(|id| tree.node(id).span.end as usize).max().unwrap_or(0)
 }
 
-/// Where the first leaf behind a node starts.
+/// The start of the first leaf after a node.
 fn start_behind(tree: &Tree, node: NodeId) -> Option<usize> {
     let end = tree.node(node).span.end as usize;
     let roots = tree.documents().iter().filter_map(|document| document.root);
@@ -51,7 +51,7 @@ fn start_behind(tree: &Tree, node: NodeId) -> Option<usize> {
     Some((tree.node(*next).outer_start as usize).max(end))
 }
 
-/// The same in everything but one place. `other` gets the two nodes there.
+/// Compares everything except one place, which goes to `other`.
 fn same(old: &Value, new: &Value, at: Option<&[usize]>, what: &str, other: &mut dyn FnMut(&Value, &Value)) {
     if at.is_some_and(<[usize]>::is_empty) {
         return other(old, new);
@@ -71,7 +71,7 @@ fn same(old: &Value, new: &Value, at: Option<&[usize]>, what: &str, other: &mut 
     }
 }
 
-/// The places that the aliases of a document lead to.
+/// The places that the aliases of a document refer to.
 fn alias_targets(document: &Value) -> Vec<(Vec<usize>, Option<Vec<usize>>)> {
     fn go(
         value: &Value,
@@ -96,7 +96,7 @@ fn alias_targets(document: &Value) -> Vec<(Vec<usize>, Option<Vec<usize>>)> {
     found
 }
 
-/// The place of a node after the children with some numbers are gone from one collection.
+/// The new place of a node after some children of a collection were deleted.
 fn moved(place: &[usize], around: &[usize], gone: std::ops::Range<usize>) -> Option<Vec<usize>> {
     let mut place = place.to_vec();
     if place.len() > around.len()
@@ -113,7 +113,7 @@ fn moved(place: &[usize], around: &[usize], gone: std::ops::Range<usize>) -> Opt
     Some(place)
 }
 
-/// Aliases outside of the changed place lead to the same places as before.
+/// Aliases outside of the change still refer to the same places.
 fn aliases_stay(old: &Value, new: &Value, translate: impl Fn(&[usize]) -> Option<Vec<usize>>, what: &str) {
     let found = alias_targets(new);
     for (place, target) in alias_targets(old) {
@@ -121,7 +121,7 @@ fn aliases_stay(old: &Value, new: &Value, translate: impl Fn(&[usize]) -> Option
             continue;
         };
         let now = found.iter().find(|(other, _)| *other == place);
-        // the place can be in the new value, which is compared on its own
+        // the place can be in the new value, which is compared separately
         let Some((_, now)) = now else { continue };
         assert_eq!(
             *now,
@@ -131,14 +131,14 @@ fn aliases_stay(old: &Value, new: &Value, translate: impl Fn(&[usize]) -> Option
     }
 }
 
-/// The judges that have a say about a text with a new value in it.
+/// The judges that can read a text with the new value in it.
 fn fair_for(judges: &[Judge], text: &str, value: &str, read_as: ReadAs) -> Vec<(Judge, Vec<Value>)> {
     let mut fair = fair(judges, text);
     fair.retain(|(judge, _)| read_as == ReadAs::Text || !(judge.has_other_rules)(value));
     fair
 }
 
-/// How the data of a new value may be read.
+/// The ways in which the new value may be read.
 struct Wanted {
     all: Vec<String>,
 }
@@ -194,7 +194,7 @@ impl Wanted {
     }
 }
 
-/// A text keeps the tag of the value that was there, such as `!Sub`.
+/// A tag such as `!Sub` stays on the new text.
 fn text_behind_tag(data: &str) -> Option<String> {
     data.starts_with("!<").then(|| format!("Text {}", without_tag(data)))
 }
@@ -206,7 +206,6 @@ fn describe(judge_number: usize, text: &str, target: &Target, value: &str, after
     )
 }
 
-/// One value is set, a new entry is added, or a part is edited.
 pub fn set(judges: &[Judge], input: &[u8]) {
     let Some(([which, how], [value, text])) = parts::<2, 2>(input) else {
         return;
@@ -259,7 +258,7 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
     check_value(judges, text, tree, target, value, read_as, &after);
     let node = tree.node(target.node);
     let (before, behind) = lines_around(text, end_before(tree, target.node), node.span.end as usize);
-    // in place of nothing at all a value can stand before or behind the empty lines
+    // a value for an empty one can go before or after the blank lines
     let behind = if node.outer().is_empty() {
         behind.trim_start_matches(['\n', '\r', ' ', '\t'])
     } else {
@@ -273,7 +272,7 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
     for (number, (judge, old)) in fair_for(judges, text, value, read_as).into_iter().enumerate() {
         let what = describe(number, text, target, value, after);
         let Some(new) = documents(judge, after) else {
-            // a value that this judge cannot read makes a text that it cannot read
+            // if this judge cannot read the value, it cannot read the result either
             assert!(
                 !can_read(judge, value, read_as),
                 "a judge cannot read the new text, {what}"
@@ -337,7 +336,7 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
     let added = if is_list { 1 } else { 2 };
     for (number, (judge, old)) in fair_for(judges, text, value, read_as).into_iter().enumerate() {
         let what = format!("{path} is new, {}", describe(number, text, target, value, &after));
-        let Some(mut new) = documents(judge, &after) else {
+        let Some(new) = documents(judge, &after) else {
             assert!(
                 !can_read(judge, value, read_as),
                 "a judge cannot read the new text, {what}"
@@ -365,14 +364,13 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
             });
             aliases_stay(old, &new[document], |place| Some(place.to_vec()), &what);
         }
-        new.clear();
     }
     none_is_lost(
         &comments(tree),
         &comments(&after_tree),
         &format!("{path} is new in {text:?}, {after:?}"),
     );
-    // everything up to the last line of the collection stays, only a | at the end of the file can need another mark
+    // up to the last line of the collection everything stays, only a | at the end can need another indicator
     let start = if tree.children(target.node).next().is_some() && node.style == Style::Block {
         tree.children(target.node)
             .last()
@@ -411,7 +409,7 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         "an edit without a change has changed something: {}",
         target.path
     );
-    // a value in front of the shown text is a small change, and anything else a large one
+    // `+` before the value makes a small edit, anything else replaces the text
     let edited = match value.strip_prefix('+') {
         Some(more) => format!("{shown}{more}"),
         None => value.to_string(),
@@ -451,7 +449,6 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
     );
 }
 
-/// One entry goes with its comments.
 pub fn delete(judges: &[Judge], input: &[u8]) {
     let Some(([which], [text])) = parts::<1, 1>(input) else {
         return;
@@ -512,7 +509,7 @@ pub fn delete(judges: &[Judge], input: &[u8]) {
             });
         }
     }
-    // what stands around brackets is about all entries in them
+    // comments outside the brackets are about the whole collection
     let owner = tree.node(around);
     if owner.style == Style::Flow {
         let outside = tree.comments().filter(|comment| !owner.span.contains(comment.span));

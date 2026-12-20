@@ -1,4 +1,4 @@
-//! The difference in meaning from outside.
+//! Differences in data, tested through the public interface.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use ymlio_core::compare::{Data, MOST_DIFFERENCES, Report, What, compare};
@@ -289,7 +289,6 @@ fn long_values_are_short() {
     assert!(shown.chars().count() < 200 && shown.contains('…'), "{shown}");
 }
 
-/// A break such as U+2028 is none for some programs, so the text is not only a text. It has to stay on one line anyway.
 #[test]
 fn a_difference_is_one_line_whatever_the_value_holds() {
     assert_eq!(lines("a: 1\n", "a: x\n\n  \u{2028}y\n"), ["~ a: 1 -> \"x\\n\\u2028y\""]);

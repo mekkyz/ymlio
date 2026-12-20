@@ -1,11 +1,11 @@
-//! Names of files for keys and documents, and keys for files.
+//! File names for keys and documents, and back.
 
 use crate::entries::Places;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::tree::{Kind, NodeId, Tree};
 
-/// The name without needless parts such as `./` and `a/../`.
+/// Resolves `./` and `a/../`.
 pub(crate) fn clean(name: &str) -> String {
     let is_absolute = name.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
@@ -27,24 +27,22 @@ pub(crate) fn clean(name: &str) -> String {
     }
 }
 
-/// The folder of a name, `None` for a name without a folder.
 pub(crate) fn folder_of(name: &str) -> Option<&str> {
     name.rsplit_once('/').map(|(folder, _)| folder)
 }
 
-/// The ending of the last part with its dot, empty without one.
+/// Includes the dot.
 fn ending(name: &str) -> &str {
     let last = name.rsplit('/').next().unwrap_or(name);
     last.rfind('.').and_then(|dot| last.get(dot..)).unwrap_or_default()
 }
 
-/// True for a name that ends with `.yml` or `.yaml`.
+/// True for names ending in `.yml` or `.yaml`.
 pub fn is_yaml_name(name: &str) -> bool {
     matches!(ending(name).to_lowercase().as_str(), ".yml" | ".yaml")
 }
 
-/// The file name for a key. The key of a text (`__RAW`, `__IMPORT`) is the name itself, such as `Dockerfile`, and so is a
-/// key that starts with a dot or ends with `.yml` or `.yaml`. All others get `.yml` at the end.
+/// The file name for a key: `.yml` is added unless the key is a dotfile, has that ending or holds text.
 pub fn file_name(key: &str, is_text: bool) -> String {
     let name = clean(key);
     if key.starts_with('.') || is_yaml_name(&name) || is_text {
@@ -54,8 +52,8 @@ pub fn file_name(key: &str, is_text: bool) -> String {
     }
 }
 
-/// The key that leads back to the same file name when the text is split again.
-pub fn key_for(name: &str, is_text: bool) -> String {
+/// The key that gives this file name again in a split.
+pub(crate) fn key_for(name: &str, is_text: bool) -> String {
     if file_name(name, is_text) == clean(name) {
         name.to_string()
     } else {
@@ -63,7 +61,7 @@ pub fn key_for(name: &str, is_text: bool) -> String {
     }
 }
 
-/// The name without `.yml` if that leads back to the same file, otherwise the key that [`key_for`] gives.
+/// The name without `.yml` if a split gives the same file again, otherwise with `./` in front.
 pub fn short_key(name: &str, is_text: bool) -> String {
     let short = name
         .strip_suffix(".yml")
@@ -74,12 +72,12 @@ pub fn short_key(name: &str, is_text: bool) -> String {
     }
 }
 
-/// True for maps whose keys are addresses on a server and not files, such as the paths of an OpenAPI file.
+/// Such as the paths of an OpenAPI file.
 pub(crate) fn are_routes(keys: &[String]) -> bool {
     !keys.is_empty() && keys.iter().all(|key| key.starts_with('/')) && !keys.iter().all(|key| is_yaml_name(key))
 }
 
-/// Leads from `/pets/{id}` to `pets/{id}.yml`.
+/// `/pets/{id}` becomes `pets/{id}.yml`.
 pub(crate) fn route_name(route: &str) -> String {
     let name = route.strip_prefix('/').unwrap_or(route);
     if name.is_empty() || name.ends_with('/') {
@@ -89,13 +87,13 @@ pub(crate) fn route_name(route: &str) -> String {
     }
 }
 
-/// What a name pattern can ask for.
+/// The values that a name pattern can use.
 pub(crate) struct Subject<'p, 't> {
     pub(crate) places: &'p Places<'t>,
-    /// `None` for a part without any value.
+    /// `None` for an empty part.
     pub(crate) value: Option<NodeId>,
     pub(crate) key: Option<&'p str>,
-    /// The number of the part, the first one is 1.
+    /// Counted from 1.
     pub(crate) number: usize,
 }
 
@@ -104,12 +102,11 @@ impl Subject<'_, '_> {
         self.places.tree
     }
 
-    /// A single value below some keys.
     pub(crate) fn field(&self, keys: &[&str]) -> Option<String> {
         let tree = self.tree();
         let mut node = tree.resolve(self.value?).ok()?;
         for key in keys {
-            // a key that is there twice counts with its last value here, as in most programs
+            // for a duplicate key the last value counts here, as in most programs
             let value = tree
                 .entries(node)
                 .filter(|(found, _)| tree.node(*found).kind == Kind::Scalar && tree.value(*found) == *key);
@@ -148,7 +145,7 @@ impl Subject<'_, '_> {
             "key" => self.key.map(str::to_string),
             "kind" => self.field(&["kind"]).map(|kind| kind.to_lowercase()),
             "name" => self.field(&["metadata", "name"]).or_else(|| self.field(&["name"])),
-            // objects for the whole cluster have no namespace
+            // cluster-wide objects have no namespace
             "namespace" => Some(self.field(&["metadata", "namespace"]).unwrap_or_default()),
             _ => {
                 let path = name.parse::<Path>().ok().filter(|path| !path.is_empty());
@@ -175,14 +172,14 @@ impl Subject<'_, '_> {
     }
 }
 
-/// Keeps a value from making folders or names that some systems refuse.
+/// Replaces what would create folders or is not allowed in file names.
 pub(crate) fn safe_in_name(value: &str) -> String {
     let is_unsafe = |character: char| "/\\:*?\"<>|".contains(character) || character.is_control();
     value.replace(is_unsafe, "-")
 }
 
-/// Puts `document-2.yml` before `document-10.yml`: numbers count by their value, everything else by its letters.
-pub fn compare_names(one: &str, two: &str) -> std::cmp::Ordering {
+/// Natural order: `document-2.yml` before `document-10.yml`.
+pub(crate) fn compare_names(one: &str, two: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let (mut one, mut two) = (one, two);
     loop {

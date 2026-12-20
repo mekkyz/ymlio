@@ -1,5 +1,5 @@
 #![no_main]
-//! A deleted entry goes with its comments, and everything else stays.
+//! Deleting an entry removes its comments and nothing else.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core_fuzz::{JUDGES, held};
 

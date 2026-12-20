@@ -1,5 +1,5 @@
 #![no_main]
-//! The same data as libyaml, if both accept the text. Where it follows YAML 1.1, the tree has to have a remark.
+//! Reads the same data as libyaml if both accept the text.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core_fuzz::{held, libyaml};
 

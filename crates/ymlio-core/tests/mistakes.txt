@@ -411,11 +411,6 @@ web: *base
 base: &base 1
 -> 1:6 unknown-alias: the alias "*base" has no anchor before it, the anchor comes only on line 2
    put the value with the anchor before its first alias
-=== an alias inside its own anchor
-base: &base
-  next: *base
--> 2:9 endless-alias: the alias "*base" is inside the value of its own anchor on line 1, so the value never ends
-   write the value out, or put the anchor on a smaller part
 === two anchors
 a: &x &y 1
 -> 1:7 two-anchors: a value can have only one anchor

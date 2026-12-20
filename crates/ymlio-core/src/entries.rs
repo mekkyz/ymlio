@@ -1,4 +1,4 @@
-//! The entries of maps and lists with everything that belongs to them: marks, comments and the lines around.
+//! Finds out which marks, comments and lines belong to an entry.
 
 use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::text::Span;
@@ -7,33 +7,30 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// A key with its value, or an item of a list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Entry {
-    /// The map or the list around.
     pub(crate) owner: NodeId,
     pub(crate) index: usize,
-    /// `None` for an item of a list.
+    /// `None` for a list item.
     pub(crate) key: Option<NodeId>,
     pub(crate) value: NodeId,
-    /// The start of the key, its question mark or the dash.
+    /// The start of the key, of its `?` or of the dash.
     pub(crate) start: usize,
-    /// The place after the colon or the dash. `None` for an item in brackets and for a key without a colon.
+    /// The end of the colon or the dash. `None` in a flow list and for a key without a colon.
     pub(crate) mark: Option<usize>,
 }
 
-/// Where a document is, with the comments around it.
+/// A document with the comments around it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Region {
     /// From its first comment to the next document.
     pub(crate) span: Span,
-    /// Where its value may start: after the `---`, or at its first line with `%`.
+    /// The end of the `---`, or the first `%` line.
     pub(crate) content_start: usize,
-    /// Where its value has to end: before the `...` or the next document.
+    /// The start of the `...` or of the next document.
     pub(crate) content_end: usize,
 }
 
-/// A tree with its comments and questions about who owns what.
 #[derive(Clone, Debug)]
 pub(crate) struct Places<'text> {
     pub(crate) tree: &'text Tree<'text>,
@@ -41,7 +38,7 @@ pub(crate) struct Places<'text> {
     pub(crate) comments: Vec<Comment>,
     /// The first line break of the text.
     pub(crate) newline: &'text str,
-    /// What was worked out before, because many questions are about the same map.
+    /// Many questions are about the same map.
     known: RefCell<Known>,
 }
 
@@ -72,7 +69,7 @@ impl<'text> Places<'text> {
         at - self.line_start(at)
     }
 
-    /// The start of the line around a place, behind a byte order mark.
+    /// Does not include a byte order mark.
     pub(crate) fn line_start(&self, at: usize) -> usize {
         let mut known = self.known.borrow_mut();
         if known.line_starts.is_empty() {
@@ -111,7 +108,11 @@ impl<'text> Places<'text> {
         self.node(id).style == Style::Flow
     }
 
-    /// True for a value without any character, not even an anchor.
+    pub(crate) fn is_in_brackets(&self, id: NodeId) -> bool {
+        self.tree.parent(id).is_some_and(|around| self.is_flow(around))
+    }
+
+    /// A value without any text, not even an anchor.
     pub(crate) fn is_absent(&self, id: NodeId) -> bool {
         self.node(id).outer().is_empty()
     }
@@ -130,7 +131,6 @@ impl<'text> Places<'text> {
         self.tree.documents().get(document)?.root
     }
 
-    /// The comments that start between two places.
     pub(crate) fn comments_between(&self, start: usize, end: usize) -> &[Comment] {
         let place = |at: usize| {
             self.comments
@@ -145,9 +145,7 @@ impl<'text> Places<'text> {
         self.tree.raw(comment.span).trim_end_matches([' ', '\t'])
     }
 
-    // ---- entries
-
-    /// All entries of a map or a list, nothing for other values.
+    /// Empty for a scalar.
     pub(crate) fn entries(&self, owner: NodeId) -> Rc<[Entry]> {
         if let Some(entries) = self.known.borrow().entries.get(&owner) {
             return Rc::clone(entries);
@@ -184,7 +182,6 @@ impl<'text> Places<'text> {
         found
     }
 
-    /// The start of the entry after a place, and the place after its colon or dash.
     fn marks(&self, after: usize, key: Option<NodeId>, style: Style) -> (usize, Option<usize>) {
         use TokenKind::{CloseList, CloseMap, Colon, Comma, Dash, OpenList, OpenMap};
         let tokens = self.tree.tokens();
@@ -217,11 +214,11 @@ impl<'text> Places<'text> {
         (place, mark.map(|token| token.span.end as usize))
     }
 
-    /// The entry of a value or a key, `None` for the value of a whole document.
+    /// Finds the entry by its value or its key. `None` for the root.
     pub(crate) fn entry_of(&self, id: NodeId) -> Option<Entry> {
         let owner = self.tree.parent(id)?;
         let entries = self.entries(owner);
-        // nodes have their numbers in the order of the text
+        // nodes are numbered in source order
         let entry = entries.get(entries.partition_point(|entry| entry.value < id))?;
         (entry.value == id || entry.key == Some(id)).then_some(*entry)
     }
@@ -230,9 +227,7 @@ impl<'text> Places<'text> {
         self.entry_of(id).is_some_and(|entry| entry.key == Some(id))
     }
 
-    // ---- comments of entries
-
-    /// The range of the comments that belong to an entry: above, inside and after it.
+    /// From the first comment above the entry to the last one after it.
     pub(crate) fn comment_range(&self, entries: &[Entry], index: usize) -> Span {
         let (Some(entry), next) = (entries.get(index), entries.get(index + 1)) else {
             return Span::default();
@@ -276,7 +271,7 @@ impl<'text> Places<'text> {
         }
     }
 
-    /// Decides which comments between two entries belong to the first one and which to the second.
+    /// Where the comments of one entry end and those of the next begin.
     fn comment_border(&self, previous: &Entry, next: &Entry) -> usize {
         let comments = self.comments_between(self.end(previous.value), next.start);
         if comments.is_empty() {
@@ -300,7 +295,7 @@ impl<'text> Places<'text> {
         if is_flow || self.has_blank_line(end_before, start) {
             return start;
         }
-        // comments directly below the previous entry belong to it if an empty line follows them
+        // comments directly below an entry belong to it if an empty line follows
         let ends = rest.iter().map(|comment| comment.span.end as usize);
         let starts = rest.iter().skip(1).map(|comment| comment.span.start as usize);
         ends.zip(starts.chain([next.start]))
@@ -308,9 +303,8 @@ impl<'text> Places<'text> {
             .map_or(start, |(_, after)| after)
     }
 
-    /// True if an empty line is between two places.
     pub(crate) fn has_blank_line(&self, start: usize, end: usize) -> bool {
-        // block text ends after its line break
+        // block text already ends behind its line break
         let needed = if start > 0 && slice(self.text, start - 1, start) == "\n" {
             1
         } else {
@@ -319,9 +313,6 @@ impl<'text> Places<'text> {
         count_breaks(slice(self.text, start, end)) >= needed
     }
 
-    // ---- documents
-
-    /// Where a document is with its comments.
     pub(crate) fn region(&self, number: usize) -> Region {
         let documents = self.tree.documents();
         let Some(document) = documents.get(number) else {
@@ -366,7 +357,6 @@ impl<'text> Places<'text> {
         }
     }
 
-    /// The place after the `---` of a document, or its start without one.
     pub(crate) fn after_start_mark(&self, number: usize) -> usize {
         let region = self.region(number);
         let Some(document) = self
@@ -384,7 +374,6 @@ impl<'text> Places<'text> {
             .map_or(region.content_start, |token| token.span.end as usize)
     }
 
-    /// The start of the `...` after a document.
     fn end_mark(&self, after: usize) -> usize {
         let tokens = self.tree.tokens();
         let first = tokens.partition_point(|token| (token.span.start as usize) < after);
@@ -393,7 +382,7 @@ impl<'text> Places<'text> {
             .map_or(self.text.len(), |token| token.span.start as usize)
     }
 
-    /// The start of the last `...` before a place, because several of them can stand between two documents.
+    /// There can be several `...` between two documents.
     fn last_end_mark(&self, before: usize) -> Option<usize> {
         let tokens = self.tree.tokens();
         let count = tokens.partition_point(|token| (token.span.start as usize) < before);
@@ -402,7 +391,6 @@ impl<'text> Places<'text> {
         Some(mark.span.start as usize)
     }
 
-    /// True if a document has lines with `%`.
     pub(crate) fn has_directives(&self, number: usize) -> bool {
         let Some(document) = self.tree.documents().get(number) else {
             return false;
@@ -410,9 +398,7 @@ impl<'text> Places<'text> {
         slice(self.text, document.span.start as usize, self.text.len()).starts_with('%') && document.has_start_mark
     }
 
-    // ---- indentation
-
-    /// All anchors of a document by their names, in the order of the text.
+    /// In source order.
     pub(crate) fn anchors(&self, document: usize) -> Rc<HashMap<String, Vec<NodeId>>> {
         if let Some(anchors) = self.known.borrow().anchors.get(&document) {
             return Rc::clone(anchors);
@@ -428,7 +414,6 @@ impl<'text> Places<'text> {
         anchors
     }
 
-    /// How many columns the maps of the text are indented.
     pub(crate) fn indent_step(&self, document: usize) -> usize {
         if let Some(step) = self.known.borrow().indent_steps.get(&document) {
             return *step;
@@ -452,12 +437,11 @@ impl<'text> Places<'text> {
             .unwrap_or(2)
     }
 
-    /// True if nothing but blanks is before an entry on its line.
     pub(crate) fn has_own_line(&self, entry: &Entry) -> bool {
         is_first_on_line(self.text, entry.start)
     }
 
-    /// The end of a value without the line break that belongs to a block of text at its end.
+    /// Block text at the end of a value includes its line break. This does not.
     pub(crate) fn end_without_break(&self, id: NodeId) -> usize {
         let end = self.end(id);
         let leaf = self.last_leaf(id);
@@ -472,7 +456,7 @@ impl<'text> Places<'text> {
             .max(self.node(leaf).span.start as usize + 1)
     }
 
-    /// The last value inside a value that is written by indentation. What follows the value follows this one.
+    /// What follows a block value follows its last leaf.
     pub(crate) fn last_leaf(&self, id: NodeId) -> NodeId {
         let mut leaf = id;
         while let (true, Some(last)) = (self.is_block_collection(leaf), self.node(leaf).last) {
@@ -482,7 +466,7 @@ impl<'text> Places<'text> {
     }
 }
 
-/// Tokens that stand between two others without a meaning of their own.
+/// Tokens that can appear anywhere.
 pub(crate) fn is_gap(kind: TokenKind) -> bool {
     matches!(
         kind,
@@ -495,7 +479,6 @@ mod tests {
     use super::*;
     use crate::parse;
 
-    /// Each entry as its start, and the text after its mark.
     fn describe(text: &str, path: &str) -> Vec<String> {
         let tree = parse(text).valid().unwrap();
         let places = Places::new(&tree);
@@ -532,7 +515,6 @@ mod tests {
         assert_eq!(describe("[a: 1, ? b : 2, : 3]", "[2]"), [":| 3"]);
     }
 
-    /// The comments of each entry of a map or a list.
     fn comments(text: &str, path: &str) -> Vec<String> {
         let tree = parse(text).valid().unwrap();
         let places = Places::new(&tree);

@@ -1,29 +1,28 @@
-//! What programs make of a word without quotes. This is the only list of its kind: quoting, lint, "why" and the proof
-//! all use it, so they never disagree.
+//! How programs read an unquoted word. Quoting, lint, `why` and the proof all use this one table.
 
-/// What a program reads.
+/// What a word is read as.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Meaning {
     /// The word itself.
     Text,
-    /// Nothing.
+    /// No value.
     Null,
     /// True or false.
     Boolean(bool),
-    /// A whole number, `None` if it has more digits than fit into 128 bits.
+    /// A whole number, `None` if it does not fit into 128 bits.
     Integer(Option<i128>),
-    /// A number with a fraction, rounded as most programs do it.
+    /// A fraction, rounded to 64 bits.
     Float(f64),
     /// A date, with or without a time.
     Date,
-    /// The mark `<<`, which takes over the keys of another map.
+    /// `<<`, which merges the keys of another map.
     Merge,
-    /// The mark `=`, which some programs refuse.
+    /// `=`, which some programs refuse.
     Default,
 }
 
 impl Meaning {
-    /// The tag of this meaning.
+    /// The tag of this type.
     pub fn tag(self) -> &'static str {
         match self {
             Meaning::Text => "tag:yaml.org,2002:str",
@@ -102,13 +101,13 @@ pub enum Form {
     OddCase,
     /// `0XF`, `-_1` and `1_0e3`
     OddNumber,
-    /// A text with U+0085, U+2028 or U+2029, which are line breaks in YAML 1.1.
+    /// Text with U+0085, U+2028 or U+2029, which are line breaks in YAML 1.1.
     OldBreak,
     /// Everything else.
     Text,
 }
 
-/// What a word becomes, before its value is worked out.
+/// What a word is read as, before its value is known.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Type {
     Text,
@@ -119,27 +118,26 @@ enum Type {
     Date,
     Merge,
     Default,
-    /// The same word in small letters.
+    /// The same word in lower case.
     AsSmall,
-    /// Whole or with a fraction, depending on the word.
     Number,
 }
 
-/// One row of the [`TABLE`].
+/// A row of the [`TABLE`].
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
-    /// The name of the row.
+    /// The form that the row describes.
     pub form: Form,
     /// Words of this form.
     pub examples: &'static [&'static str],
-    /// Only some of the programs read it in this way, the others read it as text.
+    /// Only some programs read it this way, others read it as text.
     pub is_rare: bool,
     yaml11: Type,
     yaml12: Type,
     is_match: fn(&str) -> bool,
 }
 
-/// All forms of words that some program does not read as text. The first row that fits counts.
+/// All words that at least one program does not read as text. The first matching row counts.
 #[rustfmt::skip]
 pub const TABLE: &[Row] = &[
     row(Form::Null,                &["", "~", "null", "NULL"],       Type::Null,    Type::Null,    is_null),
@@ -197,37 +195,32 @@ const fn rare(
     is_match: fn(&str) -> bool,
 ) -> Row {
     Row {
-        form,
-        examples,
         is_rare: true,
-        yaml11,
-        yaml12,
-        is_match,
+        ..row(form, examples, yaml11, yaml12, is_match)
     }
 }
 
-/// What both kinds of programs make of one word.
+/// How programs read a word.
 #[derive(Clone, Copy, Debug)]
 pub struct Reading {
     /// The row of the table, or [`Form::Text`].
     pub form: Form,
-    /// What programs with YAML 1.1 read, such as PyYAML and Ruby.
+    /// YAML 1.1, such as PyYAML and Ruby.
     pub yaml11: Meaning,
-    /// What programs with YAML 1.2 read, such as the npm library `yaml`.
+    /// YAML 1.2, such as the npm library `yaml`.
     pub yaml12: Meaning,
-    /// Only some of the programs read it in this way, the others read it as text.
+    /// Only some programs read it this way, others read it as text.
     pub is_rare: bool,
 }
 
 impl Reading {
-    /// A text with a line break that only YAML 1.1 knows.
     pub(crate) const OLD_BREAK: Reading = Reading {
         form: Form::OldBreak,
         is_rare: true,
         ..Reading::TEXT
     };
 
-    /// A text that every program reads as it is, such as everything in quotes.
+    /// Text for every program, such as anything in quotes.
     pub const TEXT: Reading = Reading {
         form: Form::Text,
         yaml11: Meaning::Text,
@@ -235,27 +228,18 @@ impl Reading {
         is_rare: false,
     };
 
-    /// True if at least one program reads something else than text. Then plain and quoted are not the same.
+    /// True if a program reads something other than text, so that quotes make a difference.
     pub fn needs_quotes(&self) -> bool {
         self.form != Form::Text
     }
 
-    /// True if not all programs read the same.
+    /// True if programs disagree.
     pub fn is_ambiguous(&self) -> bool {
         self.is_rare || !self.yaml11.is_same(self.yaml12)
     }
 }
 
-/// Looks a word without quotes up in the [`TABLE`].
-///
-/// ```
-/// use ymlio_core::reader::{Meaning, read};
-///
-/// let time = read("12:30:00");
-/// assert_eq!(time.yaml11, Meaning::Integer(Some(45_000)));
-/// assert_eq!(time.yaml12, Meaning::Text);
-/// assert!(!read("hello").needs_quotes());
-/// ```
+/// Looks up an unquoted word in the [`TABLE`].
 pub fn read(word: &str) -> Reading {
     let may_match = match word.as_bytes().first() {
         None => true,
@@ -296,7 +280,6 @@ fn unsigned(word: &str) -> &str {
     word.strip_prefix(['-', '+']).unwrap_or(word)
 }
 
-/// True if there is at least one character and all are of this kind.
 fn consists_of(word: &str, is_kind: impl Fn(u8) -> bool) -> bool {
     !word.is_empty() && word.bytes().all(is_kind)
 }
@@ -384,7 +367,7 @@ fn is_binary(word: &str) -> bool {
         .is_some_and(|digits| consists_of(digits, |byte| matches!(byte, b'0' | b'1' | b'_')))
 }
 
-/// Numbers such as `190:20:30` without a sign: the parts after the first one are below 60.
+/// Base 60, such as `190:20:30`: the parts after the first are below 60.
 fn is_base60_number(word: &str) -> bool {
     let mut parts = word.split(':');
     let is_first = parts
@@ -411,7 +394,7 @@ fn is_base60_fraction(word: &str) -> bool {
     parts.is_some_and(|(whole, part)| is_base60_number(whole) && part.bytes().all(is_digit_or_underscore))
 }
 
-/// Splits the exponent off. `None` if there are no digits after the `e`.
+/// `None` if no digits follow the `e`.
 fn split_exponent(word: &str) -> Option<(&str, Option<&str>)> {
     let Some((number, exponent)) = word.split_once(['e', 'E']) else {
         return Some((word, None));
@@ -419,7 +402,7 @@ fn split_exponent(word: &str) -> Option<(&str, Option<&str>)> {
     consists_of(unsigned(exponent), is_digit).then_some((number, Some(exponent)))
 }
 
-/// Digits around a point, such as `1.5`, `1.` and `.5`.
+/// Matches `1.5`, `1.` and `.5`.
 fn is_around_point(word: &str, is_kind: fn(u8) -> bool) -> bool {
     let Some((whole, part)) = word.split_once('.') else {
         return false;
@@ -428,7 +411,7 @@ fn is_around_point(word: &str, is_kind: fn(u8) -> bool) -> bool {
     is_whole && whole.bytes().chain(part.bytes()).all(is_kind)
 }
 
-/// Numbers with a point that programs with YAML 1.1 read: an exponent needs a sign there.
+/// In YAML 1.1 an exponent needs a sign.
 fn is_old_fraction(word: &str, is_kind: fn(u8) -> bool) -> bool {
     split_exponent(unsigned(word)).is_some_and(|(number, exponent)| {
         is_around_point(number, is_kind) && exponent.is_none_or(|exponent| exponent.starts_with(['-', '+']))
@@ -457,7 +440,7 @@ fn is_not_a_number(word: &str) -> bool {
     matches!(word, ".nan" | ".NaN" | ".NAN")
 }
 
-/// Ruby allows commas in numbers, and the npm library allows underscores in numbers such as `0_9`.
+/// Ruby allows commas in numbers, and the npm library allows `0_9`.
 fn is_commas(word: &str) -> bool {
     let digits = unsigned(word);
     if !digits.contains(',') {
@@ -476,8 +459,7 @@ fn is_commas(word: &str) -> bool {
     has_prefix || is_octal || is_grouped && !digits.starts_with('0')
 }
 
-/// Numbers that only the Go library reads: it ignores every underscore after the first character and takes `0X`, `0O`
-/// and `0B` too.
+/// Only the Go library reads these: any underscore after the first character, and `0X`, `0O` and `0B`.
 fn is_odd_number(word: &str) -> bool {
     let plain = word.replace('_', "").to_ascii_lowercase();
     let digits = unsigned(&plain);
@@ -489,42 +471,38 @@ fn is_odd_number(word: &str) -> bool {
         || is_fraction(digits)
 }
 
-/// Digits after `0x`, `0o` or `0b`.
 fn has_base(digits: &str) -> bool {
     is_hexadecimal(digits) || is_octal(digits) || is_binary(digits)
 }
 
-/// True for numbers without a fraction and without an exponent.
 fn is_whole(word: &str) -> bool {
     let is_hexadecimal = matches!(unsigned(word).as_bytes(), [b'0', b'x' | b'X', ..]);
     is_hexadecimal || !word.contains(['.', 'e', 'E'])
 }
 
-/// The line breaks that only YAML 1.1 knows: U+0085, U+2028 and U+2029. In a value or a comment, programs with YAML 1.1
-/// start a new line there.
+/// U+0085, U+2028 and U+2029 are line breaks in YAML 1.1 only.
 pub fn is_old_break(character: char) -> bool {
     matches!(character, '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// True if a text has a line break that only YAML 1.1 knows.
+/// True if YAML 1.1 sees a line break that YAML 1.2 does not.
 pub fn has_old_break(text: &str) -> bool {
     !text.is_ascii() && text.contains(is_old_break)
 }
 
-/// Takes so many digits from the start, as many as possible up to the second number.
+/// Takes up to `most` digits, or fails if there are fewer than `least`.
 fn take_digits(word: &str, least: usize, most: usize) -> Option<&str> {
     let count = word.bytes().take(most).take_while(u8::is_ascii_digit).count();
     if count >= least { word.get(count..) } else { None }
 }
 
-/// The text after a date such as `2001-12-14`.
 fn after_date(word: &str, fewest_digits: usize) -> Option<&str> {
     let rest = take_digits(word, 4, 4)?.strip_prefix('-')?;
     let rest = take_digits(rest, fewest_digits, 2)?.strip_prefix('-')?;
     take_digits(rest, fewest_digits, 2)
 }
 
-/// The text after the blanks or the letter between a date and a time.
+/// Skips the blanks or the `T` between date and time.
 fn before_time(rest: &str) -> Option<&str> {
     let after_blanks = rest.trim_start_matches([' ', '\t']);
     if after_blanks.len() < rest.len() {
@@ -534,7 +512,6 @@ fn before_time(rest: &str) -> Option<&str> {
     }
 }
 
-/// The text after a date with a time such as `2001-12-14 21:59:43.1`.
 fn after_date_and_time(word: &str, fewest_digits: usize) -> Option<&str> {
     let rest = before_time(after_date(word, 1)?)?;
     let rest = take_digits(rest, 1, 2)?.strip_prefix(':')?;
@@ -545,7 +522,7 @@ fn after_date_and_time(word: &str, fewest_digits: usize) -> Option<&str> {
     }))
 }
 
-/// Nothing, `Z`, or hours with or without minutes.
+/// Nothing, `Z`, or hours with optional minutes.
 fn is_time_zone(rest: &str) -> bool {
     let zone = rest.trim_start_matches([' ', '\t']);
     if rest.is_empty() || zone == "Z" {
@@ -561,7 +538,7 @@ fn is_date(word: &str) -> bool {
     after_date(word, 2) == Some("") || after_date_and_time(word, 2).is_some_and(is_time_zone)
 }
 
-/// Single digits for months, days, minutes and seconds, or a time zone without a colon.
+/// Single digits, or a time zone without a colon.
 fn is_short_date(word: &str) -> bool {
     let is_short_zone = |rest: &str| {
         let zone = rest.trim_start_matches([' ', '\t']).strip_prefix(['-', '+']);
@@ -636,7 +613,7 @@ mod tests {
         }
     }
 
-    /// The answers of PyYAML 6.0.3, Ruby (Psych 5.1.2), the npm library yaml 2.9.1 and the Go library yaml 4.0.0.
+    /// The answers of PyYAML 6.0.3, Psych 5.1.2 (Ruby), yaml 2.9.1 (npm) and yaml 4.0.0 (Go).
     #[test]
     fn words_are_read_as_other_programs_read_them() {
         use Meaning::{Boolean, Date, Default, Float, Integer, Merge, Null, Text};

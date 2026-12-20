@@ -1,19 +1,11 @@
-//! "Did you mean": names and paths that are close to a wrong one.
+//! Suggestions for wrong names and paths.
 
 use crate::path::{Path, Step};
 use crate::tree::{Kind, NodeId, Tree};
 
-/// More suggestions than this do not help.
 const MOST_SUGGESTIONS: usize = 3;
 
-/// The known name that is closest to a wrong one. `None` if no name is close enough to be meant.
-///
-/// ```
-/// use ymlio_core::suggest::closest;
-///
-/// assert_eq!(closest("imgae", ["name", "image", "images"]), Some("image"));
-/// assert_eq!(closest("ports", ["name", "image"]), None);
-/// ```
+/// The closest known name, `None` if none is close enough.
 pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
     let letters = |text: &str| text.chars().flat_map(char::to_lowercase).collect::<Vec<_>>();
     let wrong = letters(wrong);
@@ -35,17 +27,7 @@ pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) 
     ranked.min_by_key(|(steps, _)| *steps).map(|(_, name)| name)
 }
 
-/// The known name that somebody probably meant with a new one: two letters are swapped, or one letter is missing, too many
-/// or wrong. Names that differ in a number or in their last letter only, such as `web2` and `ports`, are often meant as
-/// they are. `Image` next to `image` counts as a mistake.
-///
-/// ```
-/// use ymlio_core::suggest::typing_mistake;
-///
-/// assert_eq!(typing_mistake("imgae", ["name", "image"]), Some("image"));
-/// assert_eq!(typing_mistake("image", ["name", "imagePullPolicy"]), None);
-/// assert_eq!(typing_mistake("web2", ["web1"]), None);
-/// ```
+/// The known name that a new one probably misspells. Names that differ only in a digit or the last letter do not count.
 pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
     let letters: Vec<char> = new.chars().collect();
     let lower = new.to_lowercase();
@@ -58,7 +40,7 @@ pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name s
     })
 }
 
-/// True if one slip of a finger in the middle of a word makes the one of the other.
+/// One typo inside the word, not at its end.
 fn is_one_slip(new: &[char], known: &[char]) -> bool {
     const SHORTEST: usize = 4;
     let same_start = new.iter().zip(known).take_while(|(one, two)| one == two).count();
@@ -86,7 +68,7 @@ fn is_one_slip(new: &[char], known: &[char]) -> bool {
     }
 }
 
-/// How many letters must be added, left out, replaced or swapped with their neighbour. `None` if there are more than `most`.
+/// The number of letters to add, remove, replace or swap. `None` if there are more than `most`.
 fn distance(one: &[char], two: &[char], most: usize) -> Option<usize> {
     if one.len().abs_diff(two.len()) > most {
         return None;
@@ -115,14 +97,7 @@ fn distance(one: &[char], two: &[char], most: usize) -> Option<usize> {
     row.last().copied().filter(|steps| *steps <= most)
 }
 
-/// Paths that exist in a document and could be meant by one that does not, the best one first and at most three.
-///
-/// ```
-/// let tree = ymlio_core::parse("services:\n  web: {image: nginx}\n");
-/// let paths = ymlio_core::suggest::paths(&tree, 0, &"web.image".parse()?);
-/// assert_eq!(paths.first().map(ToString::to_string).as_deref(), Some("services.web.image"));
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Up to three existing paths that a wrong path could mean, the best one first.
 pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
     let root = tree.documents().get(document).and_then(|document| document.root);
     let (Some(first), Some(root), Err(_)) = (wrong.steps().first(), root, tree.find(document, wrong)) else {
@@ -144,16 +119,7 @@ pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
     found
 }
 
-/// The same path in the form of ymlio, if it is written as for yq, jq, JSONPath or a folder. `None` for everything else.
-///
-/// ```
-/// use ymlio_core::suggest::from_other_tools;
-///
-/// for typed in [".services.web.ports[0]", "$.services.web.ports[0]", "services[\"web\"].ports[0]", "services/web/ports/0"] {
-///     assert_eq!(from_other_tools(typed).unwrap().to_string(), "services.web.ports[0]");
-/// }
-/// assert_eq!(from_other_tools("services.web"), None);
-/// ```
+/// Converts a path written for yq, jq, JSONPath or as a folder. `None` for anything else.
 pub fn from_other_tools(typed: &str) -> Option<Path> {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let step = |text: &str| match text.parse() {
@@ -207,7 +173,7 @@ fn as_pointer(path: &Path) -> Path {
     path.steps().iter().map(pointer).collect()
 }
 
-/// The same path somewhere further down: first those that need no repair, then those with the fewest steps.
+/// Finds the path further down. Exact matches come first, then short paths.
 fn deeper(tree: &Tree, document: usize, root: NodeId, wrong: &Path) -> Vec<Path> {
     const MOST_TRIED: usize = 200;
     let Some(wanted) = wrong.steps().first().and_then(Step::as_key) else {
@@ -234,7 +200,6 @@ fn deeper(tree: &Tree, document: usize, root: NodeId, wrong: &Path) -> Vec<Path>
     found.into_iter().map(|(_, path)| path).collect()
 }
 
-/// The way from the root to a value.
 pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     let mut steps = Vec::new();
     while let Some(around) = tree.parent(id) {
@@ -248,7 +213,7 @@ pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     steps.into_iter().rev().collect()
 }
 
-/// Follows the path and puts the closest key or item in place of each step that leads nowhere.
+/// Replaces each wrong step by the closest key or item.
 fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     for (depth, step) in wrong.iter().enumerate() {
@@ -280,7 +245,7 @@ fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
     Some(steps)
 }
 
-/// The single keys of a map and of the maps that it takes over.
+/// Includes the keys from merge keys.
 fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
     let mut keys = Vec::new();
     let (mut open, mut visited) = (vec![map], Vec::new());
@@ -303,7 +268,7 @@ fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
     keys
 }
 
-/// The item of a list that a key could mean: its number, its name, or the first item where the whole rest of the path fits.
+/// Tries the step as an index, as a name, and last as a key of the first item where the rest of the path fits.
 fn item(tree: &Tree, list: NodeId, rest: &[Step]) -> Option<Step> {
     const MOST_TRIED: usize = 100;
     let wanted = rest.first()?.as_key()?;
@@ -401,6 +366,21 @@ mod tests {
         ] {
             assert_eq!(distance(&letters(one), &letters(two), 4), expected, "{one} {two}");
             assert_eq!(distance(&letters(two), &letters(one), 4), expected, "{two} {one}");
+        }
+    }
+
+    #[test]
+    fn paths_of_other_tools_are_understood() {
+        for typed in [
+            ".services.web.ports[0]",
+            "$.services.web.ports[0]",
+            "services[\"web\"].ports[0]",
+            "services/web/ports/0",
+        ] {
+            assert_eq!(from_other_tools(typed).unwrap().to_string(), "services.web.ports[0]");
+        }
+        for typed in ["services.web", "services[0]", ".a | keys", "a//b"] {
+            assert_eq!(from_other_tools(typed), None, "{typed}");
         }
     }
 

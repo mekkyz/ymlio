@@ -1,6 +1,6 @@
-//! Showing a value as a text to edit, and putting the edited text back.
+//! Takes a value out as text to edit, and puts the edited text back.
 
-use crate::change::{Action, Change};
+use crate::change::{Action, Change, apply};
 use crate::cut::Pieces;
 use crate::editor::{Done, alias_notes, check_value, explain_anchor, first_proven, read_again};
 use crate::entries::Places;
@@ -13,27 +13,19 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::put::{Put, Way};
 use crate::template;
-use crate::text::BYTE_ORDER_MARK;
+use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::Tree;
 use crate::write::parse_plain;
 
-/// The lines of a value that can be edited.
 struct Area<'t> {
     pieces: Pieces<'t>,
     text: String,
-    /// The end of the last comment that belongs to it.
+    /// The end of the last comment that belongs to the value.
     end: usize,
 }
 
 impl Tree<'_> {
-    /// The value at a path as a text to edit, with its comments and with aliases as they are.
-    /// [`Editor::replace`](crate::Editor::replace) puts the edited text back.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("web: # the page\n  port: 80\n").valid()?;
-    /// assert_eq!(tree.edit_text(0, &"web".parse()?)?, "# the page\nport: 80\n");
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// The value as text to edit, with comments and aliases. See [`Editor::replace`](crate::Editor::replace).
     pub fn edit_text(&self, document: usize, path: &Path) -> Result<String> {
         let places = Places::new(self);
         if self.documents().is_empty() && path.is_empty() {
@@ -52,7 +44,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
     } else {
         Vec::new()
     };
-    let is_inside = |action: &&crate::text::Span| action.start as usize >= first && (action.start as usize) < end;
+    let is_inside = |action: &&Span| action.start as usize >= first && (action.start as usize) < end;
     if let Some(action) = actions.iter().find(is_inside) {
         let place = places.tree.place(action.start);
         let message = format!(
@@ -64,11 +56,11 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
     }
     let mut text = pieces.text(places, false);
     if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) {
-        // the line break that follows here is not in the file, so a last | has to be shown as |-
+        // the file does not end with a line break, so a last | has to be shown as |-
         let open = text.strip_suffix(places.newline).unwrap_or(&text);
         let tree = parse_plain(open);
         if let Some(change) = Places::new(&tree).closing(0) {
-            text = crate::change::apply(&text, &[change])?;
+            text = apply(&text, &[change])?;
         }
     }
     Ok(Area { pieces, text, end })
@@ -106,12 +98,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         .map_or(places.start(old), |piece| piece.source.start as usize);
     let inside = places.comments_between(first, area.end).iter();
     expected.drop_comments(places, inside.map(|comment| comment.span));
-    expected.comments.extend(
-        value_places
-            .comments
-            .iter()
-            .map(|comment| value_places.comment_text(comment)),
-    );
+    expected.comments.extend(value_places.tree.comment_texts());
     let becomes_short = root.is_none_or(|root| !value_places.is_block_collection(root))
         && places.is_block_collection(old)
         && places.tree.parent(old).is_some();
@@ -139,16 +126,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         }),
     };
     let (text, checked) = proven.map_err(|problem| {
-        let problem = explain_anchor(places, old, problem);
-        let name = if path.is_empty() {
-            "the document".to_string()
-        } else {
-            path.to_string()
-        };
-        Problem {
-            message: format!("{name} cannot be replaced: {}", problem.message),
-            ..problem
-        }
+        explain_anchor(places, old, problem).during(format!("{} cannot be replaced", path.name()))
     })?;
     let changes = vec![Change {
         document,

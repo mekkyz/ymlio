@@ -1,5 +1,5 @@
 #![no_main]
-//! The same data as granit, if both accept the text.
+//! Reads the same data as granit if both accept the text.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core::{Options, Templates, parse_with, second_opinion};
 

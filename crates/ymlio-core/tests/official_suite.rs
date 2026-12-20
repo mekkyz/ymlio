@@ -1,5 +1,4 @@
-//! The official YAML test suite, <https://github.com/yaml/yaml-test-suite>. It is not a part of this repository:
-//! `YAML_TEST_SUITE` names its folder `src`, and without it this test is left out.
+//! Runs <https://github.com/yaml/yaml-test-suite> if `YAML_TEST_SUITE` names its folder `src`.
 #![allow(
     clippy::unwrap_used,
     clippy::string_slice,
@@ -14,7 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use ymlio_core::{Options, parse, parse_with, second_opinion};
 
-/// These texts are wrong, but common programs read them, so they are only refused in strict mode.
+/// Invalid, but common programs read them, so only strict mode refuses them.
 const ONLY_STRICT: [&str; 8] = [
     "9C9N/0", "9JBA/0", "CVW2/0", "DK95/1", "QB6E/0", "SU5Z/0", "VJP3/0", "Y79Y/3",
 ];
@@ -26,7 +25,7 @@ struct Case {
     is_wrong: bool,
 }
 
-/// The suite writes characters that nobody can see with signs.
+/// The suite shows invisible characters as other signs.
 fn text_of(written: &str) -> String {
     let mut text = written.replace('␣', " ");
     while let Some(end) = text.find('»') {
@@ -58,7 +57,7 @@ fn cases(folder: PathBuf) -> Vec<Case> {
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         let tree = parse(&text).valid().unwrap();
-        // a field that is not there is the one of the test before
+        // a missing field has the value from the previous test
         let mut fields = HashMap::new();
         for (number, test) in tree.children(tree.documents()[0].root.unwrap()).enumerate() {
             for field in ["fail", "skip"] {

@@ -1,14 +1,13 @@
-//! Typical mistakes of people: what is wrong in words, and how to go on reading.
+//! Explains typical mistakes and decides how to continue after them.
 
 use super::{Around, Expected, Finding, Frame, Next, Parsed, Parser, Slot, State, is_break};
 use crate::find::plural;
 use crate::text::{Span, excerpt, line_start, offset};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
-/// Blanks and line breaks. Other characters that Rust calls white belong to the text.
+/// char::is_whitespace accepts more characters, but those are text in YAML.
 const WHITE: [char; 4] = [' ', '\t', '\n', '\r'];
 
-/// How to write a value that YAML cannot read without quotes.
 pub(super) fn quote_hint(value: &str) -> String {
     const LONGEST: usize = 50;
     let value = value.split(" #").next().unwrap_or(value).trim_end_matches(WHITE);
@@ -33,12 +32,12 @@ fn is_conflict_mark(line: &str) -> bool {
     })
 }
 
-/// Spaces that look like normal ones, often copied from a web page.
+/// Non-breaking and other spaces, often copied from a web page.
 fn is_foreign_space(character: char) -> bool {
     !character.is_ascii() && character.is_whitespace() || matches!(character, '\u{200B}' | '\u{FEFF}')
 }
 
-/// The place of the colon in `port:80`, but not in `https://x`, `80:80`, `a::b` and `C:\x`.
+/// The colon in `port:80`, but not in `https://x`, `80:80`, `a::b` and `C:\x`.
 fn colon_without_space(line: &str) -> Option<usize> {
     let colon = line.find(':')?;
     let (key, rest) = (line.get(..colon)?, line.get(colon + 1..)?);
@@ -52,7 +51,7 @@ fn colon_without_space(line: &str) -> Option<usize> {
 }
 
 impl Parser<'_> {
-    /// Notes a mistake to go on at the same place. After the last one that is wanted, reading ends.
+    /// Records a mistake so that parsing continues. Fails once the limit is reached.
     pub(super) fn report(&mut self, mut finding: Finding) -> Parsed {
         self.explain(&mut finding);
         if self.problems.len() + 1 >= self.options.most_problems {
@@ -62,12 +61,12 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// The text of the line from here on, without blanks at its end.
+    /// Without blanks at its end.
     pub(super) fn rest_of_line(&self, at: usize) -> &str {
         self.slice(at, self.line_end(at)).trim_end_matches([' ', '\t'])
     }
 
-    /// Takes tokens back, to read from this place again.
+    /// Drops tokens to parse again from `at`.
     pub(super) fn go_back(&mut self, at: usize, tokens: usize) {
         self.tokens.truncate(tokens);
         let mut place = at;
@@ -80,7 +79,7 @@ impl Parser<'_> {
         self.line_start = line_start(self.text, at);
     }
 
-    /// Why a line without a colon is no key, if it looks like one of the usual mistakes.
+    /// Explains a line without a colon that looks like a common mistake.
     fn why_no_key(&self, start: usize) -> Option<Finding> {
         let line = self.rest_of_line(start);
         let shown = excerpt(line);
@@ -131,7 +130,7 @@ impl Parser<'_> {
         Finding::new(start, "foreign-space", message, "delete it and type normal spaces")
     }
 
-    /// A text stands where a key should be, but no colon follows.
+    /// There is text where a key is expected, but no colon follows.
     pub(super) fn missing_colon(&mut self, node: NodeId, slot: Slot) -> Parsed {
         let start = self.nodes[node].span.start as usize;
         let end = start + self.rest_of_line(start).len().min(self.nodes[node].span.len());
@@ -170,7 +169,7 @@ impl Parser<'_> {
         Err(finding.into())
     }
 
-    /// The line before is an item in the same column.
+    /// The line above is an item in the same column.
     fn is_below_item(&self, start: usize) -> bool {
         let line = line_start(self.text, start);
         let before = line_start(self.text, self.slice(0, line).trim_end_matches(WHITE).len());
@@ -179,7 +178,7 @@ impl Parser<'_> {
         before < line && spaces == start - line && is_dash
     }
 
-    /// `-443` right below or above an item such as `- 80`.
+    /// `-443` next to an item such as `- 80`.
     fn is_over_item(&self, start: usize) -> bool {
         if self.byte(start) != Some(b'-') || self.byte(start + 1) == Some(b'-') {
             return false;
@@ -191,7 +190,7 @@ impl Parser<'_> {
         is_item(before + self.spaces(before)) || after.is_some_and(is_item)
     }
 
-    /// The next text after this line that is no comment.
+    /// Skips comments.
     fn next_content(&self, from: usize) -> Option<usize> {
         let mut line = self.next_line(from);
         while !self.is_at_end(line) {
@@ -204,7 +203,7 @@ impl Parser<'_> {
         None
     }
 
-    /// A colon follows a text of several lines, so its first line is no key and its last line is one.
+    /// A colon after text over several lines: the last line is a key, the first one is not.
     pub(super) fn key_over_lines(&mut self, node: NodeId, slot: Slot) -> Parsed {
         let Span { start, .. } = self.nodes[node].span;
         let start = start as usize;
@@ -229,7 +228,7 @@ impl Parser<'_> {
             let hint = "add a colon after it, or put the whole text in quotes";
             return self.go_on_after(node, slot, Finding::new(start, "key-over-lines", message, hint));
         }
-        // the value ends on the line before, then this line is wrong by its indentation
+        // the value ends on the line before, so the indentation of this line is wrong
         let line = self.slice(start, self.line_start).trim_end_matches(WHITE);
         let end = start + line.len();
         self.go_back(start, self.tokens.len().saturating_sub(1));
@@ -245,7 +244,7 @@ impl Parser<'_> {
         Err(finding.into())
     }
 
-    /// Goes on as if the first line of a text were a key with its colon.
+    /// Continues as if the first line were a key with a colon.
     fn read_as_key(&mut self, node: NodeId, slot: Slot, finding: Finding) -> Parsed {
         let start = self.nodes[node].span.start as usize;
         let is_split = finding.code == "no-space-after-colon";
@@ -278,7 +277,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// A line starts between the columns of the open maps and lists, or deeper than all of them.
+    /// The indentation matches no open collection.
     pub(super) fn wrong_column(&mut self, at: usize, spaces: i64) -> Parsed {
         let is_dash = self.is_dash(at);
         let fits = |frame: &Frame| match frame.around {
@@ -367,7 +366,6 @@ impl Parser<'_> {
         Finding::new(at, "wrong-indentation", message, hint)
     }
 
-    /// A line stands among the items of a list without a dash.
     pub(super) fn missing_dash(&self, at: usize) -> Finding {
         if self.is_over_item(at) {
             let message = format!(
@@ -389,14 +387,14 @@ impl Parser<'_> {
         Finding::new(at, "missing-dash", message, hint)
     }
 
-    /// Only blanks and comments are between this place and the last action of a template.
+    /// Only blanks and comments come between the last template action and this place.
     pub(super) fn is_after_action(&self) -> bool {
         let is_gap = |kind| matches!(kind, TokenKind::Space | TokenKind::Break | TokenKind::Comment);
         let last = self.tokens.iter().rev().find(|token| !is_gap(token.kind));
         last.is_some_and(|token| token.kind == TokenKind::Template)
     }
 
-    /// Which of two columns the lines below have: the one of the line that is read now, or the one of the map or list.
+    /// How many lines below are in `column` and how many in the column of this line.
     fn votes_below(&self, column: i64, spaces: i64) -> (usize, usize) {
         const MOST_LINES: usize = 200;
         let (mut like_this, mut like_first) = (0, 0);
@@ -419,7 +417,7 @@ impl Parser<'_> {
         (like_this, like_first)
     }
 
-    /// The first line of a map or a list, if it is the odd one and not the line that is read now.
+    /// The first line of a collection if it is the one with the odd indentation.
     fn odd_first_line(&self, frame: Frame, outer: Frame, spaces: i64) -> Option<usize> {
         let first = self.nodes[frame.node?].first?;
         let start = self.nodes[first].outer_start as usize;
@@ -443,7 +441,7 @@ impl Parser<'_> {
         is_odd.then_some(start)
     }
 
-    /// By how many spaces the open maps and lists are deeper than the ones around them.
+    /// The most common indentation step of the open collections.
     fn usual_step(&self) -> i64 {
         let columns: Vec<_> = self.frames.iter().map(|frame| frame.column).collect();
         let steps = columns.windows(2).filter_map(|pair| match pair {
@@ -456,7 +454,7 @@ impl Parser<'_> {
         steps.last().copied().unwrap_or(2)
     }
 
-    /// Text follows on the line of a complete value.
+    /// There is text after a complete value on the same line.
     pub(super) fn text_after_value(&self, at: usize) -> Finding {
         let rest = excerpt(self.rest_of_line(at));
         let before = self.tokens.iter().rev().find(|token| token.kind != TokenKind::Space);
@@ -505,7 +503,7 @@ impl Parser<'_> {
         Finding::new(at, code, message, hint)
     }
 
-    /// A tab is the indentation of a line. It is read as if it stood in the column of the lines before it.
+    /// A tab is used as indentation. Continues as if it reached the column of the lines above.
     pub(super) fn tab(&mut self, at: usize, tab: usize) -> Parsed {
         let finding = Finding::new(tab, "tab", "a tab is used for the indentation", super::block::NO_TABS);
         let Some(depth) = self.depth_of_tab(at) else {
@@ -534,7 +532,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// How many maps and lists stay open for a line with a tab. The line below tells which of them it belongs to.
+    /// Uses the line below to decide which collections stay open.
     fn depth_of_tab(&self, at: usize) -> Option<usize> {
         let is_dash = self.is_dash(at);
         let wanted = match (is_dash, self.starts_with_key(at)) {
@@ -552,7 +550,7 @@ impl Parser<'_> {
             .map(|place| place + 1)
     }
 
-    /// Says it better if the line has a mistake that explains all others.
+    /// Replaces the message if one mistake in the line explains all others.
     pub(super) fn explain(&self, finding: &mut Finding) {
         let line = line_start(self.text, finding.at.min(self.bytes.len()));
         if is_conflict_mark(self.rest_of_line(line)) {
@@ -621,7 +619,7 @@ impl Parser<'_> {
     }
 }
 
-/// `1 space` and `2 spaces`.
+/// `1 space`, `2 spaces`
 fn spaces_in_words(count: i64) -> String {
     plural(usize::try_from(count).unwrap_or(0), "space")
 }

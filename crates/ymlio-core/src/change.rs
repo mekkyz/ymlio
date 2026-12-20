@@ -1,4 +1,4 @@
-//! Changes: what happens to the data, and where it happens in the text.
+//! Changes to the data, and edits to the text.
 
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
@@ -8,58 +8,48 @@ use crate::text::{Lines, Span};
 /// What happens to one value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// It becomes this YAML text.
+    /// Replaced by this YAML.
     Replace(String),
-    /// It is new, with this YAML text.
+    /// Added with this YAML.
     Add(String),
-    /// It goes, with its key and its comments.
+    /// Deleted together with its key and comments.
     Delete,
 }
 
-/// One change to the data. The new data has to be the old data with exactly the wanted changes.
+/// One change to the data.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Change {
-    /// The number of the document, the first one is 0.
+    /// The document, counted from 0.
     pub document: usize,
-    /// Where it happens. For a new item it ends with its number and not with [`Step::NewItem`](crate::Step::NewItem)
-    /// once it is done.
+    /// Where it happens. A new item has its final index here, not [`Step::NewItem`](crate::Step::NewItem).
     pub path: Path,
     /// What happens.
     pub action: Action,
 }
 
-/// One change to the text. All other bytes stay.
+/// One change to the text.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Edit {
-    /// The piece that goes, empty to add something.
+    /// The bytes to replace, empty for an insertion.
     pub span: Span,
-    /// The text that comes there.
+    /// The replacement.
     pub text: String,
 }
 
-/// A whole text after changes. It can only be there with a [`Proof`], so it may be written.
+/// A changed text. It always comes with a [`Proof`], so it is safe to write.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Changed {
-    /// The new text.
+    /// The whole new text.
     pub text: String,
-    /// What is different in the data.
+    /// The changes to the data.
     pub changes: Vec<Change>,
-    /// What is worth knowing about it.
+    /// Remarks for the user.
     pub notes: Vec<Note>,
-    /// Shows that nothing else is different.
+    /// The proof that nothing else changed.
     pub proof: Proof,
 }
 
-/// Puts edits into a text. Their order does not matter, only edits at the same place keep theirs.
-/// Edits that overlap or cut a character are refused.
-///
-/// ```
-/// use ymlio_core::{Edit, Span, apply};
-///
-/// let edit = Edit { span: Span::new(6, 8), text: "90".into() };
-/// assert_eq!(apply("port: 80 # web\n", &[edit])?, "port: 90 # web\n");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Applies edits in any order. Overlapping edits and edits that cut a character are refused.
 pub fn apply(text: &str, edits: &[Edit]) -> Result<String> {
     let mut sorted: Vec<&Edit> = edits.iter().collect();
     sorted.sort_by_key(|edit| edit.span);

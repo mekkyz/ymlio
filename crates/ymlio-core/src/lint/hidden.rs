@@ -1,23 +1,23 @@
-//! Characters that nobody sees.
+//! Finds invisible characters.
 
 use super::{Linter, Rule, Scalar};
 use crate::invisible::{is_wide_space, name};
 use crate::text::Span;
 
-/// A character that people cannot see, with what is around it.
+/// An invisible character and its surroundings.
 struct Hidden {
     at: usize,
     letter: char,
-    /// The two letters before it.
+    /// The second character before it.
     far_before: Option<char>,
     before: Option<char>,
     after: Option<char>,
     line_start: usize,
-    /// The line has letters such as Arabic ones.
+    /// The line contains right-to-left letters.
     is_right_to_left: bool,
 }
 
-/// The same character several times in one value, or in one line if it stands in no value.
+/// The same character several times in one value, or in one line outside of values.
 struct Group {
     place: (usize, char, &'static str),
     span: Span,
@@ -25,7 +25,7 @@ struct Group {
     count: usize,
 }
 
-/// More different ones in one value are rare, and a long list would take long to search.
+/// Limits the search, more than a few different ones in one value are rare.
 const MOST_OPEN: usize = 8;
 
 fn find(text: &str) -> Vec<Hidden> {
@@ -53,7 +53,7 @@ fn find(text: &str) -> Vec<Hidden> {
     found
 }
 
-/// True if the first line has Hebrew, Arabic, Syriac, Thaana or Nko letters.
+/// Looks for Hebrew, Arabic, Syriac, Thaana and Nko on the first line.
 fn is_right_to_left(text: &str) -> bool {
     text.chars()
         .take_while(|letter| !matches!(letter, '\n' | '\r'))
@@ -72,7 +72,7 @@ impl Linter<'_, '_> {
         }
         let lines = self.tree.problems().iter().filter_map(|problem| problem.place);
         let broken: Vec<_> = lines.map(|place| place.line).collect();
-        // the same character again in the same value or line only counts
+        // a repeated character in the same value or line is only counted
         let mut groups: Vec<Group> = Vec::new();
         for hidden in find(text) {
             let (effect, fix) = if matches!(hidden.letter, '\u{85}' | '\u{2028}' | '\u{2029}') {
@@ -100,7 +100,7 @@ impl Linter<'_, '_> {
                     Some(Scalar { is_key, .. }) if hidden.is_normal(*is_key) => continue,
                     Some(Scalar { is_key: true, .. }) => ("is part of this key, so programs do not find the key", fix),
                     Some(_) => ("is part of this value, so it is not the text that you see", fix),
-                    // in a comment it does no harm
+                    // harmless in a comment
                     None => continue,
                 }
             };
@@ -141,7 +141,6 @@ impl Linter<'_, '_> {
         }
     }
 
-    /// The single value around a place.
     fn owner(&self, at: usize) -> Option<&Scalar> {
         let behind = self.scalars.partition_point(|scalar| scalar.span.start as usize <= at);
         self.scalars
@@ -150,7 +149,7 @@ impl Linter<'_, '_> {
     }
 }
 
-/// The sign that takes the vowel away from a letter, in the languages of India.
+/// The vowel killer of Indic scripts.
 fn is_virama(letter: char) -> bool {
     const VIRAMAS: [char; 10] = [
         '\u{94D}', '\u{9CD}', '\u{A4D}', '\u{ACD}', '\u{B4D}', '\u{BCD}', '\u{C4D}', '\u{CCD}', '\u{D4D}', '\u{DCA}',
@@ -168,7 +167,7 @@ impl Hidden {
         matches!(self.letter, '\u{202D}' | '\u{202E}') || is_embedding && !self.is_right_to_left
     }
 
-    /// Knows the places where languages and emoji need these characters.
+    /// Where languages and emoji need these characters.
     fn is_normal(&self, is_key: bool) -> bool {
         const BLACK_FLAG: char = '\u{1F3F4}';
         let is_tag = |letter| matches!(letter, '\u{E0000}'..='\u{E007F}');
@@ -180,10 +179,10 @@ impl Hidden {
         let is_between_other_letters = is_other_letter(self.before) && is_other_letter(self.after);
         match self.letter {
             letter if is_tag(letter) => self.before.is_some_and(|before| before == BLACK_FLAG || is_tag(before)),
-            // Malayalam and other languages of India join it to the sign before it, also at the end of a word
+            // in Malayalam and other Indic scripts it joins letters, also at the end of a word
             '\u{200C}' | '\u{200D}' if self.before.is_some_and(is_virama) => true,
             '\u{200B}'..='\u{200D}' => is_between_other_letters,
-            // keeps a line from breaking there
+            // prevents a line break
             '\u{2060}' => !is_key && [self.before, self.after].into_iter().flatten().any(is_hyphen),
             '\u{3000}' => !is_key || is_between_other_letters,
             '\u{AD}' => !is_key,
@@ -191,7 +190,7 @@ impl Hidden {
                 self.is_right_to_left
             }
             letter if is_wide_space(letter) => {
-                // French has one before a colon, Occitan also behind it
+                // French has one before a colon, Occitan also after it
                 let is_behind_colon = self.before == Some(':') && !self.far_before.is_some_and(is_wide_space);
                 !is_key && !is_edge(self.before) && !is_edge(self.after) && !is_behind_colon
             }

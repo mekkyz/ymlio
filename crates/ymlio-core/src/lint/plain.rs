@@ -1,9 +1,9 @@
-//! Words without quotes that become something else.
+//! Unquoted words that are read as something else.
 
 use super::{Rule, shorten};
 use crate::reader::{Form, Meaning, Reading};
 
-/// What happens to a word and what helps. The key is the closest one above it.
+/// `key` is the closest key above the word.
 pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> Option<(Rule, String, String)> {
     let shown = shorten(word);
     let in_quotes = format!("Write \"{shown}\" in quotes");
@@ -94,7 +94,6 @@ fn number(meaning: Meaning) -> String {
     }
 }
 
-/// Very large and very small numbers with an exponent, as other programs show them.
 pub(crate) fn show_float(number: f64) -> String {
     if number == 0.0 || (1e-6..1e21).contains(&number.abs()) {
         number.to_string()
@@ -103,7 +102,7 @@ pub(crate) fn show_float(number: f64) -> String {
     }
 }
 
-/// The same number in a form that every program reads.
+/// The same number in a notation that every program reads.
 fn for_all_programs(word: &str, form: Form, meaning: Meaning) -> Option<String> {
     if form == Form::Exponent {
         let (digits, exponent) = word.split_once(['e', 'E'])?;
@@ -119,13 +118,13 @@ fn for_all_programs(word: &str, form: Form, meaning: Meaning) -> Option<String> 
     }
 }
 
-/// What a whole number becomes with 64 bits for all numbers. `None` if it stays as it is.
+/// The value after rounding to 64 bits, `None` if it stays the same.
 fn rounded(meaning: Meaning) -> Option<String> {
     let Meaning::Integer(Some(number)) = meaning else {
         return matches!(meaning, Meaning::Integer(None)).then(|| "another number".into());
     };
     let rounded = number as f64;
-    // some numbers are shown in the same way although they are not the same
+    // some different numbers are displayed the same way
     let is_same = rounded as i128 == number || rounded.to_string() == number.to_string();
     (!is_same).then(|| rounded.to_string())
 }
@@ -165,7 +164,7 @@ fn without_last_zeros(text: &str) -> &str {
     short.strip_suffix('.').unwrap_or(short)
 }
 
-/// Leaves out amounts such as `price: 2.50` and `ratio: 1.0`.
+/// False for amounts such as `price: 2.50` and `ratio: 1.0`.
 fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     let Some((whole, part)) = word.split_once('.') else {
         return false;
@@ -194,7 +193,7 @@ fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     is_key || is_usual
 }
 
-/// True for a number with cents such as `99.99`, which no version has.
+/// True for a number such as `99.99` that is no version.
 pub(super) fn is_amount(word: &str) -> bool {
     let Some((whole, part)) = unsigned(word).split_once('.') else {
         return false;
@@ -203,7 +202,7 @@ pub(super) fn is_amount(word: &str) -> bool {
     is_number(whole) && is_number(part) && part.len() == 2 && whole.parse().is_ok_and(|whole: u64| whole > 40)
 }
 
-/// Keys with a percentage such as `sla: 99.90`.
+/// Keys of percentages such as `sla: 99.90`.
 const GOALS: &[&str] = &[
     "availability",
     "goal",

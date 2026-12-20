@@ -1,4 +1,4 @@
-//! The rules of lint from outside: what they find, what they leave alone, and how the findings are written.
+//! What lint finds, what it ignores, and the output formats.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use ymlio_core::lint::{Checked, Finding, Format, Rule, check, lint};
@@ -149,9 +149,9 @@ fn what_is_fine_gives_no_alarm() {
         "a: 1.0\nb: 0.10\nc: 1.250\nd: 3.14150\ne: 10.00\nf: -1.10\ng: 1.1\nh: 1.101\n",
         "conversion: 2.0\n",
         "target: 99.90\nsla: 99.50\nrelease_delay: 0.50\ntag_ratio: 0.20\nexamples: [99.99, 150.50]\n",
-        // shown in the same way by every program
+        // displayed the same way by every program
         "maximum: 9223372036854775000\n",
-        // a space around a colon, a hyphen without a line break behind it, and a sign that joins letters
+        // a space around a colon, a hyphen without a line break after it, and a sign that joins letters
         "oc: Mastodon\u{202f}:\u{202f}consignas\nfi: tai -\u{2060}varoitukseen\nml: \u{d28}\u{d4d}\u{200d}\n",
         "version: 3\na: 10\nb: 0\nc: 100\n",
         "mode: 0644\ndefaultMode: 0400\numask: 022\nfile_permissions: 0755\nmode2: {mode: 04755}\n",
@@ -225,7 +225,7 @@ fn hidden_characters_are_found_where_they_do_harm() {
         ("\u{feff}a: \u{200b}x\n", &["1:4 invisible-character"]),
         ("a: 1\nb: ä\x07\n", &["2:5 invisible-character"]),
     ]);
-    // one finding for each value and character
+    // one finding per value and character
     let many = findings("a: 'x\u{200b}y\u{200b}\u{2060}\u{200b}'\nb: x\u{200b}\n");
     let expected = [
         "1:6 invisible-character",
@@ -403,7 +403,7 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     assert_eq!(template("a: <%= ENV['X'] %>\nb: \"{{ .x }}\"\n"), None);
     assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
     assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
-    // a program that shows a template can still ask for what is sure
+    // a program that shows a template can still ask for what is certain
     let tree = parse("{{- if .x }}\na: no\n{{- else }}\na: {{ .no }}\n{{- end }}\n");
     assert!(tree.is_template() && tree.problems().is_empty());
     assert_eq!(places(&check(&tree)), ["2:4 boolean-word"]);
@@ -618,7 +618,7 @@ fn sarif_has_places_levels_and_addresses() {
     }
 }
 
-/// Code scanning takes a finding for a new one if this number is another one.
+/// A different hash makes code scanning report old findings as new.
 #[test]
 fn a_finding_is_known_again_after_lines_were_added_above_it() {
     let hash = |text: &str| {

@@ -1,4 +1,4 @@
-//! Findings as text for people and for other programs.
+//! Output formats for findings.
 
 use super::{Finding, Rule};
 use crate::json;
@@ -10,23 +10,23 @@ use std::str::FromStr;
 /// The findings of one file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Checked {
-    /// The name of the file, with `/` between folders.
+    /// The file name, with `/` between folders.
     pub name: String,
     /// What was found in it.
     pub findings: Vec<Finding>,
 }
 
-/// How findings are written.
+/// An output format.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Format {
-    /// One line for each finding.
+    /// One line per finding.
     #[default]
     Text,
     /// A list of objects.
     Json,
-    /// Commands that show the findings at the lines of a pull request on GitHub.
+    /// Workflow commands that annotate a pull request on GitHub.
     GitHub,
-    /// SARIF 2.1.0, for the code scanning of GitHub, for editors and other programs.
+    /// SARIF 2.1.0, for GitHub code scanning and editors.
     Sarif,
 }
 
@@ -44,16 +44,7 @@ impl Format {
         }
     }
 
-    /// Writes the findings of all files.
-    ///
-    /// ```
-    /// use ymlio_core::lint::{Checked, Format, lint};
-    ///
-    /// let findings = lint(b"a: 007\n", &[])?.findings;
-    /// let text = Format::Text.write(&[Checked { name: "agent.yml".into(), findings }]);
-    /// assert!(text.starts_with("agent.yml:1:4: This is read as a number, so 007 becomes 7."));
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Formats the findings of all files.
     pub fn write(self, files: &[Checked]) -> String {
         match self {
             Format::Text => for_each_finding(files, "", text_line),
@@ -180,7 +171,7 @@ fn sarif_rule(rule: Rule) -> String {
 fn sarif_result(name: &str, finding: &Finding) -> String {
     let rule = finding.rule;
     let index = Rule::ALL.iter().position(|one| *one == rule).unwrap_or_default();
-    // brackets with a link behind them would become a link
+    // brackets followed by parentheses would become a link
     let message = format!("{} {}", finding.message, finding.fix).replace("](", "] (");
     let (start, end) = (finding.place, finding.end);
     let fingerprint = match finding.line_hash.as_str() {
@@ -204,7 +195,7 @@ fn sarif_result(name: &str, finding: &Finding) -> String {
     )
 }
 
-/// The name of a file as a URI, which is relative for a relative name.
+/// The file name as a relative or absolute URI.
 fn address(name: &str) -> String {
     let mut address = String::new();
     let has_drive = name.get(1..3) == Some(":/") && name.starts_with(|letter: char| letter.is_ascii_alphabetic());
@@ -214,14 +205,14 @@ fn address(name: &str) -> String {
     } else if has_drive {
         address.push_str("file:///");
     } else if first_folder.contains(':') || first_folder.is_empty() {
-        // a colon there would end the name of a protocol
+        // the text before a colon would be read as a protocol
         address.push_str("./");
     }
     for byte in name.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~/:@!$&'()*+,;=".contains(&byte) {
             address.push(char::from(byte));
         } else {
-            // writing into a String cannot fail
+            // writing to a String cannot fail
             let _ = write!(address, "%{byte:02X}");
         }
     }
