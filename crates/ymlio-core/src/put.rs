@@ -9,7 +9,7 @@ use crate::lines::{
 use crate::problem::{Problem, Result};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, Tree};
-use crate::write::{Braces, double_quoted, ending_of, in_braces, parse_plain};
+use crate::write::{Braces, double_quoted, ending_of, in_braces, is_refused_in_brackets, parse_plain};
 use std::borrow::Cow;
 
 /// The ways to write a value into another text, from the nicest to the safest.
@@ -571,14 +571,17 @@ pub(crate) fn text_in_brackets(value: &Value) -> Result<String> {
         return Err(comment_in_brackets());
     }
     let text = slice(value.places.text, start, end);
-    Ok(
-        if value.places.node(root).style == Style::Empty && value.places.node(root).tag.is_none() {
-            // without any text the item would be gone
-            format!("{text} null")
-        } else {
-            text.into()
-        },
-    )
+    let node = value.places.node(root);
+    let word = value.places.tree.value(root);
+    Ok(if node.style == Style::Empty && node.tag.is_none() {
+        // without any text the item would be gone
+        format!("{text} null")
+    } else if node.style == Style::Plain && node.kind == Kind::Scalar && is_refused_in_brackets(&word) {
+        let properties = slice(value.places.text, start, node.span.start as usize);
+        format!("{properties}{}", double_quoted(&word))
+    } else {
+        text.into()
+    })
 }
 
 /// Writes a value into a document that has none.
@@ -645,6 +648,10 @@ mod tests {
             ("a: | # c\n  one\n  two\nb: 2\n", "a", "5", "a: 5 # c\nb: 2\n"),
             ("a: 1\nb: 2\n", "a", "|\n  x", "a: |-\n  x\nb: 2\n"),
             ("a:\n  b: 1\n", "a.b", "|2\n    x\n", "a:\n  b: |2\n      x\n"),
+            // many programs cannot read these words in brackets without quotes
+            ("[1]\n", "[0]", "http://x/?a=b", "[\"http://x/?a=b\"]\n"),
+            ("{a: 1}\n", "a", "&x :b", "{a: &x \":b\"}\n"),
+            ("a: 1\n", "a", "http://x/?a=b", "a: http://x/?a=b\n"),
             // libyaml reads a key over two lines only behind a question mark
             (
                 "{multi\n  line, a: b}\n",
