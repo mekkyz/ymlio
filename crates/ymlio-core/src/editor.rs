@@ -17,7 +17,7 @@ use crate::proof::Proof;
 use crate::put::{
     Put, Site, Value, WAYS, Way, comment_in_brackets, edit, place_into_nothing, text_in_brackets, with_value,
 };
-use crate::reader::{Form, Meaning, Reading};
+use crate::reader::{Form, Meaning, Reading, has_old_break};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
@@ -624,6 +624,10 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     let mut styles = Vec::new();
     if is_json(places) {
         return vec![json::string_for_file(text)];
+    }
+    if has_old_break(text) {
+        // only an escape is the same for programs that take U+0085 for a line break
+        return vec![double_quoted(text)];
     }
     match style {
         Some(Style::Double) => {}
@@ -1320,6 +1324,9 @@ mod tests {
                 "the old value is a text, so on is written as a text too",
             ),
             ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+            // for programs with YAML 1.1 these characters are line breaks
+            ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
+            ("a: !b x\n", "1\u{2028}2", LikeBefore, "a: !b \"1\\u20282\"\n", ""),
             (
                 "a: text\n",
                 "null",
