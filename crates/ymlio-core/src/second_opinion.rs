@@ -221,6 +221,8 @@ mod tests {
             "part: *from_another_part\n",
             "text: |\n  no line break at the end",
             "text: |+\n  blanks at the end\n   ",
+            "text: |+\n\n  \n ",
+            "text: |+\n ",
             "",
             "# only a comment",
         ] {

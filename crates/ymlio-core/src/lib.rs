@@ -8,6 +8,7 @@
 
 mod anchors;
 mod change;
+mod double_keys;
 mod find;
 mod parser;
 mod path;
@@ -20,8 +21,9 @@ pub mod text;
 mod tree;
 mod value;
 
-pub use anchors::Anchors;
+pub use anchors::{Anchors, Size};
 pub use change::{Action, Change, Changed, Edit, apply};
+pub use double_keys::DoubleKey;
 pub use find::Found;
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};

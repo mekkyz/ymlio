@@ -6,7 +6,152 @@ use crate::text::{Span, offset};
 /// The longest action in which quotes are respected when the end is searched.
 const LONGEST: usize = 1 << 16;
 
-pub(super) fn find_actions(bytes: &[u8]) -> Vec<Span> {
+/// What an action has to do with the others.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    /// It stands alone, such as `{{ .name }}`.
+    Alone,
+    /// A comment or a variable, which writes nothing.
+    Nothing,
+    /// `if`, `range` and the like.
+    Opens,
+    /// `define` and `macro`: the text inside is written somewhere else.
+    Defines,
+    Else,
+    Ends,
+}
+
+/// The place of an action in its block from `if` to `end`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Link {
+    role: Role,
+    /// The action that opens the block.
+    pub(super) first: Option<usize>,
+    /// The next `else` of the block, or its `end`.
+    pub(super) next: Option<usize>,
+}
+
+impl Link {
+    pub(super) fn opens(&self) -> bool {
+        matches!(self.role, Role::Opens | Role::Defines)
+    }
+
+    pub(super) fn is_else(&self) -> bool {
+        self.role == Role::Else
+    }
+
+    pub(super) fn ends(&self) -> bool {
+        self.role == Role::Ends
+    }
+}
+
+/// True if a text has marks of a template. The `${{ }}` of GitHub is normal YAML.
+pub(super) fn has_marks(text: &str) -> bool {
+    let is_own = |(place, _): (usize, &str)| !text.get(..place).is_some_and(|before| before.ends_with('$'));
+    text.contains("{%") || text.match_indices("{{").any(is_own)
+}
+
+/// True if a text may have a `define` or a `macro`.
+pub(super) fn has_definition(text: &str) -> bool {
+    text.contains("define") || text.contains("macro")
+}
+
+/// All actions of a text, and which of them belong together.
+pub(super) fn read(text: &str) -> (Vec<Span>, Vec<Link>) {
+    let actions = find_actions(text.as_bytes());
+    let links = link(text, &actions);
+    (actions, links)
+}
+
+/// The same, but everything from a `define` to its `end` is one action.
+pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
+    let (actions, links) = read(text);
+    let mut joined: Vec<Span> = Vec::with_capacity(actions.len());
+    for (action, link) in actions.iter().zip(&links) {
+        let covered = joined.last().map_or(0, |last| last.end);
+        if action.start < covered {
+            continue;
+        }
+        let end = match link.next.filter(|_| link.role == Role::Defines) {
+            Some(next) => actions.get(next).map_or(action.end, |end| end.end),
+            None => action.end,
+        };
+        joined.push(Span { end, ..*action });
+    }
+    let links = link(text, &joined);
+    (joined, links)
+}
+
+fn link(text: &str, actions: &[Span]) -> Vec<Link> {
+    let mut links = Vec::with_capacity(actions.len());
+    // the first and the last action of each open block
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    for (index, action) in actions.iter().enumerate() {
+        let role = role(text.get(action.range()).unwrap_or_default());
+        let mut first = None;
+        match role {
+            Role::Opens | Role::Defines => open.push((index, index)),
+            Role::Else | Role::Ends => {
+                if let Some((opens, last)) = open.last_mut() {
+                    first = Some(*opens);
+                    let before = std::mem::replace(last, index);
+                    if let Some(Link { next, .. }) = links.get_mut(before) {
+                        *next = Some(index);
+                    }
+                }
+                if role == Role::Ends {
+                    open.pop();
+                }
+            }
+            Role::Alone | Role::Nothing => {}
+        }
+        links.push(Link {
+            role,
+            first,
+            next: None,
+        });
+    }
+    links
+}
+
+fn role(action: &str) -> Role {
+    if action.starts_with("{#") {
+        return Role::Nothing;
+    }
+    let is_jinja = action.starts_with("{%");
+    let inside = action
+        .get(2..)
+        .unwrap_or_default()
+        .trim_start_matches(['-', '+', ' ', '\t', '\r', '\n']);
+    if inside.starts_with("/*") || inside.starts_with('$') && is_assignment(inside) {
+        return Role::Nothing;
+    }
+    let word = inside
+        .split(|letter: char| !letter.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    match word {
+        "else" | "elif" => Role::Else,
+        "if" | "with" | "block" => Role::Opens,
+        "break" | "continue" if !is_jinja => Role::Nothing,
+        "range" if !is_jinja => Role::Opens,
+        "define" if !is_jinja => Role::Defines,
+        "end" if !is_jinja => Role::Ends,
+        "for" | "filter" | "call" if is_jinja => Role::Opens,
+        "macro" if is_jinja => Role::Defines,
+        "endif" | "endwith" | "endblock" | "endfor" | "endfilter" | "endcall" | "endmacro" if is_jinja => Role::Ends,
+        _ => Role::Alone,
+    }
+}
+
+/// `$name := value` and `$name = value`, but not `$name == value`.
+fn is_assignment(action: &str) -> bool {
+    let name = |letter: char| letter.is_alphanumeric() || matches!(letter, '$' | '_' | ',' | ' ');
+    let rest = action.trim_start_matches(name);
+    rest.starts_with(":=") || rest.starts_with('=') && !rest.starts_with("==")
+}
+
+fn find_actions(bytes: &[u8]) -> Vec<Span> {
     let mut found = Vec::new();
     // the next closing marks of each kind, so that the text is searched only once
     let mut next_closes = [Some(0), Some(0), Some(0)];
@@ -118,6 +263,15 @@ impl Parser<'_> {
         }
     }
 
+    /// True if all actions between two places only decide what is written, such as `{{ if x }}`.
+    pub(super) fn is_silent(&self, start: usize, end: usize) -> bool {
+        let first = self.actions.partition_point(|action| (action.start as usize) < start);
+        let actions = self.actions.iter().zip(&self.links).skip(first);
+        actions
+            .take_while(|(action, _)| (action.start as usize) < end)
+            .all(|(_, link)| link.role != Role::Alone)
+    }
+
     /// True if an action starts between two places.
     pub(super) fn has_action_between(&self, start: usize, end: usize) -> bool {
         let index = self.actions.partition_point(|action| (action.start as usize) < start);
@@ -129,7 +283,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::find_actions;
+    use super::{Role, find_actions, read, read_without_definitions, role};
 
     fn actions(text: &str) -> Vec<&str> {
         find_actions(text.as_bytes())
@@ -153,6 +307,65 @@ mod tests {
             ["{{/* }} */}}", "{{- /* it's */ -}}"]
         );
         assert_eq!(actions("{{ it's }}"), ["{{ it's }}"]);
+    }
+
+    #[test]
+    fn blocks_know_their_branches() {
+        let text = "{{ if a }}{{ b }}{{- else if c }}{{ range d }}{{ end }}{{ else }}{{/* end */}}{{ end }}{{ end }}{{ else }}";
+        let links: Vec<_> = read(text)
+            .1
+            .iter()
+            .map(|link| (link.role, link.first, link.next))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                (Role::Opens, None, Some(2)),
+                (Role::Alone, None, None),
+                (Role::Else, Some(0), Some(5)),
+                (Role::Opens, None, Some(4)),
+                (Role::Ends, Some(3), None),
+                (Role::Else, Some(0), Some(7)),
+                (Role::Nothing, None, None),
+                (Role::Ends, Some(0), None),
+                (Role::Ends, None, None),
+                (Role::Else, None, None),
+            ]
+        );
+        for (action, expected) in [
+            ("{{-if x}}", Role::Opens),
+            ("{{ iffy }}", Role::Alone),
+            ("{{ $end }}", Role::Alone),
+            ("{{ .end }}", Role::Alone),
+            ("{%- endif -%}", Role::Ends),
+            ("{% end %}", Role::Alone),
+            ("{{ for x }}", Role::Alone),
+            ("{# if #}", Role::Nothing),
+            ("{{- /* if */ -}}", Role::Nothing),
+            ("{{ $a := 1 }}", Role::Nothing),
+            ("{{- $a = 1 -}}", Role::Nothing),
+            ("{{ $a }}", Role::Alone),
+            ("{{ $a == 1 }}", Role::Alone),
+            ("{{ $.a }}", Role::Alone),
+            ("{{", Role::Alone),
+        ] {
+            assert_eq!(role(action), expected, "{action}");
+        }
+    }
+
+    #[test]
+    fn a_definition_becomes_one_action() {
+        let text = "a{{ define \"x\" }}b{{ if c }}d{{ end }}e{{ end }}f{{ define \"never ends\" }}{{ g }}";
+        let actions = read_without_definitions(text).0;
+        let found: Vec<_> = actions.iter().map(|action| text.get(action.range()).unwrap()).collect();
+        assert_eq!(
+            found,
+            [
+                "{{ define \"x\" }}b{{ if c }}d{{ end }}e{{ end }}",
+                "{{ define \"never ends\" }}",
+                "{{ g }}"
+            ]
+        );
     }
 
     #[test]
