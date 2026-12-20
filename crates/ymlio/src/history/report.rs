@@ -5,6 +5,7 @@ use super::origin::{Match, Rule};
 use super::repository::short_id;
 use super::walk::{ChangeKind, Piece};
 use super::{Change, Commit, Guess, Place, Report};
+use crate::output::plural;
 use std::fmt::Write as _;
 use ymlio_core::text::visible;
 
@@ -327,10 +328,7 @@ impl Table<'_> {
                 Line::Old(line) => self.paint(RED, &format!("-{}", visible(line))),
                 Line::New(line) => self.paint(GREEN, &format!("+{}", visible(line))),
                 Line::Same(line) => format!(" {}", visible(line)),
-                Line::Skipped(count) => {
-                    let lines = if count == 1 { "line" } else { "lines" };
-                    self.paint(FAINT, &format!(" ... {count} {lines} the same"))
-                }
+                Line::Skipped(count) => self.paint(FAINT, &format!(" ... {} the same", plural(count, "line"))),
             };
             push_line(text, &format!("{INDENT}{line}"));
         }
@@ -547,14 +545,6 @@ fn show(piece: &Piece) -> String {
             let first = value.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
             format!("{} ... ({})", clean(first), plural(lines, "line"))
         }
-    }
-}
-
-fn plural(count: usize, word: &str) -> String {
-    if count == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{count} {word}s")
     }
 }
 

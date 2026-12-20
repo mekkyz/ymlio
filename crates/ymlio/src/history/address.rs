@@ -1,14 +1,12 @@
 //! Which file and which value is meant: `FILE`, `FILE:LINE`, `FILE:LINE:COLUMN` and the path.
 
-use super::git::existing_folder;
+use super::git::{LARGEST, existing_folder};
 use super::names::{Field, Names, PathId, Step, WHOLE_FILE, Wanted};
 use super::snapshot::{Entry, Shape, Snapshot};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use ymlio_core::{Problem, Result};
-
-const LARGEST: u64 = 64 << 20;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Address {
@@ -247,8 +245,7 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
                 Field::Id => names.add_text("id"),
                 Field::Variable => return None,
             };
-            let entries: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
-            entries.into_iter().find(|entry| {
+            snapshot.child_paths(at, names).into_iter().find(|entry| {
                 let value = names.add(*entry, Step::Key(key));
                 snapshot.get(value).is_some_and(|value| value.content.text == text)
             })
@@ -276,7 +273,7 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
     if let Some(first) = similar.first() {
         return Problem::new("no-such-key", missing, format!("did you mean {first}"));
     }
-    let children: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
+    let children = snapshot.child_paths(at, names);
     let shown: Vec<_> = children
         .iter()
         .take(MOST_SHOWN)
