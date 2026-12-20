@@ -193,7 +193,7 @@ impl Repository {
         {
             return Err(wrong());
         }
-        let argument = format!("--since={text}");
+        let argument = format!("--since={text}{}", if is_date(text) { " 00:00" } else { "" });
         let answer = self.git.run(&["rev-parse", argument.as_str()].map(OsStr::new))?;
         let answer = String::from_utf8_lossy(&answer);
         let time = answer
@@ -776,6 +776,13 @@ pub(super) fn short_id(id: &str) -> &str {
     id.get(..LENGTH).unwrap_or(id)
 }
 
+/// True for a date such as `2026-08-01`. Git would add the time of day that it is now.
+fn is_date(text: &str) -> bool {
+    let parts: Vec<_> = text.trim().split(['-', '/', '.']).collect();
+    let is_number = |part: &&str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    parts.len() == 3 && parts.iter().all(is_number)
+}
+
 /// Git takes every word as a time and reads the ones it does not know as "now".
 fn has_time_word(text: &str) -> bool {
     let words = ["now", "today", "yesterday", "noon", "midnight", "tea", "last", "ago"];
@@ -855,6 +862,16 @@ mod tests {
         assert_eq!(items[0].id, "ab".repeat(20));
         assert_eq!(read_items(&content[..60], 20).len(), 1, "a damaged folder ends early");
         assert!(read_items(b"100644 x", 20).is_empty());
+    }
+
+    #[test]
+    fn a_date_without_a_time_is_known() {
+        for text in ["2026-08-01", " 2026/08/01", "01.08.2026"] {
+            assert!(is_date(text), "{text}");
+        }
+        for text in ["2026-08-01 10:00", "2026-08", "2 weeks ago", "2026--01", "yesterday"] {
+            assert!(!is_date(text), "{text}");
+        }
     }
 
     #[test]
