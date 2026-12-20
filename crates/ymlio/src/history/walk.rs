@@ -1157,9 +1157,6 @@ impl<'run> Walk<'run> {
         let changed = self.repository.changed_files(parent, commit)?;
         let mut best: Option<(FileId, Rc<Snapshot>, Match, usize)> = None;
         let mut missing = Vec::new();
-        let mut asked = 0;
-        // the file that brings the most values along, also if a smaller one is more alike
-        let score = |matching: &Match| (matching.same, std::cmp::Reverse(matching.of));
         for file in changed.iter() {
             let (Some(id), None, true) = (&file.old, &file.new, may_be_yaml(&file.name, &name)) else {
                 continue;

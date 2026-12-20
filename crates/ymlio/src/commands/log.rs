@@ -5,7 +5,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
-use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note};
+use crate::output::{Ink, is_person_reading, print_bytes, say, say_note};
 use crate::places::{Choice, Named, Wanted};
 use clap::Command;
 use std::io::{Error, ErrorKind};

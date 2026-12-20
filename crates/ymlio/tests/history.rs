@@ -2541,13 +2541,13 @@ fn the_list_says_how_many_values_were_removed() {
             String::from_utf8(output.stderr).unwrap(),
         )
     };
-    let note = "1 value was removed in this time, ymlio log a.yml '' --since 2026-01-02 shows it";
+    let note = "1 value was removed in this time, ymlio log a.yml --since 2026-01-02 '' shows it";
     let (list, said) = run(&["a.yml", "--since", "2026-01-02"]);
     assert!(
         list.contains("web.image") && !list.contains("web.memory") && said.contains(note),
         "{list}{said}"
     );
-    let (list, _) = run(&["a.yml", "", "--since", "2026-01-02"]);
+    let (list, _) = run(&["a.yml", "--since", "2026-01-02", ""]);
     assert!(list.contains("removed") && list.contains("web.memory"), "{list}");
     let (json, _) = run(&["a.yml", "--since", "2026-01-02", "--format", "json"]);
     assert!(json.contains("1 value was removed"), "{json}");
