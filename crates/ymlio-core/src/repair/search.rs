@@ -21,8 +21,6 @@ const MOST_PATHS: usize = 3;
 const MOST_TRIES: usize = 1500;
 /// At most so many of them for one mistake.
 const MOST_TRIES_OF_ONE: usize = 450;
-/// No repair is looked for in a text above this size.
-const LARGEST: usize = 8 << 20;
 /// At most so many bytes are read for one text, so that a large file does not take long.
 const MOST_BYTES: usize = 14 << 20;
 /// A repair that is so much less likely than the best one is not shown.
@@ -92,9 +90,6 @@ impl<'text> Search<'text> {
     }
 
     pub(super) fn run(mut self) -> Vec<Repair> {
-        if self.original.len() > LARGEST {
-            return Vec::new();
-        }
         let mut paths = vec![Path {
             text: self.original.to_string(),
             steps: Vec::new(),
