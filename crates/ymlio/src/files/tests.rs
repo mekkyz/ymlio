@@ -331,29 +331,6 @@ fn empty_folders_are_created() {
 }
 
 #[test]
-fn files_can_go_together_with_new_ones() {
-    let folder = TestFolder::new();
-    folder.add("old.yml", "old");
-    expect(
-        write(&folder, vec![Planned::removal("old.yml")], &CAREFUL),
-        &["old.yml exists already"],
-    );
-    let planned = vec![
-        file("new.yml", "new"),
-        Planned::removal("old.yml"),
-        Planned::removal("never.yml"),
-    ];
-    let outcome = write(&folder, planned, &FORCE).unwrap();
-    let expected = [
-        ("new.yml", Action::Create),
-        ("old.yml", Action::Remove),
-        ("never.yml", Action::Unchanged),
-    ];
-    assert_eq!(actions(&outcome), expected);
-    assert_eq!(folder.names(), ["new.yml"]);
-}
-
-#[test]
 fn new_content_made_from_old_content_needs_this_old_content() {
     let folder = TestFolder::new();
     folder.add("a.yml", "old");
@@ -384,7 +361,6 @@ fn a_problem_in_the_middle_brings_everything_back() {
             file("a.yml", "a"),
             file("deep/b.yml", "b"),
             file("new/deeper/c.yml", "c"),
-            Planned::removal("gone.yml"),
             file("z.yml", "z"),
         ]
     };
@@ -396,7 +372,6 @@ fn a_problem_in_the_middle_brings_everything_back() {
         let folder = TestFolder::new();
         folder.add("a.yml", "old a");
         folder.add("deep/b.yml", "old b");
-        folder.add("gone.yml", "old");
         let before = folder.snapshot();
         let result = disturb(&folder, planned(), &mut || match disturbance {
             "folder" => fs::create_dir(folder.join("z.yml")).unwrap(),
@@ -530,7 +505,7 @@ fn the_next_run_repairs_what_a_killed_one_has_left() {
         vec![
             file("a.yml", "new a"),
             file("new/deep/b.yml", "new b"),
-            Planned::removal("c.yml"),
+            file("c.yml", "new c"),
             file("sub/d.yml", "new d"),
         ]
     };
@@ -742,7 +717,7 @@ fn notes_of_a_stranger_cannot_reach_out_of_the_folder() {
         number: 0,
         name: "../outside.yml".into(),
         before: None,
-        after: Some(print),
+        after: print,
     });
     let text = journal.text().replacen("writing", "ready  ", 1);
     parent.add(&format!("target/{CONTROL_FILE}"), &text);
@@ -972,7 +947,6 @@ mod unix {
                 write(&folder, vec![file("new.yml", "new"), file(name, "bad")], &FORCE),
                 &["does not write through links"],
             );
-            expect(write(&folder, vec![Planned::removal(name)], &FORCE), &["symbolic link"]);
         }
         expect(write(&folder, vec![Planned::folder("out")], &FORCE), &["symbolic link"]);
         assert_eq!(parent.snapshot(), before);

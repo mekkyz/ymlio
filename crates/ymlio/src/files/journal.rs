@@ -71,14 +71,15 @@ impl State {
     }
 }
 
-/// One file of a run, `None` stands for a file that does not exist.
+/// One file of a run.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Change {
     /// Belongs to the names of its copies.
     pub(super) number: usize,
     pub(super) name: String,
+    /// `None` for a new file.
     pub(super) before: Option<Fingerprint>,
-    pub(super) after: Option<Fingerprint>,
+    pub(super) after: Fingerprint,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -113,9 +114,8 @@ impl Journal {
         } in &self.changes
         {
             text.push_str(&format!(
-                "file\t{number}\t{}\t{}\t{}\n",
+                "file\t{number}\t{}\t{after}\t{}\n",
                 or_dash(before),
-                or_dash(after),
                 escape(name)
             ));
         }
@@ -157,7 +157,7 @@ impl Journal {
                     number: number.parse().ok()?,
                     name: safe(name)?,
                     before: not_dash(before)?,
-                    after: not_dash(after)?,
+                    after: Fingerprint::read(after)?,
                 }),
                 _ => return None,
             }
@@ -192,7 +192,7 @@ mod tests {
     use super::*;
 
     fn journal() -> Journal {
-        let print = |text: &str| Some(Fingerprint::of(text.as_bytes()));
+        let print = |text: &str| Fingerprint::of(text.as_bytes());
         let change = |number, name: &str, before, after| Change {
             number,
             name: name.into(),
@@ -205,13 +205,13 @@ mod tests {
             folders: vec!["a".into(), "a/größe".into()],
             changes: vec![
                 change(0, "a/größe/100%.yml", None, print("new")),
-                change(2, "b.yml", print("old"), print("")),
+                change(2, "b.yml", Some(print("old")), print("")),
                 // Windows has no such name
                 change(
                     3,
                     if cfg!(windows) { "odd name" } else { "odd\nname\\" },
-                    print("old"),
-                    None,
+                    Some(print("old")),
+                    print("new"),
                 ),
             ],
         }
@@ -259,6 +259,7 @@ mod tests {
             good.replace("\tb.yml", "\ta/../../b.yml"),
             good.replace("\tb.yml", ""),
             good.replace("file\t2", "file\tx"),
+            good.replace("\t0:cbf29ce484222325\tb.yml", "\t-\tb.yml"),
             good.replace("file\t2", "other\t2"),
             good.trim_end().to_owned(),
         ] {

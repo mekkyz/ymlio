@@ -297,13 +297,15 @@ fn plan(folder: &Folder, entries: &[Entry]) -> IoResult<Journal> {
             }
         }
     }
-    let change = |(number, entry): (usize, &Entry)| Change {
-        number,
-        name: entry.name.clone(),
-        before: entry.before.as_ref().map(|before| Fingerprint::of(&before.content)),
-        after: entry.content().map(Fingerprint::of),
+    let change = |(number, entry): (usize, &Entry)| {
+        Some(Change {
+            number,
+            name: entry.name.clone(),
+            before: entry.before.as_ref().map(|before| Fingerprint::of(&before.content)),
+            after: Fingerprint::of(entry.content()?),
+        })
     };
-    let changes = changed_files(entries).map(change).collect();
+    let changes = changed_files(entries).filter_map(change).collect();
     Ok(Journal {
         run: random(),
         state: State::Writing,
@@ -411,7 +413,6 @@ impl Run<'_> {
                 Err(_) => self.folder.rename(&copy, &entry.name),
                 Ok(()) => Ok(()),
             },
-            Action::Remove => remove_if_there(self.folder, &entry.name),
             Action::Overwrite | Action::Unchanged => self.folder.rename(&copy, &entry.name),
         };
         result.map_err(|error| self.explain(&entry.name, error))
@@ -426,7 +427,6 @@ impl Run<'_> {
         let wrong = |error| explain(&place, error);
         match (self.folder.look(&entry.name).map_err(wrong)?, &entry.before) {
             (None, None) => Ok(()),
-            (None, Some(_)) if entry.action == Action::Remove => Ok(()),
             (None, Some(_)) => Err(changed(&place, "removed")),
             (Some(_), None) => Err(self.created(entry)),
             (Some(found), Some(before)) => {
@@ -512,7 +512,7 @@ fn is_done(folder: &Folder, journal: &Journal) -> IoResult<bool> {
         if change.before.is_some() && folder.look(&old)?.is_none() {
             return Ok(true);
         }
-        is_everything_new &= now(folder, &change.name)? == Now::of(change.after);
+        is_everything_new &= now(folder, &change.name)? == Now::File(change.after);
     }
     Ok(is_everything_new)
 }
@@ -599,7 +599,7 @@ fn take_back_one(
     let is_untouched = journal.state != State::Back || has_new_copy;
     // somebody else may have written the same content, that is not for us to remove
     let is_from_this_run = journal.state == State::Back
-        && now_there == Now::of(change.after)
+        && now_there == Now::File(change.after)
         && (!has_new_copy || folder.is_same_file(&new, &change.name)?);
     let mut note = None;
     let mut is_old_kept = false;
