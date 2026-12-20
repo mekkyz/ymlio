@@ -561,11 +561,12 @@ impl<'a> Iterator for Steps<'a, '_> {
                     continue;
                 }
             }
-            if tree.node(id).kind == Kind::Alias && expected.is_written_out(source, is_copy) {
-                if let Some(target) = tree.anchors().target(id) {
-                    self.push(Source { tree, node: target }, true, None);
-                    continue;
-                }
+            if tree.node(id).kind == Kind::Alias
+                && expected.is_written_out(source, is_copy)
+                && let Some(target) = tree.anchors().target(id)
+            {
+                self.push(Source { tree, node: target }, true, None);
+                continue;
             }
             return Some(Step::Node {
                 source,

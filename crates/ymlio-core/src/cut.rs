@@ -241,12 +241,9 @@ impl<'t> Places<'t> {
         let entries = self.entries(entry.owner);
         let to = self.comment_range(&entries, entry.index).end as usize;
         let column = self.column(entry.start);
-        let comments = self.comments_between(end, to).iter();
+        let mut comments = self.comments_between(end, to).iter();
         let belongs = |comment: &&Comment| !comment.has_own_line || self.column(comment.span.start as usize) > column;
-        let to = comments
-            .filter(belongs)
-            .last()
-            .map_or(end, |comment| comment.span.end as usize);
+        let to = comments.rfind(belongs).map_or(end, |comment| comment.span.end as usize);
         let area = self.value_area(value, entry.mark.unwrap_or(start), to);
         let end = area.end;
         self.add_lines(&mut pieces, &area);
@@ -568,7 +565,7 @@ impl<'p, 't> Cutter<'p, 't> {
         });
         let with_aliases = pieces.text(places, ends_open);
         let span = value.map(|value| places.node(value).outer()).unwrap_or_default();
-        let has_value = value.is_some() || parse_plain(&with_aliases).documents().first().is_some();
+        let has_value = value.is_some() || !parse_plain(&with_aliases).documents().is_empty();
         let item = value.map_or(Item::Nothing, |node| {
             Item::Value(Source {
                 tree: places.tree,

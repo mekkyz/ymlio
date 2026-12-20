@@ -9,7 +9,7 @@ use crate::lines::{
     skip_blanks, slice,
 };
 use crate::path::Path;
-use crate::problem::{Problem, Result};
+use crate::problem::{Note, Problem, Result};
 use crate::put::edit;
 use crate::template;
 use crate::text::{break_length, line_start};
@@ -46,11 +46,17 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
         path: path.clone(),
         action: Action::Delete,
     }];
+    let mut notes = alias_notes(places, entry.owner);
+    if end_of_top_comment(places, &entry).is_some() {
+        notes.push(Note::new(
+            "the comment at the top stays, because it can be about the whole file",
+        ));
+    }
     Ok(Done {
         text,
         checked,
         changes,
-        notes: alias_notes(places, entry.owner),
+        notes,
     })
 }
 
@@ -129,6 +135,25 @@ fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
     Ok(())
 }
 
+/// The end of the comment at the top of a file, if it stands directly above this entry. It can be about the whole file.
+pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize> {
+    let text = places.text;
+    let is_first = entry.index == 0 && places.root(0) == Some(entry.owner) && !places.is_flow(entry.owner);
+    let first = places.comments.first().filter(|first| is_first && first.has_own_line)?;
+    if line_start_of_text(text, first.span.start as usize) != crate::lines::text_start(text) {
+        return None;
+    }
+    let above = places.comments_between(0, entry.start);
+    let starts = above
+        .iter()
+        .skip(1)
+        .map(|comment| comment.span.start as usize)
+        .chain([entry.start]);
+    let mut pairs = above.iter().map(|comment| comment.span.end as usize).zip(starts);
+    let is_whole = pairs.all(|(end, next)| !places.has_blank_line(end, next));
+    above.last().filter(|_| is_whole).map(|last| last.span.end as usize)
+}
+
 /// The comments that go with an entry.
 fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
     let range = places.comment_range(entries, index);
@@ -138,10 +163,12 @@ fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_al
     };
     let is_flow = places.is_flow(entry.owner);
     let start = |comment: &Comment| comment.span.start as usize;
+    let top = end_of_top_comment(places, entry);
     let above = found.partition_point(|comment| start(comment) < entry.start);
     let (mut first, mut next) = (above, entry.start);
     while let Some(comment) = first.checked_sub(1).and_then(|index| found.get(index)) {
-        if !comment.has_own_line || places.has_blank_line(comment.span.end as usize, next) {
+        let is_at_top = top.is_some_and(|top| start(comment) < top);
+        if !comment.has_own_line || is_at_top || places.has_blank_line(comment.span.end as usize, next) {
             break;
         }
         (first, next) = (first - 1, start(comment));
@@ -422,13 +449,31 @@ mod tests {
                 "comment after a byte order mark",
                 "\u{FEFF}# a\na: 1\nb: 2\n",
                 "a",
-                "\u{FEFF}b: 2\n",
+                "\u{FEFF}# a\nb: 2\n",
+            ),
+            (
+                "comment at the top",
+                "# one\n# two\na: 1 # a\nb: 2\n",
+                "a",
+                "# one\n# two\nb: 2\n",
+            ),
+            (
+                "comment below the top",
+                "# top\n\n# a\na: 1\nb: 2\n",
+                "a",
+                "# top\n\nb: 2\n",
+            ),
+            (
+                "comment in a second document",
+                "x: 1\n---\n# a\na: 1\nb: 2\n",
+                "x",
+                "{}\n---\n# a\na: 1\nb: 2\n",
             ),
             (
                 "only key after a byte order mark",
                 "\u{FEFF}# a\na: 1\n",
                 "a",
-                "\u{FEFF}{}\n",
+                "\u{FEFF}# a\n{}\n",
             ),
             ("item", "a:\n  - 1\n  - 2 # two\n  - 3\n", "a[1]", "a:\n  - 1\n  - 3\n"),
             ("item with a map", "- a: 1\n  b: 2\n- c: 3\n", "[0]", "- c: 3\n"),

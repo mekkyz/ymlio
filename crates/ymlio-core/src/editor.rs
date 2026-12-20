@@ -16,7 +16,7 @@ use crate::proof::Proof;
 use crate::put::{
     Put, Site, Value, WAYS, Way, comment_in_brackets, edit, place_into_nothing, text_in_brackets, with_value,
 };
-use crate::reader::{Form, Meaning, Reading, read};
+use crate::reader::{Form, Meaning, Reading};
 use crate::template;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
@@ -1108,11 +1108,6 @@ pub(crate) fn common_break<'b>(existing: &'b str, others: impl Iterator<Item = &
     let mut found = others.filter(|text| text.contains(['\n', '\r'])).map(first_break);
     let Some(first) = found.next() else { return "\n" };
     if found.all(|other| other == first) { first } else { "\n" }
-}
-
-/// What programs make of a word without quotes, for a message.
-pub(crate) fn needs_quotes(word: &str) -> bool {
-    read(word).needs_quotes()
 }
 
 #[cfg(test)]
