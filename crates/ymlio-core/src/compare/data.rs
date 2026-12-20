@@ -87,7 +87,7 @@ impl<'tree> Data<'tree> {
             let message = "this is a template, so nobody knows what it means before it has run";
             return Err(Problem::new("template", message, "compare what it produces"));
         }
-        let mut reader = Reader {
+        let mut collector = Collector {
             data: Data {
                 tree,
                 documents: Vec::new(),
@@ -102,11 +102,11 @@ impl<'tree> Data<'tree> {
             return Err(problem);
         }
         for root in tree.documents().iter().filter_map(|document| document.root) {
-            let value = reader.read_document(root)?;
-            reader.data.documents.push(value);
+            let value = collector.read_document(root)?;
+            collector.data.documents.push(value);
         }
-        if reader.data.documents.is_empty() {
-            let value = reader.add(
+        if collector.data.documents.is_empty() {
+            let value = collector.add(
                 Value {
                     node: None,
                     kind: Kind::Scalar,
@@ -119,15 +119,15 @@ impl<'tree> Data<'tree> {
                 },
                 Shape::Null,
             );
-            reader.data.documents.push(value);
+            collector.data.documents.push(value);
         }
-        Ok(reader.data)
+        Ok(collector.data)
     }
 
     /// A value of this text, the numbers come from the text itself.
     #[expect(
         clippy::indexing_slicing,
-        reason = "only Reader::add makes a ValueId, after it has added the value"
+        reason = "only Collector::add makes a ValueId, after it has added the value"
     )]
     pub(super) fn value(&self, id: ValueId) -> &Value<'tree> {
         &self.values[id]
@@ -138,14 +138,14 @@ impl<'tree> Data<'tree> {
     }
 }
 
-struct Reader<'tree> {
+struct Collector<'tree> {
     data: Data<'tree>,
     /// The values with an anchor that are complete.
     anchored: HashMap<NodeId, ValueId>,
     merged_entries: usize,
 }
 
-impl<'tree> Reader<'tree> {
+impl<'tree> Collector<'tree> {
     fn add(&mut self, mut value: Value<'tree>, shape: Shape) -> ValueId {
         let next = self.data.shapes.len();
         let shape = Rc::new(shape);
