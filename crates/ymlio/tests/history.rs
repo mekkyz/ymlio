@@ -2282,14 +2282,148 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
         &["a.yml", "-x"],
         &["a.yml", "-n", "x"],
         &["a.yml", "--format", "xml"],
+        &["a.yml", "a", "-n", "0"],
+        &["a.yml", "-n0"],
     ] {
         assert_eq!(run(arguments).0, Some(2), "{arguments:?}");
     }
+    assert!(run(&["a.yml", "a", "-n0"]).2.contains("at least 1"));
     let (code, text, _) = run(&["--help"]);
     assert!(code == Some(0) && text.contains("log FILE PATH"));
     let (code, text, notes) = run(&["a.yml", "a", "--since", "2027-01-01"]);
     assert_eq!((code, text.as_str()), (Some(0), ""));
     assert!(notes.contains("nothing was changed"), "{notes}");
+}
+
+#[test]
+fn a_value_that_went_away_before_the_file_got_another_name() {
+    let repository = Repository::new("gone-and-renamed");
+    repository.commit("Alice", "first", &[("old.yml", COMPOSE)]);
+    let without = COMPOSE.replace("    restart: always\n", "");
+    repository.commit("Bob", "remove", &[("old.yml", &without)]);
+    repository.delete("old.yml");
+    repository.commit("Carol", "other name", &[("new.yml", &without)]);
+    repository.commit("Dave", "change", &[("new.yml", &without.replace("1.27", "1.28"))]);
+    let report = ask(&repository, "new.yml", "services.web.restart");
+    let expected = [
+        "Bob removed services.web.restart: always",
+        "Alice added services.web.restart: always",
+    ];
+    assert_eq!(lines(&report), expected);
+    assert_eq!((report.place.file.as_str(), report.notes.len()), ("new.yml", 0));
+    assert!(
+        table(&report).contains("old.yml services.web.restart"),
+        "{}",
+        table(&report)
+    );
+    // it goes away together with the old name
+    repository.delete("new.yml");
+    let last = without.replace("1.27", "1.28").replace("    user: shop\n", "");
+    repository.commit("Erin", "third name", &[("third.yml", &last)]);
+    let expected = [
+        "Erin renamed  from new.yml (4 of 5)",
+        "Erin removed services.db.user: shop",
+        "Carol renamed  from old.yml (5 of 5)",
+        "Alice added services.db.user: shop",
+    ];
+    expect(&repository, "third.yml", "services.db.user", &expected);
+}
+
+#[test]
+fn usual_values_that_stay_somewhere_else_are_no_move() {
+    let part = |name: &str, key: &str| {
+        let own = ["id", "user", "image", "host"].map(|key| format!("  {key}: {key}-{name}\n"));
+        format!(
+            "{name}:\n{}  {key}:\n    on: false\n    mode: \"\"\n    size: 1\n",
+            own.concat()
+        )
+    };
+    let health = |name: &str| part(name, "health");
+    for (name, before, after) in [
+        // the same part is still in another one
+        ("stays", health("web") + &health("db"), health("db") + &health("api")),
+        // two went away and nobody knows which one it was
+        ("two-gone", health("web") + &health("db"), health("api")),
+        // two are new
+        ("two-new", health("web"), health("api") + &health("job")),
+        // another key
+        ("other-key", health("web"), part("api", "start")),
+    ] {
+        let repository = Repository::new(name);
+        repository.commit("Alice", "first", &[("a.yml", &format!("x: 1\n{before}"))]);
+        repository.commit("Bob", "replace", &[("a.yml", &format!("x: 1\n{after}"))]);
+        let key = if name == "other-key" {
+            "api.start.on"
+        } else {
+            "api.health.on"
+        };
+        expect(&repository, "a.yml", key, &[&format!("Bob added {key}: false")]);
+    }
+    let repository = Repository::new("usual-in-another-file");
+    repository.commit("Alice", "first", &[("a.yml", &format!("x: 1\n{}", health("web")))]);
+    let files = [("a.yml", "x: 1\n"), ("b.yml", &format!("y: 1\n{}", health("api")))];
+    repository.commit("Bob", "other file", &files);
+    expect(
+        &repository,
+        "b.yml",
+        "api.health.on",
+        &["Bob added api.health.on: false"],
+    );
+}
+
+/// The first line of the table names the value if it is not the one that was typed.
+#[test]
+fn the_table_says_which_value_it_is_about() {
+    let repository = Repository::new("which-value");
+    let text = "steps:\n  - name: build\n    run: make\n  - name: test\n    run: make test\n\"a.b\": 1\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    let first_line = |file: &str, path: Option<&str>| {
+        let request = Request {
+            file: repository.path(file),
+            path: path.map(str::to_string),
+            ..Request::default()
+        };
+        let report = history(&request).unwrap();
+        let text = repository.hide_ids(&table(&report));
+        text.lines().next().unwrap().to_string()
+    };
+    for (file, path, expected) in [
+        ("a.yml:3", None, "a.yml steps[name=build].run"),
+        ("a.yml:1", None, "a.yml steps"),
+        ("a.yml", Some("steps[1].run"), "a.yml steps[name=test].run"),
+        ("a.yml", Some("steps.1"), "a.yml steps[name=test]"),
+    ] {
+        assert_eq!(first_line(file, path), expected, "{file} {path:?}");
+    }
+    for path in [
+        Some("steps[name=build].run"),
+        Some("\"a.b\""),
+        Some("/a.b"),
+        Some(""),
+        None,
+    ] {
+        let line = first_line("a.yml", path);
+        assert!(line.starts_with("2026-01-02  ID  Alice"), "{path:?}: {line}");
+    }
+    // the number of an older version
+    let other = text.replace("steps:\n", "steps:\n  - name: start\n");
+    repository.commit("Bob", "one in front", &[("a.yml", &other)]);
+    repository.commit(
+        "Carol",
+        "only two",
+        &[("a.yml", "steps:\n  - name: start\n  - name: test\n    run: make test\n")],
+    );
+    assert_eq!(first_line("a.yml", Some("steps[2].run")), "a.yml steps[name=test].run");
+    // the document that was found
+    let documents = "kind: Job\nmetadata: {name: x}\na: 1\n---\nb: 1\n";
+    repository.commit("Dave", "documents", &[("d.yml", documents)]);
+    assert_eq!(first_line("d.yml", Some("a")), "d.yml Job/x: a");
+    // the JSON says it anyway, and the other lines stay the same
+    let report = ask(&repository, "a.yml", "steps[1].run");
+    let without = ask(&repository, "a.yml", "steps[name=test].run");
+    let (long, short) = (table(&report), table(&without));
+    assert_eq!(long.split_once('\n').unwrap().1, short);
+    assert_eq!(to_json(&report), to_json(&without));
 }
 
 /// Twice the values take about twice the time. With four times the time for twice the values this would take minutes.
