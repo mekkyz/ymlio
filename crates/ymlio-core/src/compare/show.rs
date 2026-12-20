@@ -109,7 +109,10 @@ impl Data<'_> {
             Kind::Map => tag + &self.full_map(id, depth),
             Kind::List => tag + &self.full_list(id, depth),
             _ if value.is_null() => "null".into(),
-            _ if value.is_text() && needs_quotes(&value.text) || !tag.is_empty() => tag + &quoted(&value.text),
+            // line breaks that only some programs know make a plain text ambiguous, but it has to stay on one line too
+            _ if value.is_text() && needs_quotes(&value.text) || !tag.is_empty() || value.text.contains(is_unseen) => {
+                tag + &quoted(&value.text)
+            }
             _ => value.text.to_string(),
         }
     }
