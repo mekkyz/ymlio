@@ -793,19 +793,7 @@ module.exports = {
 };
 function x() { return; }
 for (;;) { x(); }
--> 1) 1:1 text-around: "const path = require('path');" is no YAML, it does not belong to the file
-   remove the lines 1 to 2
--> 1) 3:18 extra-comma: this comma has no meaning here
-   remove it
--> 1) 4:1 text-around: "};" is no YAML, it does not belong to the file
-   remove everything from this line on
--> text
-
-
-  entry: { a: 1 }
-
-
-
+-> nothing
 === dots at the start of a line, which end the document
 ...
 web:

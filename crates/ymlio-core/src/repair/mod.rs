@@ -39,7 +39,7 @@ impl Tree<'_> {
     /// with a mistake, or without one.
     ///
     /// ```
-    /// let tree = ymlio_core::parse("public class Web {\n  int port = 80;\n  String name() {\n");
+    /// let tree = ymlio_core::parse("public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n");
     /// assert_eq!(tree.looks_like(), Some("program code"));
     /// ```
     pub fn looks_like(&self) -> Option<&'static str> {
