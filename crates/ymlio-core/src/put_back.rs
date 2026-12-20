@@ -4,7 +4,7 @@ use crate::change::{Action, Change, Changed, Edit};
 use crate::combine::{File, in_file, push_document, raw_value, without_blank_ends};
 use crate::cut::{Cut, Cutter, Pieces, short_list};
 use crate::editor::{NewEntry, adapted_breaks, check_value, insert};
-use crate::entries::Places;
+use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
 use crate::lines::{count_breaks, is_line_start, lines, next_line, slice, without_break};
@@ -299,6 +299,7 @@ impl Work<'_> {
                 let found = crate::template::target(&places, change.document, &change.path);
                 found.and_then(|found| {
                     let entry = places.entry_of(found.value).ok_or_else(no_way)?;
+                    self.check_comments_of(&places, &entry, &change.name)?;
                     crate::delete::remove(&places, &entry, true)
                 })
             };
@@ -315,6 +316,32 @@ impl Work<'_> {
             });
         }
         self.parts.extend(missing);
+        Ok(())
+    }
+
+    /// A comment that another part brought next to a removed entry must not go with it.
+    fn check_comments_of(&self, places: &Places, entry: &Entry, name: &str) -> Result<()> {
+        let Some(file) = self.plan.files().iter().find(|file| file.name == name) else {
+            return Ok(());
+        };
+        if file.mark.is_some() {
+            return Ok(());
+        }
+        let before = parse_plain(&file.part.text);
+        let mut known: Vec<&str> = before
+            .comments()
+            .map(|comment| before.raw(comment.span).trim_end())
+            .collect();
+        let range = places.comment_range(&places.entries(entry.owner), entry.index);
+        for comment in places.comments_between(range.start as usize, range.end as usize) {
+            let text = places.comment_text(comment).trim_end();
+            let Some(at) = known.iter().position(|known| *known == text) else {
+                let message = format!("the comment \"{text}\" of another part would go with it");
+                let hint = "move this comment away from the end of its file";
+                return Err(Problem::new("lost-comment", message, hint));
+            };
+            known.swap_remove(at);
+        }
         Ok(())
     }
 
@@ -888,13 +915,14 @@ fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOptions) -> Re
     })
 }
 
-/// Prefers a text whose split gives the file byte for byte, and then one that gives its data.
+/// Prefers a text whose split gives the file byte for byte, then one that gives its data with all comments, and then one
+/// that gives its data.
 fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Vec<Edit>> {
     let Some(part) = changed.get(index) else {
         return Err(no_way());
     };
-    let (mut good, mut first_problem) = (None, None);
-    for way in 0..WAY_COUNT {
+    let (mut whole, mut good, mut first_problem) = (None, None, None);
+    for way in 0..2 * WAY_COUNT {
         let proven = part.edits(places, way).and_then(|edits| {
             let mut alone = vec![Vec::new(); changed.len()];
             if let Some(own) = alone.get_mut(index) {
@@ -906,8 +934,12 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
             Ok((text, edits)) => {
                 let tree = parse_plain(&text);
                 let after = Places::new(&tree);
-                if part.is_exact_in(&after, &mut Cutter::new(&after)) {
+                let cut = part.cut_from(&after);
+                if cut.as_ref() == Some(&part.wanted) {
                     return Ok(edits);
+                }
+                if whole.is_none() && cut.is_some_and(|cut| part.has_all_of(&cut)) {
+                    whole = Some(edits.clone());
                 }
                 good = good.or(Some(edits));
             }
@@ -918,7 +950,7 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
     if part.is_layout_only {
         return Ok(Vec::new());
     }
-    good.ok_or_else(|| first_problem.unwrap_or_else(no_way))
+    whole.or(good).ok_or_else(|| first_problem.unwrap_or_else(no_way))
 }
 
 /// Checks that the changed parts hold what their files say, and that everything else is the same.
@@ -956,7 +988,8 @@ fn prove_all(
     expected.prove(places, &edits.concat())
 }
 
-/// The ways to put a part back: line by line, or the whole value in one of its ways.
+/// The ways to put a part back: line by line, or the whole value in one of its ways. Behind them come the same ways with
+/// the last comments further to the right.
 const WAY_COUNT: usize = 1 + WAYS.len();
 
 impl ChangedPart<'_, '_> {
@@ -981,6 +1014,10 @@ impl ChangedPart<'_, '_> {
         let Some(way) = way.checked_sub(1) else {
             return self.line_edits(places).ok_or_else(no_way);
         };
+        if way + 1 >= WAY_COUNT {
+            let text = with_deeper_end(&self.folded.text).filter(|_| self.file.mark.is_none());
+            return self.whole_edits(places, text.ok_or_else(no_way)?, (way + 1) % WAY_COUNT);
+        }
         if self.file.mark.is_some() {
             return self.text_edits(places, way);
         }
@@ -988,7 +1025,7 @@ impl ChangedPart<'_, '_> {
         if is_in_brackets {
             self.flow_edits(places, way)
         } else {
-            self.whole_edits(places, way)
+            self.whole_edits(places, self.folded.text.clone(), way)
         }
     }
 
@@ -1085,10 +1122,9 @@ impl ChangedPart<'_, '_> {
     }
 
     /// Replaces the value with all comments around it. Comments above the key stay if they are the same.
-    fn whole_edits(&self, places: &Places, way: usize) -> Result<Vec<Edit>> {
+    fn whole_edits(&self, places: &Places, mut value: String, way: usize) -> Result<Vec<Edit>> {
         let pieces = &self.cut.ok_or_else(no_way)?.pieces;
         let head = pieces.list.get(..pieces.head).unwrap_or_default();
-        let mut value = self.folded.text.clone();
         let mut edits = Vec::new();
         let new_lines: Vec<_> = lines(&value).map(without_break).collect();
         let is_kept = head.len() <= new_lines.len()
@@ -1149,17 +1185,42 @@ impl ChangedPart<'_, '_> {
         }
     }
 
-    /// True if a split of the new text gives the file byte for byte.
-    fn is_exact_in(&self, after: &Places, cutter: &mut Cutter) -> bool {
+    /// What a split of the new text gives for this file.
+    fn cut_from(&self, after: &Places) -> Option<String> {
         let source = &self.file.part;
         if let Some(mark) = self.file.mark {
             let found = after.tree.find(source.document, &path_of_text(&source.path, mark));
-            return found.is_ok_and(|found| after.tree.value(found.value) == self.wanted);
+            return found.ok().map(|found| after.tree.value(found.value).into_owned());
         }
-        let found = after.tree.find(source.document, &source.path);
-        let cut = found.and_then(|found| cutter.found(source.document, &found));
-        cut.is_ok_and(|cut| cut.text == self.wanted)
+        let found = after.tree.find(source.document, &source.path).ok()?;
+        let cut = Cutter::new(after).found(source.document, &found);
+        cut.ok().map(|cut| cut.text)
     }
+
+    fn has_all_of(&self, cut: &str) -> bool {
+        let (wanted, found) = (parse_plain(&self.wanted), parse_plain(cut));
+        Expected::like(&Places::new(&wanted)).check(&found).is_ok()
+    }
+}
+
+/// Moves the comments behind the last item of a list to the right. A list can stand below its key without indentation, and
+/// then a comment in the same column would belong to the next key.
+fn with_deeper_end(value: &str) -> Option<String> {
+    let tree = parse_plain(value);
+    let places = Places::new(&tree);
+    let list = places.root(0).filter(|root| places.node(*root).kind == Kind::List)?;
+    let end = next_line(value, places.end_without_break(list));
+    let (before, behind) = value.split_at_checked(end)?;
+    let moved: String = lines(behind)
+        .map(|line| {
+            if line.starts_with('#') {
+                format!("  {line}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    (moved != behind).then(|| format!("{before}{moved}"))
 }
 
 // ---- documents
@@ -1867,6 +1928,45 @@ mod tests {
             let again = again.plan_split(&SplitOptions::default()).unwrap();
             let (found, wanted) = (parse(&again.files().last().unwrap().part.text), parse(&content));
             Expected::like(&Places::new(&wanted)).check(&found).unwrap();
+        }
+    }
+
+    /// A list can stand in the column of its key, and then a comment below it looks like one of the next key.
+    #[test]
+    fn a_comment_at_the_end_of_a_list_stays_with_it() {
+        let pod = "spec:\n  containers:\n  - name: web\n  init:\n  - name: wait\n  volumes:\n  - name: data\n";
+        let spec: Path = "spec".parse().unwrap();
+        for deletes_missing in [false, true] {
+            let options = PutBackOptions {
+                split: SplitOptions {
+                    at: Some(&spec),
+                    ..SplitOptions::default()
+                },
+                deletes_missing,
+                ..Default::default()
+            };
+            let wanted = "- name: web\n# ask Ada\n";
+            let gone = if deletes_missing { "gone" } else { "- name: wait\n" };
+            let changes = [("containers.yml", wanted), ("init.yml", gone)];
+            let back = back(pod, &options, &changes).unwrap();
+            let init = if deletes_missing {
+                ""
+            } else {
+                "  init:\n  - name: wait\n"
+            };
+            let expected =
+                format!("spec:\n  containers:\n  - name: web\n    # ask Ada\n{init}  volumes:\n  - name: data\n");
+            assert_eq!(back.changed.text, expected);
+            let tree = parse_plain(&expected);
+            let again = tree.plan_split(&options.split).unwrap();
+            assert_eq!(again.files()[0].part.text, "- name: web\n  # ask Ada\n");
+            let files: Vec<_> = again
+                .files()
+                .iter()
+                .map(|file| File::yaml(&file.name, file.part.text.replace("  # ask", "# ask")))
+                .collect();
+            let second = tree.put_back(&files, &options).unwrap();
+            assert!(second.parts.is_empty() && second.changed.text == expected);
         }
     }
 
