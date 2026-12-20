@@ -15,7 +15,7 @@ The tab key completes commands, flags, files, and the keys of the file on the
 command line. SHELL is bash, zsh, fish, elvish or powershell.",
     usage: "SHELL",
     examples: "
-  source <(ymlio completion bash)
+  eval \"$(ymlio completion bash)\"
   ymlio completion zsh > \"${fpath[1]}/_ymlio\"
   ymlio completion fish > ~/.config/fish/completions/ymlio.fish",
     define,

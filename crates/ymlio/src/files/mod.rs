@@ -59,11 +59,6 @@ impl Planned {
         Planned::new(name.into(), What::Folder)
     }
 
-    /// A file that goes.
-    pub fn removal(name: impl Into<String>) -> Planned {
-        Planned::new(name.into(), What::Nothing)
-    }
-
     fn new(name: String, what: What) -> Planned {
         Planned {
             name,
@@ -128,8 +123,6 @@ pub enum Action {
     Create,
     /// It gets another content.
     Overwrite,
-    /// It goes.
-    Remove,
     /// It is already as it should be and is not touched.
     Unchanged,
 }

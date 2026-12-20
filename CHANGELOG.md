@@ -35,8 +35,6 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 - `why` explains how programs read a value, and which anchor brings it to its place.
 - `log` shows the history of one value through git: who changed it, when and why. Commits that only sorted or indented are
   left out, and it goes on after a new name or a split.
-- `merge` brings two changed versions of a file together, entry by entry, by hand or as the merge of git
-  (`ymlio merge --install`). It also brings a new version of somebody else's file into your own one.
 - `diff` shows differences in meaning, also for git, and `lint` finds traps such as `no` and `3.10`.
 
 ### Good to know
@@ -74,7 +72,7 @@ contradicted each other in some places, so not all of them could stay. These are
 | Test | What it wants now | Why this is better for people |
 |---|---|---|
 | `TestHelpOfEveryCommand` | Only `ymlio` in a script prints the help to standard error and ends with exit code 2, not 0 | A script that forgot its arguments notices it. At a terminal this call will open the list of files |
-| `TestHelpOfEveryCommand`, `TestDocs` | The list has `merge`, `patch`, `paths`, `why` and `log` too, so there are 17 pages | New commands |
+| `TestHelpOfEveryCommand`, `TestDocs` | The list has `patch`, `paths`, `why` and `log` too, so there are 16 pages | New commands |
 | `TestLintCommand` | The message names `sarif` as a fourth format | New format |
 | `TestChooseDocument` | A message starts with `error:` and not with `ymlio get:` | The same start everywhere, and it shows at once that something is wrong |
 | `TestTemplates`, `TestDeleteCommand` | What helps stands on a line of its own that starts with `tip:`, not behind a comma | The mistake and the way out can be told apart, and a corrected command can be copied |

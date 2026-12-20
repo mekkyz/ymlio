@@ -88,7 +88,7 @@ def npm(version, programs, output):
         ["bin"],
         bin={NAME: f"bin/{NAME}.js"},
         engines={"node": ">=18"},
-        keywords=["yaml", "split", "combine", "merge", "lint", "cli"],
+        keywords=["yaml", "split", "combine", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
     write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)

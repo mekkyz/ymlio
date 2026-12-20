@@ -9,7 +9,7 @@ Version 1.0 is not released yet, and these ways only work after that. The shorte
 | macOS | x86_64, aarch64 | macOS 11 or newer |
 | Windows | x86_64, aarch64 | Windows 10 or newer |
 
-It is one program without other files. `ymlio log`, `ymlio merge --install` and the older values in the view need `git`.
+It is one program without other files. `ymlio log` and the older values in the view need `git`.
 
 ## The script
 
@@ -65,7 +65,7 @@ line to the settings of your shell:
 
 | Shell | Line |
 |---|---|
-| bash, in `~/.bashrc` | `source <(ymlio completion bash)` |
+| bash, in `~/.bashrc` | `eval "$(ymlio completion bash)"` |
 | zsh, in `~/.zshrc`, below `compinit` | `source <(ymlio completion zsh)` |
 | fish, in `~/.config/fish/config.fish` | `ymlio completion fish \| source` |
 | PowerShell, in `$PROFILE` | `ymlio completion powershell \| Out-String \| Invoke-Expression` |

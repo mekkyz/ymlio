@@ -1,7 +1,7 @@
 //! One run in a folder: take the lock, repair what a killed run has left, write everything or nothing.
 
 use super::check::{self, Entry, What, changed, in_folder, not_writable};
-use super::control::{Control, Refused};
+use super::control::{Control, Refused, is_passing};
 use super::folder::{Folder, Kind as FileKind, Owner, is_in_the_way, set_owner_and_mode};
 use super::journal::{Change, Fingerprint, Journal, Left, State};
 use super::name::{CONTROL_FILE, halves, new_copy, old_copy, parents, random};
@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Result as IoResult, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use ymlio_core::{Note, Problem};
 
 /// So many files may be open and not yet on the disk. macOS allows 256 open files in all.
@@ -41,12 +41,12 @@ impl<'a> Session<'a> {
             let may_be_gone = start.elapsed() < options.wait;
             let temporary = match create_missing(path)? {
                 Ok(created) => created,
-                Err(error) if error.kind() == ErrorKind::NotFound && may_be_gone => continue,
+                Err(error) if is_vanishing(&error, start.elapsed()) && may_be_gone => continue,
                 Err(error) => return Err(explain(&path.to_string_lossy(), error)),
             };
             let folder = match Folder::open(path) {
                 Ok(folder) => folder,
-                Err(error) if error.kind() == ErrorKind::NotFound && may_be_gone => continue,
+                Err(error) if is_vanishing(&error, start.elapsed()) && may_be_gone => continue,
                 Err(error) => return Err(explain(&path.to_string_lossy(), error)),
             };
             let taken = Control::take(&folder, path, options);
@@ -259,6 +259,11 @@ impl Drop for Session<'_> {
 }
 
 /// Creates the target folder and gives all levels that are new, the outer ones first.
+/// The folder is gone, or Windows is still removing it.
+fn is_vanishing(error: &Error, waited: Duration) -> bool {
+    error.kind() == ErrorKind::NotFound || is_passing(error, waited)
+}
+
 fn create_missing(path: &Path) -> Result<IoResult<Vec<PathBuf>>, Problem> {
     let Some(highest) = check::folder(path)? else {
         return Ok(Ok(Vec::new()));
@@ -297,13 +302,15 @@ fn plan(folder: &Folder, entries: &[Entry]) -> IoResult<Journal> {
             }
         }
     }
-    let change = |(number, entry): (usize, &Entry)| Change {
-        number,
-        name: entry.name.clone(),
-        before: entry.before.as_ref().map(|before| Fingerprint::of(&before.content)),
-        after: entry.content().map(Fingerprint::of),
+    let change = |(number, entry): (usize, &Entry)| {
+        Some(Change {
+            number,
+            name: entry.name.clone(),
+            before: entry.before.as_ref().map(|before| Fingerprint::of(&before.content)),
+            after: Fingerprint::of(entry.content()?),
+        })
     };
-    let changes = changed_files(entries).map(change).collect();
+    let changes = changed_files(entries).filter_map(change).collect();
     Ok(Journal {
         run: random(),
         state: State::Writing,
@@ -411,7 +418,6 @@ impl Run<'_> {
                 Err(_) => self.folder.rename(&copy, &entry.name),
                 Ok(()) => Ok(()),
             },
-            Action::Remove => remove_if_there(self.folder, &entry.name),
             Action::Overwrite | Action::Unchanged => self.folder.rename(&copy, &entry.name),
         };
         result.map_err(|error| self.explain(&entry.name, error))
@@ -426,7 +432,6 @@ impl Run<'_> {
         let wrong = |error| explain(&place, error);
         match (self.folder.look(&entry.name).map_err(wrong)?, &entry.before) {
             (None, None) => Ok(()),
-            (None, Some(_)) if entry.action == Action::Remove => Ok(()),
             (None, Some(_)) => Err(changed(&place, "removed")),
             (Some(_), None) => Err(self.created(entry)),
             (Some(found), Some(before)) => {
@@ -512,7 +517,7 @@ fn is_done(folder: &Folder, journal: &Journal) -> IoResult<bool> {
         if change.before.is_some() && folder.look(&old)?.is_none() {
             return Ok(true);
         }
-        is_everything_new &= now(folder, &change.name)? == Now::of(change.after);
+        is_everything_new &= now(folder, &change.name)? == Now::File(change.after);
     }
     Ok(is_everything_new)
 }
@@ -599,7 +604,7 @@ fn take_back_one(
     let is_untouched = journal.state != State::Back || has_new_copy;
     // somebody else may have written the same content, that is not for us to remove
     let is_from_this_run = journal.state == State::Back
-        && now_there == Now::of(change.after)
+        && now_there == Now::File(change.after)
         && (!has_new_copy || folder.is_same_file(&new, &change.name)?);
     let mut note = None;
     let mut is_old_kept = false;

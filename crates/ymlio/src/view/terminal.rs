@@ -17,7 +17,11 @@ use ratatui_core::terminal::{Frame, Terminal};
 use std::io::{self, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::{Arc, LazyLock};
 use std::sync::{Mutex, Once, PoisonError};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use ymlio_core::{Problem, Result};
 
 /// Where the view is drawn. The tests have one without a terminal.
@@ -79,6 +83,9 @@ impl Drop for Screen {
 static IS_TAKEN: AtomicBool = AtomicBool::new(false);
 /// Another program has the terminal, and ctrl-c is meant for that one.
 static IS_LENT: AtomicBool = AtomicBool::new(false);
+/// Somebody pressed ctrl-c, and the thread for signals has not looked at it yet.
+#[cfg(unix)]
+static IS_UNSEEN: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
 /// Held while a file is written, so that nothing ends in the middle of it.
 static BUSY: Mutex<()> = Mutex::new(());
 /// A file of our own that nobody needs any more when the program ends.
@@ -119,10 +126,22 @@ pub(super) fn lend<Value>(file: &Path, work: impl FnOnce() -> Value) -> Value {
     remember(Some(file.to_path_buf()));
     IS_LENT.store(true, Ordering::SeqCst);
     let value = work();
+    #[cfg(unix)]
+    wait_for_a_look();
     IS_LENT.store(false, Ordering::SeqCst);
     let _ = std::fs::remove_file(file);
     remember(None);
     value
+}
+
+/// A ctrl-c that was meant for the other program must not be taken for one of our own, only because it is seen too late.
+#[cfg(unix)]
+fn wait_for_a_look() {
+    const LONGEST: Duration = Duration::from_secs(1);
+    let start = Instant::now();
+    while IS_UNSEEN.load(Ordering::SeqCst) && start.elapsed() < LONGEST {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn prepare_for_the_end() {
@@ -150,9 +169,14 @@ fn wait_for_signals() {
     let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM]) else {
         return;
     };
+    for signal in [SIGINT, SIGQUIT] {
+        // without it only the look at a ctrl-c can come too late
+        let _ = signal_hook::flag::register(signal, Arc::clone(&IS_UNSEEN));
+    }
     std::thread::spawn(move || {
         for signal in signals.forever() {
             if IS_LENT.load(Ordering::SeqCst) && matches!(signal, SIGINT | SIGQUIT) {
+                IS_UNSEEN.store(false, Ordering::SeqCst);
                 continue;
             }
             let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
@@ -313,7 +337,6 @@ fn base64(bytes: &[u8]) -> String {
 pub(super) fn ask_for_colours() -> Option<(Rgb, Rgb)> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use std::io::Read;
-    use std::time::{Duration, Instant};
     // every terminal answers the last question, so this time only passes if nobody is there
     const LONGEST: Duration = Duration::from_secs(1);
     const QUESTIONS: &[u8] = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[c";
@@ -407,6 +430,19 @@ impl LateAnswer {
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_terminal_is_not_taken_back_before_a_ctrl_c_was_seen() {
+        IS_UNSEEN.store(true, Ordering::SeqCst);
+        let late = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            IS_UNSEEN.store(false, Ordering::SeqCst);
+        });
+        lend(Path::new("there-is-no-such-file"), || ());
+        assert!(!IS_UNSEEN.load(Ordering::SeqCst));
+        late.join().unwrap();
+    }
 
     #[test]
     fn base64_is_right_for_every_length() {

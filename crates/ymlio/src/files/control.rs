@@ -84,6 +84,10 @@ impl Control {
     fn try_to_take(folder: &Folder) -> IoResult<Option<Control>> {
         let (file, is_new) = match folder.create(CONTROL_FILE, 0o644) {
             Ok(file) => (file, true),
+            // what macOS says for a folder that was removed in the meantime
+            Err(error) if cfg!(target_os = "macos") && error.kind() == ErrorKind::InvalidInput => {
+                return Err(ErrorKind::NotFound.into());
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => match folder.open_existing(CONTROL_FILE) {
                 Ok(file) => (file, false),
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -185,12 +189,15 @@ fn read(file: &mut File) -> IoResult<Vec<u8>> {
     Ok(content)
 }
 
-fn is_passing(error: &Error, waited: Duration) -> bool {
+pub(super) fn is_passing(error: &Error, waited: Duration) -> bool {
     const ACCESS_DENIED: i32 = 5;
     const USED_BY_ANOTHER_PROCESS: i32 = 32;
+    // what macOS says for a folder that is being removed
+    const INVALID_ARGUMENT: i32 = 22;
     match error.raw_os_error() {
         Some(USED_BY_ANOTHER_PROCESS) => cfg!(windows),
         Some(ACCESS_DENIED) => cfg!(windows) && waited < DISAPPEARING,
+        Some(INVALID_ARGUMENT) => cfg!(target_os = "macos") && waited < DISAPPEARING,
         _ => false,
     }
 }

@@ -18,7 +18,6 @@
 pub mod changes;
 pub mod circle;
 pub mod data;
-pub mod merging;
 pub mod repairs;
 pub mod templates;
 

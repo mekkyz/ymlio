@@ -147,25 +147,6 @@ k8s/worker.yml:3  spec.replicas  1 -> 3
 2 values in 2 files changed
 ```
 
-**Merge by entries and not by lines.** Two people changed the lines next to each other, so git alone stops with a
-conflict. `ymlio merge` takes both, and it can be the merge of git ([more](docs/merge.md)):
-
-<!-- run
-printf 'web:\n  image: nginx:1.27\n  replicas: 1\n' > base.yml
-printf 'web:\n  image: nginx:1.27\n  replicas: 3 # for the sale\n' > mine.yml
-printf 'web:\n  image: nginx:1.29\n  replicas: 1\n' > theirs.yml
--->
-```console
-$ ymlio merge base.yml mine.yml theirs.yml
-new from theirs.yml
-  web.image: nginx:1.27 -> nginx:1.29
-kept from mine.yml
-  web.replicas: 1 -> 3
-web:
-  image: nginx:1.29
-  replicas: 3 # for the sale
-```
-
 **Find traps.** Some programs read `no` as false, and `3.10` is the number 3.1 ([all rules](docs/lint.md)):
 
 <!-- file: python.yml -->
@@ -237,7 +218,6 @@ Helm and Jinja templates can be read and changed too ([what works](docs/template
 | [kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) | Made for Kubernetes: chooses objects by kind and name, and reads whole folders | It has no way back, and ymlio also takes apart files that are not from Kubernetes |
 | [dyff](https://github.com/homeport/dyff) | Differences with more detail and several forms of output | `ymlio diff` is the simple one |
 | [yamllint](https://github.com/adrienverge/yamllint) | Style: line length, indentation, spaces, with settings | `ymlio lint` does not care about style, only about values that are read in another way than meant |
-| [mergiraf](https://mergiraf.org) | Merges dozens of programming languages and formats | ymlio knows only YAML, and lists what came from where |
 
 If you want to ask questions about data, take yq. If you have to change files that people read, with comments and their own
 order, take ymlio.

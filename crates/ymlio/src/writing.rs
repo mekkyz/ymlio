@@ -82,7 +82,6 @@ pub(crate) fn past(action: Action) -> &'static str {
     match action {
         Action::Create => "created",
         Action::Overwrite => "changed",
-        Action::Remove => "removed",
         Action::Unchanged => "unchanged",
     }
 }

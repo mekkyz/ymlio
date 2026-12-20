@@ -9,7 +9,6 @@ const COMMANDS: &[&str] = &[
     "split",
     "combine",
     "check",
-    "merge",
     "get",
     "set",
     "delete",
@@ -148,10 +147,6 @@ fn mistakes_come_with_the_whole_corrected_command() {
                 "none of the 1 file",
                 "did you mean ymlio set '*.yml' name x --where services.db.image=postgres",
             ],
-        ),
-        (
-            vec!["merge", "compse.yml", "compose.yml", "parts/web.txt"],
-            vec!["there is no file compse.yml", "the version that both others come from"],
         ),
         (
             vec!["--them", "dark", "compose.yml"],
@@ -302,7 +297,6 @@ fn a_text_with_line_breaks_cannot_fake_a_message() {
         vec!["check", "a.yml", "parts", "--format", "json"],
         vec!["combine", "parts", "--into", "a.yml"],
         vec!["combine", "parts", "--into", "a.yml", "--delete", "-n"],
-        vec!["merge", "a.yml", "b.yml", "three.yml", "-n"],
         vec!["__complete", "get", "a.yml", ""],
     ] {
         let ran = place.run(&arguments);
@@ -371,7 +365,7 @@ fn bash_completes_the_keys_of_the_file() {
         return;
     };
     assert!(version.status.success());
-    let script = "source <(ymlio completion bash); COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
+    let script = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
                   COMP_LINE=\"${COMP_WORDS[*]}\"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; _clap_complete_ymlio ymlio services.web.i compose.yml; \
                   printf '%s\\n' \"${COMPREPLY[@]}\"";
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
@@ -478,13 +472,6 @@ fn every_example_of_the_help_works() {
             "all.yml",
             "app.yml:\n  a: 1\ndatabase.yml:\n  production: {port: 1}\nnotes.txt:\n  __RAW: |\n    x\n",
         ),
-        ("old.yml", "a: 1\nb: 1\n"),
-        ("mine.yml", "a: 2\nb: 1\n"),
-        ("theirs.yml", "a: 1\nb: 2\n"),
-        ("other.yml", COMPOSE),
-        ("old.yaml", "a: 1\n"),
-        ("my-values.yaml", "a: 2\n"),
-        ("new.yaml", "a: 1\nb: 1\n"),
         ("patch.json", "[{\"op\": \"remove\", \"path\": \"/services/db\"}]"),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
@@ -594,11 +581,7 @@ fn only_a_person_at_a_terminal_sees_colours() {
         "\\x1b[2J\n",
         "a value must not change the terminal"
     );
-    for arguments in [
-        &["get", "-", "a"][..],
-        &["-"],
-        &["merge", "-", "compose.yml", "compose.yml"],
-    ] {
+    for arguments in [&["get", "-", "a"][..], &["-"]] {
         assert!(at_terminal(arguments, None).contains("nothing comes from standard input"));
     }
     assert!(at_terminal(&["get", "--help"], None).contains("\x1b[90mUsage:\x1b[0m"));
