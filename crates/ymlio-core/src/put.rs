@@ -299,6 +299,9 @@ impl<'t> Put<'t> {
 
     fn as_key(&self, value: &Value) -> Result<Vec<Edit>> {
         let places = value.places;
+        if value.root.is_none() && places.comments.is_empty() {
+            return Ok(self.change(self.places.start(self.old), self.places.end(self.old), "null".into()));
+        }
         let Some(root) = value.root.filter(|root| {
             !places.node(*root).is_collection() && places.comments.is_empty() && !places.is_block_text(*root)
         }) else {
