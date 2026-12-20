@@ -2439,3 +2439,119 @@ fn many_values_are_listed_quickly() {
     let seconds = start.elapsed().as_secs();
     assert!(seconds < 40, "{seconds} seconds");
 }
+
+/// The same key with the same value is often there by chance.
+#[test]
+fn one_equal_value_is_too_little_for_another_file() {
+    let repository = Repository::new("one-value");
+    let job = "job:\n  user: www-data\n  image: nginx:1\n";
+    let storage = "storage:\n  enabled: false\n";
+    repository.commit("Alice", "a job", &[("other.yml", job), ("values.yml", storage)]);
+    repository.commit(
+        "Bob",
+        "the storage belongs to www-data",
+        &[
+            ("other.yml", "job:\n  image: nginx:1\n"),
+            (
+                "values.yml",
+                &format!("{storage}  user: www-data\nowner:\n  user: www-data\n"),
+            ),
+        ],
+    );
+    for path in ["storage.user", "owner.user"] {
+        expect(
+            &repository,
+            "values.yml",
+            path,
+            &[&format!("Bob added {path}: www-data")],
+        );
+    }
+    let expected = ["Bob removed job.user: www-data", "Alice added job.user: www-data"];
+    expect(&repository, "other.yml", "job.user", &expected);
+    // within a file it still counts
+    repository.commit(
+        "Carol",
+        "image of the job",
+        &[("other.yml", "image: nginx:1\njob: {x: 1}\n")],
+    );
+    let expected = [
+        "Carol moved image from other.yml job.image (1 of 1)",
+        "Alice added job.image: nginx:1",
+    ];
+    expect(&repository, "other.yml", "image", &expected);
+}
+
+/// Git knows the names of a file also if its content is broken.
+#[test]
+fn a_file_gets_another_name_next_to_a_broken_version() {
+    let text = "limit: 1\nimage: web:1\nports: \"80:80\"\nrestart: always\nuser: root\n";
+    let broken = format!("{text}x: [\n");
+    let repository = Repository::new("broken-then-renamed");
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    repository.commit("Bob", "break it", &[("a.yml", &broken)]);
+    repository.delete("a.yml");
+    repository.commit("Carol", "repair and rename", &[("b.yml", text)]);
+    let report = ask(&repository, "b.yml", "limit");
+    let expected = ["Carol renamed  from a.yml (5 of 5)", "Alice added limit: 1"];
+    assert_eq!(lines(&report), expected);
+    assert!(
+        report.notes[0].starts_with("1 version is not valid YAML"),
+        "{:?}",
+        report.notes
+    );
+    let found = overview(&repository, "b.yml");
+    assert!(found.iter().all(|line| line.starts_with("Alice added")), "{found:?}");
+
+    let repository = Repository::new("broken-while-renamed");
+    repository.commit("Alice", "first", &[("a.yml", &format!("{text}old: 1\n"))]);
+    repository.delete("a.yml");
+    repository.commit("Bob", "rename and break", &[("b.yml", &broken)]);
+    repository.commit("Carol", "still broken", &[("b.yml", &format!("{broken}y: 1\n"))]);
+    repository.commit("Dave", "repair", &[("b.yml", &text.replace("root", "web"))]);
+    let report = ask(&repository, "b.yml", "user");
+    let expected = [
+        "Dave changed user: root -> web",
+        "Bob renamed  from a.yml (4 of 6)",
+        "Alice added user: root",
+    ];
+    assert_eq!(lines(&report), expected);
+    assert_eq!(report.skipped.len(), 2);
+    let expected = ["Bob renamed  from a.yml (4 of 6)", "Alice added limit: 1"];
+    expect(&repository, "b.yml", "limit", &expected);
+    let expected = ["Dave removed old: 1", "Alice added old: 1"];
+    let found = lines(&ask(&repository, "b.yml", "old"));
+    assert!(
+        expected.iter().all(|line| found.contains(&line.to_string())),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_old_name_of_a_file_says_where_a_value_went() {
+    let repository = Repository::new("old-name");
+    let text = |third: &str| format!("k1: v1\nk2: v2\nk3: {third}\nk4: v4\nk5: v5\n");
+    repository.commit("Alice", "first", &[("old.yml", &text("v3"))]);
+    repository.delete("old.yml");
+    repository.commit(
+        "Bob",
+        "new name",
+        &[("new.yml", &text("w3")), ("small.yml", "k3: v3\n")],
+    );
+    let expected = ["Bob removed k3: v3 to new.yml k3", "Alice added k3: v3"];
+    expect(&repository, "old.yml", "k3", &expected);
+    let report = ask(&repository, "old.yml", "k3");
+    assert!(table(&report).contains("went to new.yml k3\n"), "{}", table(&report));
+    // most of the file goes to one file, and one part to another one
+    let usual = "usual:\n  a: 1\n  b: 2\n  c: 3\n  d: 4\n  e: 5\n";
+    let part = "web:\n  image: nginx:1.27\n  user: shop\n  port: 8080\n";
+    repository.commit("Carol", "all", &[("all.yml", &format!("{usual}{part}"))]);
+    repository.delete("all.yml");
+    repository.commit("Dave", "split", &[("base.yml", usual), ("web.yml", part)]);
+    let expected = [
+        "Dave removed web.image: nginx:1.27 to web.yml web.image",
+        "Carol added web.image: nginx:1.27",
+    ];
+    expect(&repository, "all.yml", "web.image", &expected);
+    let expected = ["Dave removed usual.b: 2 to base.yml usual.b", "Carol added usual.b: 2"];
+    expect(&repository, "all.yml", "usual.b", &expected);
+}
