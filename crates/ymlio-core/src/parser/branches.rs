@@ -8,7 +8,6 @@ use crate::tree::{Kind, NodeId, Style, TokenKind};
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Start {
     document: usize,
-    /// The number of open collections.
     depth: usize,
     around: Option<NodeId>,
     /// The last child of the innermost collection at that time.

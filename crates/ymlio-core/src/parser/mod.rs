@@ -83,7 +83,6 @@ fn parse_template(text: &str, options: Options) -> Tree<'_> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reading {
-    /// As plain text.
     Plain,
     Template,
     /// `{{ define }}` to `{{ end }}` is a single action, because its content is rendered elsewhere.
@@ -200,7 +199,6 @@ enum Next {
     Entry,
     /// The key after a question mark.
     ExplicitKey,
-    /// The colon after a key.
     Colon,
     Value,
     /// A comma or the end.
@@ -439,7 +437,6 @@ impl<'text> Parser<'text> {
         end + self.break_length(end)
     }
 
-    /// The number of spaces from here on.
     fn spaces(&self, at: usize) -> usize {
         self.bytes
             .get(at..)
@@ -449,7 +446,6 @@ impl<'text> Parser<'text> {
             .count()
     }
 
-    /// The `-` before an item.
     fn is_dash(&self, at: usize) -> bool {
         self.byte(at) == Some(b'-') && is_space(self.byte(at + 1))
     }
@@ -632,7 +628,6 @@ impl<'text> Parser<'text> {
         self.change_frame(|frame| frame.next = next);
     }
 
-    /// Adds a complete node to its parent.
     fn attach(&mut self, child: NodeId) {
         let frame = self.frame();
         let Some(parent) = frame.node else {
@@ -674,7 +669,6 @@ impl<'text> Parser<'text> {
         });
     }
 
-    /// Ends a collection where its last child ends.
     fn end_with_last_child(&mut self, node: NodeId) {
         if let Some(last) = self.nodes[node].last {
             let end = self.nodes[last].span.end;

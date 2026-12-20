@@ -20,7 +20,6 @@ pub(crate) struct Source<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Item<'a> {
     Value(Source<'a>),
-    /// A key given as text.
     Key(&'a str),
     /// A value without any text.
     Nothing,

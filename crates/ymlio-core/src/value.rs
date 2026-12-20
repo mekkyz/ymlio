@@ -136,7 +136,6 @@ fn unescape_percent(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Folds the lines of an unquoted or single-quoted scalar.
 fn fold(raw: &str) -> Cow<'_, str> {
     if !raw.contains(['\n', '\r']) {
         return Cow::Borrowed(raw);
@@ -292,11 +291,8 @@ fn escape_number(text: &str, at: usize, digits: usize) -> Option<(char, usize)> 
 /// What happens to line breaks at the end of block text.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ending {
-    /// Keep one.
     One,
-    /// Keep all, `+`.
     Keep,
-    /// Keep none, `-`.
     Strip,
 }
 

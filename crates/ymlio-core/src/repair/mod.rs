@@ -57,7 +57,6 @@ impl Tree<'_> {
     }
 }
 
-/// The first mistake of a text.
 struct Mistake {
     at: usize,
     code: &'static str,

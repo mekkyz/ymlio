@@ -299,7 +299,6 @@ pub(crate) fn starts_at_first_column(text: &str) -> bool {
     first.is_some_and(|line| !line.starts_with([' ', '#']))
 }
 
-/// Replaces an old value.
 pub(crate) struct Put<'t> {
     pub(crate) places: &'t Places<'t>,
     pub(crate) old: NodeId,

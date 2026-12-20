@@ -195,12 +195,8 @@ const fn rare(
     is_match: fn(&str) -> bool,
 ) -> Row {
     Row {
-        form,
-        examples,
         is_rare: true,
-        yaml11,
-        yaml12,
-        is_match,
+        ..row(form, examples, yaml11, yaml12, is_match)
     }
 }
 

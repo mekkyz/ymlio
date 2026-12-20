@@ -8,7 +8,6 @@ use crate::tree::{Kind, NodeId, Style, TokenKind};
 /// char::is_whitespace accepts more characters, but those are text in YAML.
 const WHITE: [char; 4] = [' ', '\t', '\n', '\r'];
 
-/// How to write a value that YAML cannot read without quotes.
 pub(super) fn quote_hint(value: &str) -> String {
     const LONGEST: usize = 50;
     let value = value.split(" #").next().unwrap_or(value).trim_end_matches(WHITE);
@@ -367,7 +366,6 @@ impl Parser<'_> {
         Finding::new(at, "wrong-indentation", message, hint)
     }
 
-    /// There is a line without a dash among the items of a list.
     pub(super) fn missing_dash(&self, at: usize) -> Finding {
         if self.is_over_item(at) {
             let message = format!(

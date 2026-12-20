@@ -9,7 +9,6 @@ use crate::value::{expand_tag, handle_length};
 pub(super) const NO_TABS: &str = "use spaces, YAML does not allow tabs here";
 
 impl Parser<'_> {
-    /// Closes the innermost block collection.
     pub(super) fn close_block(&mut self) {
         let frame = self.frame();
         if frame.around == Around::BlockMap && frame.next == Next::Value {
