@@ -25,7 +25,7 @@ mod walk;
 
 use address::Address;
 use names::{Names, PathId, Step};
-use repository::{FileId, NOT_COMMITTED, Repository, Version, read_content};
+use repository::{FileId, NOT_COMMITTED, Repository, Version};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::RandomState;
@@ -145,7 +145,7 @@ pub fn history(request: &Request) -> Result<Report> {
     };
     let disk = address.content()?;
     let start = if let Some(content) = disk {
-        repository.add_disk(file, read_content(content, &mut names, reading))?;
+        repository.add_disk(file, content, &mut names, reading)?;
         NOT_COMMITTED
     } else {
         newest

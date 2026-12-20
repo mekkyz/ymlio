@@ -1,8 +1,8 @@
 //! The program git, started so that nothing of a repository can run.
 //!
-//! The repository is foreign data. Only `rev-parse`, `rev-list` and `cat-file` are used: they read objects and know no
-//! hook, pager, filter or external diff. The one way left is a copy without all contents, where git gets a missing one
-//! from a remote that the repository names. So every protocol is switched off too.
+//! The repository is foreign data. Only `rev-parse`, `rev-list`, `cat-file` and `hash-object` without the name of a file
+//! are used: they know no hook, pager, filter or external diff. The one way left is a copy without all contents, where git
+//! gets a missing one from a remote that the repository names. So every protocol is switched off too.
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -86,6 +86,24 @@ impl Git {
             return Ok(output.stdout);
         }
         Err(explain(&String::from_utf8_lossy(&output.stderr)))
+    }
+
+    /// The id that this content has in the repository. Nothing is stored.
+    pub(super) fn id_of(&self, content: &[u8]) -> Result<String> {
+        let mut child = self
+            .command()
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(not_started)?;
+        if let Some(mut input) = child.stdin.take() {
+            // git reads everything before it answers, and if it stops early there is no id
+            let _ = input.write_all(content);
+        }
+        let output = child.wait_with_output().map_err(not_started)?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
     /// Starts one git that answers questions until the end.

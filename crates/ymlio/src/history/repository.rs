@@ -17,12 +17,12 @@ const MOST_RECENT: usize = 64;
 pub struct Commit {
     /// The whole id.
     pub id: String,
-    /// The name of the author.
-    pub author: String,
+    /// The name of the author, `None` if the commit has none that git can read.
+    pub author: Option<String>,
     /// The address of the author.
-    pub email: String,
+    pub email: Option<String>,
     /// The date of the author with time and time zone, such as `2026-08-01T10:00:00+02:00`.
-    pub date: String,
+    pub date: Option<String>,
     /// The first line of the message.
     pub subject: String,
     /// When the commit was made, in seconds since 1970.
@@ -96,6 +96,15 @@ pub(super) struct RawCommit {
     pub(super) parents: Vec<CommitId>,
 }
 
+/// The file on the disk.
+#[derive(Debug)]
+struct Disk {
+    content: Vec<u8>,
+    version: Version,
+    /// The id that git would give to this content.
+    id: Option<String>,
+}
+
 /// The repository around a file.
 #[derive(Debug)]
 pub(super) struct Repository {
@@ -113,7 +122,7 @@ pub(super) struct Repository {
     snapshots: HashMap<String, Weak<Snapshot>>,
     /// The last ones stay, because the next commit often asks for them again.
     recent: VecDeque<Rc<Snapshot>>,
-    disk: Option<Version>,
+    disk: Option<Disk>,
     ranks: u64,
     /// The last answer, because a commit is asked about several times.
     changed: Option<(CommitId, CommitId, Rc<[ChangedFile]>)>,
@@ -234,14 +243,25 @@ impl Repository {
     }
 
     /// Puts the file on the disk in front of the last commit.
-    pub(super) fn add_disk(&mut self, file: FileId, version: Version) -> Result<()> {
+    pub(super) fn add_disk(
+        &mut self,
+        file: FileId,
+        content: Vec<u8>,
+        names: &mut Names,
+        reading: Reading,
+    ) -> Result<()> {
         let parents = self.newest(file, self.head)?.into_iter().collect();
-        self.disk = Some(version);
+        let version = read_content(content.clone(), names, reading);
+        self.disk = Some(Disk {
+            content,
+            version,
+            id: None,
+        });
         let commit = Rc::new(Commit {
             id: String::new(),
-            author: String::new(),
-            email: String::new(),
-            date: String::new(),
+            author: None,
+            email: None,
+            date: None,
             subject: String::new(),
             time: i64::MAX,
         });
@@ -250,6 +270,20 @@ impl Repository {
             history.nodes.insert(NOT_COMMITTED, Node { commit, parents, order });
         }
         Ok(())
+    }
+
+    /// The file on the disk, if its content is the one with this id.
+    fn disk_with(&mut self, id: &str) -> Result<Option<Version>> {
+        let Some(disk) = &mut self.disk else {
+            return Ok(None);
+        };
+        let own = match disk.id.take() {
+            Some(own) => own,
+            None => self.git.id_of(&disk.content)?,
+        };
+        let is_same = own == id;
+        disk.id = Some(own);
+        Ok(is_same.then(|| disk.version.clone()))
     }
 
     pub(super) fn commit(&self, file: FileId, commit: CommitId) -> Option<Rc<Commit>> {
@@ -309,15 +343,17 @@ impl Repository {
             let mut ids = header.strip_prefix("commit ").unwrap_or_default().split(' ');
             let id = ids.next().unwrap_or_default();
             let mut fields = line.split('\0').skip(1);
-            let mut field = || fields.next().unwrap_or_default().to_string();
+            let mut field = || fields.next().unwrap_or_default();
             let time = field().parse().unwrap_or_default();
+            // git leaves the mark as it is if it cannot read the line of the author
+            let known = |text: &str, mark: &str| (!text.is_empty() && text != mark).then(|| text.to_string());
             let commit = Commit {
                 id: id.to_string(),
                 time,
-                date: field(),
-                author: field(),
-                email: field(),
-                subject: field(),
+                date: known(field(), "%aI"),
+                author: known(field(), "%aN"),
+                email: known(field(), "%aE"),
+                subject: field().to_string(),
             };
             let number = self.add_commit(id);
             let parents: Vec<_> = ids.map(|id| self.add_commit(id)).collect();
@@ -348,12 +384,15 @@ impl Repository {
         reading: Reading,
     ) -> Result<Version> {
         if commit == NOT_COMMITTED {
-            return Ok(self.disk.clone().unwrap_or(Version::Absent));
+            let disk = self.disk.as_ref().map(|disk| disk.version.clone());
+            return Ok(disk.unwrap_or(Version::Absent));
         }
         let name = format!("{}:{}", self.id(commit), self.name(file));
         let Some(object) = self.objects.read(&name)? else {
-            let is_known = self.find_in_commit(commit, file)?.is_some();
-            return Ok(if is_known { Version::Missing } else { Version::Absent });
+            let Some(id) = self.find_in_commit(commit, file)? else {
+                return Ok(Version::Absent);
+            };
+            return Ok(self.disk_with(&id)?.unwrap_or(Version::Missing));
         };
         if object.kind != ObjectKind::File {
             return Ok(Version::Absent);

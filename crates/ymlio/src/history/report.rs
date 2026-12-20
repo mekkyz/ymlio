@@ -3,15 +3,15 @@
 use super::lines::{Line, compare};
 use super::origin::{Match, Rule};
 use super::walk::{ChangeKind, Piece};
-use super::{Change, Guess, Place, Report};
+use super::{Change, Commit, Guess, Place, Report};
 use std::fmt::Write as _;
 use ymlio_core::text::visible;
 
 /// How the table looks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Layout {
-    /// The number of columns.
-    pub width: usize,
+    /// The number of columns. Without it, as in a pipe, nothing is cut and each change is on one line.
+    pub width: Option<usize>,
     /// Colours for a terminal.
     pub has_colour: bool,
     /// Show the lines of each change below it.
@@ -26,38 +26,37 @@ const FAINT: &str = "2";
 /// The columns of the date, the commit and the author.
 const DATE: usize = 10;
 const ID: usize = 8;
-const LONGEST_AUTHOR: usize = 12;
-/// A list with one line for each value needs the room for the paths.
-const LONGEST_AUTHOR_IN_OVERVIEW: usize = 8;
+/// Longer names are shown too, but the other lines do not wait for them.
+const WIDEST_AUTHOR: usize = 20;
 const GAP: &str = "  ";
 
-/// A subject with less room than this says nothing.
-const SHORTEST_SUBJECT: usize = 12;
+/// What does not fit on the line of a commit starts below its id.
+const BELOW: usize = DATE + GAP.len();
+
+/// Wider texts do not push everything else to the right.
+const WIDEST_COLUMN: usize = 60;
 
 /// The short form of an id.
 pub(super) fn short_id(id: &str) -> &str {
     id.get(..ID).unwrap_or(id)
 }
 
-/// The table for people. Lines of the file are never cut, everything else fits into the width.
+/// The table for people. Paths, subjects and lines of the file are never cut. Long values are, if there is a width.
 pub fn to_text(report: &Report, layout: &Layout) -> String {
     let author = report
         .changes
         .iter()
         .filter_map(|change| change.commit.as_ref())
-        .map(|commit| width(&clean(&commit.author)))
+        .map(|commit| width(&author_of(commit)))
         .max();
-    let longest = if report.is_overview {
-        LONGEST_AUTHOR_IN_OVERVIEW
-    } else {
-        LONGEST_AUTHOR
-    };
     let table = Table {
         report,
         layout,
-        author: author.unwrap_or(0).min(longest),
+        author: author.unwrap_or(0).min(WIDEST_AUTHOR),
     };
-    if report.is_overview {
+    if report.is_overview && layout.width.is_none() {
+        table.overview_for_pipes()
+    } else if report.is_overview {
         table.overview()
     } else if report.is_single {
         table.single()
@@ -81,20 +80,21 @@ impl Table<'_> {
         }
     }
 
-    /// Date, commit and author.
-    fn start(&self, change: &Change) -> String {
+    /// Date, commit and author, and how many columns they need.
+    fn start(&self, change: &Change) -> (String, usize) {
+        let columns = DATE + GAP.len() + ID + GAP.len() + self.author;
         let Some(commit) = &change.commit else {
-            let text = fill("not committed yet", self.start_width());
-            return self.paint(YELLOW, &text);
+            // whether it is committed is only known if there is something to compare it with
+            let is_known = change.kind != ChangeKind::Present;
+            let text = if is_known { "not committed yet" } else { "on the disk" };
+            return (self.paint(YELLOW, &fill(text, columns)), columns);
         };
-        let date = fill(commit.date.get(..DATE).unwrap_or(&commit.date), DATE);
-        let author = fill(&keep(&clean(&commit.author), self.author), self.author);
+        let date = commit.date.as_deref().unwrap_or(UNKNOWN);
+        let date = fill(date.get(..DATE).unwrap_or(date), DATE);
+        let author = fill(&author_of(commit), self.author);
+        let columns = columns + width(&author) - self.author;
         let id = self.paint(YELLOW, short_id(&commit.id));
-        format!("{date}{GAP}{id}{GAP}{author}")
-    }
-
-    fn start_width(&self) -> usize {
-        DATE + GAP.len() + ID + GAP.len() + self.author
+        (format!("{date}{GAP}{id}{GAP}{author}"), columns)
     }
 
     fn kind(&self, kind: ChangeKind, columns: usize) -> String {
@@ -113,42 +113,84 @@ impl Table<'_> {
         words.max().unwrap_or(0)
     }
 
+    /// The columns that are left.
     fn room(&self, used: usize) -> usize {
-        self.layout.width.saturating_sub(used).max(10)
+        const LEAST: usize = 10;
+        match self.layout.width {
+            Some(width) => width.saturating_sub(used).max(LEAST),
+            None => usize::MAX,
+        }
     }
 
-    /// One line for each value with its last change.
+    /// Date, commit, author and the subject.
+    fn add_commit(&self, text: &mut String, change: &Change) {
+        let ((start, columns), subject) = (self.start(change), subject_of(change));
+        if width(&subject) <= self.room(columns + GAP.len()) {
+            push_line(text, &format!("{start}{GAP}{subject}"));
+        } else {
+            push_line(text, &start);
+            self.add_subject(text, &subject);
+        }
+    }
+
+    /// The subject on lines of its own.
+    fn add_subject(&self, text: &mut String, subject: &str) {
+        for line in wrap(subject, self.room(BELOW)) {
+            push_line(text, &format!("{}{}", " ".repeat(BELOW), self.paint(FAINT, &line)));
+        }
+    }
+
+    /// Each commit with the values below it that were not changed since then.
     fn overview(&self) -> String {
-        const SHORTEST_VALUE: usize = 8;
+        const INDENT: usize = 2;
+        const SHORTEST_VALUE: usize = 20;
+        let room = self.room(INDENT);
+        let longest = room.saturating_sub(GAP.len() + SHORTEST_VALUE).min(WIDEST_COLUMN);
         let mut text = String::new();
-        let room = self.room(self.start_width() + GAP.len());
-        let paths = self
-            .report
-            .changes
-            .iter()
-            .map(|change| width(&full_path(&change.place)));
-        let longest = room.saturating_sub(GAP.len() + SHORTEST_VALUE);
-        let column = paths.filter(|width| *width <= longest).max().unwrap_or(0);
+        for group in self.report.changes.chunk_by(|one, two| one.commit == two.commit) {
+            if let Some(first) = group.first() {
+                self.add_commit(&mut text, first);
+            }
+            let paths = group.iter().map(|change| width(&full_path(&change.place)));
+            let column = paths.filter(|width| *width <= longest).max().unwrap_or(0);
+            for change in group {
+                let path = fill(&full_path(&change.place), column);
+                let value = change.new.as_ref().map(show).unwrap_or_default();
+                if width(&value) <= room.saturating_sub(width(&path) + GAP.len()) {
+                    push_line(&mut text, &format!("{GAP}{path}{GAP}{value}"));
+                } else {
+                    push_line(&mut text, &format!("{GAP}{path}"));
+                    let indent = " ".repeat(2 * INDENT);
+                    push_line(
+                        &mut text,
+                        &format!("{indent}{}", shorten(&value, self.room(2 * INDENT))),
+                    );
+                }
+                self.add_lines(&mut text, change);
+            }
+        }
+        text
+    }
+
+    /// One line for each value with everything about its last change, so that other programs can search in it.
+    fn overview_for_pipes(&self) -> String {
+        let paths = self.report.changes.iter();
+        let paths = paths.map(|change| width(&full_path(&change.place)));
+        let column = paths.filter(|width| *width <= WIDEST_COLUMN).max().unwrap_or(0);
+        let mut text = String::new();
         for change in &self.report.changes {
-            let path = fill(&shorten_middle(&full_path(&change.place), room), column);
+            let path = fill(&full_path(&change.place), column);
             let value = change.new.as_ref().map(show).unwrap_or_default();
-            let rest = room.saturating_sub(width(&path) + GAP.len());
-            let value = if rest < SHORTEST_VALUE {
-                String::new()
-            } else {
-                shorten(&value, rest)
-            };
-            push_line(&mut text, &format!("{}{GAP}{path}{GAP}{value}", self.start(change)));
+            let ((start, _), subject) = (self.start(change), subject_of(change));
+            push_line(&mut text, &format!("{start}{GAP}{path}{GAP}{value}{GAP}{subject}"));
             self.add_lines(&mut text, change);
         }
         text
     }
 
-    /// One line for each change of one value, and more lines if the value is long.
+    /// One line for each change of one value, and more lines if something is long.
     fn single(&self) -> String {
         let kind = self.kind_width();
-        let used = self.start_width() + GAP.len() + kind + GAP.len();
-        let room = self.room(used);
         let mut known = self.report.place.clone();
         let mut rows = Vec::new();
         for change in &self.report.changes {
@@ -156,7 +198,7 @@ impl Table<'_> {
             if change.place != known && change.from.is_none() {
                 let path = full_path(&change.place);
                 let is_same_file = change.place.file == known.file;
-                what.put_in_front(&if is_same_file {
+                what.place = Some(if is_same_file {
                     path
                 } else {
                     format!("{} {path}", clean(&change.place.file))
@@ -166,30 +208,35 @@ impl Table<'_> {
             if let Some(from) = &change.from {
                 known = place_before(&known, &change.place, &from.place);
             }
-            rows.push((change, what));
+            let (start, columns) = self.start(change);
+            let start = format!("{start}{GAP}{}{GAP}", self.kind(change.kind, kind));
+            rows.push(Row {
+                change,
+                start,
+                room: self.room(columns + GAP.len() + kind + GAP.len()),
+                whole: what.on_one_line(),
+                what,
+                subject: subject_of(change),
+            });
         }
-        let most = room.saturating_sub(GAP.len() + SHORTEST_SUBJECT);
-        let widths = rows.iter().map(|(_, what)| width(&what.on_one_line()));
-        let column = widths.filter(|width| *width <= most).max().unwrap_or(0);
+        let short = rows.iter().filter(|row| row.fits(0)).map(|row| width(&row.whole));
+        let column = short.filter(|width| *width <= WIDEST_COLUMN).max().unwrap_or(0);
         let mut text = String::new();
-        for (change, what) in rows {
-            let whole = what.on_one_line();
-            let subject = |room: usize| {
-                let subject = change.commit.as_ref().map(|commit| clean(&commit.subject));
-                self.paint(FAINT, &shorten(&subject.unwrap_or_default(), room))
-            };
-            let start = format!("{}{GAP}{}{GAP}", self.start(change), self.kind(change.kind, kind));
-            if width(&whole) <= column {
-                let subject = subject(room - column - GAP.len());
-                push_line(&mut text, &format!("{start}{}{GAP}{subject}", fill(&whole, column)));
-            } else if width(&whole) <= room {
+        for row in rows {
+            let Row { start, whole, .. } = &row;
+            if row.fits(column) {
+                let subject = self.paint(FAINT, &row.subject);
+                push_line(&mut text, &format!("{start}{}{GAP}{subject}", fill(whole, column)));
+            } else if width(whole) <= row.room {
                 push_line(&mut text, &format!("{start}{whole}"));
+                self.add_subject(&mut text, &row.subject);
             } else {
-                push_line(&mut text, &format!("{start}{}", subject(room)));
-                self.add_below(&mut text, &what, 4);
+                push_line(&mut text, start);
+                self.add_below(&mut text, &row.what, BELOW);
+                self.add_subject(&mut text, &row.subject);
             }
-            self.add_reasons(&mut text, change, used);
-            self.add_lines(&mut text, change);
+            self.add_reasons(&mut text, row.change, BELOW);
+            self.add_lines(&mut text, row.change);
         }
         text
     }
@@ -201,28 +248,19 @@ impl Table<'_> {
         let kind = self.kind_width();
         let used = INDENT.len() + kind + GAP.len();
         let room = self.room(used);
-        let longest = room.saturating_sub(GAP.len() + SHORTEST_VALUE);
+        let longest = room.saturating_sub(GAP.len() + SHORTEST_VALUE).min(WIDEST_COLUMN);
         let mut text = String::new();
         let mut file = &self.report.place.file;
-        let mut rest = self.report.changes.as_slice();
-        while let Some(first) = rest.first() {
-            let length = rest.iter().take_while(|change| change.commit == first.commit).count();
-            let (group, after) = rest.split_at(length);
-            rest = after;
-            let subject = first
-                .commit
-                .as_ref()
-                .map(|commit| clean(&commit.subject))
-                .unwrap_or_default();
-            let subject = shorten(&subject, self.room(self.start_width() + GAP.len()));
-            push_line(&mut text, &format!("{}{GAP}{subject}", self.start(first)));
+        for group in self.report.changes.chunk_by(|one, two| one.commit == two.commit) {
+            if let Some(first) = group.first() {
+                self.add_commit(&mut text, first);
+            }
             let widths = group.iter().map(|change| width(&full_path(&change.place)));
             let column = widths.filter(|width| *width <= longest).max().unwrap_or(0);
             for change in group {
                 if change.place.file != *file {
                     file = &change.place.file;
-                    let name = shorten_start(&clean(file), self.layout.width.saturating_sub(5));
-                    push_line(&mut text, &format!("{INDENT}in {name}"));
+                    push_line(&mut text, &format!("{INDENT}in {}", clean(file)));
                 }
                 let start = format!("{INDENT}{}{GAP}", self.kind(change.kind, kind));
                 let path = full_path(&change.place);
@@ -233,7 +271,7 @@ impl Table<'_> {
                 } else if change.from.is_none() && column.max(width(&path)) + GAP.len() + width(&whole) <= room {
                     push_line(&mut text, &format!("{start}{}{GAP}{whole}", fill(&path, column)));
                 } else {
-                    push_line(&mut text, &format!("{start}{}", shorten_middle(&path, room)));
+                    push_line(&mut text, &format!("{start}{path}"));
                     self.add_below(&mut text, &what, used);
                 }
                 self.add_reasons(&mut text, change, used);
@@ -245,9 +283,11 @@ impl Table<'_> {
 
     /// Old and new on lines of their own.
     fn add_below(&self, text: &mut String, what: &What, indent: usize) {
-        let room = self.room(indent);
-        let (first, second) = what.shortened(room);
+        let (first, second) = what.shortened(self.room(indent));
         let space = " ".repeat(indent);
+        if let Some(place) = &what.place {
+            push_line(text, &format!("{space}{place}:"));
+        }
         push_line(text, &format!("{space}{first}"));
         if let Some(second) = second {
             let arrow = format!("{:>indent$}", "-> ");
@@ -257,9 +297,8 @@ impl Table<'_> {
 
     /// The rule and the numbers behind a guess.
     fn add_reasons(&self, text: &mut String, change: &Change, indent: usize) {
-        let room = self.room(indent);
         let indent = " ".repeat(indent);
-        let mut add = |line: &str| push_line(text, &format!("{indent}{}", self.paint(FAINT, &shorten(line, room))));
+        let mut add = |line: &str| push_line(text, &format!("{indent}{}", self.paint(FAINT, line)));
         if let Some(from) = &change.from {
             add(&format!("guess: {}", reason(&from.matching)));
         }
@@ -280,7 +319,7 @@ impl Table<'_> {
             } else {
                 place
             };
-            add(&format!("went to {}", shorten_start(&place, room.saturating_sub(8))));
+            add(&format!("went to {place}"));
             add(&format!("guess: {}", reason(&to.matching)));
         }
     }
@@ -321,6 +360,52 @@ impl Table<'_> {
     }
 }
 
+/// A change of one value before it is known how wide the columns are.
+struct Row<'all> {
+    change: &'all Change,
+    start: String,
+    /// The columns behind the start.
+    room: usize,
+    what: What,
+    /// What happened on one line.
+    whole: String,
+    subject: String,
+}
+
+impl Row<'_> {
+    /// True if what happened and the subject fit behind the start.
+    fn fits(&self, column: usize) -> bool {
+        let columns = width(&self.whole).max(column) + GAP.len() + width(&self.subject);
+        columns <= self.room
+    }
+}
+
+const UNKNOWN: &str = "unknown";
+
+fn author_of(commit: &Commit) -> String {
+    clean(commit.author.as_deref().unwrap_or(UNKNOWN))
+}
+
+fn subject_of(change: &Change) -> String {
+    let subject = change.commit.as_ref().map(|commit| clean(&commit.subject));
+    subject.unwrap_or_default()
+}
+
+/// Breaks a text between its words. A word that is too long stays whole.
+fn wrap(text: &str, room: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if width(line) + 1 + width(word) <= room => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
+}
+
 fn push_line(text: &mut String, line: &str) {
     text.push_str(line.trim_end());
     text.push('\n');
@@ -357,39 +442,55 @@ fn place_before(known: &Place, new: &Place, old: &Place) -> Place {
 /// What happened: one text, or an old and a new one.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct What {
+    /// The place, if it is another one than in the line above.
+    place: Option<String>,
     first: String,
     second: Option<String>,
+    /// The texts are places, so they are never cut.
+    has_places: bool,
 }
 
 impl What {
     fn one(text: String) -> What {
         What {
+            place: None,
             first: text,
             second: None,
+            has_places: false,
         }
     }
 
     fn pair(old: String, new: String) -> What {
         What {
-            first: old,
             second: Some(new),
+            ..What::one(old)
         }
     }
 
-    fn put_in_front(&mut self, path: &str) {
-        self.first = format!("{path}: {}", self.first);
+    fn of_places(self) -> What {
+        What {
+            has_places: true,
+            ..self
+        }
     }
 
     fn on_one_line(&self) -> String {
-        match &self.second {
-            Some(second) => format!("{} -> {second}", self.first),
-            None => self.first.clone(),
-        }
+        let place = self.place.as_ref().map(|place| format!("{place}: "));
+        let second = self.second.as_ref().map(|second| format!(" -> {second}"));
+        format!(
+            "{}{}{}",
+            place.unwrap_or_default(),
+            self.first,
+            second.unwrap_or_default()
+        )
     }
 
     /// Cut to a number of columns. Two long texts lose the start that they share, so that the difference is seen.
     fn shortened(&self, room: usize) -> (String, Option<String>) {
         const KEPT: usize = 10;
+        if self.has_places {
+            return (self.first.clone(), self.second.clone());
+        }
         let Some(second) = &self.second else {
             return (shorten(&self.first, room), None);
         };
@@ -414,10 +515,10 @@ fn describe(change: &Change) -> What {
     let new = change.new.as_ref().map(show).unwrap_or_default();
     match (&change.from, change.kind) {
         (Some(from), ChangeKind::Renamed) if change.place.path.is_empty() && change.place.document.is_none() => {
-            What::pair(clean(&from.place.file), clean(&change.place.file))
+            What::pair(clean(&from.place.file), clean(&change.place.file)).of_places()
         }
-        (Some(from), ChangeKind::Renamed) => What::pair(full_path(&from.place), full_path(&change.place)),
-        (Some(from), _) => What::one(format!("from {}", show_place(from, change))),
+        (Some(from), ChangeKind::Renamed) => What::pair(full_path(&from.place), full_path(&change.place)).of_places(),
+        (Some(from), _) => What::one(format!("from {}", show_place(from, change))).of_places(),
         (None, ChangeKind::Changed | ChangeKind::Comment) if change.old.is_some() && change.new.is_some() => {
             What::pair(old, new)
         }
@@ -510,33 +611,11 @@ fn fill(text: &str, columns: usize) -> String {
 
 /// Cuts the end of a text that is too long.
 fn shorten(text: &str, room: usize) -> String {
-    cut(text.chars(), room).into_iter().collect()
-}
-
-/// Cuts the start, because the end of a path says more.
-fn shorten_start(text: &str, room: usize) -> String {
-    cut(text.chars().rev(), room).into_iter().rev().collect()
-}
-
-/// Cuts the middle of a path: the start says which part it is, and the last step which value.
-fn shorten_middle(text: &str, room: usize) -> String {
     const DOTS: &str = "...";
-    const SHORTEST_START: usize = 8;
     if width(text) <= room {
         return text.to_string();
     }
-    let last = if text.ends_with(']') {
-        text.rfind('[')
-    } else {
-        text.rfind('.').map(|dot| dot + 1)
-    };
-    let last = last.and_then(|start| text.get(start..)).unwrap_or(text);
-    let left = room.saturating_sub(DOTS.len() + width(last));
-    if left < SHORTEST_START {
-        let start = room / 3;
-        return format!("{}{}", keep(text, start), shorten_start(text, room - start));
-    }
-    format!("{}{DOTS}{last}", keep(text, left))
+    format!("{}{}", keep(text, room.saturating_sub(DOTS.len())), keep(DOTS, room))
 }
 
 /// The first columns of a text.
@@ -548,23 +627,6 @@ fn keep(text: &str, room: usize) -> String {
             .is_some()
     };
     text.chars().take_while(fits).collect()
-}
-
-fn cut(characters: impl Iterator<Item = char> + Clone, room: usize) -> Vec<char> {
-    if characters.clone().map(columns).sum::<usize>() <= room {
-        return characters.collect();
-    }
-    let mut kept = Vec::new();
-    let mut left = room.saturating_sub(3);
-    for character in characters {
-        let Some(rest) = left.checked_sub(columns(character)) else {
-            break;
-        };
-        left = rest;
-        kept.push(character);
-    }
-    kept.extend(std::iter::repeat_n('.', room.min(3)));
-    kept
 }
 
 /// The whole answer as JSON, with nothing cut. The names of the fields stay the same in all versions.
@@ -685,9 +747,9 @@ impl Json {
         self.open('{');
         let commit = change.commit.as_ref();
         self.optional("commit", commit.map(|commit| commit.id.as_str()));
-        self.optional("author", commit.map(|commit| commit.author.as_str()));
-        self.optional("email", commit.map(|commit| commit.email.as_str()));
-        self.optional("date", commit.map(|commit| commit.date.as_str()));
+        self.optional("author", commit.and_then(|commit| commit.author.as_deref()));
+        self.optional("email", commit.and_then(|commit| commit.email.as_deref()));
+        self.optional("date", commit.and_then(|commit| commit.date.as_deref()));
         self.optional("subject", commit.map(|commit| commit.subject.as_str()));
         self.text("change", &change.kind.word().replace(' ', "-"));
         self.place(&change.place);
@@ -743,7 +805,7 @@ mod tests {
     fn texts_are_cut_to_their_columns() {
         assert_eq!(shorten("abcdefgh", 8), "abcdefgh");
         assert_eq!(shorten("abcdefghi", 8), "abcde...");
-        assert_eq!(shorten_start("services.web.image", 12), "...web.image");
+        assert_eq!(shorten("abc", 2), "..");
         assert_eq!(width("日本"), 4);
         assert_eq!(shorten("日本日本", 7), "日本...");
         assert_eq!(fill("ä", 3), "ä  ");
@@ -763,18 +825,22 @@ mod tests {
     }
 
     #[test]
-    fn a_long_path_keeps_its_start_and_its_end() {
-        let path = "services.currency.environment[OTEL_EXPORTER_OTLP_ENDPOINT=]";
+    fn places_are_never_cut() {
+        let path = |name: &str| format!("services.{name}.environment[OTEL_EXPORTER_OTLP_ENDPOINT=]");
+        let what = What::pair(path("currency"), path("money"));
+        assert_ne!(what.shortened(30).0, path("currency"));
+        assert_eq!(what.of_places().shortened(30), (path("currency"), Some(path("money"))));
+    }
+
+    #[test]
+    fn a_long_subject_is_broken_between_its_words() {
+        assert_eq!(wrap("one two three", 8), ["one two", "three"]);
         assert_eq!(
-            shorten_middle(path, 48),
-            "services.curren...[OTEL_EXPORTER_OTLP_ENDPOINT=]"
+            wrap("one https://example.org/a x", 8),
+            ["one", "https://example.org/a", "x"]
         );
-        assert_eq!(shorten_middle(path, 30), "services.c...R_OTLP_ENDPOINT=]");
-        assert_eq!(
-            shorten_middle("spec.template.spec.replicas", 20),
-            "spec.temp...replicas"
-        );
-        assert_eq!(shorten_middle("short", 20), "short");
+        assert_eq!(wrap("one two", usize::MAX), ["one two"]);
+        assert!(wrap("", 8).is_empty());
     }
 
     #[test]
