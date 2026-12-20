@@ -70,6 +70,25 @@ jobs:
           rustup toolchain install "$oldest" --profile minimal --no-self-update
           RUSTUP_TOOLCHAIN=$oldest cargo check --locked --workspace
 
+  playground:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --target wasm32-unknown-unknown
+      - run: playground/build.sh
+      - run: cargo build --locked --package ymlio
+      - run: npm ci --prefix playground --ignore-scripts
+      - name: The page in a real browser, and its commands with the real program
+        run: npm test --prefix playground
+        env: { YMLIO: "${{ github.workspace }}/target/debug/ymlio" }
+
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -82,6 +101,6 @@ jobs:
         with: { tool: "cargo-deny@0.22.3" }
       - name: Licences and known holes of all crates
         run: cargo deny --locked --all-features check
-      - run: shellcheck install.sh packaging/*.sh packaging/apt/*.sh
+      - run: shellcheck install.sh packaging/*.sh packaging/apt/*.sh playground/*.sh
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh
