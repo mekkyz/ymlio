@@ -4,6 +4,7 @@
 pub mod broken;
 mod command_line;
 mod commands;
+mod editor;
 mod failure;
 pub mod files;
 pub mod history;

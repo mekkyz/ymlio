@@ -42,6 +42,8 @@ pub(super) struct Layout {
     pub(super) foot: Vec<(Range<u16>, KeyEvent)>,
     pub(super) foot_row: u16,
     pub(super) clicked: Option<(Instant, EntryId)>,
+    /// Where the hidden cursor waits, for programs that follow it, such as a magnifier.
+    pub(super) rest: (u16, u16),
 }
 
 impl Layout {
@@ -52,6 +54,21 @@ impl Layout {
 
     pub(super) fn scroll_sideways(&mut self, by: isize) {
         self.text_left = self.text_left.saturating_add_signed(by);
+    }
+
+    /// Stops at the end of the longest line on the screen.
+    fn keep_column(&mut self, outline: &Outline) {
+        // the letters of a very long line are not counted
+        const LONG: usize = 10_000;
+        let size = |line: usize| match outline.line(line) {
+            text if text.len() > LONG => text.len(),
+            text => width(text),
+        };
+        let last = (self.text_top + usize::from(self.text_rows)).min(outline.line_count());
+        let longest = (self.text_top..last).map(size).max().unwrap_or(0);
+        let digits = outline.line_count().to_string().len().max(3);
+        let room = self.text.len().saturating_sub(digits + 4);
+        self.text_left = self.text_left.min(longest.saturating_sub(room));
     }
 
     /// Moves the text so that a line is on the screen, with some lines around it.
@@ -136,6 +153,16 @@ pub(super) fn draw(
         page.details(layout, details..end);
     }
     let in_text = page.text(layout);
+    layout.rest = match session.focus {
+        Focus::Tree => (
+            0,
+            layout.body.start + u16::try_from(session.row - layout.tree_top).unwrap_or(0),
+        ),
+        Focus::Text => {
+            let row = session.line.saturating_sub(layout.text_top);
+            (layout.text.start, 1 + u16::try_from(row).unwrap_or(0))
+        }
+    };
     let in_status = page.status(end);
     let (keys, last) = page.keys();
     foot(page.pen, theme, layout, height - 1, width, keys, &last);
@@ -382,18 +409,24 @@ impl Page<'_, '_> {
         let height = layout.body.len();
         layout.tree_top = first_row(layout.tree_top, session.row, height, session.rows.len());
         let right = layout.tree.end - 1;
-        if session.shows_found() && session.found.is_empty() {
+        if session.shows_found() && session.found.is_empty() && session.found_lines.is_empty() {
             self.pen
                 .put(1, layout.body.start, right, "nothing found", self.theme.faint);
             return;
         }
         if session.outline.entries.is_empty() {
+            let (start, faint) = (layout.body.start, self.theme.faint);
             let text = if session.outline.problem.is_some() {
                 "nothing can be read"
-            } else {
+            } else if session.outline.text.trim().is_empty() {
                 "the file is empty"
+            } else {
+                "only comments in this file"
             };
-            self.pen.put(1, layout.body.start, right, text, self.theme.faint);
+            self.pen.put(1, start, right, text, faint);
+            if session.outline.problem.is_none() {
+                self.pen.put(1, start + 1, right, "a adds the first entry", faint);
+            }
             return;
         }
         let rows = session.rows.iter().enumerate().skip(layout.tree_top);
@@ -563,6 +596,7 @@ impl Page<'_, '_> {
             None => layout.keep_line(session.line, total),
         }
         layout.text_top = layout.text_top.min(total.saturating_sub(1));
+        layout.keep_column(&session.outline);
         let draft = match (self.mode, &session.draft) {
             (Mode::Value { .. } | Mode::Add { .. }, Some(Ok(draft))) => Some(draft),
             _ => None,
@@ -673,12 +707,16 @@ impl Page<'_, '_> {
     fn draft(&mut self, layout: &Layout, draft: &Draft, mut y: u16, end: u16) -> u16 {
         let theme = self.theme;
         let last = draft.new_lines.len().saturating_sub(1);
-        let sign = if draft.old_lines == 0 { '+' } else { '~' };
+        let sign = match draft.old_lines {
+            _ if draft.is_same => None,
+            0 => Some('+'),
+            _ => Some('~'),
+        };
         for (number, text) in draft.new_lines.iter().enumerate() {
             if y >= end {
                 break;
             }
-            let x = self.gutter(layout, y, draft.first + number + 1, Some(sign), true, Style::new());
+            let x = self.gutter(layout, y, draft.first + number + 1, sign, true, Style::new());
             let start = if number == 0 { draft.start } else { 0 };
             let stop = if number == last { draft.end } else { text.len() };
             let end_of_new = self.pen.put(x, y, layout.text.end, text, theme.base);
@@ -939,6 +977,9 @@ impl Page<'_, '_> {
                 "names, values and comments, several words are possible".into(),
                 theme.faint,
             )
+        } else if !session.found_lines.is_empty() {
+            let number = session.found_lines.partition_point(|line| *line <= session.line);
+            (format!("{number} of {}", session.found_lines.len()), theme.faint)
         } else if session.found.is_empty() {
             ("nothing found".into(), theme.warning)
         } else {
@@ -987,7 +1028,14 @@ impl Page<'_, '_> {
                 Key::new("tab", "move in", tab).rank(0),
             ],
             Mode::Leave => vec![
-                Key::letter("s", "look at the changes and save"),
+                Key::letter(
+                    "s",
+                    if session.can_save() {
+                        "look at the changes and save"
+                    } else {
+                        "look at the changes"
+                    },
+                ),
                 Key::letter("x", "leave without them"),
                 Key::new("esc", "stay", escape),
             ],
@@ -1052,13 +1100,14 @@ impl Page<'_, '_> {
             }
         } else {
             keys.push(Key::letter("a", "add"));
+            keys.push(Key::letter("i", "edit here"));
         }
         keys.push(Key::letter("/", "find"));
         if session.has_steps() {
             keys.push(Key::letter("u", "undo"));
         }
         if session.is_changed() {
-            keys.push(Key::letter("s", "save"));
+            keys.push(Key::letter("s", if session.can_save() { "save" } else { "changes" }));
         }
         keys
     }
@@ -1066,7 +1115,7 @@ impl Page<'_, '_> {
     // ---- questions in front of the text
 
     fn question(&mut self, layout: &Layout) -> Cursor {
-        let (theme, session) = (self.theme, self.session);
+        let session = self.session;
         match self.mode {
             Mode::Value {
                 entry, field, problem, ..
@@ -1098,11 +1147,14 @@ impl Page<'_, '_> {
             Mode::Leave => {
                 let lines = session.difference.lines;
                 let verb = if lines == 1 { "is" } else { "are" };
-                let text = format!(
-                    "{} {verb} not written to {}.",
-                    count(lines, "changed line", ""),
-                    session.name
-                );
+                let changed = count(lines, "changed line", "");
+                let text = if session.is_gone() {
+                    format!("{} is gone, and its text is only here.", session.name)
+                } else if session.can_save() {
+                    format!("{changed} {verb} not written to {}.", session.name)
+                } else {
+                    format!("{changed} {verb} only here, a text from standard input cannot be saved.")
+                };
                 self.ask("not saved yet", &text);
                 None
             }
@@ -1116,17 +1168,12 @@ impl Page<'_, '_> {
             }
             Mode::Broken { problem, .. } => {
                 let text = format!("{problem}. Your text is kept for another try, the file is as it was.");
-                self.ask("this does not fit", &text);
-                None
-            }
-            Mode::Look if session.here.is_none() && session.outline.problem.is_none() => {
-                self.pen.put(
-                    layout.text.start + 1,
-                    1,
-                    layout.text.end,
-                    "a adds the first entry",
-                    theme.faint,
-                );
+                let title = if problem.code == "editor" {
+                    "your text is not in the file yet"
+                } else {
+                    "this does not fit"
+                };
+                self.ask(title, &text);
                 None
             }
             _ => None,

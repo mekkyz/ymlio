@@ -6,11 +6,11 @@
 //! The program opens it with [`open`], and lets somebody choose a file with [`choose()`]. Whether there is a person to talk
 //! to says [`has_person`]: a script never meets the view.
 
+mod again;
 mod app;
 mod area;
 mod choose;
 mod commands;
-mod editor;
 mod engine;
 mod field;
 mod from_git;
@@ -35,7 +35,8 @@ mod wild;
 pub use past::{History, Past, PastChange, PastCommit, PastQuestion};
 pub use theme::Colours;
 
-use session::Session;
+use crate::files::StoppedRuns;
+use session::{Session, Tone};
 use std::io::{Read, stdin, stdout};
 use std::path::{Path, PathBuf};
 use ymlio_core::{Problem, Result, text};
@@ -89,6 +90,12 @@ fn is_plain(options: &Options) -> bool {
 /// Opens a file until somebody leaves it. The name `-` is standard input.
 pub fn open(file: &Path, options: &Options) -> Result<()> {
     let is_input = file == Path::new("-");
+    // what a stopped run left half done would be taken back with the first save
+    let settled = if is_input {
+        Ok(Vec::new())
+    } else {
+        StoppedRuns::new().take_back(file, &crate::files::Options::default())
+    };
     let bytes = if is_input {
         let mut bytes = Vec::new();
         let read = stdin().lock().read_to_end(&mut bytes);
@@ -109,6 +116,13 @@ pub fn open(file: &Path, options: &Options) -> Result<()> {
     let mut session = Session::new((!is_input).then(|| file.to_path_buf()), name, text.to_string())?;
     if let Some(line) = options.line {
         session.start_at(line, options.column);
+    }
+    let settled = settled.map_or_else(
+        |problems| problems.0.first().map(|problem| problem.message.clone()),
+        |notes| notes.first().map(|note| note.message.clone()),
+    );
+    if let Some(message) = settled {
+        session.say(Tone::Warning, message);
     }
     if is_plain(options) {
         plain::run(session, options, &mut stdin().lock(), &mut stdout().lock())

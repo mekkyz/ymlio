@@ -3,19 +3,20 @@
 use super::option;
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
-use crate::files::{Options, repair, unfinished};
+use crate::files::folded;
 use crate::input::{
-    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, shown_name, similar_name,
+    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, settle, settle_folder,
+    shown_name, similar_name,
 };
-use crate::output::{plural, say_note};
+use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
 use crate::search::find_files;
 use clap::Command;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
-use ymlio_core::{File, Kind, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
+use ymlio_core::{File, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
 
 /// The flags that say how a file is taken apart.
 pub(super) struct PartOptions {
@@ -71,7 +72,7 @@ impl PartOptions {
                     "{word} already names a place, so --at is too much"
                 )));
             }
-            (Some(at), None) => Some(Wanted::path(&at)?),
+            (Some(at), None) => Some(Wanted::path(call, &at)?),
             (None, Some((line, column))) => Some(Wanted::Line {
                 typed: word.to_string(),
                 line,
@@ -137,16 +138,18 @@ impl PartOptions {
 
     /// The command that puts the parts of a split back.
     pub(super) fn way_back(&self, name: &str, folder: &str, place: Option<&Path>) -> String {
-        let folder = if folder.starts_with('-') {
-            format!("./{folder}")
-        } else {
-            folder.to_string()
-        };
-        let mut words = vec![format!(
-            "ymlio combine {} --into {}",
-            shell_word(&folder),
-            shell_word(name)
-        )];
+        let command = format!("ymlio combine {} --into {}", as_word(folder), shell_word(name));
+        self.with_flags(command, place)
+    }
+
+    /// The command that writes all parts again.
+    pub(super) fn way_there(&self, name: &str, folder: &str, place: Option<&Path>) -> String {
+        let command = format!("ymlio split {} -o {} --force", as_word(name), shell_word(folder));
+        self.with_flags(command, place)
+    }
+
+    fn with_flags(&self, command: String, place: Option<&Path>) -> String {
+        let mut words = vec![command];
         let place = place.map(ToString::to_string);
         for (flag, value) in [
             ("--at", &place),
@@ -162,6 +165,15 @@ impl PartOptions {
         }
         words.join(" ")
     }
+}
+
+/// A name that is never read as a flag.
+fn as_word(name: &str) -> String {
+    shell_word(&if name.starts_with('-') {
+        format!("./{name}")
+    } else {
+        name.to_string()
+    })
 }
 
 /// Reads a file that `__IMPORT` names, next to the file with the mark.
@@ -200,6 +212,8 @@ pub(super) struct PartFiles {
     pub(super) folders: Vec<String>,
     /// The names of the new files.
     pub(super) added: Vec<String>,
+    /// Files whose name is the one of a part in other letters, with the name of the part.
+    pub(super) twins: Vec<(String, String)>,
     /// Files without an entry that cannot be parts.
     left_out: Vec<String>,
     /// The folder also holds the combined file, so other files in it are no parts.
@@ -210,9 +224,9 @@ impl PartFiles {
     /// Reads the files of a plan, and all others in the folder that could be new parts.
     pub(super) fn read(call: &Call, plan: &Plan, name: &str, folder: &str) -> Result<PartFiles> {
         let mut result = PartFiles::default();
-        let mut known = HashSet::new();
+        let mut known: HashMap<String, &str> = HashMap::new();
         for planned in plan.files() {
-            known.insert(planned.name.to_lowercase());
+            known.insert(folded(&planned.name), &planned.name);
             let Some(text) = read_part(folder, &planned.name)? else {
                 continue;
             };
@@ -227,7 +241,14 @@ impl PartFiles {
         let is_whole = |place: &str| name != STANDARD_INPUT && is_same_file(place, name);
         result.is_mixed = others.iter().any(|other| is_whole(&other.place));
         for other in others {
-            if known.contains(&other.name.to_lowercase()) || is_whole(&other.place) {
+            if is_whole(&other.place) {
+                continue;
+            }
+            if let Some(part) = known.get(&folded(&other.name)) {
+                // some systems take both names for one file
+                if *part != other.name && !is_same_file(&other.place, joined(folder, part)) {
+                    result.twins.push((other.place, joined(folder, part)));
+                }
                 continue;
             }
             let part = File {
@@ -251,13 +272,7 @@ impl PartFiles {
         if self.left_out.is_empty() {
             return;
         }
-        let mut names = self.left_out.clone();
-        if names.len() > MOST_SHOWN + 1 {
-            let hidden = names.len() - MOST_SHOWN;
-            names.truncate(MOST_SHOWN);
-            names.push(format!("{hidden} more"));
-        }
-        let names = names.join(", ");
+        let names = some_of(&self.left_out, MOST_SHOWN);
         let name = shown_name(name);
         say_note(if self.is_mixed {
             format!("{name} is in the same folder, so files without an entry do not count as new parts: {names}")
@@ -267,9 +282,14 @@ impl PartFiles {
     }
 }
 
+pub(super) fn about_twin(place: &str, part: &str) -> String {
+    format!("{place}: differs from {part} only in capital letters, rename it")
+}
+
 /// The text of a part, `None` if its file is missing.
 pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
     let place = joined(folder, name);
+    settle(&place)?;
     match read_below(Folder::new(folder), name) {
         Ok(Some(content)) => Ok(Some(decode(&place, &content)?.to_string())),
         Ok(None) => Err(Failure::new(format!(
@@ -301,27 +321,7 @@ pub(super) fn open_folder(call: &Call, folder: &str) -> Result<()> {
         ));
     }
     // another run writes there right now, or one was stopped in the middle
-    if unfinished(place).is_some() {
-        for note in repair(place, &Options::default())? {
-            say_note(&note.message);
-        }
-    }
-    Ok(())
-}
-
-/// Every key of a map at the top of a text. `None` if it is no map or has several documents.
-pub(super) fn keys_at_top(text: &str) -> Option<Vec<String>> {
-    let tree = ymlio_core::parse(text);
-    if !tree.problems().is_empty() || tree.is_template() {
-        return None;
-    }
-    let [document] = tree.documents() else { return None };
-    let root = document.root.filter(|root| tree.node(*root).kind == Kind::Map)?;
-    Some(
-        tree.entries(root)
-            .map(|(key, _)| tree.value(key).into_owned())
-            .collect(),
-    )
+    settle_folder(folder)
 }
 
 pub(super) fn parts_of(plan: &Plan) -> String {

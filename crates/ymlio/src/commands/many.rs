@@ -4,9 +4,9 @@ use super::changes::{ChangedValue, Request, Work, check_value, delete_all, simil
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::Source;
-use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes};
-use crate::places::{Choice, Wanted};
+use crate::input::{Source, settle, settle_folder};
+use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
+use crate::places::{Choice, Wanted, has_value};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
 use crate::writing::write_all;
 use std::path::Path as Folder;
@@ -43,6 +43,7 @@ struct Count {
     /// Values that are already as they should be.
     same: usize,
     lacking: Vec<Lacking>,
+    templates: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     similar: Option<String>,
 }
@@ -61,7 +62,18 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         let message = "a line leads to a value of one file only, so name a path";
         return Err(Failure::wrong_use(message));
     }
-    let files = find_yaml(call, word)?;
+    let folder = if Folder::new(word).is_dir() {
+        word.to_string()
+    } else {
+        fixed_folder(word)
+    };
+    if !request.is_trial {
+        settle_folder(&folder)?;
+    }
+    let mut files = find_yaml(call, word)?;
+    if !request.is_trial && settle_all(&files)? {
+        files = find_yaml(call, word)?;
+    }
     if files.is_empty() {
         return Err(Failure::new(format!("there are no .yml or .yaml files in {word}")));
     }
@@ -79,6 +91,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
             Err(failure) => failures.push(failure),
         }
     }
+    say_templates(&count.templates);
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -98,11 +111,19 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if request.is_trial {
         print_bytes(list.as_bytes())?;
     } else if !changes.is_empty() {
-        write(word, &changes)?;
+        write(&folder, &changes)?;
         say_line(list.trim_end_matches('\n'));
     }
     say(summary(&changes, &count, request));
     Ok(Answer::Fine)
+}
+
+fn say_templates(templates: &[String]) {
+    match templates {
+        [] => {}
+        [template] => say_note(format!("{template} is a template and left out")),
+        _ => say_note(format!("{} are templates and left out", some_of(templates, 3))),
+    }
 }
 
 /// Names documents that `--where` chose and that do not have the value.
@@ -123,13 +144,14 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
     let source = Source::read(call, &file.place)?;
     let tree = source.tree()?;
     if tree.is_template() {
-        say_note(format!("{} is a template and left out", file.place));
+        count.templates.push(file.place.clone());
         return Ok(None);
     }
-    if count.similar.is_none() && request.choice.has_conditions() && request.choice.matching(&tree).is_empty() {
+    let in_file = |problem| Failure::from(problem).in_file(&file.place);
+    let has_other_documents = request.choice.matching(&tree).map_err(in_file)?.is_empty();
+    if count.similar.is_none() && request.choice.has_conditions() && has_other_documents {
         count.similar = request.choice.similar_condition(call, &tree);
     }
-    let in_file = |problem| Failure::from(problem).in_file(&file.place);
     let mut editor = Editor::new(&tree).map_err(in_file)?;
     let mut values = Vec::new();
     let (mut is_meant, mut deleted) = (false, Vec::new());
@@ -141,7 +163,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         let text = editor.text().to_string();
         let again = (number > 0 && matches!(work, Work::Set { .. })).then(|| parse(&text));
         let now = again.as_ref().unwrap_or(&tree);
-        let meant = meant(&request.choice, now, address);
+        let meant = meant(&request.choice, now, address).map_err(in_file)?;
         is_meant |= !meant.having.is_empty() || !meant.lacking.is_empty();
         if meant.having.len() > 1 && !request.choice.has_conditions() && !request.choice.has_all() {
             let message = format!("{} documents have {typed}", meant.having.len());
@@ -217,7 +239,7 @@ struct Meant {
     lacking: Vec<usize>,
 }
 
-fn meant(choice: &Choice, tree: &Tree, address: &Address) -> Meant {
+fn meant(choice: &Choice, tree: &Tree, address: &Address) -> ymlio_core::Result<Meant> {
     // a new item has no value yet, so its list is looked for
     let list = address.list_of_new_item();
     let looked_for = list.as_ref().unwrap_or(address);
@@ -225,18 +247,15 @@ fn meant(choice: &Choice, tree: &Tree, address: &Address) -> Meant {
         having: Vec::new(),
         lacking: Vec::new(),
     };
-    for document in choice.matching(tree) {
-        let is_there = tree
-            .locate(document, looked_for)
-            .and_then(|path| tree.find(document, &path))
-            .is_ok();
+    for document in choice.matching(tree)? {
+        let is_there = has_value(tree, document, looked_for)?;
         match tree.locate(document, address) {
             Ok(path) if is_there => meant.having.push((document, path)),
             _ if choice.has_conditions() => meant.lacking.push(document),
             _ => {}
         }
     }
-    meant
+    Ok(meant)
 }
 
 /// The place of a new item is only known after it is there.
@@ -357,20 +376,22 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request) -> String {
     parts.join(", ") + end
 }
 
-fn write(word: &str, changes: &[FileChange]) -> Result<()> {
-    let folder = if Folder::new(word).is_dir() {
-        word.to_string()
-    } else {
-        fixed_folder(word)
-    };
+/// True if a run that was stopped in a folder above had changed one of the files.
+fn settle_all(files: &[FoundFile]) -> Result<bool> {
+    files
+        .iter()
+        .try_fold(false, |is_settled, file| Ok(settle(&file.place)? || is_settled))
+}
+
+fn write(folder: &str, changes: &[FileChange]) -> Result<()> {
     // the same folder can be written in several ways, such as "k8s//a" and "k8s/a"
     let name = |place: &str| {
         let place = Folder::new(place);
-        stored_name(&place.strip_prefix(&folder).unwrap_or(place).to_string_lossy())
+        stored_name(&place.strip_prefix(folder).unwrap_or(place).to_string_lossy())
     };
     let planned = changes
         .iter()
         .map(|change| Planned::file(name(&change.place), change.after.as_str()).made_from(change.before.as_str()));
-    write_all(Folder::new(&folder), planned.collect(), &Options::default())?;
+    write_all(Folder::new(folder), planned.collect(), &Options::default())?;
     Ok(())
 }

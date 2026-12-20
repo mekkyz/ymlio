@@ -6,6 +6,8 @@ use rustix::fs::{
     Access, AtFlags, CWD, FileType, Gid, Mode, OFlags, Stat, Uid, accessat, fchmod, fchown, fstat, linkat, mkdirat,
     openat, renameat, stat, statat, unlinkat,
 };
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+use rustix::fs::{XattrFlags, fgetxattr, flistxattr, fsetxattr};
 use rustix::io::Errno;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -171,6 +173,30 @@ impl Folder {
         Ok(accessat(&*folder, last, Access::WRITE_OK, AtFlags::empty())?)
     }
 
+    /// Gives a new file the extended attributes of an old one, on Linux also its access list. The ones that it cannot
+    /// get come back.
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    pub(crate) fn copy_attributes(&self, name: &str, file: &File) -> Vec<String> {
+        let old = self
+            .at(name)
+            .and_then(|(folder, last)| Ok(openat(&*folder, last, OFlags::RDONLY | EXISTING, Mode::empty())?));
+        // a disk without them says so here
+        let Ok((names, old)) = old.and_then(|old| Ok((attribute_names(&old)?, old))) else {
+            return Vec::new();
+        };
+        let is_lost = |name: &String| {
+            let before = attribute(&old, name);
+            attribute(file, name) != before
+                && before.is_some_and(|value| fsetxattr(file, name, &value, XattrFlags::empty()).is_err())
+        };
+        names.into_iter().filter(is_lost).collect()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    pub(crate) fn copy_attributes(&self, _name: &str, _file: &File) -> Vec<String> {
+        Vec::new()
+    }
+
     fn at<'name>(&self, name: &'name str) -> Result<(Rc<OwnedFd>, &'name str)> {
         let (folder, last) = halves(name);
         Ok((self.folder(folder)?, last))
@@ -202,6 +228,23 @@ impl Folder {
         }
         Ok(folder)
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+fn attribute_names(file: &OwnedFd) -> Result<Vec<String>> {
+    let mut names = vec![0_u8; 64 << 10];
+    let length = flistxattr(file, &mut names)?;
+    let names = names.get(..length).unwrap_or_default();
+    let names = names.split(|byte| *byte == 0).filter(|name| !name.is_empty());
+    Ok(names.map(|name| String::from_utf8_lossy(name).into_owned()).collect())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+fn attribute(file: impl std::os::fd::AsFd, name: &str) -> Option<Vec<u8>> {
+    let mut value = vec![0_u8; 64 << 10];
+    let length = fgetxattr(file, name, &mut value).ok()?;
+    value.truncate(length);
+    Some(value)
 }
 
 /// Fails if nothing can be created in this folder.

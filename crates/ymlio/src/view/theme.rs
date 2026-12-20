@@ -2,7 +2,9 @@
 //! if somebody does not want any.
 
 use super::terminal::ask_for_colours;
+use ratatui_core::buffer::Buffer;
 use ratatui_core::style::{Color, Modifier, Style};
+use std::collections::HashMap;
 
 /// Which colours somebody wants.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -35,6 +37,8 @@ const LIGHT: (Rgb, Rgb) = ((255, 255, 255), (36, 41, 46));
 #[derive(Clone, Debug)]
 pub(super) struct Theme {
     pub(super) depth: Depth,
+    /// The background of the terminal and the colour of its letters, if they are known.
+    surface: Option<(Rgb, Rgb)>,
     pub(super) base: Style,
     pub(super) faint: Style,
     pub(super) key: Style,
@@ -95,8 +99,25 @@ const ON_LIGHT: Palette = Palette {
     warning: (138, 90, 0),
 };
 
-/// People with weak eyes need at least 4.5 (WCAG 2.2). Rounding to 256 colours takes a little away.
+/// People with weak eyes need at least 4.5 (WCAG 2.2).
+const LEAST: f64 = 4.5;
+/// Rounding to 256 colours takes a little away.
 const CONTRAST: f64 = 5.1;
+
+/// How many colours a terminal has. These ones have all of them, but ssh does not pass COLORTERM on.
+fn depth_of(terminal: &str, colours: &str) -> Depth {
+    const WITH_ALL: [&str; 5] = ["kitty", "alacritty", "foot", "ghostty", "wezterm"];
+    if matches!(colours, "truecolor" | "24bit")
+        || terminal.ends_with("-direct")
+        || WITH_ALL.iter().any(|name| terminal.contains(name))
+    {
+        Depth::All
+    } else if terminal.contains("256") {
+        Depth::Many
+    } else {
+        Depth::Sixteen
+    }
+}
 
 fn brightness(colour: Rgb) -> f64 {
     let part = |value: u8| {
@@ -142,9 +163,27 @@ fn readable(colour: Rgb, background: Rgb, wanted: f64) -> Rgb {
         .unwrap_or(end)
 }
 
+const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+
+/// What a colour looks like. `None` for one that the person has chosen for the terminal.
+fn rgb_of(colour: Color) -> Option<Rgb> {
+    let step = |number: u8| STEPS.get(usize::from(number % 6)).copied().unwrap_or(0);
+    match colour {
+        Color::Rgb(red, green, blue) => Some((red, green, blue)),
+        Color::Indexed(index @ 232..) => {
+            let grey = 8 + (index - 232) * 10;
+            Some((grey, grey, grey))
+        }
+        Color::Indexed(index @ 16..) => {
+            let place = index - 16;
+            Some((step(place / 36), step(place / 6), step(place)))
+        }
+        _ => None,
+    }
+}
+
 /// The closest one of 256 colours.
 fn closest(colour: Rgb) -> Color {
-    const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
     let distance = |other: Rgb| {
         let part = |one: u8, two: u8| u32::from(one.abs_diff(two)).pow(2);
         part(colour.0, other.0) + part(colour.1, other.1) + part(colour.2, other.2)
@@ -170,6 +209,7 @@ impl Theme {
         let underlined = plain.add_modifier(Modifier::UNDERLINED);
         Theme {
             depth: Depth::None,
+            surface: None,
             base: plain,
             faint: plain,
             key: plain,
@@ -200,14 +240,16 @@ impl Theme {
         let reversed = |name| colour(name).add_modifier(Modifier::REVERSED);
         Theme {
             depth: Depth::Sixteen,
+            surface: None,
             base: Style::new(),
-            faint: colour(Color::DarkGray),
+            // bright black is the background in some of them
+            faint: Style::new(),
             key: colour(Color::Cyan),
             text: colour(Color::Green),
             number: colour(Color::Yellow),
             word: colour(Color::Magenta),
             alias: colour(Color::Cyan),
-            comment: colour(Color::DarkGray),
+            comment: Style::new().add_modifier(Modifier::ITALIC),
             accent: bold(Color::Cyan),
             warning: bold(Color::Yellow),
             error: bold(Color::Red),
@@ -245,6 +287,7 @@ impl Theme {
         let hit = behind(palette.warning, 0.34).add_modifier(Modifier::BOLD);
         Theme {
             depth,
+            surface: Some((background, letters)),
             base: Style::new(),
             faint: colour(mix(letters, background, 0.45)),
             key: colour(palette.key),
@@ -278,23 +321,54 @@ impl Theme {
         if !variable("NO_COLOR").is_empty() || variable("TERM") == "dumb" {
             return Theme::without_colours();
         }
-        let depth = if matches!(variable("COLORTERM").as_str(), "truecolor" | "24bit") {
-            Depth::All
-        } else if variable("TERM").contains("256") {
-            Depth::Many
-        } else {
-            Depth::Sixteen
-        };
+        let depth = depth_of(&variable("TERM"), &variable("COLORTERM"));
         let colours = match wanted {
-            _ if depth == Depth::Sixteen => None,
             Colours::Dark => Some(DARK),
             Colours::Light => Some(LIGHT),
             Colours::Terminal => None,
             Colours::Automatic => ask_for_colours(),
         };
         match colours {
-            Some((background, letters)) => Theme::mixed(background, letters, depth),
+            // a terminal that tells its colours, or whose colours somebody knows, can show more than 16
+            Some((background, letters)) => {
+                let depth = if depth == Depth::Sixteen { Depth::Many } else { depth };
+                Theme::mixed(background, letters, depth)
+            }
             None => Theme::of_the_terminal(),
+        }
+    }
+
+    /// Letters on a tinted background, such as a match of the search, can be too weak there. They get more contrast.
+    pub(super) fn make_readable(&self, buffer: &mut Buffer) {
+        let Some((background, letters)) = self.surface else {
+            return;
+        };
+        let mut known: HashMap<(Color, Color), Color> = HashMap::new();
+        for cell in &mut buffer.content {
+            let is_plain = cell.bg == Color::Reset && cell.fg == Color::Reset;
+            if is_plain || cell.modifier.contains(Modifier::REVERSED) || cell.symbol() == " " {
+                continue;
+            }
+            let better = || {
+                let (letter, behind) = (
+                    rgb_of(cell.fg).unwrap_or(letters),
+                    rgb_of(cell.bg).unwrap_or(background),
+                );
+                if contrast(letter, behind) >= LEAST {
+                    return cell.fg;
+                }
+                let show = |wanted| match readable(letter, behind, wanted) {
+                    letter if self.depth == Depth::All => Color::Rgb(letter.0, letter.1, letter.2),
+                    letter => closest(letter),
+                };
+                // the closest of 256 colours can have less than it was asked for
+                let is_enough =
+                    |colour: &Color| rgb_of(*colour).is_some_and(|letter| contrast(letter, behind) >= LEAST);
+                let steps = [CONTRAST, 6.0, 8.0, 21.0].map(show);
+                steps.into_iter().find(is_enough).unwrap_or_else(|| show(21.0))
+            };
+            let colour = *known.entry((cell.fg, cell.bg)).or_insert_with(better);
+            cell.fg = colour;
         }
     }
 
@@ -357,6 +431,77 @@ mod tests {
             let on_bar = contrast(rgb(theme.faint.fg), rgb(theme.bar.bg));
             assert!(on_bar >= wanted - 0.6, "{name}: {on_bar:.2}");
         }
+    }
+
+    #[test]
+    fn letters_can_be_read_on_tinted_lines_too() {
+        use ratatui_core::layout::Rect;
+        let solarized = [((0, 43, 54), (131, 148, 150)), ((253, 246, 227), (101, 123, 131))];
+        let usual = BACKGROUNDS.map(|(_, background)| (background, if is_dark(background) { DARK.1 } else { LIGHT.1 }));
+        for (background, letters) in solarized.into_iter().chain(usual) {
+            for depth in [Depth::Many, Depth::All] {
+                let theme = Theme::mixed(background, letters, depth);
+                let over = [
+                    theme.chosen,
+                    theme.chosen_beside,
+                    theme.bar,
+                    theme.hit,
+                    theme.old,
+                    theme.new,
+                    theme.new_words,
+                ];
+                let under = [
+                    theme.base,
+                    theme.faint,
+                    theme.key,
+                    theme.text,
+                    theme.warning,
+                    theme.comment,
+                    theme.accent,
+                ];
+                let mut buffer = Buffer::empty(Rect::new(0, 0, 7, 7));
+                for (y, over) in (0..).zip(over) {
+                    for (x, under) in (0..).zip(under) {
+                        let cell = buffer.cell_mut((x, y)).unwrap();
+                        cell.set_char('a').set_style(under).set_style(over);
+                    }
+                }
+                theme.make_readable(&mut buffer);
+                for cell in buffer
+                    .content
+                    .iter()
+                    .filter(|cell| !cell.modifier.contains(Modifier::REVERSED))
+                {
+                    let letter = rgb_of(cell.fg).unwrap_or(letters);
+                    let reached = contrast(letter, rgb_of(cell.bg).unwrap_or(background));
+                    let is_grey = background == (119, 119, 119);
+                    assert!(
+                        reached >= if is_grey { 3.0 } else { LEAST },
+                        "{background:?} {cell:?}: {reached:.2}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminals_with_all_colours_are_known_without_a_variable() {
+        for (terminal, colours, expected) in [
+            ("xterm-kitty", "", Depth::All),
+            ("alacritty", "", Depth::All),
+            ("xterm-ghostty", "", Depth::All),
+            ("xterm-256color", "", Depth::Many),
+            ("xterm-256color", "truecolor", Depth::All),
+            ("xterm", "", Depth::Sixteen),
+            ("linux", "", Depth::Sixteen),
+        ] {
+            assert_eq!(depth_of(terminal, colours), expected, "{terminal}");
+        }
+        let theme = Theme::of_the_terminal();
+        assert!(
+            theme.faint.fg.is_none() && theme.comment.fg.is_none(),
+            "bright black can be the background"
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use crate::failure::{Failure, Result};
 use crate::files::{self, Action, Options, Outcome, Planned};
+use crate::input::is_inside;
 use crate::output::{say, say_note};
 use crate::preview::Changes;
 use std::path::Path;
@@ -38,6 +39,9 @@ pub(crate) fn write_all(folder: &Path, planned: Vec<Planned>, options: &Options)
     for note in &outcome.notes {
         say_note(&note.message);
     }
+    if !outcome.is_unchanged() {
+        say_where_it_is(folder, "the files are there");
+    }
     Ok(outcome)
 }
 
@@ -53,7 +57,27 @@ pub(crate) fn write_named(name: &str, content: &str, made_from: Option<&[u8]>, o
     for note in &outcome.notes {
         say_note(&note.message);
     }
+    if !outcome.is_unchanged() && !options.dry_run {
+        say_where_it_is(Path::new(name), "the file is there");
+    }
     Ok(outcome.files.first().map_or(Action::Unchanged, |file| file.action))
+}
+
+/// A link can lead out of the current folder although its name does not look like it.
+fn say_where_it_is(place: &Path, end: &str) {
+    let real = |place: &Path| std::fs::canonicalize(place).ok();
+    if !is_inside(place) {
+        return;
+    }
+    if let (Some(real), Some(here)) = (real(place), real(Path::new(".")))
+        && !real.starts_with(here)
+    {
+        say_note(format!(
+            "{} leads through a link to {}, {end}",
+            place.display(),
+            real.display()
+        ));
+    }
 }
 
 /// Writes the new text of a file and says what is different now.

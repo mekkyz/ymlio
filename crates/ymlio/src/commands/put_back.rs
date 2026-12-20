@@ -1,9 +1,9 @@
 //! `ymlio combine DIR --into FILE`: the way back from the parts to the file.
 
-use super::parts::{PartFiles, PartOptions, open_folder};
+use super::parts::{PartFiles, PartOptions, about_twin, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, broken_one, joined, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, broken_one, joined, settle, without_old_header};
 use crate::output::{say, say_notes};
 use crate::places::Named;
 use crate::preview::Changes;
@@ -22,6 +22,9 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     };
     let named = Named::read(&word);
     let options = PartOptions::of(call, &word, &named)?;
+    if !call.has("dry-run") {
+        settle(&named.file)?;
+    }
     let whole = Source::read(call, &named.file)?;
     let body = without_old_header(&whole.text);
     let header = whole.text.get(..whole.text.len() - body.len()).unwrap_or_default();
@@ -35,6 +38,12 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     open_folder(call, folder)?;
     let parts = PartFiles::read(call, &plan, &source.name, folder)?;
     parts.say_left_out(&source.name);
+    let twins = parts.twins.iter();
+    Failure::all(
+        twins
+            .map(|(place, part)| Failure::new(about_twin(place, part)))
+            .collect(),
+    )?;
     let back = options.with(&source.name, place.as_ref(), &[], |split| {
         tree.put_back(
             &parts.files,

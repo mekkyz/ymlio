@@ -9,22 +9,26 @@
 use super::Options;
 use super::app::{Mode, View};
 use super::session::Session;
-use super::terminal::Surface;
+use super::terminal::{Edited, Surface};
 use super::theme::Theme;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui_core::backend::TestBackend;
 use ratatui_core::terminal::{Frame, Terminal};
 use std::io;
 use std::path::Path;
-use ymlio_core::{Result, parse};
+use ymlio_core::parse;
 
 /// A screen that only remembers what is drawn on it.
 pub(super) struct Paper {
     pub(super) terminal: Terminal<TestBackend>,
     pub(super) copied: Vec<String>,
+    /// Where the hidden cursor is.
+    pub(super) rest: (u16, u16),
+    /// How often everything was drawn again.
+    pub(super) forgotten: usize,
     /// What an editor was given, and what it makes of it.
     pub(super) edited: Vec<(String, usize)>,
-    pub(super) editor: fn(&str) -> Result<String>,
+    pub(super) editor: fn(&str) -> Edited,
 }
 
 impl Paper {
@@ -32,8 +36,10 @@ impl Paper {
         Paper {
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             copied: Vec::new(),
+            rest: (0, 0),
+            forgotten: 0,
             edited: Vec::new(),
-            editor: |text| Ok(text.into()),
+            editor: |text| Ok((text.into(), None)),
         }
     }
 }
@@ -42,12 +48,20 @@ impl Surface for Paper {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()> {
         self.terminal.draw(draw).map(|_| ()).map_err(io::Error::other)
     }
-    fn edit(&mut self, text: &str, line: usize) -> Result<String> {
+    fn edit(&mut self, text: &str, line: usize) -> Edited {
         self.edited.push((text.into(), line));
         (self.editor)(text)
     }
     fn copy(&mut self, text: &str) -> io::Result<()> {
         self.copied.push(text.into());
+        Ok(())
+    }
+    fn rest(&mut self, place: (u16, u16)) -> io::Result<()> {
+        self.rest = place;
+        Ok(())
+    }
+    fn forget(&mut self) -> io::Result<()> {
+        self.forgotten += 1;
         Ok(())
     }
 }
@@ -167,7 +181,7 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
     let paper = Paper {
-        editor: |text| Ok(text.replacen('a', "b", 1)),
+        editor: |text| Ok((text.replacen('a', "b", 1), None)),
         ..Paper::new(80, 24)
     };
     let mut view = View::new(session, Theme::without_colours(), paper, options);

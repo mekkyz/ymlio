@@ -529,11 +529,11 @@ fn a_part_is_edited_in_its_place() {
 #[test]
 fn the_editor_gets_a_part_or_the_whole_broken_file() {
     let mut player = Player::new(SHOP);
-    player.view.surface.editor = |text| Ok(text.replace("8443:443", "8444:443"));
+    player.view.surface.editor = |text| Ok((text.replace("8443:443", "8444:443"), None));
     player.press("/web ports<enter>e").has("services.web.ports is changed");
     assert_eq!(player.text(), SHOP.replace("8443:443", "8444:443"));
     // what does not fit is kept, and the next try starts with it
-    player.view.surface.editor = |text| Ok(if text == "[\n" { "[1]\n" } else { "[\n" }.into());
+    player.view.surface.editor = |text| Ok((if text == "[\n" { "[1]\n" } else { "[\n" }.into(), None));
     player
         .press("e")
         .has("this does not fit")
@@ -549,9 +549,36 @@ fn the_editor_gets_a_part_or_the_whole_broken_file() {
     assert_eq!(parts.skip(1).collect::<Vec<_>>(), [ports, ports, "[\n", "[1]\n"]);
 
     let mut player = Player::new("a: 1\nb: \"x\n");
-    player.view.surface.editor = |text| Ok(text.replace("\"x", "\"x\""));
+    player.view.surface.editor = |text| Ok((text.replace("\"x", "\"x\""), None));
     player.press("e").has("the file can be read");
     assert_eq!(player.view.surface.edited, [("a: 1\nb: \"x\n".to_string(), 2)]);
+}
+
+#[test]
+fn a_text_that_was_saved_stays_if_the_editor_ends_with_an_error() {
+    let mut player = Player::new(SHOP);
+    player.view.surface.editor = |text| {
+        let problem = Problem::new("editor", "vi ended with an error", "");
+        Ok((text.replace("8443:443", "8444:443"), Some(problem)))
+    };
+    player
+        .press("/web ports<enter>e")
+        .has("your text is not in the file yet")
+        .has("vi ended with an error");
+    assert_eq!(player.text(), SHOP);
+    player.view.surface.editor = |text| Ok((text.into(), None));
+    player.press("e").has("services.web.ports is changed");
+    assert_eq!(player.text(), SHOP.replace("8443:443", "8444:443"));
+    // nothing was saved, so nothing is kept
+    player.view.surface.editor = |text| Ok((text.into(), Some(Problem::new("editor", "vi ended with an error", ""))));
+    player.press("e").has("vi ended with an error").has_not("edit again");
+
+    let mut player = Player::new("a: 1\nb: \"x\n");
+    player.view.surface.editor = |_| Ok(("a: 2\n".into(), Some(Problem::new("editor", "vi ended", ""))));
+    player.press("e").has("vi ended. The text that you saved is here");
+    assert_eq!(player.text(), "a: 2\n");
+    player.press("u");
+    assert_eq!(player.text(), "a: 1\nb: \"x\n");
 }
 
 #[test]
@@ -725,7 +752,7 @@ fn the_changes_are_shown_before_they_are_written() {
         .has("the same as a command")
         .has("ymlio set shop.yml services.web.image nginx:1.29");
     assert_eq!(player.file(), SHOP);
-    player.press("y").has("the command is in the clipboard");
+    player.press("y").has("the command is sent to the clipboard");
     assert_eq!(
         player.view.surface.copied,
         [
@@ -883,6 +910,44 @@ fn a_file_that_changes_outside_is_read_again() {
     assert!(player.file().contains("postgres:180"));
 }
 
+/// Somebody puts an item or a document in front, and the own change has to stay with the one that it was made for.
+#[test]
+fn an_own_change_follows_its_item_into_the_new_file() {
+    let containers = "c:\n  - name: web\n    pull: Always\n  - name: db\n    pull: Always\n";
+    let mut player = Player::new(containers);
+    player.view.session.start_at(5, None);
+    player.press("<enter>");
+    for _ in 0..6 {
+        player.press("<back>");
+    }
+    player.press("Never<enter>");
+    let theirs = containers.replace("c:\n", "c:\n  - name: proxy\n    pull: Always\n");
+    player.write_outside(&theirs);
+    player
+        .press("sr")
+        .has("read again, 1 own change is made there")
+        .press("<enter>");
+    assert_eq!(
+        player.file(),
+        theirs.replace("db\n    pull: Always", "db\n    pull: Never")
+    );
+
+    let mut player = Player::new("l: [a, b, c]\nm: 1\n");
+    player.press("/b<enter>d").has("is gone");
+    player.write_outside("l: [x, a, b, y]\nm: 1\n");
+    player.press("sr<enter>").has("is written");
+    assert_eq!(player.file(), "l: [x, a, y]\nm: 1\n");
+    // nobody can know which one was meant
+    let mut player = Player::new("l: [a, a]\n");
+    player.press("jjd");
+    player.write_outside("l: [x, a, a]\n");
+    player
+        .press("sr")
+        .has("l[1] cannot be found for certain in the new file")
+        .has("nothing is written");
+    assert_eq!((player.text(), player.file()), ("l: [a]\n", "l: [x, a, a]\n".into()));
+}
+
 #[test]
 fn own_changes_are_made_again_in_the_new_file() {
     let outside = format!("new: 1\n{}", SHOP.replace("postgres:17", "postgres:18"));
@@ -952,8 +1017,20 @@ fn a_text_from_standard_input_has_no_file() {
         view,
         folder: new_folder(),
     };
-    player.press("<enter>2<enter>s<enter>").has("there is no file to write");
+    player.view.welcome();
+    player.view.draw().unwrap();
+    player.has("cannot be saved");
+    player
+        .press("<enter>2<enter>s")
+        .has("the changes of standard input")
+        .has("ymlio set - name shop2 < FILE")
+        .has_not("write the file")
+        .press("<enter>")
+        .has("there is no file to write");
     player.press("h").has("there are no older values here");
+    player
+        .press("q")
+        .has("1 changed line is only here, a text from standard input");
 }
 
 // ---- taking apart
@@ -990,7 +1067,7 @@ fn a_map_is_taken_apart_into_files() {
         .press("G")
         .press("g")
         .press("y")
-        .has("the command is in the clipboard")
+        .has("the command is sent to the clipboard")
         .press("<enter>");
     player.has("2 files are in");
     let web = std::fs::read_to_string(folder.join("web.yml")).unwrap();
@@ -1106,7 +1183,7 @@ fn older_values_come_from_the_history() {
         .press("j")
         .has("commit   bbbbbbbbbbbb")
         .press("y")
-        .has("the commit is in the clipboard");
+        .has("the commit is sent to the clipboard");
     assert_eq!(player.view.surface.copied, ["b".repeat(40)]);
     player.click(5, 1);
     player
@@ -1342,6 +1419,144 @@ fn a_very_deep_text_still_shows_its_names() {
 }
 
 #[test]
+fn a_value_stays_where_it_is_when_it_is_opened() {
+    for size in [(80, 24), (140, 40)] {
+        let mut player = Player::with(SHOP, size, Options::default());
+        let name = "   2 ┃ name: shop";
+        player.press("<enter>").has(name).has("change name").has_not("  25 ");
+        let screen = player.screen();
+        let line = screen.lines().position(|line| line.contains(name)).unwrap();
+        assert!(
+            screen.lines().nth(line + 1).unwrap().contains("change name"),
+            "{screen}"
+        );
+        assert!(!screen.contains("~  2"), "{screen}");
+        // the same value again after another one was typed
+        player.press("x<back>").has(name).has_not("  25 ");
+    }
+    let mut player = Player::new("a: 1\nb: 2");
+    player.press("j<enter>").has("   2 ┃ b: 2").has_not("   3 ");
+}
+
+#[test]
+fn a_file_that_is_gone_can_be_written_again() {
+    let mut player = Player::new(SHOP);
+    let file = player.folder.join("shop.yml");
+    std::fs::remove_file(&file).unwrap();
+    assert!(player.view.session.look_outside(true));
+    player.view.draw().unwrap();
+    player.has("the file is gone, s writes it again");
+    player
+        .press("q")
+        .has("shop.yml is gone, and its text is only here")
+        .press("<esc>");
+    player
+        .press("s")
+        .has("24 lines added")
+        .press("<enter>")
+        .has("is written");
+    assert_eq!(player.file(), SHOP);
+    // and if it comes back by itself
+    std::fs::remove_file(&file).unwrap();
+    assert!(player.view.session.look_outside(true));
+    std::fs::write(&file, SHOP).unwrap();
+    assert!(player.view.session.look_outside(true) && !player.view.session.is_changed());
+    player.view.draw().unwrap();
+    player.has("the file is there again");
+}
+
+#[test]
+fn nothing_happens_in_a_window_that_is_too_small() {
+    let mut player = Player::with(SHOP, (39, 10), Options::default());
+    player.press("wds<enter>i<enter>").has("this window is too small");
+    player.take(Event::Paste("x".into()));
+    player.click(3, 3);
+    assert_eq!((player.text(), player.file().as_str()), (SHOP, SHOP));
+    assert!(!player.view.is_over);
+    player.press("q");
+    assert!(player.view.is_over);
+
+    // a change from before needs an answer
+    let mut player = Player::new(SHOP);
+    player.press("wd").has("is gone");
+    player.view.surface.terminal.backend_mut().resize(30, 24);
+    player.take(Event::Resize(30, 24));
+    player.press("s<enter>q").has("not saved: x leaves, esc stays");
+    assert_eq!(player.file(), SHOP);
+    player.press("<esc>");
+    assert!(!player.view.is_over);
+    player.press("qx");
+    assert!(player.view.is_over && player.file() == SHOP);
+}
+
+#[test]
+fn a_file_with_only_comments_shows_and_finds_them() {
+    let text = "# Settings of the mail server.\n# option1: a\n# option2: b\n# Option2 again\n";
+    let mut player = Player::new(text);
+    player
+        .has("only comments in this file")
+        .has("a adds the first entry")
+        .has("# Settings of the mail server.")
+        .has("i edit here");
+    player.press("/option2").has("1 of 2").has_not("nothing found");
+    assert_eq!(player.view.session.line, 2);
+    player.press("<tab>").has("2 of 2").press("<esc>");
+    Player::new("").has("the file is empty").has("a adds the first entry");
+}
+
+#[test]
+fn the_text_stops_at_its_longest_line_and_comes_back() {
+    let mut player = Player::new(&format!("a: 1\nb: {}end\n", "x".repeat(60)));
+    player.press("<tab>");
+    for _ in 0..40 {
+        player.press("<right>");
+    }
+    player.has("xxend");
+    player.press("<tab>j").has("   1   a: 1");
+}
+
+#[test]
+fn an_undone_change_that_was_saved_is_still_one() {
+    let mut player = Player::new("a: no\n");
+    player.press("wts<enter>").has("is written").press("u");
+    player
+        .has("1 line changed")
+        .has("a is as it was before, but different from the saved file, s writes it");
+    player.press("s<enter>").has("is written");
+    assert_eq!(player.file(), "a: no\n");
+}
+
+#[test]
+fn a_word_with_capitals_is_found_in_another_form_too() {
+    let mut player = Player::new(SHOP);
+    player
+        .press("/Image")
+        .has(" of 2")
+        .has_not("nothing found")
+        .press("<esc>");
+    player.press("/DEBUG").has("1 of 1").press("<esc>");
+    player.press("/Nothing").has("nothing found");
+}
+
+#[test]
+fn the_hidden_cursor_waits_at_the_chosen_line() {
+    let mut player = Player::new(SHOP);
+    assert_eq!(player.view.surface.rest, (0, 1));
+    player.press("jj");
+    assert_eq!(player.view.surface.rest, (0, 3));
+    player.press("<tab>j");
+    let (column, row) = player.view.surface.rest;
+    let screen = player.screen();
+    let line = format!("{:>4}", player.view.session.line + 1);
+    assert!(
+        column > 10 && screen.lines().nth(row.into()).unwrap().contains(&line),
+        "{screen}"
+    );
+    player.press("<ctrl-l>");
+    assert_eq!(player.view.surface.forgotten, 1);
+}
+
+#[test]
 fn a_long_text_is_changed_without_waiting() {
     let entry = |number: usize| format!("service-{number}:\n  image: app:{number}\n  debug: no\n  ports: [1, 2]\n");
     let text: String = (0..500).map(entry).collect();
@@ -1349,8 +1564,9 @@ fn a_long_text_is_changed_without_waiting() {
     let mut player = Player::new(&text);
     player.has("2000 lines").press("/service-400 image<enter><enter>");
     player
+        .press("<back>x")
         .has("~")
-        .press("<back>x<enter>")
+        .press("<enter>")
         .has("app:400 is now app:40x")
         .has("1 line changed");
     player
@@ -1373,7 +1589,7 @@ fn the_path_and_the_value_are_copied() {
     let mut player = Player::new(SHOP);
     player
         .press("/web ports<enter>y")
-        .has("the path services.web.ports is in the clipboard");
+        .has("the path services.web.ports is sent to the clipboard of the terminal");
     player.press("Y").has("2 lines").press("/web debug<enter>Y");
     assert_eq!(
         player.view.surface.copied,
@@ -1426,14 +1642,14 @@ fn a_screen_reader_can_do_the_same() {
     );
     for expected in [
         "shop.yml, 24 lines, 1 trap. Type help for the commands.",
-        "3. services: map, 2 entries.",
-        "1. web: map, 4 entries.",
+        "3. services: map, 2 entries\n",
+        "1. web: map, 4 entries\n",
         "services.web, 4 entries:",
         "1 entry found.",
-        "1. DEBUG in services.web.environment: no. Trap: Programs with YAML 1.1",
-        "services.web.environment.DEBUG, line 16: DEBUG: no.",
-        "services.web.environment.DEBUG: no is now \"off\".",
-        "services.web.environment.LEVEL is new.",
+        "1. DEBUG in services.web.environment: no, trap: Programs with YAML 1.1",
+        "services.web.environment.DEBUG, line 16: DEBUG: no, trap: Programs",
+        "services.web.environment.DEBUG: no is now \"off\"\n",
+        "services.web.environment.LEVEL is new\n",
         "Line 16, before: DEBUG: no",
         "Line 16, now: DEBUG: \"off\"",
         "0 entries with a trap.",
@@ -1445,6 +1661,66 @@ fn a_screen_reader_can_do_the_same() {
     }
     assert!(!said.contains('\x1b'));
     assert!(written.contains("DEBUG: \"off\"\n      LEVEL: 3\n") && !written.contains("postgres"));
+}
+
+#[test]
+fn line_by_line_everything_can_be_read_out() {
+    let items: String = (0..40).map(|number| format!("  - 10.0.0.{number}\n")).collect();
+    let text = format!(
+        "# keep in step with staging\nimage: nginx:1.27\ngreeting: |\n  Hello\n  We open at 9.\nhosts:\n{items}"
+    );
+    let (said, _) = talk(
+        &text,
+        &[
+            "find staging",
+            "1",
+            "read",
+            "path greeting",
+            "read",
+            "path hosts",
+            "more",
+            "36",
+            "more",
+            "quit",
+        ],
+    );
+    for expected in [
+        "1. image: nginx:1.27, comment # keep in step with staging\n",
+        "line 1: # keep in step with staging\nline 2: image: nginx:1.27\n",
+        "line 3: greeting: |\nline 4: Hello\nline 5: We open at 9.\n",
+        "30. item 29: 10.0.0.29\nThere are 10 more, type more to go on.\n",
+        "31. item 30: 10.0.0.30\n",
+        "40. item 39: 10.0.0.39\n",
+        "hosts[35], line 42: item 35: 10.0.0.35\n",
+    ] {
+        assert!(said.contains(expected), "no {expected:?} in\n{said}");
+    }
+    let help = talk("a: 1\n", &["help", "quit"]).0;
+    assert!(help.lines().all(|line| line.chars().count() < 80), "{help}");
+    let comments = talk("# one\n# two\n", &["read", "find two", "quit"]).0;
+    assert!(
+        comments.contains("There are only comments here") && comments.contains("line 2: # two\n"),
+        "{comments}"
+    );
+}
+
+/// The traps of a long file come later, and nobody may hear that there are none before they are known.
+#[test]
+fn line_by_line_the_traps_of_a_long_file_are_counted() {
+    let entries: String = (0..3000)
+        .map(|number| format!("host-{number}:\n  port: {number}\n"))
+        .collect();
+    let text = format!("{entries}last:\n  enabled: yes\n");
+    assert!(text.len() > 20_000);
+    let (said, _) = talk(&text, &["traps", "path last.enabled", "text no", "traps", "quit now"]);
+    for expected in [
+        "shop.yml, 6002 lines, 1 trap.",
+        "1 entry with a trap.\n1. enabled in last: yes, trap: ",
+        "enabled: yes, trap: ",
+        "0 entries with a trap.",
+    ] {
+        assert!(said.contains(expected), "no {expected:?} in\n{said}");
+    }
 }
 
 #[test]
@@ -1651,7 +1927,7 @@ fn check_text(text: &str, file: &Path, count: &mut Count) {
         return;
     }
     count.files += 1;
-    let session = match Session::new(None, "file.yml".into(), text.into()) {
+    let session = match Session::new(Some("no/file.yml".into()), "file.yml".into(), text.into()) {
         Ok(session) => session,
         Err(problem) => return count.problems.push(format!("{}: {problem}", file.display())),
     };
