@@ -129,6 +129,10 @@ impl Names {
         self.link(path).filter(|link| link.depth > 0).map(|link| link.parent)
     }
 
+    pub(super) fn is_document(&self, path: PathId) -> bool {
+        matches!(self.last_step(path), Some(Step::Document(_)))
+    }
+
     /// The path itself and then all paths around it.
     pub(super) fn upwards(&self, path: PathId) -> impl Iterator<Item = PathId> + '_ {
         std::iter::successors(Some(path), |path| self.parent(*path))

@@ -167,7 +167,7 @@ impl Search {
                     let name = object(new, new_entry.path);
                     name.is_some() && name == object(old, old_entry.path)
                 };
-                let is_document = matches!(names.last_step(new_entry.path), Some(Step::Document(_)));
+                let is_document = names.is_document(new_entry.path);
                 let matching = if new_entry.is_value || old_entry.is_value {
                     only_value(new_entry, old_entry, &added, &gone, names)
                 } else {
@@ -386,8 +386,7 @@ pub(super) fn is_silent(new: PathId, old: PathId, names: &Names) -> bool {
             Some(Step::Document(DocumentName::Only | DocumentName::Number(_)))
         )
     };
-    let is_document = |path| matches!(names.last_step(path), Some(Step::Document(_)));
-    is_document(new) && is_document(old) && (is_technical(new) || is_technical(old))
+    names.is_document(new) && names.is_document(old) && (is_technical(new) || is_technical(old))
 }
 
 /// Only such files can hold a part of a YAML file.
