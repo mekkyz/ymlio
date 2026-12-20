@@ -118,11 +118,15 @@ impl Walk<'_> {
     ) -> Result<Option<Side>> {
         let name = self.repository.name(scene.file).to_string();
         let changed = self.repository.changed_files(parent, commit)?;
-        let mut best: Option<(Side, Match, Vec<(CommitId, String)>)> = None;
+        let mut best: Option<(Side, Match)> = None;
+        let mut broken = Vec::new();
         let mut missing = Vec::new();
         let mut asked = 0;
         // the file that brings the most values along, also if a smaller one is more alike
         let score = |matching: &Match| (matching.same, std::cmp::Reverse(matching.of));
+        let is_better = |matching: &Match, best: &Option<(Side, Match)>| {
+            best.as_ref().is_none_or(|(_, best)| score(matching) > score(best))
+        };
         for file in changed.iter() {
             let (Some(id), None, true) = (&file.old, &file.new, may_be_yaml(&file.name, &name)) else {
                 continue;
@@ -130,9 +134,7 @@ impl Walk<'_> {
             // git needs a moment for the history of each file, so most are only compared
             if let Version::Readable(old) = self.repository.version_of(id, self.names, self.reading)? {
                 let matching = compare_files(new, &old, self.reading.hasher, self.names);
-                let is_better =
-                    |matching: &Match| best.as_ref().is_none_or(|(_, best, _)| score(matching) > score(best));
-                if !matching.is_some_and(|matching| is_better(&matching)) {
+                if !matching.is_some_and(|matching| is_better(&matching, &best)) {
                     continue;
                 }
             }
@@ -151,7 +153,7 @@ impl Walk<'_> {
             let Some(matching) = compare_files(new, &old, self.reading.hasher, self.names) else {
                 continue;
             };
-            if best.as_ref().is_none_or(|(_, best, _)| score(&matching) > score(best)) {
+            if is_better(&matching, &best) {
                 let side = Side {
                     older_name: Some(OlderName {
                         matching,
@@ -160,10 +162,11 @@ impl Walk<'_> {
                     }),
                     ..Side::new(number, Some(start), Some(old))
                 };
-                best = Some((side, matching, back.broken));
+                best = Some((side, matching));
+                broken = back.broken;
             }
         }
-        let Some((side, _, broken)) = best else {
+        let Some((side, _)) = best else {
             // one of them can be the older name, so the history may go on there
             missing.retain(|place| !self.missing.contains(place));
             self.missing.extend(missing);

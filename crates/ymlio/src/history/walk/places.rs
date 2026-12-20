@@ -189,7 +189,7 @@ impl<'run> Walk<'run> {
                 }
             }
         }
-        let new = new.unwrap_or_else(|| Rc::default());
+        let new = new.unwrap_or_default();
         Ok(Search::new(new, side.file, sources, self.reading.hasher, self.names))
     }
 
