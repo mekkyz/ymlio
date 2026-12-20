@@ -16,6 +16,7 @@ mod problem;
 mod proof;
 pub mod reader;
 pub mod second_opinion;
+pub mod suggest;
 pub mod text;
 mod tree;
 mod value;
