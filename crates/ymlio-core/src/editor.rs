@@ -394,6 +394,7 @@ fn set_existing(
 ) -> Result<Done> {
     let old = found.value;
     let (value, notes) = new_value(places, Some(old), value, read_as)?;
+    template::check_new_value(places, old, path, &value)?;
     let (text, checked) = put_value(places, old, &value).map_err(|problem| {
         let problem = explain_anchor(places, old, problem);
         let name = if path.is_empty() {

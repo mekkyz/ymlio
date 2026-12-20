@@ -1,5 +1,6 @@
 //! A tiny program for the checks from outside. It writes files without any of the care that the real program takes.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path as Folder, PathBuf};
@@ -95,10 +96,12 @@ fn put_back(folder: &str, file: &str) -> Answer {
     let plan = tree.plan_split(&SplitOptions::default())?;
     let (mut found, mut folders) = (Vec::new(), Vec::new());
     below(Folder::new(folder), "", &mut found, &mut folders)?;
-    let is_text = |name: &str| {
-        let planned = plan.files().iter().find(|file| file.name == name);
-        planned.map_or(!is_yaml_name(name), |file| file.mark.is_some())
-    };
+    let marks: HashMap<&str, bool> = plan
+        .files()
+        .iter()
+        .map(|file| (file.name.as_str(), file.mark.is_some()))
+        .collect();
+    let is_text = |name: &str| marks.get(name).copied().unwrap_or_else(|| !is_yaml_name(name));
     let part = |(name, place): &(String, PathBuf)| -> Answer<File> {
         let text = read(&place.to_string_lossy())?;
         Ok(File {

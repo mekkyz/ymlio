@@ -60,6 +60,24 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
 
 /// Refuses a value that has an action in it, or an action behind it that can add something to it.
 pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
+    let is_open = is_open(places, Some(value).filter(|value| !places.is_absent(*value)));
+    check_actions(places, value, path, is_open)
+}
+
+/// Refuses a new value that would take in what an action behind the old one writes.
+pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
+    let tree = crate::write::parse_plain(new);
+    let value = Places::new(&tree);
+    let root = value.root(0).filter(|root| !value.is_absent(*root));
+    check_actions(places, old, path, is_open(&value, root))
+}
+
+/// True if the next lines could add something to a value.
+fn is_open(places: &Places, value: Option<NodeId>) -> bool {
+    value.is_none_or(|value| matches!(places.node(value).style, Style::Block | Style::Literal | Style::Folded))
+}
+
+fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> Result<()> {
     if !places.tree.is_template() {
         return Ok(());
     }
@@ -83,8 +101,6 @@ pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
     if let Some(action) = actions.iter().find(overlaps) {
         return wrong(action, "belongs to this value");
     }
-    let is_open =
-        places.is_absent(value) || matches!(places.node(value).style, Style::Block | Style::Literal | Style::Folded);
     let next = next_content(places, end);
     let behind = |action: &&Span| action.start as usize >= end && (action.start as usize) < next;
     let can_add = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);
