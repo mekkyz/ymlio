@@ -3,6 +3,7 @@
 mod exceptions;
 mod format;
 mod hidden;
+mod line_hash;
 mod plain;
 
 pub use format::{Checked, Format};
@@ -182,6 +183,8 @@ pub struct Finding {
     pub message: String,
     /// What to do about it, one sentence.
     pub fix: String,
+    /// What [`lint`] knows the line by after other lines have changed, in the form of GitHub code scanning. Empty from [`check`].
+    pub line_hash: String,
 }
 
 /// What [`lint`] says about one file.
@@ -239,6 +242,13 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     let exceptions = Exceptions::read(&tree)?;
     let mut findings = check(&tree);
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
+    if !findings.is_empty() {
+        let hashes = line_hash::line_hashes(text);
+        for finding in &mut findings {
+            let hash = hashes.get(finding.place.line - 1);
+            finding.line_hash = hash.cloned().unwrap_or_default();
+        }
+    }
     Ok(Report {
         findings,
         template: None,
@@ -258,6 +268,7 @@ fn unreadable(problem: &Problem) -> Finding {
         end: place,
         message: "The file is not UTF-8 text, so it cannot be read.".into(),
         fix: "Save the file as UTF-8.".into(),
+        line_hash: String::new(),
     }
 }
 
@@ -504,6 +515,7 @@ impl<'tree> Linter<'tree, '_> {
                     end: self.lines.place_behind(text, place, trap.span.end as usize),
                     message: trap.message,
                     fix: trap.fix,
+                    line_hash: String::new(),
                 }
             })
             .collect()
