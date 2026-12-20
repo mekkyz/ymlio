@@ -293,7 +293,8 @@ fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
         ("a: \"b\u{2029}\"\n", "old-line-break", 1, 6),
         ("a: &x.y 1\n", "unusual-anchor-name", 1, 4),
         ("- &ä 1\n- *ä\n", "unusual-anchor-name", 1, 3),
-        ("[a, ?b]\n", "question-in-brackets", 1, 5),
+        ("[a, ?b]\n", "mark-in-brackets", 1, 5),
+        ("{a: :b}\n", "mark-in-brackets", 1, 5),
         ("--- |\na\n", "text-without-indentation", 2, 1),
     ] {
         for is_strict in [false, true] {
@@ -343,4 +344,38 @@ fn an_action_right_behind_a_key_stands_for_the_value() {
         nodes,
         expected.map(|(style, value, has)| (style, value.to_string(), has))
     );
+}
+
+#[test]
+fn a_byte_order_mark_in_the_middle_is_a_mistake() {
+    for (text, line, column) in [
+        ("a: 1\n\u{FEFF}b: 2\n", 2, 1),
+        ("---\n\u{FEFF}b: 2\n", 2, 1),
+        ("a: b\u{FEFF}c\n", 1, 5),
+        ("a: |\n  b\u{FEFF}c\n", 2, 4),
+    ] {
+        assert_eq!(
+            first(parse(text).problems()),
+            ("byte-order-mark", line, column),
+            "{text:?}"
+        );
+    }
+    for text in [
+        "\u{FEFF}a: 1\n",
+        "a: 1\n...\n\u{FEFF}---\nb: 2\n",
+        "a: \"\u{FEFF}\" # \u{FEFF}\n",
+    ] {
+        assert_eq!(parse(text).problems(), [], "{text:?}");
+    }
+}
+
+/// Found by the fuzzer: characters that Rust calls white, but that belong to a value.
+#[test]
+fn only_blanks_are_cut_off_after_a_mistake() {
+    let tree = parse("a:\u{85}\n  b: 1\nc: \u{2028}\n  d: 2\n");
+    assert!(!tree.problems().is_empty() && tree.is_covered());
+    for id in tree.below(root(&tree)) {
+        let node = tree.node(id);
+        assert_eq!(node.span.is_empty(), node.style == Style::Empty, "{node:?}");
+    }
 }

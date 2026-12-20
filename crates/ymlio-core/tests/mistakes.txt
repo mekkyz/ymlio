@@ -542,7 +542,7 @@ a: !x%zz 1
    use quotes
 === a question mark in brackets
 [?name, b]
--> remark 1:2 question-in-brackets: some programs read a ? in brackets as the mark of a key
+-> remark 1:2 mark-in-brackets: some programs read a ? in brackets as the mark of a key
    put the value in quotes
 === a line break of YAML 1.1
 a: one<U+2028>two

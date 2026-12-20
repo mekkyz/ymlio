@@ -16,6 +16,7 @@ pub(super) fn check(text: &str, tokens: &[Token], problems: &mut Vec<Finding>, r
                 }
                 continue;
             }
+            '\u{FEFF}' => false,
             '\0'..='\x1F' => true,
             '\x7F'..='\u{9F}' | '\u{FFFE}' | '\u{FFFF}' => false,
             _ => continue,
@@ -23,6 +24,20 @@ pub(super) fn check(text: &str, tokens: &[Token], problems: &mut Vec<Finding>, r
         let token = tokens.get(tokens.partition_point(|token| token.span.end as usize <= at));
         let is_quoted = token.is_some_and(|token| matches!(token.kind, TokenKind::Single | TokenKind::Double));
         if is_quoted && !is_never_allowed {
+            continue;
+        }
+        if character == '\u{FEFF}' {
+            let is_harmless = |kind| {
+                matches!(
+                    kind,
+                    TokenKind::ByteOrderMark | TokenKind::Comment | TokenKind::Template
+                )
+            };
+            if token.is_none_or(|token| !is_harmless(token.kind)) {
+                let message = "the mark U+FEFF is allowed only at the start of a document";
+                let hint = "remove it, it often stays when files are joined";
+                problems.push(Finding::new(at, "byte-order-mark", message, hint));
+            }
             continue;
         }
         problems.push(Finding::new(

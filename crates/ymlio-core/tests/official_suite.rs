@@ -1,6 +1,11 @@
 //! The official YAML test suite, <https://github.com/yaml/yaml-test-suite>. It is not a part of this repository:
 //! `YAML_TEST_SUITE` names its folder `src`, and without it this test is left out.
-#![allow(clippy::unwrap_used, clippy::string_slice, reason = "a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::string_slice,
+    clippy::indexing_slicing,
+    reason = "a test may panic"
+)]
 
 #[path = "../examples/locate/events.rs"]
 mod events;
