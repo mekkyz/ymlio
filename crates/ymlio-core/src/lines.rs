@@ -103,6 +103,23 @@ pub(crate) fn first_break(text: &str) -> &str {
     }
 }
 
+/// The line break of some texts, `None` if they have none or more than one kind.
+pub(crate) fn break_kind<'text>(texts: impl Iterator<Item = &'text str>) -> Option<&'static str> {
+    let mut found = None;
+    for line in texts.flat_map(lines) {
+        let kind = match line.get(without_break(line).len()..) {
+            Some("\n") => "\n",
+            Some("\r\n") => "\r\n",
+            Some("\r") => "\r",
+            _ => continue,
+        };
+        if *found.get_or_insert(kind) != kind {
+            return None;
+        }
+    }
+    found
+}
+
 /// The text with another kind of line breaks.
 pub(crate) fn with_breaks(text: &str, newline: &str) -> String {
     let mut result = String::with_capacity(text.len() + 16);
@@ -194,6 +211,8 @@ mod tests {
             ("\r\n", "\n", "\r")
         );
         assert_eq!(with_breaks(text, "\n"), "a\n\nb \n\t c");
+        let kinds = ["a\nb", "a\r\nb\r\n", "a", "a\nb\r\n"].map(|text| break_kind([text].into_iter()));
+        assert_eq!(kinds, [Some("\n"), Some("\r\n"), None, None]);
         assert_eq!(lines("").count(), 0);
         assert_eq!(line_start_of_text("\u{FEFF}a: 1", 4), 3);
         assert_eq!(

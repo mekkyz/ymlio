@@ -264,6 +264,20 @@ fn a_change_leaves_every_action_as_it_is() {
     }
 }
 
+/// The second branch is a list, so nobody can add to the map or take it away without harm for the list.
+#[test]
+fn a_branch_of_another_shape_is_never_damaged() {
+    let text = "spec:\n  {{- if .x }}\n  a: 1\n  {{- else }}\n  - b\n  {{- end }}\nend: 1\n";
+    assert_eq!(set(text, 0, "spec.a", "2").unwrap(), text.replace("a: 1", "a: 2"));
+    assert_eq!(set(text, 0, "end", "2").unwrap(), text.replace("end: 1", "end: 2"));
+    for path in ["spec", "spec.c"] {
+        assert_eq!(set(text, 0, path, "2").unwrap_err().code, "template-action", "{path}");
+    }
+    let tree = parse(text);
+    let deleted = Editor::new(&tree).and_then(|mut editor| editor.delete(0, &"spec.a".parse()?).map(drop));
+    assert_eq!(deleted.unwrap_err().code, "template-action");
+}
+
 #[test]
 fn new_actions_are_refused() {
     let text = "{{- if .x }}\na: 1\nb: {c: 1}\n{{ include \"more\" . }}\n{{- end }}\n";

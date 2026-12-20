@@ -167,7 +167,7 @@ impl Journal {
 }
 
 /// Somebody else could have written the notes, so a name that leads out of the folder never counts.
-pub(super) fn safe(name: &str) -> Option<String> {
+fn safe(name: &str) -> Option<String> {
     let name = unescape(name).filter(|name| !name.starts_with('/'))?;
     let (folder, last) = halves(&name);
     let is_safe = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['/', '\0']);
@@ -175,11 +175,11 @@ pub(super) fn safe(name: &str) -> Option<String> {
     (is_folder_safe && is_safe(last) && !(cfg!(windows) && clean(last, true).is_err())).then_some(name)
 }
 
-pub(super) fn or_dash(fingerprint: &Option<Fingerprint>) -> String {
+fn or_dash(fingerprint: &Option<Fingerprint>) -> String {
     fingerprint.map_or("-".into(), |fingerprint| fingerprint.to_string())
 }
 
-pub(super) fn not_dash(text: &str) -> Option<Option<Fingerprint>> {
+fn not_dash(text: &str) -> Option<Option<Fingerprint>> {
     if text == "-" {
         Some(None)
     } else {

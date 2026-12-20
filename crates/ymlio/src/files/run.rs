@@ -5,7 +5,6 @@ use super::control::{Control, Refused};
 use super::folder::{Folder, Kind as FileKind, Owner, is_in_the_way, set_owner_and_mode};
 use super::journal::{Change, Fingerprint, Journal, Left, State};
 use super::name::{CONTROL_FILE, halves, new_copy, old_copy, parents, random};
-use super::undo::Kind;
 use super::{Action, Options, Outcome, Problems, explain, stopped};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -17,17 +16,8 @@ use ymlio_core::{Note, Problem};
 /// So many files may be open and not yet on the disk. macOS allows 256 open files in all.
 const MOST_UNSYNCED: usize = 64;
 
-/// What a write means for taking it back.
-#[derive(Default)]
-pub(super) struct Trace<'a> {
-    pub(super) kind: Kind,
-    /// Folders that go if they are empty at the end, the outer ones first.
-    pub(super) folders: Vec<String>,
-    /// So many levels of the target folder itself go if they are empty.
-    pub(super) levels: usize,
-    /// Lets a test do something after so many files have their new content.
-    pub(super) interruption: Option<(usize, &'a mut dyn FnMut())>,
-}
+/// Lets a test do something after so many files have their new content.
+pub(super) type Interruption<'a> = (usize, &'a mut dyn FnMut());
 
 /// A folder that belongs to this run until the end.
 pub(super) struct Session<'a> {
@@ -99,15 +89,19 @@ impl<'a> Session<'a> {
     }
 
     /// Checks everything, then writes all files or none.
-    pub(super) fn write(mut self, mut entries: Vec<Entry>, mut trace: Trace) -> Result<Outcome, Problems> {
+    pub(super) fn write(
+        mut self,
+        mut entries: Vec<Entry>,
+        interruption: Option<Interruption>,
+    ) -> Result<Outcome, Problems> {
         check::entries(&self.folder, &self.path, &mut entries, self.options.force)?;
         if entries.iter().any(|entry| entry.action != Action::Unchanged) {
-            self.write_changes(&entries, &mut trace)?;
+            self.write_changes(&entries, interruption)?;
         }
         Ok(check::outcome(&entries, self.into_notes()))
     }
 
-    fn write_changes(&mut self, entries: &[Entry], trace: &mut Trace) -> Result<(), Problems> {
+    fn write_changes(&mut self, entries: &[Entry], interruption: Option<Interruption>) -> Result<(), Problems> {
         self.notes.extend(check::notes(&self.path, entries));
         let control = match &mut self.control {
             Ok(control) => control,
@@ -124,33 +118,18 @@ impl<'a> Session<'a> {
             journal,
             options: self.options,
         };
-        if let Err(problem) = run.prepare(entries).and_then(|()| run.commit(entries, trace)) {
+        if let Err(problem) = run.prepare(entries).and_then(|()| run.commit(entries, interruption)) {
             let rest = run.take_back();
             self.is_unfinished = !rest.is_empty();
             return Err(with_rest(problem, rest));
         }
         // from here on everything is written, so a problem is only worth a note
         let _ = run.control.set_state(State::Done);
-        if let Some(store) = self.options.undo {
-            let created = (run.journal.folders.as_slice(), self.temporary.len());
-            let folders = if trace.kind == Kind::Write {
-                created
-            } else {
-                (trace.folders.as_slice(), 0)
-            };
-            self.notes
-                .extend(store.keep(trace.kind, &self.path, folders, entries).err());
-        }
         let problems = remove_copies(&self.folder, &self.path, &run.journal);
         self.is_unfinished = !problems.is_empty();
         self.notes
             .extend(problems.into_iter().map(|problem| Note::new(problem.message)));
-        for folder in trace.folders.iter().rev() {
-            // a folder that holds something else stays
-            let _ = self.folder.remove_folder(folder);
-        }
-        let levels = self.path.ancestors().take(trace.levels).map(Path::to_path_buf);
-        self.temporary = levels.collect::<Vec<_>>().into_iter().rev().collect();
+        self.temporary.clear();
         Ok(())
     }
 
@@ -409,9 +388,9 @@ impl Run<'_> {
     }
 
     /// Gives all files their new content. Each single step leaves a whole file.
-    fn commit(&mut self, entries: &[Entry], trace: &mut Trace) -> Result<(), Problem> {
+    fn commit(&mut self, entries: &[Entry], mut interruption: Option<Interruption>) -> Result<(), Problem> {
         for (step, entry) in changed_files(entries).enumerate() {
-            if let Some((_, action)) = trace.interruption.as_mut().filter(|(steps, _)| *steps == step) {
+            if let Some((_, action)) = interruption.as_mut().filter(|(steps, _)| *steps == step) {
                 action();
             }
             if self.options.is_stopped() {

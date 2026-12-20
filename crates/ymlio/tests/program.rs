@@ -1,11 +1,526 @@
-//! The built program from outside.
+//! The built program from outside: help, mistakes on the command line, the tab key and messages.
 
-use std::process::Command;
+#[cfg(test)]
+mod workplace;
+
+use workplace::{COMPOSE, Workplace};
+
+const COMMANDS: &[&str] = &[
+    "split",
+    "combine",
+    "check",
+    "merge",
+    "get",
+    "set",
+    "delete",
+    "edit",
+    "patch",
+    "paths",
+    "why",
+    "log",
+    "diff",
+    "lint",
+    "completion",
+    "version",
+];
 
 #[test]
-fn says_that_it_is_not_ready() {
-    let output = Command::new(env!("CARGO_BIN_EXE_ymlio")).arg("split").output().unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8(output.stderr).unwrap().contains("not ready yet"));
+fn every_command_has_a_help_with_examples() {
+    let place = Workplace::new(&[]);
+    let front = place.run(&["--help"]);
+    for name in COMMANDS.iter().chain(&["docs"]) {
+        let help = place.run(&[name, "--help"]);
+        assert_eq!(help.code, 0, "{name}");
+        assert!(
+            help.output.contains("Examples:\n") && help.output.contains(&format!("Usage: ymlio {name}")),
+            "{name}"
+        );
+        for other in [vec!["help", *name], vec![*name, "-h"], vec![*name, "--help", "x"]] {
+            place.run(&other).expect(0, &help.output, &[]);
+        }
+        for line in help.output.lines() {
+            assert!(line.chars().count() <= 85, "this line of {name} is too long: {line}");
+        }
+        let is_listed = front.output.contains(&format!("\n  {name} "));
+        assert_eq!(is_listed, *name != "docs", "{name}");
+    }
+    place
+        .run(&["help", "gte"])
+        .expect(2, "", &["there is no command gte", "did you mean ymlio help get"]);
+}
+
+#[test]
+fn only_the_name_is_wrong_use_in_a_script() {
+    let place = Workplace::new(&[]);
+    let front = place.run(&["help"]);
+    place.run(&[]).expect(2, "", &[&front.output]);
+}
+
+#[test]
+fn mistakes_come_with_the_whole_corrected_command() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("parts/web.txt", "x\n")]);
+    let before = place.all();
+    for (arguments, messages) in [
+        (
+            vec!["splt"],
+            vec![
+                "unknown command \"splt\"",
+                "did you mean ymlio split\n",
+                "See 'ymlio --help'",
+            ],
+        ),
+        (
+            vec!["gte", "compose.yml", "a[0]"],
+            vec!["did you mean ymlio get compose.yml 'a[0]'"],
+        ),
+        (
+            vec!["xyz"],
+            vec!["unknown command \"xyz\", and there is no file with this name"],
+        ),
+        (vec!["nothing.yml"], vec!["there is no file nothing.yml"]),
+        (
+            vec!["compose.yml", "services"],
+            vec!["one argument too many", "ymlio get compose.yml services"],
+        ),
+        (vec!["compose.yml", "--what"], vec!["unknown flag: --what"]),
+        (
+            vec!["get", "compose.yaml", "services"],
+            vec!["did you mean ymlio get compose.yml services"],
+        ),
+        (
+            vec!["get", "compose.yml", "web.image"],
+            vec![
+                "there is nothing at web: the keys are services",
+                "did you mean ymlio get compose.yml services.web.image",
+            ],
+        ),
+        (
+            vec!["set", "compose.yml", "services.web.image", "x", "--dryrun"],
+            vec![
+                "unknown flag: --dryrun",
+                "did you mean ymlio set compose.yml services.web.image x --dry-run",
+            ],
+        ),
+        (
+            vec!["split", "compose.yml", "--ta=services"],
+            vec!["did you mean ymlio split compose.yml --at=services"],
+        ),
+        (
+            vec!["split", "compose.yml", "--at", "servces"],
+            vec!["did you mean ymlio split compose.yml --at services"],
+        ),
+        (
+            vec!["split", "compose.yml", "--at"],
+            vec!["flag needs an argument: --at", "See 'ymlio split --help'"],
+        ),
+        (vec!["get", "compose.yml"], vec!["PATH is missing", "compose.yml:14"]),
+        (
+            vec!["split", "compose.yml", "--by", "documnt"],
+            vec!["did you mean ymlio split compose.yml --by document"],
+        ),
+        (
+            vec!["diff", "compose.yml", "compose.yml", "--format=jsn"],
+            vec!["did you mean ymlio diff compose.yml compose.yml --format=json"],
+        ),
+        (
+            vec!["lint", "compose.yml", "--format", "sarfi"],
+            vec!["did you mean ymlio lint compose.yml --format sarif"],
+        ),
+        (vec!["completion", "bsh"], vec!["did you mean ymlio completion bash"]),
+        (
+            vec!["check", "compose.yml", "part"],
+            vec!["there is no folder part", "did you mean ymlio check compose.yml parts"],
+        ),
+        (
+            vec![
+                "set",
+                "compose.yml",
+                "name",
+                "x",
+                "--where",
+                "services.db.image=postgre",
+            ],
+            vec!["did you mean ymlio set compose.yml name x --where services.db.image=postgres"],
+        ),
+        (
+            vec!["set", "*.yml", "name", "x", "--where", "services.db.image=postgre"],
+            vec![
+                "none of the 1 file",
+                "did you mean ymlio set '*.yml' name x --where services.db.image=postgres",
+            ],
+        ),
+        (
+            vec!["merge", "compse.yml", "compose.yml", "parts/web.txt"],
+            vec!["there is no file compse.yml", "the version that both others come from"],
+        ),
+        (
+            vec!["--them", "dark", "compose.yml"],
+            vec!["did you mean ymlio --theme dark compose.yml"],
+        ),
+        (
+            vec!["--theme", "blue", "compose.yml"],
+            vec!["--theme is dark, light or terminal"],
+        ),
+        (vec!["get"], vec!["FILE is missing"]),
+        (
+            vec!["get", "compose.yml", "a", "b"],
+            vec!["\"b\" is one argument too many"],
+        ),
+        (
+            vec!["get", "compose.yml", "a..b"],
+            vec!["has no key after the dot", "See 'ymlio get --help'"],
+        ),
+        (
+            vec!["set", "compose.yml", "services.web.image=a b"],
+            vec![
+                "VALUE is missing",
+                "did you mean ymlio set compose.yml services.web.image 'a b'",
+            ],
+        ),
+        (
+            vec!["split", "compose.yml", "services"],
+            vec![
+                "names of parts go behind --only",
+                "--at services takes apart what is below it",
+            ],
+        ),
+        (vec!["completion", "tcsh"], vec!["SHELL is one of bash"]),
+        (vec!["get", ".", "a"], vec![". is a folder", "name a file in it"]),
+    ] {
+        place.run(&arguments).expect(2, "", &messages);
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn scripts_never_get_colours() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("new.yml", "a: 1\n")]);
+    for arguments in [
+        vec!["--help"],
+        vec!["get", "--help"],
+        vec!["compose.yml"],
+        vec!["get", "compose.yml", "x"],
+        vec!["set", "compose.yml", "services.db.image", "x", "-n"],
+        vec!["diff", "compose.yml", "new.yml"],
+        vec!["lint", "compose.yml"],
+    ] {
+        let ran = place.run(&arguments);
+        assert!(
+            !ran.output.contains('\x1b') && !ran.messages.contains('\x1b'),
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn names_and_texts_cannot_change_the_terminal() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1\n\"\\e[31mred\\a\\u202e\": \"\\e[2J\"\n"),
+        ("b.yml", "a: 1\n"),
+    ]);
+    for arguments in [
+        vec!["get", "a.yml", "b"],
+        vec!["set", "a.yml", "b.c", "1"],
+        vec!["paths", "a.yml"],
+        vec!["a.yml"],
+        vec!["check", "a.yml", "."],
+        vec!["diff", "a.yml", "b.yml"],
+        vec!["diff", "a.yml", "b.yml", "--format", "json"],
+        vec!["why", "a.yml:2"],
+        vec!["split", "a.yml", "--only", "x"],
+        vec!["get", "\x1b[31m.yml", "a"],
+        vec!["\x1b[31m"],
+        vec!["set", "a.yml", "a", "1", "--\x1b[31m"],
+        vec!["get", "a.yml", "x", "--document", "\x1b/\x1b"],
+    ] {
+        let ran = place.run(&arguments);
+        let all = ran.output + &ran.messages;
+        assert!(
+            !all.contains(['\x1b', '\x07', '\u{202e}']),
+            "{arguments:?} gives {all:?}"
+        );
+    }
+    place
+        .run(&["get", "a.yml", "\"\x1b[31mred\x07\u{202e}\""])
+        .expect(0, "\x1b[2J\n", &[]);
+}
+
+#[test]
+fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    let values = |words: &[&str]| -> Vec<String> {
+        let ran = place.run(&[&["__complete"], words].concat());
+        ran.expect(0, &ran.output, &[]);
+        let lines = ran.output.lines().filter(|line| *line != ":0");
+        lines
+            .map(|line| line.split('\t').next().unwrap_or_default().to_string())
+            .collect()
+    };
+    assert_eq!(values(&["com"]), ["combine", "completion", "compose.yml"]);
+    assert_eq!(
+        values(&["get", "compose.yml", "services.w"]),
+        [
+            "services.web",
+            "services.web.environment",
+            "services.web.image",
+            "services.web.ports"
+        ]
+    );
+    assert_eq!(
+        values(&["set", "compose.yml", "services.web.ports["]),
+        ["services.web.ports.0", "services.web.ports.1"]
+    );
+    assert_eq!(
+        values(&["split", "compose.yml", "--at", "serv"]),
+        ["services", "services.db", "services.web"]
+    );
+    assert_eq!(values(&["get", "compose.yml", "--doc"]), ["--document"]);
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        let script = place.run(&["completion", shell]);
+        assert!(
+            script.code == 0 && script.output.contains("YMLIO_COMPLETE") && script.messages.is_empty(),
+            "{shell}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_completes_the_keys_of_the_file() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    let Ok(version) = std::process::Command::new("bash").arg("--version").output() else {
+        return;
+    };
+    assert!(version.status.success());
+    let script = "source <(ymlio completion bash); COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
+                  COMP_LINE=\"${COMP_WORDS[*]}\"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; _clap_complete_ymlio ymlio services.web.i compose.yml; \
+                  printf '%s\\n' \"${COMPREPLY[@]}\"";
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
+    let path = format!(
+        "{}:{}",
+        program.parent().unwrap().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let ran = std::process::Command::new("bash")
+        .args(["--norc", "-c", script])
+        .current_dir(place.path(""))
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).trim(),
+        "services.web.image",
+        "{ran:?}"
+    );
+}
+
+#[test]
+fn the_pages_come_from_the_help() {
+    let place = Workplace::new(&[("docs/ymlio-get.md", "old")]);
+    place
+        .run(&["docs", "docs"])
+        .expect(0, "", &[&format!("{} pages in docs", COMMANDS.len() + 1)]);
+    let front = place.read("docs/ymlio.md");
+    for name in COMMANDS {
+        let page = place.read(&format!("docs/ymlio-{name}.md"));
+        assert!(
+            page.starts_with(&format!("# ymlio {name}\n")) && page.contains("## Examples\n\n```sh\nymlio ")
+                || *name == "completion"
+        );
+        assert!(
+            page.matches("```").count().is_multiple_of(2) && front.contains(&format!("(ymlio-{name}.md)")),
+            "{name}"
+        );
+    }
+    assert!(place.read("docs/ymlio-split.md").contains("--dry-run"));
+    let before = place.all();
+    place.run(&["docs", "docs"]).expect(0, "", &[]);
+    assert_eq!(place.all(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_that_cannot_be_written_is_an_error() {
+    use std::process::Stdio;
+    let place = Workplace::new(&[("a.yml", "a: no\n"), ("b.yml", "a: 1\n")]);
+    for arguments in [
+        vec!["get", "a.yml", "a"],
+        vec!["a.yml"],
+        vec!["diff", "a.yml", "b.yml"],
+        vec!["lint", "a.yml"],
+        vec!["version"],
+        vec!["split", "a.yml", "--dry-run"],
+        vec!["why", "a.yml", "a"],
+        vec!["--help"],
+    ] {
+        let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let status = place
+            .command(&arguments)
+            .stdout(Stdio::from(full))
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(2), "{arguments:?}");
+    }
+}
+
+/// Runs every example of every help text as it stands there. Other programs are small stand-ins.
+#[cfg(unix)]
+#[test]
+fn every_example_of_the_help_works() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let stand_ins = [
+        (
+            "kubectl",
+            "case \"$*\" in *deployments*) printf 'items:\\n  - {metadata: {name: web}}\\n';; *service*) printf 'metadata: {name: web, uid: 1}\\nspec: {clusterIP: 10.0.0.1}\\nstatus: {}\\n';; *) cat > /dev/null;; esac",
+        ),
+        ("helm", "printf 'a: 1\\n'"),
+        (
+            "git",
+            "case $1 in show) cat compose.yml;; *) PATH=${PATH#*:} exec git \"$@\";; esac",
+        ),
+        ("code", "test \"$1\" = --wait && test -f \"$2\""),
+    ];
+    let files = [
+        ("compose.yml", COMPOSE),
+        ("compose.new.yml", COMPOSE),
+        ("app.yml", "a: 1\n"),
+        ("database.yml", "production: {port: 1}\n"),
+        ("notes.txt", "x\n"),
+        ("new.yml", "n: 1\n"),
+        ("conf/a.yml", "a: 1\n"),
+        ("k8s/pod.yml", "kind: Deployment\nspec: {replicas: 1, x: 1}\n"),
+        ("deployment.yml", "metadata: {name: web}\n"),
+        (
+            "k8s.yml",
+            "kind: Pod\nmetadata: {name: a, namespace: x}\n---\nkind: Pod\nmetadata: {name: b}\n",
+        ),
+        (
+            "all.yml",
+            "app.yml:\n  a: 1\ndatabase.yml:\n  production: {port: 1}\nnotes.txt:\n  __RAW: |\n    x\n",
+        ),
+        ("old.yml", "a: 1\nb: 1\n"),
+        ("mine.yml", "a: 2\nb: 1\n"),
+        ("theirs.yml", "a: 1\nb: 2\n"),
+        ("other.yml", COMPOSE),
+        ("old.yaml", "a: 1\n"),
+        ("my-values.yaml", "a: 2\n"),
+        ("new.yaml", "a: 1\nb: 1\n"),
+        ("patch.json", "[{\"op\": \"remove\", \"path\": \"/services/db\"}]"),
+        ("home/.config/fish/completions/x", ""),
+        ("functions/x", ""),
+    ];
+    let tools = Workplace::new(&[]);
+    symlink(env!("CARGO_BIN_EXE_ymlio"), tools.path("ymlio")).unwrap();
+    for (name, script) in stand_ins {
+        tools.write(name, &format!("#!/bin/sh\n{script}\n"));
+        std::fs::set_permissions(tools.path(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", tools.path("").display(), std::env::var("PATH").unwrap());
+    let place = Workplace::new(&[]);
+    let mut count = 0;
+    for name in COMMANDS.iter().chain(&["docs"]) {
+        let help = place.run(&[name, "--help"]).output;
+        for line in help.split("\nExamples:\n").nth(1).unwrap().lines() {
+            // an explanation stands behind at least three spaces
+            let example = line.trim().split("   ").next().unwrap();
+            let place = Workplace::new(&files);
+            place.run(&["split", "all.yml", "-o", "parts"]).expect(0, "", &[]);
+            place
+                .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
+                .expect(0, "", &[]);
+            // the settings of a repository around this folder must not change
+            let made = std::process::Command::new("sh")
+                .args(["-c", "git init -q && git add -A && git commit -q -m first"])
+                .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "test")))
+                .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "test@example.org")))
+                .current_dir(place.path(""))
+                .status();
+            assert!(made.unwrap().success());
+            let ran = std::process::Command::new("bash")
+                .args([
+                    "--norc",
+                    "-c",
+                    &format!("set -o pipefail; fpath=(functions functions); {example}"),
+                ])
+                .current_dir(place.path(""))
+                .env("PATH", &path)
+                .env("HOME", place.path("home"))
+                .env("EDITOR", "true")
+                .env_remove("VISUAL")
+                .output()
+                .unwrap();
+            let is_finding = example.contains("ymlio lint") && ran.status.code() == Some(1);
+            assert!(
+                ran.status.success() || is_finding,
+                "{example}\n{}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            count += 1;
+        }
+    }
+    assert!(count > 45, "only {count} examples were found");
+}
+
+/// What a person sees at a terminal. Nobody else gets colours or line numbers.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_person_at_a_terminal_sees_colours() {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::io::Read;
+    use std::process::Stdio;
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("trap.yml", "\"a\\e[31mb\": \"\\e[2J\"\n")]);
+    let at_terminal = |arguments: &[&str], variable: Option<&str>| {
+        let main = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&main).unwrap();
+        unlockpt(&main).unwrap();
+        let name = ptsname(&main, Vec::new()).unwrap().into_string().unwrap();
+        let side = || Stdio::from(std::fs::OpenOptions::new().read(true).write(true).open(&name).unwrap());
+        let mut command = place.command(arguments);
+        command
+            .stdin(side())
+            .stdout(side())
+            .stderr(side())
+            .env("TERM", "xterm-256color");
+        command.envs(variable.map(|name| (name, "1")));
+        let mut child = command.spawn().unwrap();
+        // without this the terminal stays open and reading never ends
+        drop(command);
+        let mut terminal = std::fs::File::from(main);
+        let (mut seen, mut piece) = (Vec::new(), [0; 4096]);
+        while let Ok(count @ 1..) = terminal.read(&mut piece) {
+            seen.extend_from_slice(&piece[..count]);
+        }
+        child.wait().unwrap();
+        String::from_utf8_lossy(&seen).replace("\r\n", "\n")
+    };
+    let trial = ["set", "compose.yml", "services.db.image", "mariadb", "-n"];
+    let colours = at_terminal(&trial, None);
+    assert!(colours.contains("\x1b[90m 10\x1b[0m \x1b[1;31m-\x1b[0m"), "{colours:?}");
+    let plain = at_terminal(&trial, Some("NO_COLOR"));
+    assert!(
+        plain.contains(" 10 -     image: postgres\n 10 +     image: mariadb\n") && !plain.contains('\x1b'),
+        "{plain:?}"
+    );
+    assert!(at_terminal(&trial, Some("CI")).starts_with("--- compose.yml\n+++ compose.yml (changed)\n@@"));
+    assert!(at_terminal(&["compose.yml"], Some("CI")).starts_with("services.web.image\tnginx:1.25\n"));
+    assert!(at_terminal(&["paths", "compose.yml"], Some("NO_COLOR")).starts_with(" 4 services.web.image"));
+    let lint = at_terminal(&["lint", "compose.yml"], Some("NO_COLOR"));
+    assert!(
+        lint.contains("    8 |       DEBUG: no\n      |              ^^\n1 finding in 1 file\n"),
+        "{lint}"
+    );
+    assert_eq!(
+        at_terminal(&["get", "trap.yml:1"], None),
+        "\\x1b[2J\n",
+        "a value must not change the terminal"
+    );
+    for arguments in [
+        &["get", "-", "a"][..],
+        &["-"],
+        &["merge", "-", "compose.yml", "compose.yml"],
+    ] {
+        assert!(at_terminal(arguments, None).contains("nothing comes from standard input"));
+    }
+    assert!(at_terminal(&["get", "--help"], None).contains("\x1b[90mUsage:\x1b[0m"));
 }

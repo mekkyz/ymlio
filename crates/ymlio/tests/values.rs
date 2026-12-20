@@ -1,0 +1,521 @@
+//! Reading and changing values in one file: get, set, delete, patch, paths, why and edit.
+
+#[cfg(test)]
+mod workplace;
+
+use workplace::{COMPOSE, Workplace};
+
+const STREAM: &str = "kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1 # small\n---\nkind: Deployment\n\
+                      metadata: {name: worker}\nspec:\n  replicas: 2\n---\nkind: Service\nmetadata: {name: web}\nport: 80\n";
+
+#[test]
+fn get_takes_paths_lines_and_names_of_items() {
+    let pod = "spec:\n  containers:\n    - name: web\n      image: nginx\n    - name: log\n      image: fluent\n";
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("pod.yml", pod), ("k8s.yml", STREAM)]);
+    for (arguments, expected) in [
+        (vec!["compose.yml", "services.web.image"], "nginx:1.25\n"),
+        (vec!["compose.yml", "services.web.ports[0]"], "80:80\n"),
+        (vec!["compose.yml", "services.web.ports.1"], "443\n"),
+        (vec!["compose.yml", "/services/web/ports/1"], "443\n"),
+        (vec!["compose.yml", "services.web.environment"], "DEBUG: no\n"),
+        (vec!["compose.yml:4"], "nginx:1.25\n"),
+        (vec!["compose.yml:5:22"], "443\n"),
+        (vec!["--path", "compose.yml:8"], "services.web.environment.DEBUG\n"),
+        (
+            vec!["--path", "compose.yml", "services.web.ports.1"],
+            "services.web.ports[1]\n",
+        ),
+        (vec!["pod.yml", "spec.containers[name=log].image"], "fluent\n"),
+        (vec!["k8s.yml", "port"], "80\n"),
+        (vec!["k8s.yml", "spec.replicas", "--document", "2"], "2\n"),
+        (vec!["k8s.yml:9"], "2\n"),
+    ] {
+        place.run(&[vec!["get"], arguments].concat()).expect(0, expected, &[]);
+    }
+    place.run_with("a: [x]\n", &["get", "-:1"]).expect(0, "x\n", &[]);
+    for (arguments, messages) in [
+        (
+            vec!["compose.yml:5"],
+            vec![
+                "line 5 has 2 values: services.web.ports[0] (column 13)",
+                "ymlio get compose.yml:5:13 takes the first",
+            ],
+        ),
+        (vec!["compose.yml:1"], vec!["there is no value in line 1"]),
+        (vec!["compose.yml:99"], vec!["there is no line 99, the last one is 10"]),
+        (vec!["compose.yml:4", "image"], vec!["already names a value"]),
+        (
+            vec!["pod.yml", "spec.containers[name=wbe]"],
+            vec!["the items have the name \"web\", \"log\""],
+        ),
+        (
+            vec!["k8s.yml", "spec.replicas"],
+            vec![
+                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 1\n  2   Deployment/worker  line 6",
+                "tip: ymlio get k8s.yml spec.replicas --document Deployment/web",
+            ],
+        ),
+        (
+            vec!["k8s.yml", "port", "--document", "Service/wbe"],
+            vec![
+                "there is no document Service/wbe",
+                "did you mean ymlio get k8s.yml port --document Service/web",
+            ],
+        ),
+        (
+            vec!["k8s.yml", "port", "--document", "web"],
+            vec!["--document is a number or kind/name"],
+        ),
+    ] {
+        place.run(&[vec!["get"], arguments].concat()).expect(2, "", &messages);
+    }
+    place
+        .run(&["get", "--path", "k8s.yml:9"])
+        .expect(0, "spec.replicas\n", &["this is --document Deployment/worker"]);
+}
+
+#[test]
+fn a_file_with_a_number_in_its_name_wins() {
+    let place = Workplace::new(&[("odd:2", "a: 1\nb: 2\n"), ("odd", "c: 3\n")]);
+    place.run(&["get", "odd:2", "a"]).expect(0, "1\n", &[]);
+    place.run(&["get", "odd:2:2"]).expect(0, "2\n", &[]);
+    place.run(&["get", "odd:1"]).expect(0, "3\n", &[]);
+}
+
+#[test]
+fn set_keeps_texts_and_all_other_lines() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    place
+        .run(&[
+            "set",
+            "compose.yml",
+            "services.web.image",
+            "nginx:1.29",
+            "services.web.ports.1",
+            "444",
+        ])
+        .expect(
+            0,
+            "",
+            &["changed compose.yml (2 lines changed, 8 stay exactly as they are)"],
+        );
+    let expected = COMPOSE.replace("1.25", "1.29").replace("443", "444");
+    assert_eq!(place.read("compose.yml"), expected);
+    place
+        .run(&["set", "compose.yml:10", "mariadb"])
+        .expect(0, "", &["changed compose.yml (1 line changed"]);
+    assert_eq!(place.read("compose.yml"), expected.replace("postgres", "mariadb"));
+    place
+        .run(&["set", "compose.yml:10", "mariadb"])
+        .expect(0, "", &["compose.yml stays as it is"]);
+    place
+        .run_with("a: 1\n", &["set", "-", "a", "-7"])
+        .expect(0, "a: -7\n", &[]);
+    place.run_with("a: \"3.9\"\n", &["set", "-", "a", "3.10"]).expect(
+        0,
+        "a: \"3.10\"\n",
+        &["use --yaml if it is something else"],
+    );
+    place
+        .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
+        .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);
+}
+
+#[test]
+fn set_refuses_what_is_probably_a_mistake() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    let before = place.all();
+    for (arguments, messages) in [
+        (
+            vec!["services.web.imgae", "x"],
+            vec![
+                "it looks like a typing mistake of image",
+                "did you mean ymlio set compose.yml services.web.image x",
+                "--create adds it",
+            ],
+        ),
+        (
+            vec!["services.web", "x"],
+            vec![
+                "services.web is a map with 3 keys, and x would replace all of it",
+                "ymlio set compose.yml services.web x --yaml replaces it",
+            ],
+        ),
+        (
+            vec!["services.x.y", "1"],
+            vec![
+                "there is nothing at services.x: the keys are web, db, and 1 step after it is missing too, use --create to add them",
+            ],
+        ),
+        (vec!["services.web.image"], vec!["VALUE is missing"]),
+        (
+            vec!["a", "1", "b"],
+            vec!["there is no VALUE for the path b", "set takes pairs"],
+        ),
+        (
+            vec!["services.web.image", "x: y: z", "--yaml"],
+            vec!["the new value: this is not valid YAML: line 1"],
+        ),
+        (
+            vec!["services.web.image", "1", "--text", "--yaml"],
+            vec!["use --text or --yaml, not both"],
+        ),
+        (vec!["services.web.image", "-x"], vec!["put -- in front of it"]),
+    ] {
+        place
+            .run(&[vec!["set", "compose.yml"], arguments].concat())
+            .expect(2, "", &messages);
+    }
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "compose.yml", "services.web.imgae", "x", "--create"])
+        .expect(0, "", &["1 line added"]);
+    place
+        .run(&["set", "compose.yml", "services.db.user", "admin"])
+        .expect(0, "", &["services.db.user is a new key"]);
+    place
+        .run(&["set", "compose.yml", "services.db", "x", "--yaml"])
+        .expect(0, "", &["changed compose.yml"]);
+    assert!(place.read("compose.yml").ends_with("  db: x\n"));
+}
+
+#[test]
+fn a_trial_shows_the_lines_and_writes_nothing() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    let before = place.all();
+    let expected = "--- compose.yml\n+++ compose.yml (changed)\n@@ -7,4 +7,4 @@\n     environment:\n       DEBUG: no\n   db:\n\
+                    -    image: postgres\n+    image: mariadb\n";
+    for flag in ["-n", "--dry-run"] {
+        place
+            .run(&["set", "compose.yml", "services.db.image", "mariadb", flag])
+            .expect(
+                0,
+                expected,
+                &["this is only a trial, nothing was written (1 line changed, 9 stay exactly as they are)"],
+            );
+    }
+    place
+        .run(&["set", "compose.yml", "services.db.image", "postgres", "-n"])
+        .expect(0, "", &["would stay as it is"]);
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn several_documents_are_changed_only_if_somebody_asks() {
+    let place = Workplace::new(&[("k8s.yml", STREAM)]);
+    let before = place.all();
+    place
+        .run(&["set", "k8s.yml", "spec.replicas", "9"])
+        .expect(2, "", &["2 documents have this path"]);
+    place
+        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "kind=Pod"])
+        .expect(2, "", &["no document has kind=Pod"]);
+    place
+        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "kind"])
+        .expect(2, "", &["--where needs a path and a value"]);
+    place
+        .run(&["set", "k8s.yml", "port", "9", "--where", "kind=Deployment"])
+        .expect(
+            2,
+            "",
+            &["no document with kind=Deployment has port", "--create adds it"],
+        );
+    let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
+    deleted.expect(2, "", &["no document with kind=Deployment has port"]);
+    assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "metadata.name=web"])
+        .expect(0, "", &["changed k8s.yml"]);
+    let first = STREAM.replace("replicas: 1", "replicas: 9");
+    assert_eq!(place.read("k8s.yml"), first);
+    place
+        .run(&[
+            "set",
+            "k8s.yml",
+            "spec.replicas",
+            "5",
+            "--where",
+            "kind=Deployment",
+            "--where",
+            "metadata.name=worker",
+        ])
+        .expect(0, "", &[]);
+    assert_eq!(place.read("k8s.yml"), first.replace("replicas: 2", "replicas: 5"));
+    place.run(&["delete", "k8s.yml", "metadata", "--all-documents"]).expect(
+        0,
+        "",
+        &["3 removed"].map(|_| "lines removed"),
+    );
+    assert!(!place.read("k8s.yml").contains("metadata"));
+}
+
+#[test]
+fn delete_means_the_paths_of_the_file_as_it_is() {
+    let place = Workplace::new(&[
+        ("compose.yml", COMPOSE),
+        ("list.yml", "- 1\n- 2\n- 3\n"),
+        ("anchor.yml", "a: &x 1\nb: *x\n"),
+    ]);
+    place
+        .run(&["delete", "list.yml", "[0]", "[1]", "[0]"])
+        .expect(0, "", &["changed list.yml"]);
+    assert_eq!(place.read("list.yml"), "- 3\n");
+    place
+        .run(&["delete", "compose.yml:5", "services.db"])
+        .expect(2, "", &["line 5 has 2 values"]);
+    place
+        .run(&["delete", "compose.yml:3", "services.db"])
+        .expect(0, "", &["changed compose.yml"]);
+    assert_eq!(place.read("compose.yml"), "# demo\nservices: {}\n");
+    place.run(&["delete", "anchor.yml", "a"]).expect(
+        2,
+        "",
+        &["line 2 uses the anchor &x", "tip: change that line first"],
+    );
+    place.run(&["delete", "anchor.yml"]).expect(2, "", &["PATH is missing"]);
+    place
+        .run(&["delete", "anchor.yml", ""])
+        .expect(2, "", &["a whole document cannot be deleted"]);
+}
+
+#[test]
+fn a_patch_is_applied_as_a_whole() {
+    let place = Workplace::new(&[
+        ("compose.yml", COMPOSE),
+        (
+            "good.json",
+            r#"[{"op": "test", "path": "/services/db/image", "value": "postgres"}, {"op": "remove", "path": "/services/db"}]"#,
+        ),
+        (
+            "other.json",
+            r#"[{"op": "remove", "path": "/services/db"}, {"op": "test", "path": "/services/web/image", "value": "x"}]"#,
+        ),
+        ("wrong.json", r#"{"op": "remove"}"#),
+        ("k8s.yml", STREAM),
+    ]);
+    let before = place.all();
+    place.run(&["patch", "compose.yml", "other.json"]).expect(
+        1,
+        "",
+        &["compose.yml: operation 2 of the patch: /services/web/image has another value"],
+    );
+    place.run(&["patch", "compose.yml", "wrong.json"]).expect(
+        2,
+        "",
+        &["wrong.json: a JSON Patch is a list of operations"],
+    );
+    place.run(&["patch", "compose.yml", "good.json", "-n"]).expect(0, "--- compose.yml\n+++ compose.yml (changed)\n@@ -6,5 +6,3 @@\n \n     environment:\n       DEBUG: no\n-  db:\n-    image: postgres\n", &["nothing was written"]);
+    place.run(&["patch", "-", "-"]).expect(2, "", &["only one of the two"]);
+    place
+        .run(&["patch", "k8s.yml", "good.json"])
+        .expect(2, "", &["choose one with --document"]);
+    assert_eq!(place.all(), before);
+    place
+        .run(&["patch", "compose.yml", "good.json"])
+        .expect(0, "", &["changed compose.yml (2 lines removed"]);
+    assert_eq!(
+        place.read("compose.yml"),
+        COMPOSE.replace("  db:\n    image: postgres\n", "")
+    );
+    let patch = "- {op: replace, path: /port, value: 81}\n";
+    place
+        .run_with(patch, &["patch", "k8s.yml", "-", "--document", "Service/web"])
+        .expect(0, "", &["changed k8s.yml"]);
+    assert_eq!(place.read("k8s.yml"), STREAM.replace("port: 80", "port: 81"));
+}
+
+#[test]
+fn every_value_has_a_line_with_its_path() {
+    let place = Workplace::new(&[
+        ("compose.yml", COMPOSE),
+        ("k8s.yml", STREAM),
+        ("text.yml", "a: |\n  one\n  two\tx\n\"b.c\": []\n"),
+    ]);
+    let all = "services.web.image\tnginx:1.25\nservices.web.ports[0]\t80:80\nservices.web.ports[1]\t443\n\
+               services.web.environment.DEBUG\tno\nservices.db.image\tpostgres\n";
+    for arguments in [
+        vec!["paths", "compose.yml"],
+        vec!["compose.yml"],
+        vec!["compose.yml", "--plain"],
+    ] {
+        place.run(&arguments).expect(0, all, &[]);
+    }
+    let web = all.split_inclusive('\n').take(4).collect::<String>();
+    for arguments in [
+        vec!["paths", "compose.yml", "services.web"],
+        vec!["paths", "compose.yml:3"],
+        vec!["compose.yml:3"],
+    ] {
+        place.run(&arguments).expect(0, &web, &[]);
+    }
+    place.run_with("a: 1\n", &["-"]).expect(0, "a\t1\n", &[]);
+    place
+        .run(&["text.yml"])
+        .expect(0, "a\tone\\ntwo\\tx\\n\n\"b.c\"\t[]\n", &[]);
+    let stream = place.run(&["paths", "k8s.yml"]);
+    assert!(
+        stream.output.contains("spec.replicas\t2\tDeployment/worker\n"),
+        "{}",
+        stream.output
+    );
+    place
+        .run(&["paths", "k8s.yml", "--document", "3"])
+        .expect(0, "kind\tService\nmetadata.name\tweb\nport\t80\n", &[]);
+}
+
+#[test]
+fn why_explains_what_programs_read() {
+    let place = Workplace::new(&[
+        ("compose.yml", COMPOSE),
+        ("base.yml", "base: &base {level: 1.10}\nuse: {<<: *base}\n"),
+    ]);
+    let expected = "services.web.environment.DEBUG: no\n  line 8, column 14\n  YAML 1.1 (PyYAML, Ansible, Ruby): false\n  \
+                    YAML 1.2 (npm yaml): the text \"no\"\n  Write \"no\" in quotes if it is a text, or false if it is a switch.\n";
+    place
+        .run(&["why", "compose.yml", "services.web.environment.DEBUG"])
+        .expect(0, expected, &[]);
+    place.run(&["why", "compose.yml:8"]).expect(0, expected, &[]);
+    let used = place.run(&["why", "base.yml", "use.level"]);
+    assert!(
+        used.output.contains("comes from &base in line 1, through << in line 2"),
+        "{}",
+        used.output
+    );
+    place
+        .run(&["why", "base.yml", "use.levle"])
+        .expect(2, "", &["did you mean ymlio why base.yml use.level"]);
+}
+
+#[test]
+fn broken_files_name_their_line() {
+    let place = Workplace::new(&[
+        ("broken.yml", "a: 1\nb: c: d\n"),
+        ("chart.yaml", "{{ if x }}\na: 1\n{{ end }}\nb: c: d\n"),
+    ]);
+    place.run(&["get", "broken.yml", "a"]).expect(
+        2,
+        "",
+        &[
+            "error: broken.yml:2: ",
+            "\n\n  possible repair: ",
+            "\n  + 2 | b: \"c: d\"\n",
+            "Nothing was written.\n",
+        ],
+    );
+    place
+        .run(&["get", "chart.yaml", "a"])
+        .expect(2, "", &["chart.yaml:4: ", "possible repair: "]);
+    std::fs::write(place.path("wide.yml"), b"\xff\xfea\x00").unwrap();
+    std::fs::write(place.path("image.png"), b"a\n\x89PNG").unwrap();
+    place
+        .run(&["get", "wide.yml", "a"])
+        .expect(2, "", &["wide.yml: this text is UTF-16"]);
+    place.run(&["get", "image.png", "a"]).expect(
+        2,
+        "",
+        &["image.png: this is not UTF-8 text, the byte 0x89 is not UTF-8 in line 2"],
+    );
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod editing {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The editor is a small script that gets the file as `$1`.
+    fn editing(script: &str) -> Workplace {
+        let mut place = Workplace::new(&[("compose.yml", COMPOSE)]);
+        let editor = place.path("../editor.sh");
+        fs::write(&editor, script).unwrap();
+        place.set("EDITOR", &format!("sh '{}'", editor.display()));
+        place
+    }
+
+    #[test]
+    fn a_part_is_put_back() {
+        let place = editing("stat -c '%a %n' \"$1\" > ../log; cat \"$1\" >> ../log; sed -i s/1.25/1.29/ \"$1\"");
+        place
+            .run(&["edit", "compose.yml", "services.web"])
+            .expect(0, "", &["changed compose.yml (1 line changed"]);
+        assert_eq!(place.read("compose.yml"), COMPOSE.replace("1.25", "1.29"));
+        let log = place.read("../log");
+        assert!(
+            log.starts_with("600 ") && log.contains("/services-web.yml\nimage: 'nginx:1.25' # the page\nports:"),
+            "{log}"
+        );
+        assert_eq!(place.names(), ["compose.yml"]);
+        place
+            .run(&["edit", "compose.yml:4"])
+            .expect(0, "", &["nothing was edited, compose.yml stays as it is"]);
+    }
+
+    #[test]
+    fn a_mistake_can_be_edited_again_or_given_up() {
+        let place = editing("sed -i 's/: /: [/' \"$1\"");
+        place.run_with("n\n", &["edit", "compose.yml", "services.db"]).expect(
+            2,
+            "",
+            &[
+                "this is not valid YAML: line ",
+                "Edit again? [Y/n] ",
+                "gave up, compose.yml stays as it is",
+            ],
+        );
+        assert_eq!(place.names(), ["compose.yml"]);
+        for kept in ["compose.yml.edited", "compose.yml.edited-2"] {
+            place
+                .run(&["edit", "compose.yml", "services.db"])
+                .expect(2, "", &[&format!("your text is in {kept}")]);
+            assert_eq!(place.read(kept), "image: [postgres\n");
+            assert_eq!(
+                fs::metadata(place.path(kept)).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert_eq!(place.read("compose.yml"), COMPOSE);
+    }
+
+    #[test]
+    fn somebody_elses_change_is_never_lost() {
+        let place = editing("echo '# other' >> compose.yml; sed -i s/nginx/caddy/ \"$1\"");
+        place.run(&["edit", "compose.yml", "services.web.image"]).expect(
+            2,
+            "",
+            &["compose.yml was changed in the meantime and stays as it is now, your text is in compose.yml.edited"],
+        );
+        assert_eq!(place.read("compose.yml"), format!("{COMPOSE}# other\n"));
+        assert_eq!(place.read("compose.yml.edited"), "'caddy:1.25' # the page\n");
+    }
+
+    #[test]
+    fn nothing_is_written_if_the_editor_fails() {
+        for (script, expected) in [
+            (
+                "exit 1",
+                "ended with an error (exit status 1), compose.yml stays as it is",
+            ),
+            (": > \"$1\"", "the text is empty, so compose.yml stays as it is"),
+        ] {
+            let place = editing(script);
+            place
+                .run(&["edit", "compose.yml", "services.web"])
+                .expect(2, "", &[expected]);
+            assert_eq!(place.names(), ["compose.yml"]);
+        }
+        let place = editing("echo started > ../started");
+        place
+            .run(&["edit", "-", "a"])
+            .expect(2, "", &["standard input cannot be edited"]);
+        place
+            .run(&["edit", "compose.yml", "services.x"])
+            .expect(2, "", &["there is nothing at services.x"]);
+        fs::set_permissions(place.path("compose.yml"), fs::Permissions::from_mode(0o444)).unwrap();
+        place
+            .run(&["edit", "compose.yml", "services.web"])
+            .expect(2, "", &["compose.yml is read-only"]);
+        assert!(!place.path("../started").exists(), "the editor was started");
+    }
+}

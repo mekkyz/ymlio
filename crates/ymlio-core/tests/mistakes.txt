@@ -524,7 +524,7 @@ web:
   name: web
 -> 7:3 wrong-indentation: this line has 2 spaces, but the keys before it have 4
    use 4 spaces, like the keys before it, because the text of every branch has to fit to the text around it
--> 5:5 double-key: the key "port" is there twice, on line 3 and on line 5, and only the template decides which one is written
+-> 5:5 double-key: the key "port" is there twice, on line 3 and on line 5, and only the template decides which one counts
    change it in the template yourself
 === a tag without a closing mark
 a: !<tag:x 1

@@ -13,12 +13,30 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 ymlio-core.workspace = true
+# the words of a command line, their help and their mistakes
+clap = { version = "4.6.10", default-features = false, features = ["std", "help", "usage", "error-context"] }
+# the tab key in bash, zsh, fish and PowerShell; an exact version, because this part of it may still change
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
+# after Ctrl-C everything is as it was before; the standard library cannot notice it
+signal-hook = { version = "0.3.18", default-features = false }
 # names that differ only in the form of a letter such as é are one file on macOS
 unicode-normalization = "0.1.26"
+# draws only what is different on the screen; this is ratatui without its widgets, macros and other terminals
+ratatui-core = { version = "0.1.2", default-features = false }
+# keys, mouse and pasted text on Linux, macOS and Windows
+crossterm = { version = "0.29.0", default-features = false, features = ["bracketed-paste", "events", "windows"] }
+# how many columns a letter needs; ratatui-core brings it along anyway
+unicode-width = { version = "0.2.3", default-features = false }
 
 [target."cfg(unix)".dependencies]
 # opens files relative to an open folder, so nobody can put a link in between; the standard library cannot do that yet
-rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs"] }
+# gives the terminal back when somebody closes it or stops the program; crossterm brings it along anyway
+signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
+
+[target."cfg(unix)".dev-dependencies]
+# some tests mean nothing for the user root, and others need a terminal of their own
+rustix = { version = "1.1.6", default-features = false, features = ["process", "pty", "termios"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,142 @@
+//! All commands. Each one has a file with its flags, its help and its work, and one line in the list below.
+
+mod changes;
+mod check;
+mod combine;
+mod completion;
+mod delete;
+mod diff;
+mod docs;
+mod edit;
+mod get;
+mod lint;
+mod log;
+pub(crate) mod look;
+mod many;
+mod merge;
+mod parts;
+mod patch;
+mod paths;
+mod put_back;
+mod set;
+mod split;
+mod version;
+mod why;
+
+use crate::command_line::Call;
+use crate::failure::{Answer, Result};
+use clap::{Arg, ArgAction, Command, ValueHint};
+
+/// A command with its help.
+pub(crate) struct Entry {
+    pub(crate) name: &'static str,
+    /// Where the first page shows it, `None` for a hidden command.
+    pub(crate) group: Option<Group>,
+    /// What the first page says about it.
+    pub(crate) line: &'static str,
+    /// The first line of its help.
+    pub(crate) summary: &'static str,
+    pub(crate) text: &'static str,
+    /// The words behind its name, one line for each form.
+    pub(crate) usage: &'static str,
+    pub(crate) examples: &'static str,
+    pub(crate) define: fn(Command) -> Command,
+    pub(crate) run: fn(&Call) -> Result<Answer>,
+}
+
+/// The parts of the first page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Group {
+    TakeApart,
+    Change,
+    Find,
+    More,
+}
+
+impl Group {
+    pub(crate) const ALL: [Group; 4] = [Group::TakeApart, Group::Change, Group::Find, Group::More];
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Group::TakeApart => "Take apart and put together",
+            Group::Change => "Look and change",
+            Group::Find => "Find",
+            Group::More => "More",
+        }
+    }
+}
+
+/// In the order of the first page.
+pub(crate) const ALL: &[Entry] = &[
+    split::ENTRY,
+    combine::ENTRY,
+    check::ENTRY,
+    merge::ENTRY,
+    get::ENTRY,
+    set::ENTRY,
+    delete::ENTRY,
+    edit::ENTRY,
+    patch::ENTRY,
+    paths::ENTRY,
+    why::ENTRY,
+    log::ENTRY,
+    diff::ENTRY,
+    lint::ENTRY,
+    completion::ENTRY,
+    version::ENTRY,
+    docs::ENTRY,
+];
+
+fn file_word(name: &'static str, shown: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .value_name(shown)
+        .value_hint(ValueHint::FilePath)
+        .help(help)
+}
+
+fn yaml_file() -> Arg {
+    file_word("file", "FILE", "The YAML file, - is standard input")
+}
+
+fn path_word() -> Arg {
+    Arg::new("path")
+        .value_name("PATH")
+        .add(crate::command_line::completion::path_completer())
+        .help("Where the value is, such as services.web.ports[0]")
+}
+
+fn switch(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name).long(name).action(ArgAction::SetTrue).help(help)
+}
+
+fn dry_run(help: &'static str) -> Arg {
+    switch("dry-run", help).short('n')
+}
+
+fn force(help: &'static str) -> Arg {
+    switch("force", help).short('f')
+}
+
+fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .value_name(value)
+        .allow_hyphen_values(true)
+        .help(help)
+}
+
+fn json_format(help: &'static str) -> Arg {
+    option("format", "text|json", help)
+}
+
+/// True for `--format json`.
+fn wants_json(call: &Call) -> Result<bool> {
+    match call.value("format").as_deref() {
+        None | Some("text") => Ok(false),
+        Some("json") => Ok(true),
+        Some(other) => {
+            let message = format!("--format is text or json, not \"{other}\"");
+            Err(call.unknown_word(message, other, &["text", "json"]))
+        }
+    }
+}

@@ -138,71 +138,115 @@ impl FromStr for Path {
     /// Reads a path such as `a.b[0].c`. Keys with dots, brackets or spaces can stand in double quotes, `[+]` is a new item,
     /// and a path that starts with `/` is a JSON Pointer.
     fn from_str(text: &str) -> Result<Path> {
-        if text.starts_with('/') {
-            return Path::from_pointer(text);
-        }
-        let wrong = |message: String, hint: &str| Err(Problem::new("wrong-path", message, hint));
-        let mut steps = Vec::new();
-        let mut rest = text;
-        loop {
-            let mut characters = rest.chars();
-            let Some(first) = characters.next() else {
-                return Ok(Path(steps));
-            };
-            let at = text.len() - rest.len() + 1;
-            if first == '[' {
-                let Some((inside, after)) = characters.as_str().split_once(']') else {
-                    return wrong(format!("the path {text} has a [ without a ]"), "add a ]");
-                };
-                let index = if inside == "+" {
-                    Some(Step::NewItem)
-                } else {
-                    parse_index(inside).map(Step::Index)
-                };
-                let Some(step) = index else {
-                    let message = format!("the path {text} needs a number such as [0] in place of [{inside}]");
-                    return wrong(message, "put a key with brackets in double quotes");
-                };
+        let step = |step| match step {
+            Typed::Step(step) => Ok(step),
+            Typed::Item { key, value } => Err(no_number(text, &format!("{key}={value}"))),
+        };
+        read_steps(text)?.into_iter().map(step).collect()
+    }
+}
+
+/// One step as people type it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Typed {
+    Step(Step),
+    /// The item of a list with this value, `[name=web]`.
+    Item {
+        key: String,
+        value: String,
+    },
+}
+
+fn no_number(path: &str, inside: &str) -> Problem {
+    let message = format!("the path {path} needs a number such as [0] in place of [{inside}]");
+    Problem::new("wrong-path", message, "put a key with brackets in double quotes")
+}
+
+pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
+    if text.starts_with('/') {
+        let path = Path::from_pointer(text)?;
+        return Ok(path.0.into_iter().map(Typed::Step).collect());
+    }
+    let wrong = |message: String, hint: &str| Err(Problem::new("wrong-path", message, hint));
+    let mut steps = Vec::new();
+    let mut rest = text;
+    loop {
+        let mut characters = rest.chars();
+        let Some(first) = characters.next() else {
+            return Ok(steps);
+        };
+        let at = text.len() - rest.len() + 1;
+        if first == '[' {
+            let inside = characters.as_str();
+            if let Some((step, after)) = read_item(inside) {
                 steps.push(step);
                 rest = after;
                 continue;
             }
-            if first == '.' {
-                if steps.is_empty() {
-                    let message = format!("the path {text} must not start with a dot");
-                    return wrong(message, "put a key that starts with a dot in double quotes");
-                }
-                rest = characters.as_str();
-                if rest.is_empty() {
-                    return wrong(
-                        format!("the path {text} ends with a dot"),
-                        "add a key or leave the dot out",
-                    );
-                }
-                if rest.starts_with(['.', '[']) {
-                    let message = format!("the path {text} has no key after the dot at position {at}");
-                    return wrong(message, "add a key or leave the dot out");
-                }
-            } else if !steps.is_empty() {
-                let message = format!("the path {text} needs a dot or a bracket at position {at}");
-                return wrong(message, "write a dot before each key");
-            }
-            let (key, after) = if rest.starts_with('"') {
-                let Some(quoted) = quoted_key(rest) else {
-                    return wrong(
-                        format!("the path {text} has an opening quote without a closing one"),
-                        "add a \"",
-                    );
-                };
-                quoted
-            } else {
-                let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
-                (key.to_string(), after)
+            let Some((inside, after)) = inside.split_once(']') else {
+                return wrong(format!("the path {text} has a [ without a ]"), "add a ]");
             };
-            steps.push(Step::Key(key));
+            let index = if inside == "+" {
+                Some(Step::NewItem)
+            } else {
+                parse_index(inside).map(Step::Index)
+            };
+            steps.push(Typed::Step(index.ok_or_else(|| no_number(text, inside))?));
             rest = after;
+            continue;
         }
+        if first == '.' {
+            if steps.is_empty() {
+                let message = format!("the path {text} must not start with a dot");
+                return wrong(message, "put a key that starts with a dot in double quotes");
+            }
+            rest = characters.as_str();
+            if rest.is_empty() {
+                return wrong(
+                    format!("the path {text} ends with a dot"),
+                    "add a key or leave the dot out",
+                );
+            }
+            if rest.starts_with(['.', '[']) {
+                let message = format!("the path {text} has no key after the dot at position {at}");
+                return wrong(message, "add a key or leave the dot out");
+            }
+        } else if !steps.is_empty() {
+            let message = format!("the path {text} needs a dot or a bracket at position {at}");
+            return wrong(message, "write a dot before each key");
+        }
+        let (key, after) = if rest.starts_with('"') {
+            let Some(quoted) = quoted_key(rest) else {
+                return wrong(
+                    format!("the path {text} has an opening quote without a closing one"),
+                    "add a \"",
+                );
+            };
+            quoted
+        } else {
+            let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
+            (key.to_string(), after)
+        };
+        steps.push(Typed::Step(Step::Key(key)));
+        rest = after;
     }
+}
+
+/// Reads `name=web]` and returns the text after it. The value can stand in double quotes.
+fn read_item(text: &str) -> Option<(Typed, &str)> {
+    let (key, rest) = text.split_once('=')?;
+    if key.is_empty() || key.contains([']', '[', '"']) {
+        return None;
+    }
+    let (value, after) = if rest.starts_with('"') {
+        let (value, after) = quoted_key(rest)?;
+        (value, after.strip_prefix(']')?)
+    } else {
+        let (value, after) = rest.split_once(']')?;
+        (value.to_string(), after)
+    };
+    let key = key.to_string();
+    Some((Typed::Item { key, value }, after))
 }
 
 /// Reads a key in double quotes and returns the text after it.
@@ -316,6 +360,7 @@ mod tests {
             ("a[0]b", "needs a dot or a bracket at position 5"),
             ("a[x]", "needs a number"),
             ("a[-1]", "needs a number"),
+            ("a[name=web]", "needs a number such as [0] in place of [name=web]"),
             ("a[+1]", "needs a number"),
             ("a[99999999999999999999999]", "needs a number"),
             ("a[0", "without a ]"),

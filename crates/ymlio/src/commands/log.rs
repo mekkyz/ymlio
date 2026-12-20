@@ -1,0 +1,151 @@
+//! `ymlio log`: the history of one value through git.
+
+use super::{Entry, Group, json_format, option, path_word, switch, wants_json, yaml_file};
+use crate::command_line::Call;
+use crate::failure::{Answer, Failure, Result};
+use crate::history::{Layout, Request, history, to_json, to_text};
+use crate::input::{STANDARD_INPUT, Source, explain};
+use crate::output::{Ink, is_person_reading, print_bytes, say, say_note};
+use crate::places::{Choice, Named, Wanted};
+use clap::Command;
+use std::io::{Error, ErrorKind};
+use ymlio_core::Problem;
+
+pub(super) const ENTRY: Entry = Entry {
+    name: "log",
+    group: Some(Group::Find),
+    line: "who changed a value, when and why, from git",
+    summary: "Show the history of one value through git",
+    text: "
+Lists the commits that changed the value at PATH, or the values below it, the
+newest one first. Commits that only sorted, indented or quoted in another way are
+left out. It goes on if a key or the file had another name before, and if the
+value came from another YAML file. These steps are guesses, and each one says so.
+
+Without PATH, each value of the file is listed with its last change.
+
+The history is read with the program git. Nothing is changed.",
+    usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
+    examples: "
+  ymlio log compose.yml services.web.image
+  ymlio log compose.yml:4
+  ymlio log compose.yml
+  ymlio log compose.yml services --since '2 weeks ago' --patch",
+    define,
+    run,
+};
+
+fn define(command: Command) -> Command {
+    let command = command
+        .arg(yaml_file().help("The YAML file"))
+        .arg(path_word())
+        .arg(option("number", "N", "Only the newest N commits, without PATH N values").short('n'))
+        .arg(option(
+            "since",
+            "TIME",
+            "Only changes since then, such as 2026-08-01\nor \"2 weeks ago\"",
+        ))
+        .arg(switch("patch", "Show the lines of each change").short('p'))
+        .arg(switch("comments", "List commits that only changed a comment too"))
+        .arg(json_format("How to show the history"));
+    Choice::flag(command)
+}
+
+fn run(call: &Call) -> Result<Answer> {
+    let word = call.needed("file", "FILE")?;
+    let named = Named::read(&word);
+    if named.file == STANDARD_INPUT {
+        return Err(Failure::wrong_use("standard input has no history, name a file"));
+    }
+    let has_json = wants_json(call)?;
+    let choice = Choice::of(call)?;
+    let path = call.value("path");
+    let wanted = match (named.line, &path) {
+        (None, None) => None,
+        _ => Some(Wanted::of(call, &word, &named)?),
+    };
+    let mut request = Request {
+        file: named.file.clone(),
+        path,
+        document: call.value("document"),
+        since: call.value("since"),
+        most: call.value("number").map(|number| read_number(&number)).transpose()?,
+        has_comments: call.has("comments"),
+        has_lines: call.has("patch"),
+    };
+    // a line and a JSON Pointer mean the same value here as in every other command
+    if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
+        let source = Source::read(call, &named.file)?;
+        let (document, path) = choice.one(call, &source, &source.tree()?, wanted)?;
+        request.path = Some(path.to_string());
+        request.document = Some((document + 1).to_string());
+    }
+    let report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    if has_json {
+        print_bytes(to_json(&report).as_bytes())?;
+        return Ok(Answer::Fine);
+    }
+    let layout = Layout {
+        width: is_person_reading().then(width),
+        has_colour: Ink::for_data().is_on(),
+        has_lines: request.has_lines,
+    };
+    print_bytes(to_text(&report, &layout).as_bytes())?;
+    if report.changes.is_empty() {
+        say("nothing was changed in this time");
+    }
+    report.notes.iter().for_each(say_note);
+    Ok(Answer::Fine)
+}
+
+fn read_number(number: &str) -> Result<usize> {
+    let wrong = || Failure::wrong_use(format!("--number is a number such as 5, not \"{number}\""));
+    number.parse().map_err(|_| wrong())
+}
+
+fn is_resolved_today(wanted: &Wanted) -> bool {
+    match wanted {
+        Wanted::Line { .. } => true,
+        Wanted::Path { typed, .. } => typed.starts_with('/'),
+    }
+}
+
+/// The columns of the terminal.
+fn width() -> usize {
+    const LEAST: usize = 40;
+    const USUAL: usize = 80;
+    let asked = crossterm::terminal::size().ok().filter(|(columns, _)| *columns > 0);
+    asked.map_or(USUAL, |(columns, _)| usize::from(columns)).max(LEAST)
+}
+
+/// The same words as in all other commands, if they fit.
+fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, problem: Problem) -> Failure {
+    match problem.code {
+        "wrong-path" | "wrong-time" | "wrong-number" => return Failure::wrong_use(problem.message).tip(problem.hint),
+        "no-such-file" => {
+            let failure = explain(call, &named.file, &Error::from(ErrorKind::NotFound));
+            let mut tips = failure.messages.iter().flat_map(|message| &message.tips);
+            let has_similar = tips.any(|tip| tip.starts_with("did you mean"));
+            let tip = "check the name, git has never had such a file";
+            return if has_similar { failure } else { failure.only_tip(tip) };
+        }
+        _ => {}
+    }
+    let is_about_path = problem.code.starts_with("no-such") || problem.code == "several-documents";
+    let source = Source::read(call, &named.file).ok().filter(|_| is_about_path);
+    if let (Some(source), Some(wanted)) = (source, wanted)
+        && let Ok(tree) = source.tree()
+    {
+        let found = choice.one(call, &source, &tree, wanted).and_then(|(document, path)| {
+            let found = tree.find(document, &path).map(drop);
+            found.map_err(|problem| choice.explain(call, &source, &tree, wanted, problem))
+        });
+        if let Err(mut failure) = found {
+            if let Some(message) = failure.messages.first_mut().filter(|_| problem.code == "no-such-key") {
+                message.text.push_str(", and no older version has it");
+            }
+            return failure;
+        }
+    }
+    Failure::from(problem)
+}

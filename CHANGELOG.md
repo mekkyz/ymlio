@@ -1,0 +1,69 @@
+# Changelog
+
+## 1.0.0, not released yet
+
+ymlio is written anew, in Rust. The old calls of version 0.1 still work.
+
+### What is different from 0.1
+
+- Nothing is decoded and written again any more. Every value, every comment, the order of the keys and big numbers stay
+  as they are. Before a file is written, the result is compared with what it should be.
+- `split` does not overwrite a file with other content. `--force` does.
+- `split --only a.yml b.yml` and `combine a.yml b.yml all.yml` work as before. If the last name is a file that does not
+  come from ymlio, `combine` stops and asks for `--force`, because it could be an input.
+- Messages go to standard error and data to standard output. The exit code is 0 if everything is fine, 1 for a
+  difference or a finding and 2 for an error.
+- A name or a key never leads out of the target folder, and `__IMPORT` reads only below the folder of the file, unless
+  `--allow-outside` is given.
+
+### New commands
+
+- `combine DIR --into FILE` puts changed parts back, and `check` tells whether both still fit.
+- `get`, `set`, `delete`, `edit` and `patch` read and change single values. All other lines stay the same.
+- `ymlio FILE` opens an interactive view: the tree on one side, the text on the other, with search, changes, undo, a look
+  at the changed lines before they are saved, taking apart into files and the older values from git. Only `ymlio` lets you
+  choose a file. With `--plain` the same works in questions and answers, line by line.
+- `paths` lists every value with its path, and so does `ymlio FILE` in a pipe or on a build server.
+- `why` explains how programs read a value, and which anchor brings it to its place.
+- `log` shows the history of one value through git: who changed it, when and why. Commits that only sorted or indented are
+  left out, and it goes on after a new name or a split.
+- `merge` brings two changed versions of a file together, entry by entry, by hand or as the merge of git
+  (`ymlio merge --install`). It also brings a new version of somebody else's file into your own one.
+- `diff` shows differences in meaning, also for git, and `lint` finds traps such as `no` and `3.10`.
+
+### Good to know
+
+- `FILE:LINE` and `FILE:LINE:COLUMN` work wherever a path works: `ymlio get compose.yml:14`. `get --path` prints the path.
+- `ports.0` is the same as `ports[0]`, and `containers[name=web]` is the item with this name.
+- `set` and `delete` take a folder or a pattern in quotes and change all files or none. `--where kind=Deployment` chooses
+  documents.
+- `set` refuses a new key that looks like a typing mistake, unless `--create` is given.
+- Messages give the whole corrected command, ready to paste.
+- If a file cannot be read, every command and the view name the cause and show a possible repair that was tried. It is never
+  written by itself. With 50 broken files from real questions that were kept aside until the end, the best repair was at the
+  right place in 42 and exactly what was meant in 29, so look at it. A text that is no YAML at all, such as a log or program
+  code, gets only one sentence that says so.
+- `--format json` works for `diff`, `check` and `split --dry-run`.
+- The tab key completes commands, flags, files and the keys of the file.
+
+### Tests of the Go version that were changed
+
+The behaviour of the Go version, which was never released, is kept in 154 tests with 384 cases. It had two branches that
+contradicted each other in some places, so not all of them could stay. These are different now, everything else is as it was.
+
+| Test | What it wants now | Why this is better for people |
+|---|---|---|
+| `TestHelpOfEveryCommand` | Only `ymlio` in a script prints the help to standard error and ends with exit code 2, not 0 | A script that forgot its arguments notices it. At a terminal this call will open the list of files |
+| `TestHelpOfEveryCommand`, `TestDocs` | The list has `merge`, `patch`, `paths`, `why` and `log` too, so there are 17 pages | New commands |
+| `TestLintCommand` | The message names `sarif` as a fourth format | New format |
+| `TestChooseDocument` | A message starts with `error:` and not with `ymlio get:` | The same start everywhere, and it shows at once that something is wrong |
+| `TestTemplates`, `TestDeleteCommand` | What helps stands on a line of its own that starts with `tip:`, not behind a comma | The mistake and the way out can be told apart, and a corrected command can be copied |
+| `TestExistingFilesAreKept` | The message names `out/database.yml`, not "in the folder out: database.yml" | The name can be copied as it is |
+| `TestGetCommand`, `TestCombineFailureKeepsTheOutput`, `TestDiffCommand`, `TestCheckCommand`, `TestRefusedSplitWritesNothing`, `TestIntoWrongUse`, `TestTemplates` | The line of a mistake stands behind the name, as in `broken.yml:1:`, and the cause comes at once, not after "this is not valid YAML: line 1" | It is the form of `lint` and of compilers, so editors can open it, and a possible repair stands below it |
+| `TestIntoWrongUse` | A broken part is named `broken/a.yml`, not "all.yml: a.yml" | The same: this is the file to open |
+| `TestGetCommand`, `TestSetRefusesAndWritesNothing` (branch with the way back) | Several documents with the same path are listed with number, kind, name and line, and `--document` is named | The list of the other branch. The old message only told to split the file |
+| `TestSetRefusesAndWritesNothing` (branch with templates) | If only the last key is missing, `set` adds it | The rule of the other branch |
+| `TestOldCalls` (branch with templates) | `combine` asks for `--force` before it overwrites a file that is not from ymlio | The rule of the other branch. The last input is not lost if somebody forgets the output |
+| `TestCheckCommand`, `TestSplitAtPath` (branch with templates) | `check` also names files without an entry | The rule of the other branch. A new part that nobody put back is noticed |
+| `TestMessagesShowHiddenCharacters` (branch with templates) | The calls of the other branch, with `EDITOR=false` | `set` can add keys now, so this test opened a real editor |
+| `TestPagesShowWhatHappens` | The pages have the new outputs: `error:` and `tip:`, the number of changed lines, a note for templates that only one of the two parsers could check, the new sentence for a colon in a value, and the possible repair below a `syntax` finding | One can see that nothing else was changed, and the sentence says what to do |

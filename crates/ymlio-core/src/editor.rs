@@ -971,10 +971,14 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
         next_line(text, end)
     };
     let stand_apart = has_blank_lines(places, &old);
+    let leaf = places.last_leaf(last.value);
+    let header = slice(text, places.node(leaf).span.start as usize, places.header_end(leaf));
+    // an empty line right below such a text would become a part of it
+    let keeps_empty_lines = places.is_block_text(leaf) && header.contains('+') && end == places.end(leaf);
     let mut written = String::new();
     for (number, entry) in entries.iter().enumerate() {
         let is_below_comment = number == 0 && is_apart && is_comment;
-        let gap = if is_below_comment || stand_apart {
+        let gap = if is_below_comment || stand_apart && !(number == 0 && keeps_empty_lines) {
             places.newline
         } else {
             ""
@@ -1710,6 +1714,22 @@ mod tests {
             ),
             ("empty file", "", "a", "1", false, "a: 1\n"),
             ("only a byte order mark", "\u{FEFF}", "a", "1", false, "\u{FEFF}a: 1\n"),
+            (
+                "below a text that keeps its empty lines",
+                "a: 1\n\nb: |+\n  x\n",
+                "c",
+                "2",
+                false,
+                "a: 1\n\nb: |+\n  x\nc: 2\n",
+            ),
+            (
+                "below a comment after such a text",
+                "a: 1\n\nb: |+\n  x\n# c\n",
+                "d",
+                "2",
+                false,
+                "a: 1\n\nb: |+\n  x\n# c\n\nd: 2\n",
+            ),
             ("only a comment", "# c\n", "a", "1", false, "# c\na: 1\n"),
             ("only the mark of a document", "---", "a", "1", false, "---\na: 1\n"),
             ("whole path", "a: 1\n", "b.c.d", "2", true, "a: 1\nb:\n  c:\n    d: 2\n"),

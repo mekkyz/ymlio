@@ -35,6 +35,57 @@ pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) 
     ranked.min_by_key(|(steps, _)| *steps).map(|(_, name)| name)
 }
 
+/// The known name that somebody probably meant with a new one: two letters are swapped, or one letter is missing, too many
+/// or wrong. Names that differ in a number or in their last letter only, such as `web2` and `ports`, are often meant as
+/// they are. `Image` next to `image` counts as a mistake.
+///
+/// ```
+/// use ymlio_core::suggest::typing_mistake;
+///
+/// assert_eq!(typing_mistake("imgae", ["name", "image"]), Some("image"));
+/// assert_eq!(typing_mistake("image", ["name", "imagePullPolicy"]), None);
+/// assert_eq!(typing_mistake("web2", ["web1"]), None);
+/// ```
+pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
+    let letters: Vec<char> = new.chars().collect();
+    let lower = new.to_lowercase();
+    known.into_iter().find(|name| {
+        if name.to_lowercase() == lower {
+            return *name != new;
+        }
+        let other: Vec<char> = name.chars().collect();
+        is_one_slip(&letters, &other)
+    })
+}
+
+/// True if one slip of a finger in the middle of a word makes the one of the other.
+fn is_one_slip(new: &[char], known: &[char]) -> bool {
+    const SHORTEST: usize = 4;
+    let same_start = new.iter().zip(known).take_while(|(one, two)| one == two).count();
+    let (rest_new, rest_known) = (
+        new.get(same_start..).unwrap_or_default(),
+        known.get(same_start..).unwrap_or_default(),
+    );
+    let same_end = rest_new
+        .iter()
+        .rev()
+        .zip(rest_known.iter().rev())
+        .take_while(|(one, two)| one == two)
+        .count();
+    let without_end = |rest: &[char]| rest.get(..rest.len() - same_end).unwrap_or_default().to_vec();
+    let (wrong, right) = (without_end(rest_new), without_end(rest_known));
+    let has_digit = wrong.iter().chain(&right).any(|letter| !letter.is_alphabetic());
+    if has_digit || known.len() < SHORTEST {
+        return false;
+    }
+    match (wrong.as_slice(), right.as_slice()) {
+        ([one, two], [first, second]) => one == second && two == first,
+        ([_], [_]) => known.len() > SHORTEST && same_start > 0 && same_end > 0,
+        ([_], []) | ([], [_]) => same_start > 0 && same_end > 0,
+        _ => false,
+    }
+}
+
 /// How many letters must be added, left out, replaced or swapped with their neighbour. `None` if there are more than `most`.
 fn distance(one: &[char], two: &[char], most: usize) -> Option<usize> {
     if one.len().abs_diff(two.len()) > most {
@@ -130,7 +181,7 @@ fn deeper(tree: &Tree, document: usize, root: NodeId, wrong: &Path) -> Vec<Path>
 }
 
 /// The way from the root to a value.
-fn path_of(tree: &Tree, mut id: NodeId) -> Path {
+pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     let mut steps = Vec::new();
     while let Some(around) = tree.parent(id) {
         let step = match tree.entries(around).find(|(key, value)| *value == id || *key == id) {
@@ -241,6 +292,43 @@ mod tests {
             ("volumes", None),
         ] {
             assert_eq!(closest(wrong, names), expected, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn only_slips_in_the_middle_of_a_word_are_typing_mistakes() {
+        let names = [
+            "image",
+            "imagePullPolicy",
+            "port",
+            "ports",
+            "web1",
+            "cpu",
+            "httpPort",
+            "restart",
+        ];
+        for (new, expected) in [
+            ("imgae", Some("image")),
+            ("iamge", Some("image")),
+            ("imge", Some("image")),
+            ("imaage", Some("image")),
+            ("imuge", Some("image")),
+            ("Image", Some("image")),
+            ("prot", Some("port")),
+            ("httpport", Some("httpPort")),
+            ("restrat", Some("restart")),
+            ("image", None),
+            ("images", None),
+            ("web2", None),
+            ("web11", None),
+            ("gpu", None),
+            ("part", None),
+            ("host", None),
+            ("imagePull", None),
+            ("", None),
+        ] {
+            let others = names.into_iter().filter(|name| *name != new);
+            assert_eq!(typing_mistake(new, others), expected, "{new}");
         }
     }
 
