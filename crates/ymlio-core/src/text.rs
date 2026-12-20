@@ -5,6 +5,9 @@ use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
+/// The mark at the start of some files from Windows.
+pub(crate) const BYTE_ORDER_MARK: char = '\u{FEFF}';
+
 /// A piece of a text, counted in bytes: from the first one to the one after the last.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct Span {
@@ -84,11 +87,20 @@ impl Lines {
         Lines { starts }
     }
 
+    /// The line of a place, the first one is 1.
+    pub fn line(&self, at: usize) -> usize {
+        self.starts.partition_point(|start| *start as usize <= at).max(1)
+    }
+
     /// Line and column of a place in the same text.
     pub fn place(&self, text: &str, at: usize) -> Place {
         let at = at.min(text.len());
-        let line = self.starts.partition_point(|start| *start as usize <= at).max(1);
-        let start = self.starts.get(line - 1).map_or(0, |start| *start as usize);
+        let line = self.line(at);
+        let mut start = self.starts.get(line - 1).map_or(0, |start| *start as usize);
+        if start == 0 && text.starts_with(BYTE_ORDER_MARK) {
+            // no editor shows it or counts it as a column
+            start = BYTE_ORDER_MARK.len_utf8();
+        }
         let before = text.as_bytes().get(start..at).unwrap_or_default();
         Place {
             offset: at,
@@ -173,6 +185,7 @@ fn push_escape(shown: &mut String, character: char) {
         '\r' => write!(shown, "\\r"),
         '\t' => write!(shown, "\\t"),
         character if character.is_ascii() => write!(shown, "\\x{:02x}", u32::from(character)),
+        character if character > '\u{FFFF}' => write!(shown, "\\U{:08x}", u32::from(character)),
         character => write!(shown, "\\u{:04x}", u32::from(character)),
     };
 }
@@ -227,6 +240,16 @@ mod tests {
                 column: 1
             }
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let text = "\u{FEFF}a: 1\n\u{FEFF}b";
+        let place = |at| {
+            let found = Lines::new(text).place(text, at);
+            (found.line, found.column)
+        };
+        assert_eq!([0, 3, 6, 11].map(place), [(1, 1), (1, 1), (1, 4), (2, 2)]);
     }
 
     #[test]
