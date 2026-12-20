@@ -1,9 +1,5 @@
 #!/bin/sh
-# Installs ymlio into ~/.local/bin, without sudo. For Linux, macOS and Git Bash on Windows.
-#
-#   curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | sh
-#
-# YMLIO_VERSION=1.2.3 takes a certain version, YMLIO_FOLDER=/some/folder another folder.
+# Installs ymlio into ~/.local/bin. YMLIO_VERSION=1.2.3 and YMLIO_FOLDER=/some/folder choose another version and folder.
 set -eu
 
 releases=${YMLIO_RELEASES:-https://github.com/mekkyz/ymlio/releases}
@@ -13,7 +9,7 @@ fail() {
   exit 1
 }
 
-# An address with https never leads to one without it.
+# A redirect from https to http is refused.
 load() { # ADDRESS FILE
   protocols='=http,https'
   case $1 in https://*) protocols='=https' ;; esac
@@ -39,8 +35,7 @@ checksum() { # FILE
   fi
 }
 
-# Everything stands in functions and starts in the last line,
-# so that a script that arrives only in part does nothing.
+# Called in the last line, so that a half downloaded script does nothing.
 main() {
   folder=${YMLIO_FOLDER:-${HOME:?}/.local/bin}
 
@@ -56,7 +51,7 @@ main() {
     aarch64 | arm64) processor=aarch64 ;;
     *) fail "there is no program for $(uname -m), try: cargo install ymlio" ;;
   esac
-  # A shell that runs through Rosetta says x86_64 on a Mac with an Apple processor.
+  # Under Rosetta, uname says x86_64 on a Mac with an Apple processor.
   if [ "$system" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
     processor=aarch64
   fi
@@ -88,7 +83,7 @@ main() {
     *) tar -xzmf "$temporary/$archive" -C "$temporary" ;;
   esac
   mkdir -p "$folder"
-  # Copy next to the old program first, then swap in one step.
+  # Copied next to the old program first, then swapped in one step.
   cp "$temporary/${archive%".$ending"}/$program" "$folder/.ymlio.new"
   chmod 755 "$folder/.ymlio.new"
   mv -f "$folder/.ymlio.new" "$folder/$program"

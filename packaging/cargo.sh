@@ -1,7 +1,5 @@
 #!/bin/sh
-# cargo for a release. The program remembers the names and versions of its crates, so that "cargo audit bin",
-# syft and trivy can check the finished program. It holds no folder name of the computer that built it, and
-# two builds of one commit give the same bytes.
+# cargo for a release: two builds give the same bytes, and no path of this computer gets into the program.
 set -eu
 flags="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$PWD=/ymlio"
 case "$*" in

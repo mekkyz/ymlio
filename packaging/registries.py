@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Puts the finished programs of a release into packages for npm and PyPI.
-
-Usage: registries.py VERSION FOLDER_WITH_ARCHIVES OUTPUT_FOLDER
-Nothing is compiled here: every package holds the same bytes as the archive of the release.
-"""
+"""Packs the finished programs for npm and PyPI. Usage: registries.py VERSION FOLDER_WITH_ARCHIVES OUTPUT_FOLDER"""
 
 import base64
 import hashlib
@@ -20,8 +16,7 @@ DESCRIPTION = "Takes big YAML files apart and puts them together again without c
 REPOSITORY = "https://github.com/mekkyz/ymlio"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# Name in the archive: (system and processor for npm, tags for PyPI). The Linux program needs no
-# library, so one wheel serves distributions with glibc and with musl.
+# System and processor for npm, tags for PyPI. The Linux programs are static, so one wheel fits glibc and musl.
 TARGETS = {
     "linux-x86_64": ("linux", "x64", "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64"),
     "linux-aarch64": ("linux", "arm64", "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64"),
@@ -33,7 +28,7 @@ TARGETS = {
 
 
 def program(folder, version, target):
-    """The name and the bytes of the program in the archive of one target."""
+    """The file name and the bytes of the program for one target."""
     base = f"{NAME}-{version}-{target}"
     if "windows" in target:
         with zipfile.ZipFile(folder / f"{base}.zip") as archive:
@@ -43,7 +38,7 @@ def program(folder, version, target):
 
 
 def readme(version):
-    """The README with whole addresses, because the pages of npm and PyPI do not know the folder around it."""
+    """The README with full links, because relative ones do not work on npm and PyPI."""
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     place = f"github.com/mekkyz/{NAME}/blob/v{version}"
     raw = f"raw.githubusercontent.com/mekkyz/{NAME}/v{version}"

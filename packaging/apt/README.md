@@ -6,6 +6,7 @@ sudo apt update
 sudo apt install ymlio
 ```
 
-The release of each tool writes its version into a file in the folder `tools`. This starts the workflow, which loads the packages from
-the releases, checks that they were built by the release workflow of their own repository, signs the list and puts everything on
-GitHub Pages. `test.sh` tries all of it on one computer, with a key of its own and without changing any settings.
+The release of a tool writes its version into `tools/NAME`, and this push starts the workflow. It downloads the packages from the
+releases, checks that the release workflow of the tool built them, signs the source and puts it on GitHub Pages.
+
+`test.sh` tries all of this on one computer with a throwaway key and changes no settings.

@@ -1,4 +1,4 @@
-"""Only for pre-commit: installs the finished program of the same version from PyPI, so nothing is compiled."""
+"""Only for pre-commit: installs the program of the same version from PyPI instead of compiling it."""
 
 import pathlib
 import re

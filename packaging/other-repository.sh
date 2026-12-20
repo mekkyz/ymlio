@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Tells mekkyz/homebrew-tap or mekkyz/apt about a new version.
-# Usage: other-repository.sh REPOSITORY VERSION FOLDER_WITH_FILES CHECKOUT
+# Pushes a new version to homebrew-tap or apt. Usage: other-repository.sh REPOSITORY VERSION FOLDER_WITH_FILES CHECKOUT
 set -euo pipefail
 
 repository=$1 version=$2 files=$3 checkout=$4

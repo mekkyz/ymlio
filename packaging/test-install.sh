@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Tries install.sh against a small web server on this computer, with stand-ins for the programs.
-# Usage: test-install.sh
+# Tries install.sh with a small web server on this computer and stand-ins for the programs.
 set -euo pipefail
 
 script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
