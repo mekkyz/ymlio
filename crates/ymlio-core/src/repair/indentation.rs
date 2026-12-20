@@ -35,6 +35,10 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
         0
     };
     for (place, wanted) in columns_near(page, number).into_iter().enumerate() {
+        if wanted == 0 && line.content() == "..." {
+            // there it would end the document
+            continue;
+        }
         for (last, more) in &ends {
             let distance = u32::try_from(wanted.abs_diff(line.column).min(10)).unwrap_or(10);
             let unusual = if is_usual_column(page, number, wanted) { 0 } else { 25 };

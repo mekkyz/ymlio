@@ -38,8 +38,7 @@ fn placeholder(line: &Line) -> Option<Attempt> {
             && content
                 .chars()
                 .all(|character| matches!(character, '-' | '=' | '*' | '~' | '_'));
-    if !has_dots && !is_line || dots.starts_with("../") || line.pair().is_some() || content == "..." && line.column == 0
-    {
+    if !has_dots && !is_line || dots.starts_with("../") || line.pair().is_some() {
         return None;
     }
     let message = format!(
@@ -359,6 +358,9 @@ pub(super) fn between_documents(attempts: &mut Attempts, code: &str, number: usi
             let Some(last) = directives.take_while(|line| line.text.starts_with('%')).last() else {
                 return;
             };
+            if !line.text.starts_with("%YAML ") && !line.text.starts_with("%TAG ") {
+                return;
+            }
             let message = "a line that starts with % needs a line with --- below it";
             let attempt = Attempt::new(line.at(), code_name(code), 50, message, "write --- on the next line");
             attempts.add(attempt.insert(last.end(), format!("{newline}---")));
