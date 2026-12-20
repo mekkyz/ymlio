@@ -1,5 +1,6 @@
 //! The comparison of two texts before one of them may be written.
 
+use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::text::excerpt;
@@ -39,6 +40,19 @@ impl Proof {
         Ok(Proof {
             nodes,
             comments,
+            second_opinion,
+        })
+    }
+
+    /// Asks the second parser about texts that were compared with what they should hold.
+    pub(crate) fn of(checked: Checked, texts: &[&Tree]) -> Result<Proof> {
+        let mut second_opinion = SecondOpinion::Agrees;
+        for tree in texts {
+            second_opinion = second_opinion.and(second_opinion::ask(tree)?);
+        }
+        Ok(Proof {
+            nodes: checked.nodes,
+            comments: checked.comments,
             second_opinion,
         })
     }

@@ -5,8 +5,8 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Aliases, Checked, Expected, Item, Source};
 use crate::find::{Found, plural};
 use crate::lines::{
-    BYTE_ORDER_MARK, blanks_before, count_spaces, is_blank_line, is_line_start, is_mark, line_end, lines, move_left,
-    next_line, removable, skip_blanks, slice, text_line_start,
+    BYTE_ORDER_MARK, blanks_before, count_spaces, is_blank_line, is_line_start, is_mark, line_end, line_start_of_text,
+    lines, move_left, next_line, removable, skip_blanks, slice,
 };
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
@@ -82,7 +82,7 @@ impl<'t> Places<'t> {
             pieces.head = pieces.list.len();
             if self.has_own_line(entry) && !self.is_flow(entry.owner) {
                 pieces.head_column = self.column(start);
-                pieces.above = Some(text_line_start(self.text, start));
+                pieces.above = Some(line_start_of_text(self.text, start));
             }
             pieces.column = pieces.head_column + self.step(entry.value);
             return pieces;
@@ -113,7 +113,7 @@ impl<'t> Places<'t> {
         let head_column = self.column(start);
         pieces.head_column = head_column;
         if self.has_own_line(entry) {
-            pieces.above = Some(text_line_start(self.text, start));
+            pieces.above = Some(line_start_of_text(self.text, start));
         }
         self.add_comments(&mut pieces, from, start, head_column);
         self.add_comments(&mut pieces, start, mark, self.least_comment_column(start, mark));
@@ -186,6 +186,67 @@ impl<'t> Places<'t> {
         }
         self.add_comments(&mut pieces, region.content_end, region.span.end as usize, 0);
         pieces
+    }
+
+    /// The lines of a value that can be edited, and where they end. Comments that could also belong to a next entry stay.
+    pub(crate) fn pieces_to_edit(&self, document: usize, found: &Found) -> (Pieces<'t>, usize) {
+        let value = found.value;
+        let entry = self.entry_of(value);
+        let mut pieces = Pieces::default();
+        let Some(entry) = entry else {
+            let region = self.region(document);
+            let comments = self.comments_between(region.content_start, region.content_end);
+            let start = comments.first().map_or(self.start(value), |first| {
+                self.start(value).min(first.span.start as usize)
+            });
+            let end = comments
+                .last()
+                .map_or(self.end(value), |last| self.end(value).max(last.span.end as usize));
+            let is_full_line = crate::lines::is_first_on_line(self.text, start);
+            let line = line_start_of_text(self.text, start);
+            let has_tab = slice(self.text, line, start).contains('\t');
+            let start = if is_full_line && !has_tab { line } else { start };
+            self.add_lines(
+                &mut pieces,
+                &Area {
+                    start,
+                    end,
+                    is_full_line: is_full_line && !has_tab,
+                    column: 0,
+                },
+            );
+            return (pieces, end);
+        };
+        let (start, end) = (self.start(value), self.end(value));
+        if self.is_flow(entry.owner) {
+            let column = self.content_column(value, start, false, end);
+            self.add_lines(
+                &mut pieces,
+                &Area {
+                    start,
+                    end,
+                    is_full_line: false,
+                    column,
+                },
+            );
+            return (pieces, end);
+        }
+        if self.is_absent(value) {
+            return (pieces, end);
+        }
+        let entries = self.entries(entry.owner);
+        let to = self.comment_range(&entries, entry.index).end as usize;
+        let column = self.column(entry.start);
+        let comments = self.comments_between(end, to).iter();
+        let belongs = |comment: &&Comment| !comment.has_own_line || self.column(comment.span.start as usize) > column;
+        let to = comments
+            .filter(belongs)
+            .last()
+            .map_or(end, |comment| comment.span.end as usize);
+        let area = self.value_area(value, entry.mark.unwrap_or(start), to);
+        let end = area.end;
+        self.add_lines(&mut pieces, &area);
+        (pieces, end)
     }
 
     /// The text after the colon or the dash up to the last comment before a place.
@@ -264,7 +325,7 @@ impl<'t> Places<'t> {
                 });
                 continue;
             }
-            let line_start = text_line_start(self.text, comment_start);
+            let line_start = line_start_of_text(self.text, comment_start);
             let indent = column.min(comment_start - line_start);
             let mut next = next_line(self.text, comment_end);
             pieces.list.push(Piece {
@@ -388,7 +449,7 @@ fn rewritten<'t>(line: &'t str, start: usize, changes: &[(Span, String)]) -> Cow
 
 impl Pieces<'_> {
     /// The lines as one text.
-    fn text(&self, places: &Places, ends_open: bool) -> String {
+    pub(crate) fn text(&self, places: &Places, ends_open: bool) -> String {
         let mut text = String::new();
         for (index, piece) in self.list.iter().enumerate() {
             text.push_str(&piece.line);
@@ -783,7 +844,7 @@ impl Places<'_> {
             return edit(start, after, "");
         }
         let before = blanks_before(text, start).max(not_before);
-        if is_line_start(text, before) || before == text_line_start(text, before) {
+        if is_line_start(text, before) || before == line_start_of_text(text, before) {
             return edit(before, next_line(text, end), "");
         }
         edit(before, end, "")

@@ -47,7 +47,7 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
         Some(anchor) => format!(
             "{path} comes from the alias on line {}, change it at the anchor &{name} on line {}",
             line(alias),
-            line(anchor)
+            tree.place(tree.node(anchor).outer_start).line
         ),
         None => format!(
             "{path} comes from the merge key on line {}, change it there",
