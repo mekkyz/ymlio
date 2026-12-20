@@ -1,9 +1,10 @@
-//! The list of a merge: what came from which side, path by path.
+//! The list of a merge: what came from which side, path by path. It is made from the result and not from the plan, so that
+//! every line of it is true.
 
 use super::side::{Side, Three};
-use crate::compare::{Data, Difference, What, compare};
+use crate::compare::{Data, Difference, Report, What, compare};
 use crate::parser::parse;
-use crate::text::{Place, Span, visible};
+use crate::text::visible;
 use std::collections::HashMap;
 
 /// Where a change comes from.
@@ -13,6 +14,9 @@ pub enum Origin {
     One(Side),
     /// Both sides made the same change.
     Both,
+    /// None of the two files has this value, it comes out of the changes of both. An example is an alias of one side that
+    /// leads to a value which the other side changed.
+    Together,
     /// Both sides changed it in different ways, so a person has to decide.
     Undecided,
 }
@@ -24,123 +28,121 @@ pub struct MergedChange {
     pub origin: Origin,
     /// The path as a person should see it, with the document if there are several.
     pub path: String,
-    /// What is different from the base in our file.
-    pub ours: Option<What>,
-    /// What is different from the base in their file.
-    pub theirs: Option<What>,
+    /// What is different in the result. The old value is the one of the side that did not change it. For
+    /// [`Origin::Undecided`] the old value is the one of ours and the new value the one of theirs.
+    pub what: What,
 }
 
 /// All changes of a merge.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Changes {
-    /// In the order of the file.
+    /// First what comes from theirs, then what stays from ours, what both did, and what a person has to decide.
     pub list: Vec<MergedChange>,
     /// False if there are more changes than the list has.
     pub is_complete: bool,
 }
 
-/// Works out the list. `None` if the data of one of the files cannot be read, as in a template. The spans are the places
-/// of the conflicts in the three texts, and `None` stands for the whole files.
-pub(super) fn changes(texts: &Three<String>, undecided: Option<&[Three<Span>]>) -> Option<Changes> {
-    let trees = texts.as_ref().map(|text| parse(text));
-    let data = trees.as_ref().map(|tree| Data::read(tree).ok()).all()?;
-    let reports = Three::new(None, Some(&data.ours), Some(&data.theirs));
-    let reports = reports.map(|side| side.map(|side| compare(&data.base, side)));
-    let (ours, theirs) = (reports.ours?, reports.theirs?);
-    let is_in_conflict = |difference: &Difference, side: Side| {
-        let Some(undecided) = undecided else { return true };
-        let is_inside = |place: &Option<Place>, find: fn(&Three<Span>) -> Span| {
-            place.as_ref().is_some_and(|place| {
-                let mut spans = undecided.iter().map(find);
-                spans.any(|span| span.range().contains(&place.offset))
-            })
-        };
-        let own: fn(&Three<Span>) -> Span = match side {
-            Side::Ours => |spans| spans.ours,
-            Side::Theirs => |spans| spans.theirs,
-        };
-        match &difference.what {
-            What::Changed { old, new } => is_inside(&old.place, |spans| spans.base) || is_inside(&new.place, own),
-            What::Added(new) => is_inside(&new.place, own),
-            What::Removed(old) | What::Moved { value: old, .. } => is_inside(&old.place, |spans| spans.base),
-        }
-    };
-    let name = |difference: &Difference| {
-        let number = difference.document.map(|number| format!("document {}", number + 1));
-        let title = difference
-            .document_name
-            .as_ref()
-            .map(|name| format!(" ({})", visible(name)));
-        let document = number.map(|number| number + &title.unwrap_or_default());
-        match (document, difference.shown_path.as_str()) {
-            (None, "") => "the whole file".to_string(),
-            (None, path) => path.to_string(),
-            (Some(document), "") => document,
-            (Some(document), path) => format!("{document}, {path}"),
-        }
-    };
-    let mut list: Vec<MergedChange> = Vec::new();
-    let mut known: HashMap<String, Vec<usize>> = HashMap::new();
-    for difference in &ours.differences {
-        let is_undecided = is_in_conflict(difference, Side::Ours);
-        let path = name(difference);
-        known.entry(path.clone()).or_default().push(list.len());
-        list.push(MergedChange {
-            origin: if is_undecided {
-                Origin::Undecided
-            } else {
-                Origin::One(Side::Ours)
-            },
-            path,
-            ours: Some(difference.what.clone()),
-            theirs: None,
-        });
+/// The path as a person should see it.
+fn path(difference: &Difference) -> String {
+    let number = difference.document.map(|number| format!("document {}", number + 1));
+    let title = difference.document_name.as_ref();
+    let title = title.map(|name| format!(" ({})", visible(name)));
+    let document = number.map(|number| number + &title.unwrap_or_default());
+    match (document, difference.shown_path.as_str()) {
+        (None, "") => "the whole file".to_string(),
+        (None, path) => path.to_string(),
+        (Some(document), "") => document,
+        (Some(document), path) => format!("{document}, {path}"),
     }
-    for difference in &theirs.differences {
-        let is_undecided = is_in_conflict(difference, Side::Theirs);
-        let path = name(difference);
-        let partner = known.get(&path).into_iter().flatten().copied().find(|place| {
-            let Some(change) = list.get(*place) else { return false };
-            let is_same = change
-                .ours
-                .as_ref()
-                .is_some_and(|ours| is_same_change(ours, &difference.what));
-            change.theirs.is_none() && (is_same || is_undecided && change.origin == Origin::Undecided)
-        });
-        if let Some(change) = partner.and_then(|place| list.get_mut(place)) {
-            if change.origin != Origin::Undecided {
-                change.origin = Origin::Both;
-            }
-            change.theirs = Some(difference.what.clone());
-            continue;
-        }
-        list.push(MergedChange {
-            origin: if is_undecided {
-                Origin::Undecided
-            } else {
-                Origin::One(Side::Theirs)
-            },
-            path,
-            ours: None,
-            theirs: Some(difference.what.clone()),
-        });
-    }
-    Some(Changes {
-        list,
-        is_complete: ours.is_complete && theirs.is_complete,
-    })
 }
 
-/// True if both sides did the same. Only the places in their own files can be different.
-fn is_same_change(ours: &What, theirs: &What) -> bool {
-    match (ours, theirs) {
-        (What::Changed { new: one, .. }, What::Changed { new: two, .. }) | (What::Added(one), What::Added(two)) => {
-            one.text == two.text
+/// A change without the numbers of the items, which are other ones in each file.
+type Mark = (String, &'static str, String);
+
+fn mark(difference: &Difference) -> Mark {
+    let mut path = String::new();
+    let mut is_number = false;
+    for character in difference.shown_path.chars() {
+        is_number &= character.is_ascii_digit();
+        if !is_number {
+            path.push(character);
         }
-        (What::Removed(_), What::Removed(_)) => true,
-        (What::Moved { to: one, .. }, What::Moved { to: two, .. }) => one == two,
-        _ => false,
+        is_number |= character == '[';
     }
+    let (kind, value) = match &difference.what {
+        What::Changed { new, .. } => ("changed", new),
+        What::Added(new) => ("added", new),
+        What::Removed(old) => ("removed", old),
+        What::Moved { value, .. } => ("moved", value),
+    };
+    (path, kind, value.text.clone())
+}
+
+/// How often each change is in a report.
+fn marks(report: &Report) -> HashMap<Mark, usize> {
+    let mut marks = HashMap::new();
+    for difference in &report.differences {
+        *marks.entry(mark(difference)).or_insert(0) += 1;
+    }
+    marks
+}
+
+/// Works out the list. `None` if the data of one of the files cannot be read, as in a template. The results are those with
+/// all conflicts decided for ours and for theirs.
+pub(super) fn changes(texts: &Three<String>, results: &[String; 2]) -> Option<Changes> {
+    let trees = texts.as_ref().map(|text| parse(text));
+    let data = trees.as_ref().map(|tree| Data::read(tree).ok()).all()?;
+    let results = results.each_ref().map(|text| parse(text));
+    let [for_ours, for_theirs] = results.each_ref().map(|tree| Data::read(tree).ok());
+    let (for_ours, for_theirs) = (for_ours?, for_theirs?);
+    let (from_theirs, from_ours) = (compare(&data.ours, &for_ours), compare(&data.theirs, &for_theirs));
+    let undecided = compare(&for_ours, &for_theirs);
+    let sides = [&data.ours, &data.theirs].map(|side| compare(&data.base, side));
+    let result = compare(&data.base, &for_ours);
+    let mut list = Vec::new();
+    let mut add = |difference: &Difference, origin: Origin| {
+        list.push(MergedChange {
+            origin,
+            path: path(difference),
+            what: difference.what.clone(),
+        });
+    };
+    let mut ours = marks(&from_ours);
+    for difference in &from_theirs.differences {
+        // a value that is new for both files
+        let is_together = ours.get_mut(&mark(difference)).filter(|number| **number > 0);
+        let origin = if is_together.map(|number| *number -= 1).is_some() {
+            Origin::Together
+        } else {
+            Origin::One(Side::Theirs)
+        };
+        add(difference, origin);
+    }
+    for difference in &from_ours.differences {
+        // the others are in the list already
+        if let Some(number) = ours.get_mut(&mark(difference)).filter(|number| **number > 0) {
+            *number -= 1;
+            add(difference, Origin::One(Side::Ours));
+        }
+    }
+    let [mut one, mut two] = sides.each_ref().map(marks);
+    for difference in &result.differences {
+        let mark = mark(difference);
+        let numbers = [&mut one, &mut two].map(|marks| marks.get_mut(&mark).filter(|number| **number > 0));
+        if let [Some(one), Some(two)] = numbers {
+            *one -= 1;
+            *two -= 1;
+            add(difference, Origin::Both);
+        }
+    }
+    for difference in &undecided.differences {
+        add(difference, Origin::Undecided);
+    }
+    let reports = [&from_theirs, &from_ours, &undecided, &result];
+    Some(Changes {
+        list,
+        is_complete: reports.into_iter().chain(&sides).all(|report| report.is_complete),
+    })
 }
 
 #[cfg(test)]
@@ -154,6 +156,7 @@ mod tests {
             Origin::One(Side::Ours) => "ours",
             Origin::One(Side::Theirs) => "theirs",
             Origin::Both => "both",
+            Origin::Together => "together",
             Origin::Undecided => "undecided",
         };
         let line = |change: &super::MergedChange| format!("{}: {}", change.path, show(change.origin));
@@ -168,11 +171,11 @@ mod tests {
         assert_eq!(
             list(base, ours, theirs),
             [
+                "port: theirs",
+                "new: theirs",
                 "tag: ours",
                 "same: both",
-                "memory: undecided",
-                "port: theirs",
-                "new: theirs"
+                "memory: undecided"
             ]
         );
     }
@@ -182,7 +185,7 @@ mod tests {
         let base = "a:\n  b: 1\n  c: 2\nd: 1\n";
         assert_eq!(
             list(base, "a:\n  c: 2\nd: 1\n", "a:\n  b: 3\n  c: 2\nd: 2\n"),
-            ["a.b: undecided", "d: theirs"]
+            ["d: theirs", "a.b: undecided"]
         );
     }
 
@@ -191,7 +194,7 @@ mod tests {
         let base = "a:\n  - x\n  - y\n  - z\n";
         let ours = base.replace("  - x\n", "  - x\n  - n\n");
         let theirs = base.replace("  - z\n", "  - m\n  - z\n");
-        assert_eq!(list(base, &ours, &theirs), ["a[1]: ours", "a[2]: theirs"]);
+        assert_eq!(list(base, &ours, &theirs), ["a[3]: theirs", "a[1]: ours"]);
     }
 
     #[test]

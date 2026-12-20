@@ -78,8 +78,7 @@ impl Weaver<'_, '_> {
     /// Merges three whole texts.
     pub(super) fn whole(&self, writer: &mut Writer) -> Result {
         let documents = self.sources.map(Document::all).all().ok_or(Unclear)?;
-        let pairs = |side: Side| pair_documents(self.sources.base, self.sources.of(side));
-        let (ours, theirs) = (pairs(Side::Ours), pairs(Side::Theirs));
+        let (ours, theirs) = pair_documents(self.sources);
         for step in steps(documents.as_ref().map(Vec::len), &ours, &theirs) {
             let gap = match step {
                 Step::Same(place) => {
