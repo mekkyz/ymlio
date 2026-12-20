@@ -103,7 +103,7 @@ pub(crate) fn is_known_name(name: &str) -> bool {
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     let shown = on_one_line(name);
-    if Path::new(name).is_dir() {
+    if fence::is_open(Path::new(name)) && Path::new(name).is_dir() {
         let paths = format!(
             "name a file in it, or list the values of all files with {}",
             format_args!("{PROGRAM} paths {}", shell_word(name))

@@ -451,7 +451,7 @@ impl<'call> Search<'call> {
     }
 
     fn is_folder(&mut self, place: &str) -> bool {
-        match fs::metadata(place) {
+        match fence::check(Path::new(place)).and_then(|()| fs::metadata(place)) {
             Ok(found) => found.is_dir(),
             Err(error) => {
                 if !is_missing(&error) {

@@ -464,6 +464,28 @@ fn nothing_outside_of_the_folder_is_there() {
             app.call(tool, &arguments).fails("outside of the folder");
         }
     }
+    // a pattern does not tell either if something is there
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../none", place.path("in/upper")).unwrap();
+        std::fs::create_dir(place.path("in/[x]")).unwrap();
+        for start in ["*/../..", "u*", "u*/in/..", "[x]/../..", "?p/in/.."] {
+            let mut said = ["out", "none"].map(|name| {
+                let called = app.call("find", &format!(r#"{{"file":"{start}/{name}.yml"}}"#));
+                called.all().replace(&format!("{name}.yml"), "x.yml")
+            });
+            assert_eq!(said[0], said[1], "{start}");
+            assert!(said[0].contains("outside of the folder"), "{said:?}");
+            said = ["p", "pper"].map(|end| {
+                let called = app.call("find", &format!(r#"{{"file":"u*{end}/x.yml"}}"#));
+                called
+                    .all()
+                    .replace(&format!("u{end}"), "u")
+                    .replace(&format!("u*{end}"), "u")
+            });
+            assert_eq!(said[0], said[1]);
+        }
+    }
     // git runs what stands there
     app.call("change", &set(".git/config", "core.bare", "true"))
         .fails("the folder .git");
