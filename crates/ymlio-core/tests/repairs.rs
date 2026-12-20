@@ -118,11 +118,18 @@ fn places_do_not_move_with_the_repairs_before_them() {
     );
 }
 
+/// The chart of Harbor is right, and with such a repair a label was lost.
 #[test]
-fn templates_are_repaired_as_templates() {
-    let text = "spec:\n  name: {{ .Values.name }}\n  {{- if .Values.port }}\n  port {{ .Values.port }}\n  {{- end }}\n  type: \"web\n";
-    for repair in parse(text).repairs() {
-        assert!(parse(&repair.text).problems().is_empty());
-        assert!(repair.text.contains("{{- if .Values.port }}") && repair.text.contains("{{- end }}"));
+fn a_template_gets_no_repair() {
+    for text in [
+        "spec:\n  name: {{ .Values.name }}\n  {{- if .Values.port }}\n  port {{ .Values.port }}\n  {{- end }}\n  type: \"web\n",
+        "c:\n{{- range .Values.x }}\n      - a: 1\n{{ toYaml . | indent 8 }}\n          b: 1\n{{- end }}\n",
+        "a: 1\n<% if ENV['X'] %>\n  b: 2\n<% end %>\n",
+    ] {
+        let tree = parse(text);
+        assert!(tree.needs_to_run() && tree.repairs().is_empty(), "{text}");
     }
+    // quoted braces are normal in Ansible
+    let playbook = parse("name: \"{{ user }}\"\nimage: \"nginx\nport: 80\n");
+    assert!(!playbook.needs_to_run() && !playbook.repairs().is_empty());
 }

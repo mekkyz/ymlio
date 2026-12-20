@@ -88,6 +88,32 @@ copy: *more
 ";
 
 #[test]
+fn maps_say_how_many_keys_programs_find() {
+    let text = "base: &base\n  restart: x\n  environment: {A: 1}\nmore: &more {<<: *base, port: 1}\nweb:\n  <<: [*more, *base]\n  \
+                image: x\n  environment: {B: 1}\nplay: {{ image }}\n";
+    for (path, expected) in [
+        ("base", vec!["every program: a map with 2 keys"]),
+        (
+            "web",
+            vec!["every program: a map with 4 keys, 2 of them through << in line 6"],
+        ),
+        (
+            "play",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): an error, because the key of this map is a map",
+                "YAML 1.2 (npm yaml): a map in a map",
+                "Write \"{{ image }}\" in quotes.",
+            ],
+        ),
+    ] {
+        let said = lines(text, path);
+        for line in &expected {
+            assert!(said.iter().any(|said| said.trim() == *line), "{path}: {said:?}");
+        }
+    }
+}
+
+#[test]
 fn the_way_of_a_value_has_lines() {
     assert_eq!(
         lines(SHARED, "web.debug"),

@@ -113,6 +113,20 @@ fn traps_are_found() {
             &["1:5 rounded-number", "2:9 rounded-number"],
         ),
         (
+            "image: {{ image }}\nl:\n  - {{ no }}\n  - no\n",
+            &["1:8 template-braces", "3:5 template-braces", "4:5 boolean-word"],
+        ),
+        (
+            "target-version: 3.10\nminVersion: 1.20\nimage_tag: 0.10\ntarget: 3.10\nl: [22.04, 22.10]\n",
+            &[
+                "1:17 lost-zero",
+                "2:13 lost-zero",
+                "3:12 lost-zero",
+                "4:9 lost-zero",
+                "5:12 lost-zero",
+            ],
+        ),
+        (
             "color: #fff\nlist:\n  - #A0B1C2 \n",
             &["1:8 lost-color", "3:5 lost-color"],
         ),
@@ -134,6 +148,11 @@ fn what_is_fine_gives_no_alarm() {
         "price: 2.50\ncpus: 1.50\ntimeout: 10.0\nratio: 0.50\nmaxWeight: 3.10\nCPU_LIMIT: 1.50\n",
         "a: 1.0\nb: 0.10\nc: 1.250\nd: 3.14150\ne: 10.00\nf: -1.10\ng: 1.1\nh: 1.101\n",
         "conversion: 2.0\n",
+        "target: 99.90\nsla: 99.50\nrelease_delay: 0.50\ntag_ratio: 0.20\nexamples: [99.99, 150.50]\n",
+        // shown in the same way by every program
+        "maximum: 9223372036854775000\n",
+        // a space around a colon, a hyphen without a line break behind it, and a sign that joins letters
+        "oc: Mastodon\u{202f}:\u{202f}consignas\nfi: tai -\u{2060}varoitukseen\nml: \u{d28}\u{d4d}\u{200d}\n",
         "version: 3\na: 10\nb: 0\nc: 100\n",
         "mode: 0644\ndefaultMode: 0400\numask: 022\nfile_permissions: 0755\nmode2: {mode: 04755}\n",
         "a: 0.5\nb: 0\nc: -0.25\n",
@@ -168,7 +187,7 @@ fn what_is_fine_gives_no_alarm() {
         "!!set {a, b}\n",
         "id: 9007199254740992\nlarge: 12345678901234567168\n",
         "a: #TODO\nb: # fff\nc: x#fff\nd: x #fff\ne: #fffff\nf: #fff\n  g: 1\n",
-        "if: ${{ github.ref }}\na: {{ x }}\n",
+        "if: ${{ github.ref }}\na: \"{{ x }}\"\n",
     ] {
         assert_eq!(places(&findings(text)), [""; 0], "{text:?}");
     }
@@ -182,10 +201,7 @@ fn hidden_characters_are_found_where_they_do_harm() {
         ("a: |\n  one\n  t\u{2060}wo\n", &["3:4 invisible-character"]),
         ("a: | # \u{200b}\n  one\n", &[]),
         ("a: 'x' \nb: \"\u{200d}x\"\n", &["2:5 invisible-character"]),
-        (
-            "a: 1\n\u{a0}\u{a0}b: 2\n",
-            &["2:1 invisible-character", "2:2 invisible-character"],
-        ),
+        ("a: 1\n\u{a0}\u{a0}b: 2\n", &["2:1 invisible-character"]),
         ("a\u{a0}b: 1\n", &["1:2 invisible-character"]),
         ("a: b\u{a0}\n", &["1:5 invisible-character"]),
         ("a: b \u{a0}c\n", &["1:6 invisible-character"]),
@@ -209,6 +225,15 @@ fn hidden_characters_are_found_where_they_do_harm() {
         ("\u{feff}a: \u{200b}x\n", &["1:4 invisible-character"]),
         ("a: 1\nb: ä\x07\n", &["2:5 invisible-character"]),
     ]);
+    // one finding for each value and character
+    let many = findings("a: 'x\u{200b}y\u{200b}\u{2060}\u{200b}'\nb: x\u{200b}\n");
+    let expected = [
+        "1:6 invisible-character",
+        "1:9 invisible-character",
+        "2:5 invisible-character",
+    ];
+    assert_eq!(places(&many), expected);
+    assert!(many[0].message.ends_with("It is there 3 times.") && !many[1].message.contains("times"));
     let broken = findings("x: 1\ny:\u{a0}b\n");
     assert!(places(&broken).contains(&"2:3 invisible-character".to_string()));
     assert!(
@@ -373,6 +398,9 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     assert_eq!(template("{{ if x }}\na: 1\n{{ end }}\nb: c: d\n"), Some(2));
     assert_eq!(template("{% if x %}\na: 1\n{% endif %}\n"), Some(1));
     assert_eq!(template("a: {{ x }}\nb: \"{{ y }}\"\n"), None);
+    assert_eq!(template("a: 1\nb: {{ .Values.x }}\n"), Some(2));
+    assert_eq!(template("a: 1\n<% if ENV['X'] %>\n  b: 2\n<% end %>\n"), Some(2));
+    assert_eq!(template("a: <%= ENV['X'] %>\nb: \"{{ .x }}\"\n"), None);
     assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
     assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
     // a program that shows a template can still ask for what is sure
@@ -483,6 +511,7 @@ fn every_rule_has_a_name_and_finds_something() {
     let text = "a: [no, 1.10, 010, 12:30:00, *x, \"a\u{200b}b\", 1e3, 12345678901234567891]\na: 1\nc: #fff\n";
     let mut rules: Vec<_> = findings(text).iter().map(|finding| finding.rule).collect();
     rules.extend(findings("a: b: c\n").iter().map(|finding| finding.rule));
+    rules.extend(findings("a: {{ b }}\n").iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");
         assert_eq!(rule.name().parse::<Rule>().unwrap(), rule);
@@ -511,9 +540,10 @@ fn one_very_long_line_takes_no_longer_than_many_short_ones() {
     let start = std::time::Instant::now();
     assert_eq!(findings(&format!("[{}]", "no, ".repeat(100_000))).len(), 100_000);
     assert_eq!(
-        findings(&format!("a: {}\n", "x\u{200b}".repeat(100_000))).len(),
+        findings(&format!("a: [{}]\n", "x\u{200b}, ".repeat(100_000))).len(),
         100_000
     );
+    assert_eq!(findings(&format!("a: {}\n", "x\u{200b}".repeat(100_000))).len(), 1);
     assert_eq!(
         findings(&format!("{}a: no\n", "# ymlio: ignore lost-zero\n".repeat(100_000))).len(),
         1

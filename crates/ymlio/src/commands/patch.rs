@@ -49,7 +49,9 @@ fn run(call: &Call) -> Result<Answer> {
     let source = Source::read(call, &name)?;
     let patch = Source::read(call, &patch)?;
     let tree = source.tree()?;
-    let (document, _) = choice.one(call, &source, &tree, &Wanted::path("")?)?;
+    // a broken patch is explained as every other file
+    drop(patch.tree()?);
+    let (document, _) = choice.one(call, &source, &tree, &Wanted::path(call, "")?)?;
     let mut editor = Editor::new(&tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
     let changed = editor
         .patch(document, &patch.text)

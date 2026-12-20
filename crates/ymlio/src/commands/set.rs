@@ -92,7 +92,7 @@ fn run(call: &Call) -> Result<Answer> {
             return Err(Failure::wrong_use(format!("there is no VALUE for the path {path}"))
                 .tip("set takes pairs: ymlio set FILE PATH VALUE PATH VALUE"));
         };
-        let wanted = Wanted::path(path)?;
+        let wanted = Wanted::path(call, path)?;
         steps.push(Work::Set {
             wanted,
             value: value.clone(),

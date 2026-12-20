@@ -225,7 +225,7 @@ fn no_copy_of_a_password_stays_behind() {
     place.run(&["split", "broken.yml", "-o", "out"]).expect(2, "", &[]);
     place
         .run(&["edit", "a.yml", "password"])
-        .expect(2, "", &["the editor false"]);
+        .expect(2, "", &["the editor \"false\""]);
     let names = [
         "a.yml",
         "all.yml",

@@ -75,7 +75,12 @@ impl Call {
     }
 
     pub(crate) fn did_you_mean(&self, wrong: &str, right: &str) -> String {
-        format!("did you mean {}", self.corrected(wrong, right))
+        let command = self.corrected(wrong, right);
+        if command == self.corrected("", "") {
+            // the wrong word is only a part of one that was typed
+            return format!("did you mean {}", shell_word(right));
+        }
+        format!("did you mean {command}")
     }
 
     /// The whole command with a flag in front of one of its words.

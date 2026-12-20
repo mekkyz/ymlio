@@ -16,6 +16,7 @@ mod window;
 
 use crate::parser::{Options, parse_with};
 use crate::problem::Problem;
+use crate::template::{first_ruby_action, has_lines_with_actions};
 use crate::tree::{Document, Token, TokenKind, Tree};
 use attempt::{Attempt, Attempts};
 use page::Page;
@@ -49,8 +50,16 @@ impl Tree<'_> {
         foreign::looks_like(&Page::new(self))
     }
 
+    /// True for a template with a mistake. Only the program that runs it can say whether its text is right.
+    pub fn needs_to_run(&self) -> bool {
+        let text = self.text();
+        !self.problems().is_empty()
+            && (self.is_template() || has_lines_with_actions(text) || first_ruby_action(text).is_some())
+    }
+
     /// At most three repairs of a text with a mistake, the best one first. Empty if the text has no mistake, if no small
-    /// change helps, if the text is larger than [`LARGEST_FOR_REPAIRS`], or if it looks like something else than YAML.
+    /// change helps, if the text is larger than [`LARGEST_FOR_REPAIRS`], or if it looks like a template or something else
+    /// than YAML.
     ///
     /// ```
     /// let tree = ymlio_core::parse("name: \"web\nport: 80\n");
@@ -60,7 +69,7 @@ impl Tree<'_> {
     /// ```
     pub fn repairs(&self) -> Vec<Repair> {
         let is_small = self.text().len() <= LARGEST_FOR_REPAIRS;
-        if self.problems().is_empty() || !is_small || self.looks_like().is_some() {
+        if self.problems().is_empty() || !is_small || self.needs_to_run() || self.looks_like().is_some() {
             return Vec::new();
         }
         Search::new(self.text()).run()

@@ -132,6 +132,16 @@ pub(crate) fn say_note(text: impl AsRef<str>) {
     ));
 }
 
+/// What helps, in the same form as below an error.
+pub(crate) fn say_tip(text: impl AsRef<str>) {
+    let ink = Ink::for_messages();
+    say_line(&format!(
+        "  {} {}",
+        ink.paint(Colour::Green, "tip:"),
+        visible(text.as_ref())
+    ));
+}
+
 /// Notes about a file, each with its line and with the flag that gives the other result.
 pub(crate) fn say_notes<'note>(name: &str, notes: impl IntoIterator<Item = &'note Note>) {
     for note in notes {
