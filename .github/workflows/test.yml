@@ -39,7 +39,7 @@ jobs:
           path: target/yaml-test-suite
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --no-fail-fast
         env:
           YAML_TEST_SUITE: ${{ github.workspace }}/target/yaml-test-suite/src
 
