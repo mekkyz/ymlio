@@ -2688,6 +2688,24 @@ fn a_file_renamed_and_changed_on_a_branch_had_the_value_on_the_main_line() {
     let report = ask(&repository, "new.yml", "limit");
     assert_eq!(lines(&report), ["Bob removed limit: 5", "Alice added limit: 5"]);
     assert_eq!(report.notes, [""; 0]);
+    // the side removes it under the new name, the main line has it under the old one until the merge
+    let removed_later = Repository::new("removed-after-the-rename");
+    removed_later.commit("Alice", "first", &[("old.yml", &with_limit)]);
+    removed_later.git(&["switch", "-qc", "side"]);
+    removed_later.delete("old.yml");
+    removed_later.commit("Carol", "other name", &[("new.yml", &with_limit)]);
+    removed_later.commit("Dave", "no limit, other values", &[("new.yml", &text("2"))]);
+    removed_later.git(&["switch", "-q", "main"]);
+    removed_later.commit("Erin", "something else", &[("x", "x")]);
+    removed_later.merge("Frank", "merge", "side", &[]);
+    let report = ask(&removed_later, "new.yml", "limit");
+    let expected = [
+        "Dave removed limit: 5",
+        "Carol renamed  from old.yml (7 of 7)",
+        "Alice added limit: 5",
+    ];
+    assert_eq!(lines(&report), expected);
+    assert_eq!(report.notes, [""; 0]);
     // a value that is only on the branch is still called so, also under the older name
     repository.git(&["switch", "-qc", "second", "main~1"]);
     repository.commit("Grace", "only here", &[("old.yml", &format!("{}only: 1\n", text("1")))]);
