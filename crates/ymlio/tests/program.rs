@@ -256,7 +256,7 @@ fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
             .map(|line| line.split('\t').next().unwrap_or_default().to_string())
             .collect()
     };
-    assert_eq!(values(&["com"]), ["combine", "completion"]);
+    assert_eq!(values(&["com"]), ["combine", "completion", "compose.yml"]);
     assert_eq!(
         values(&["get", "compose.yml", "services.w"]),
         [

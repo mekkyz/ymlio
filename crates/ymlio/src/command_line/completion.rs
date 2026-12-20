@@ -5,13 +5,14 @@ use crate::failure::{Answer, Failure, Result};
 use crate::input::decode;
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::Named;
+use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
-use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, complete};
+use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, complete};
 use clap_complete::env::Shells;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Step, Tree, parse};
+use ymlio_core::{Address, Kind, NodeId, Step, Tree, is_yaml_name, parse};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -37,13 +38,28 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
     }
     let line = arguments.iter().skip_while(|word| *word != "--").skip(2);
     let _ = WORDS.set(line.cloned().collect());
-    let shell = CompleteEnv::with_factory(command)
+    let shell = CompleteEnv::with_factory(command_with_file)
         .var(VARIABLE)
         .bin("ymlio")
         .completer("ymlio");
     let folder = std::env::current_dir().ok();
     let words = std::iter::once("ymlio").chain(arguments.iter().map(String::as_str));
     shell.try_complete(words, folder.as_deref()).unwrap_or(true)
+}
+
+/// All commands, and what else can stand behind `ymlio`: a file, with the flags of the view.
+fn command_with_file() -> clap::Command {
+    let is_wanted = |place: &std::path::Path| place.to_str().is_some_and(is_yaml_name);
+    let flag = |name: &'static str, help: &'static str| Arg::new(name).long(name).help(help);
+    command()
+        .arg(
+            Arg::new("file")
+                .add(ArgValueCompleter::new(PathCompleter::file().filter(is_wanted)))
+                .help("A YAML file to look around in"),
+        )
+        .arg(flag("plain", "Questions and answers line by line").action(ArgAction::SetTrue))
+        .arg(flag("no-mouse", "Leave the mouse to the terminal").action(ArgAction::SetTrue))
+        .arg(flag("theme", "The colours").value_parser(["dark", "light", "terminal"]))
 }
 
 /// One line for each word, then a line that the old scripts need.
@@ -53,7 +69,7 @@ fn answer_old_script(words: &[String]) {
         .collect();
     let last = line.len() - 1;
     let folder = std::env::current_dir().ok();
-    let found = complete(&mut command(), line, last, folder.as_deref()).unwrap_or_default();
+    let found = complete(&mut command_with_file(), line, last, folder.as_deref()).unwrap_or_default();
     let mut text = String::new();
     for candidate in &found {
         let help = candidate.get_help().map(ToString::to_string).unwrap_or_default();
