@@ -11,5 +11,8 @@ publish.workspace = true
 keywords = ["yaml", "split", "combine", "cli"]
 categories = ["command-line-utilities"]
 
+[dependencies]
+ymlio-core.workspace = true
+
 [lints]
 workspace = true

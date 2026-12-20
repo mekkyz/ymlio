@@ -1,0 +1,436 @@
+//! The value and the tag of a node, worked out from its place in the text.
+
+use crate::reader::{Reading, read};
+use crate::text::break_length;
+use crate::tree::{Kind, NodeId, Style, TagPrefix, Tree};
+use std::borrow::Cow;
+
+const BLANKS: [char; 2] = [' ', '\t'];
+
+impl Tree<'_> {
+    /// The text of a single value after folding and escapes, or the name of an alias. Empty for a map or a list.
+    pub fn value(&self, id: NodeId) -> Cow<'_, str> {
+        let node = self.node(id);
+        let raw = self.raw(node.span);
+        match node.style {
+            _ if node.kind == Kind::Alias => Cow::Borrowed(self.alias(id)),
+            Style::Plain => fold(raw),
+            Style::Single => match fold(between_quotes(raw)) {
+                folded if folded.contains("''") => Cow::Owned(folded.replace("''", "'")),
+                folded => folded,
+            },
+            Style::Double => read_double(between_quotes(raw)),
+            Style::Literal | Style::Folded => {
+                let marks = || {
+                    raw.chars()
+                        .skip(1)
+                        .take_while(|mark| matches!(mark, '+' | '-' | '1'..='9'))
+                };
+                let ending = match marks().find(|mark| !mark.is_ascii_digit()) {
+                    Some('+') => Ending::Keep,
+                    Some(_) => Ending::Strip,
+                    None => Ending::One,
+                };
+                let body = self
+                    .text()
+                    .get(node.text_start as usize..node.span.end as usize)
+                    .unwrap_or_default();
+                Cow::Owned(read_block(
+                    body,
+                    node.indent as usize,
+                    node.style == Style::Folded,
+                    ending,
+                ))
+            }
+            Style::Block | Style::Flow | Style::Empty => Cow::Borrowed(""),
+        }
+    }
+
+    /// The tag as it is written, with the `%TAG` lines put in. `None` without a tag.
+    pub fn explicit_tag(&self, id: NodeId) -> Option<String> {
+        let node = self.node(id);
+        let document = self.documents().get(node.document as usize);
+        let prefixes = document
+            .map(|document| document.tag_prefixes.as_slice())
+            .unwrap_or_default();
+        node.tag
+            .map(|span| expand_tag(self.raw(span), prefixes).unwrap_or_default())
+    }
+
+    /// The tag as programs with YAML 1.2 read it, empty for an alias.
+    pub fn tag(&self, id: NodeId) -> Cow<'static, str> {
+        let node = self.node(id);
+        if let Some(tag) = self.explicit_tag(id).filter(|tag| tag != "!") {
+            return Cow::Owned(tag);
+        }
+        Cow::Borrowed(match node.kind {
+            Kind::Map => "tag:yaml.org,2002:map",
+            Kind::List => "tag:yaml.org,2002:seq",
+            Kind::Alias => "",
+            Kind::Scalar => self.reading(id).yaml12.tag(),
+        })
+    }
+
+    /// What programs make of a single value. Everything in quotes or with a tag is the text itself here.
+    pub fn reading(&self, id: NodeId) -> Reading {
+        if self.node(id).is_plain() {
+            read(&self.value(id))
+        } else {
+            Reading::TEXT
+        }
+    }
+}
+
+fn between_quotes(raw: &str) -> &str {
+    raw.get(1..raw.len().saturating_sub(1)).unwrap_or_default()
+}
+
+/// Puts the prefix in place of its short form. `None` if the prefix is not known.
+pub(crate) fn expand_tag(raw: &str, prefixes: &[TagPrefix]) -> Option<String> {
+    if let Some(rest) = raw.strip_prefix("!<") {
+        return Some(rest.strip_suffix('>').unwrap_or(rest).to_string());
+    }
+    let (handle, suffix) = raw.split_at_checked(handle_length(raw))?;
+    if suffix.is_empty() {
+        return (handle == "!").then(|| "!".to_string());
+    }
+    let prefix = match prefixes.iter().rev().find(|prefix| prefix.handle == handle) {
+        Some(found) => found.prefix.as_str(),
+        None if handle == "!" => "!",
+        None if handle == "!!" => "tag:yaml.org,2002:",
+        None => return None,
+    };
+    Some(format!("{prefix}{}", unescape_percent(suffix)))
+}
+
+/// The length of `!`, `!!` or `!name!` at the start of a tag.
+pub(crate) fn handle_length(raw: &str) -> usize {
+    raw.get(1..)
+        .and_then(|rest| rest.find('!'))
+        .map_or(1, |place| place + 2)
+}
+
+fn unescape_percent(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((first, after)) = rest.split_first() {
+        let escaped = after
+            .split_at_checked(2)
+            .filter(|_| *first == b'%')
+            .and_then(|(digits, after)| {
+                let digits = std::str::from_utf8(digits).ok()?;
+                Some((u8::from_str_radix(digits, 16).ok()?, after))
+            });
+        let (byte, after) = escaped.unwrap_or((*first, after));
+        bytes.push(byte);
+        rest = after;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Joins the lines of a plain or single quoted text.
+fn fold(raw: &str) -> Cow<'_, str> {
+    if !raw.contains(['\n', '\r']) {
+        return Cow::Borrowed(raw);
+    }
+    let mut folded = String::with_capacity(raw.len());
+    let mut lines = raw
+        .split('\n')
+        .flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))
+        .peekable();
+    folded.push_str(lines.next().unwrap_or_default().trim_end_matches(BLANKS));
+    let mut breaks = 1;
+    while let Some(line) = lines.next() {
+        let is_last = lines.peek().is_none();
+        let line = line.trim_start_matches(BLANKS);
+        if line.is_empty() && !is_last {
+            breaks += 1;
+            continue;
+        }
+        push_breaks(&mut folded, breaks);
+        folded.push_str(if is_last { line } else { line.trim_end_matches(BLANKS) });
+        breaks = 1;
+    }
+    Cow::Owned(folded)
+}
+
+/// One line break becomes a space, each further one stays.
+fn push_breaks(text: &mut String, breaks: usize) {
+    if breaks == 1 {
+        text.push(' ')
+    } else {
+        push_lines(text, breaks.saturating_sub(1))
+    }
+}
+
+fn push_lines(text: &mut String, count: usize) {
+    text.extend(std::iter::repeat_n('\n', count));
+}
+
+fn read_double(raw: &str) -> Cow<'_, str> {
+    if !raw.contains(['\\', '\n', '\r']) {
+        return Cow::Borrowed(raw);
+    }
+    let bytes = raw.as_bytes();
+    let mut text = String::with_capacity(raw.len());
+    let (mut at, mut copied) = (0, 0);
+    let copy = |text: &mut String, from: usize, to: usize| text.push_str(raw.get(from..to).unwrap_or_default());
+    while let Some(byte) = bytes.get(at) {
+        match byte {
+            b'\\' => {
+                let is_line_end = break_length(bytes, at + 1) > 0;
+                let character = escape(raw, at);
+                if !is_line_end && character.is_none() {
+                    // only an action of a template can hold this, its text stays as it is
+                    at += 1;
+                    continue;
+                }
+                copy(&mut text, copied, at);
+                if let Some((character, next)) = character {
+                    text.push(character);
+                    at = next;
+                } else {
+                    let (breaks, next) = skip_breaks(bytes, at + 1);
+                    push_lines(&mut text, breaks.saturating_sub(1));
+                    at = next;
+                }
+                copied = at;
+            }
+            b' ' | b'\t' => {
+                let end = skip_blanks(bytes, at);
+                if break_length(bytes, end) > 0 {
+                    copy(&mut text, copied, at);
+                    copied = end;
+                }
+                at = end;
+            }
+            b'\n' | b'\r' => {
+                copy(&mut text, copied, at);
+                let (breaks, next) = skip_breaks(bytes, at);
+                push_breaks(&mut text, breaks);
+                at = next;
+                copied = at;
+            }
+            _ => at += 1,
+        }
+    }
+    copy(&mut text, copied, bytes.len());
+    Cow::Owned(text)
+}
+
+fn skip_blanks(bytes: &[u8], mut at: usize) -> usize {
+    while matches!(bytes.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    at
+}
+
+/// Counts the line breaks from here on and skips the blanks after each.
+fn skip_breaks(bytes: &[u8], mut at: usize) -> (usize, usize) {
+    let mut breaks = 0;
+    loop {
+        let length = break_length(bytes, at);
+        if length == 0 {
+            return (breaks, at);
+        }
+        breaks += 1;
+        at = skip_blanks(bytes, at + length);
+    }
+}
+
+/// Reads the escape at a backslash and returns the place after it. `None` if YAML does not know it.
+pub(crate) fn escape(text: &str, at: usize) -> Option<(char, usize)> {
+    let bytes = text.as_bytes();
+    let character = match *bytes.get(at + 1)? {
+        b'0' => '\0',
+        b'a' => '\x07',
+        b'b' => '\x08',
+        b't' | b'\t' => '\t',
+        b'n' => '\n',
+        b'v' => '\x0B',
+        b'f' => '\x0C',
+        b'r' => '\r',
+        b'e' => '\x1B',
+        b' ' => ' ',
+        b'"' => '"',
+        b'/' => '/',
+        b'\\' => '\\',
+        b'N' => '\u{85}',
+        b'_' => '\u{A0}',
+        b'L' => '\u{2028}',
+        b'P' => '\u{2029}',
+        b'x' => return escape_number(text, at, 2),
+        b'u' => return escape_number(text, at, 4),
+        b'U' => return escape_number(text, at, 8),
+        _ => return None,
+    };
+    Some((character, at + 2))
+}
+
+fn escape_number(text: &str, at: usize, digits: usize) -> Option<(char, usize)> {
+    let read = |from: usize, count: usize| {
+        let digits = text.get(from..from + count)?;
+        digits
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+            .then(|| u32::from_str_radix(digits, 16).ok())?
+    };
+    let end = at + 2 + digits;
+    let code = read(at + 2, digits)?;
+    // two escapes as in JSON make one character
+    if (0xD800..0xDC00).contains(&code) && text.get(end..).is_some_and(|rest| rest.starts_with("\\u")) {
+        let low = read(end + 2, 4)?;
+        if (0xDC00..0xE000).contains(&low) {
+            return Some((
+                char::from_u32(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00))?,
+                end + 6,
+            ));
+        }
+    }
+    Some((char::from_u32(code)?, end))
+}
+
+/// What happens to the line breaks at the end of a block of text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ending {
+    /// One line break.
+    One,
+    /// All of them, `+`.
+    Keep,
+    /// None, `-`.
+    Strip,
+}
+
+fn read_block(body: &str, indent: usize, is_folded: bool, ending: Ending) -> String {
+    let bytes = body.as_bytes();
+    let mut text = String::with_capacity(body.len());
+    let (mut at, mut blank_lines) = (0, 0);
+    let (mut has_text, mut was_deeper, mut is_ended) = (false, false, false);
+    while at < bytes.len() {
+        let rest = bytes.get(at..).unwrap_or_default();
+        let start = at + rest.iter().take(indent).take_while(|byte| **byte == b' ').count();
+        let line = body.get(start..).unwrap_or_default();
+        let line = line
+            .get(..line.find(['\n', '\r']).unwrap_or(line.len()))
+            .unwrap_or_default();
+        let end = start + line.len();
+        let length = break_length(bytes, end);
+        if line.is_empty() {
+            // spaces at the end of the file are no line of their own below a text, the test suite wants one without a text
+            blank_lines += usize::from(length > 0 || !has_text);
+        } else {
+            let is_deeper = line.starts_with(BLANKS);
+            if !has_text {
+                push_lines(&mut text, blank_lines);
+            } else if is_folded && !was_deeper && !is_deeper {
+                push_breaks(&mut text, blank_lines + 1);
+            } else {
+                push_lines(&mut text, blank_lines + 1);
+            }
+            text.push_str(line);
+            (has_text, was_deeper, blank_lines) = (true, is_deeper, 0);
+            // a last line with nothing but blanks counts as a whole line, as the test suite wants it
+            is_ended = length > 0 || line.trim_start_matches(BLANKS).is_empty();
+        }
+        at = end + length;
+    }
+    match ending {
+        Ending::Keep => push_lines(&mut text, blank_lines + usize::from(is_ended)),
+        Ending::One if has_text && is_ended => text.push('\n'),
+        Ending::One | Ending::Strip => {}
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parse;
+
+    fn value(text: &str) -> String {
+        let tree = parse(text)
+            .valid()
+            .unwrap_or_else(|problem| panic!("{text:?}: {problem}"));
+        let root = tree.documents()[0].root.unwrap();
+        let (_, value) = tree.entries(root).next().unwrap();
+        tree.value(value).into_owned()
+    }
+
+    #[test]
+    fn plain_and_quoted_text_is_folded() {
+        assert_eq!(value("a: one  \n  two\n\n\n  three # no\n"), "one two\n\nthree");
+        assert_eq!(value("a: one\r\n  two\r\n\r\n  three"), "one two\nthree");
+        assert_eq!(value("a: 'it''s \n\n  here '"), "it's\nhere ");
+        assert_eq!(
+            value("a: \"one \\\n  two \\x41\\u00e4\\U0001F389\\ud83c\\udf89\\t\n  \\\"x\\\"\""),
+            "one two Aä🎉🎉\t \"x\""
+        );
+    }
+
+    #[test]
+    fn unknown_escapes_in_an_action_stay_as_they_are() {
+        let tree = parse("a: \"{{ x \"\\ä\" }} \\x41ö\"\n{{ end }}\n").valid().unwrap();
+        let (_, value) = tree.entries(tree.documents()[0].root.unwrap()).next().unwrap();
+        assert!(tree.is_template() && tree.node(value).has_action);
+        assert_eq!(tree.value(value), "{{ x \"\\ä\" }} Aö");
+    }
+
+    #[test]
+    fn block_text_keeps_its_lines() {
+        for (marks, expected) in [
+            ("|", "one\n  two\n\nthree\n"),
+            ("|-", "one\n  two\n\nthree"),
+            ("|+", "one\n  two\n\nthree\n\n"),
+        ] {
+            assert_eq!(
+                value(&format!(
+                    "a: {marks} # why + not -\n  one\n    two\n\n  three\n\nb: 1\n"
+                )),
+                expected
+            );
+        }
+        assert_eq!(
+            value("a: >\n  one\n  two\n\n  three\n    four\n  five\n"),
+            "one two\nthree\n  four\nfive\n"
+        );
+        assert_eq!(value("a: |2-\n    one\n   two\n"), "  one\n two");
+        assert_eq!(value("a: |\r\n  one\r\n  two\r\n"), "one\ntwo\n");
+    }
+
+    #[test]
+    fn block_text_at_the_end_of_a_file() {
+        assert_eq!(value("a: |\n  one"), "one", "no line break is made up");
+        assert_eq!(value("a: |+\n  one"), "one");
+        assert_eq!(value("a: |+\n  one\n\n\n"), "one\n\n\n");
+        assert_eq!(value("a: |\n  one\n \n"), "one\n");
+        assert_eq!(value("a: |"), "");
+    }
+
+    #[test]
+    fn tags_are_written_out_and_worked_out() {
+        let text = "%TAG !e! tag:example.com,2000:\n---\n[!e!a%21 x, !!str 1, !own 1, ! 1, 1, on, '1', ~, !<tag:x> y, {}, []]\n";
+        let tree = parse(text).valid().unwrap();
+        let tags: Vec<_> = tree
+            .children(tree.documents()[0].root.unwrap())
+            .map(|id| tree.tag(id))
+            .collect();
+        let expected = [
+            "tag:example.com,2000:a!",
+            ":str",
+            "!own",
+            ":str",
+            ":int",
+            ":str",
+            ":str",
+            ":null",
+            "tag:x",
+            ":map",
+            ":seq",
+        ];
+        assert_eq!(
+            tags,
+            expected.map(|tag| tag
+                .strip_prefix(':')
+                .map_or(tag.into(), |name| format!("tag:yaml.org,2002:{name}")))
+        );
+    }
+}
