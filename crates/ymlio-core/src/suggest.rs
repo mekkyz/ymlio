@@ -73,14 +73,15 @@ fn distance(one: &[char], two: &[char], most: usize) -> Option<usize> {
 /// # Ok::<(), ymlio_core::Problem>(())
 /// ```
 pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
-    let (Some(first), false) = (wrong.steps().first(), tree.find(document, wrong).is_ok()) else {
+    let root = tree.documents().get(document).and_then(|document| document.root);
+    let (Some(first), Some(root), Err(_)) = (wrong.steps().first(), root, tree.find(document, wrong)) else {
         return Vec::new();
     };
     let mut found = Vec::new();
     if tree.find(document, &Path::from_iter([first.clone()])).is_err() {
-        found = deeper(tree, document, wrong);
+        found = deeper(tree, document, root, wrong);
     }
-    if let Some(path) = repair(tree, document, wrong)
+    if let Some(path) = repair(tree, root, wrong.steps()).map(Path::from_iter)
         && !found.contains(&path)
     {
         found.push(path);
@@ -101,11 +102,10 @@ fn as_pointer(path: &Path) -> Path {
     path.steps().iter().map(pointer).collect()
 }
 
-/// The same path somewhere further down, with the fewest steps first.
-fn deeper(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
+/// The same path somewhere further down: first those that need no repair, then those with the fewest steps.
+fn deeper(tree: &Tree, document: usize, root: NodeId, wrong: &Path) -> Vec<Path> {
     const MOST_TRIED: usize = 200;
-    let root = tree.documents().get(document).and_then(|document| document.root);
-    let (Some(root), Some(wanted)) = (root, wrong.steps().first().and_then(Step::as_key)) else {
+    let Some(wanted) = wrong.steps().first().and_then(Step::as_key) else {
         return Vec::new();
     };
     let maps = tree
@@ -113,16 +113,20 @@ fn deeper(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
         .filter(|id| *id != root && tree.node(*id).kind == Kind::Map);
     let entries = maps.flat_map(|map| tree.entries(map));
     let same = entries.filter(|(key, _)| tree.node(*key).kind == Kind::Scalar && tree.value(*key) == wanted);
-    let mut found: Vec<Path> = same
+    let rest = wrong.steps().get(1..).unwrap_or_default();
+    let repaired = same
         .take(MOST_TRIED)
-        .map(|(_, value)| {
-            let rest = wrong.steps().iter().skip(1).cloned();
-            path_of(tree, value).steps().iter().cloned().chain(rest).collect()
+        .filter_map(|(_, value)| Some((value, repair(tree, value, rest)?)));
+    let mut found: Vec<(bool, Path)> = repaired
+        .map(|(value, steps)| {
+            let is_changed = steps != rest;
+            let before = path_of(tree, value).steps().to_vec();
+            (is_changed, before.into_iter().chain(steps).collect())
         })
-        .filter(|path| tree.find(document, path).is_ok())
+        .filter(|(_, path)| tree.find(document, path).is_ok())
         .collect();
-    found.sort_by_key(|path| path.steps().len());
-    found
+    found.sort_by_key(|(is_changed, path)| (*is_changed, path.steps().len()));
+    found.into_iter().map(|(_, path)| path).collect()
 }
 
 /// The way from the root to a value.
@@ -140,10 +144,9 @@ fn path_of(tree: &Tree, mut id: NodeId) -> Path {
 }
 
 /// Follows the path and puts the closest key or item in place of each step that leads nowhere.
-fn repair(tree: &Tree, document: usize, wrong: &Path) -> Option<Path> {
+fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
-    let mut here = tree.documents().get(document)?.root?;
-    for (depth, step) in wrong.steps().iter().enumerate() {
+    for (depth, step) in wrong.iter().enumerate() {
         here = tree.resolve(here).ok()?;
         if let Ok(found) = tree.child(here, step) {
             steps.push(step.clone());
@@ -156,7 +159,7 @@ fn repair(tree: &Tree, document: usize, wrong: &Path) -> Option<Path> {
                 let keys = keys(tree, here);
                 Step::Key(closest(step.as_key()?, keys.iter().map(String::as_str))?.to_string())
             }
-            (Kind::List, _) => item(tree, here, wrong.steps().get(depth..)?)?,
+            (Kind::List, _) => item(tree, here, wrong.get(depth..)?)?,
             _ => return None,
         };
         here = tree.child(here, &closest).ok()?.value;
@@ -169,7 +172,7 @@ fn repair(tree: &Tree, document: usize, wrong: &Path) -> Option<Path> {
             here = found.value;
         }
     }
-    Some(steps.into_iter().collect())
+    Some(steps)
 }
 
 /// The single keys of a map and of the maps that it takes over.
@@ -268,6 +271,7 @@ mod tests {
             ("web.image", vec!["services.web.image"]),
             ("image", vec!["services.db.image", "services.web.image"]),
             ("servces.web.imgae", vec!["services.web.image"]),
+            ("web.imgae", vec!["services.web.image"]),
             ("services.web.restrat", vec!["services.web.restart"]),
             ("services.web.ports.1", vec!["services.web.ports[1]"]),
             ("spec.containers.side.env", vec!["spec.containers[1].env"]),
@@ -287,6 +291,22 @@ mod tests {
             found.sort();
             assert_eq!(found, expected, "{wrong}");
         }
+        let tree = parse("x: {y: {web: {a: 1}}}\nz: {web: {a: 1}}\nv: {web: {aa: 1}}\n");
+        let found: Vec<_> = paths(&tree, 0, &"web.a".parse().unwrap())
+            .iter()
+            .map(Path::to_string)
+            .collect();
+        assert_eq!(found, ["z.web.a", "x.y.web.a"]);
+        let tree = parse("v: {web: {images: 1}}\nx: {y: {web: {image: 1}}}\n");
+        let found: Vec<_> = paths(&tree, 0, &"web.image".parse().unwrap())
+            .iter()
+            .map(Path::to_string)
+            .collect();
+        assert_eq!(
+            found,
+            ["x.y.web.image", "v.web.images"],
+            "what needs no repair comes first"
+        );
         assert!(paths(&tree, 7, &"a".parse().unwrap()).is_empty());
     }
 }
