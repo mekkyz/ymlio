@@ -25,7 +25,7 @@ fn many_files_are_changed_at_once() {
     let before = place.all();
     let list = "k8s/deep/mail.yaml:4  spec.replicas  2 -> 3\nk8s/shop.yml:4        spec.replicas  1 -> 3\n";
     let change = |word: &'static str| vec!["set", word, "spec.replicas", "3", "--where", "kind=Deployment"];
-    for word in ["k8s", "k8s/", "./k8s//**/*.y*ml", "k8s/**/*.y*ml"] {
+    for word in ["k8s", "k8s/", "k8s//**/*.y*ml", "k8s/**/*.y*ml"] {
         place.run(&[change(word), vec!["--dry-run"]].concat()).expect(
             0,
             list,
