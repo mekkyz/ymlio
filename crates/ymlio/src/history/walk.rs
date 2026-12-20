@@ -96,6 +96,8 @@ pub(super) struct Event {
     pub(super) before: Option<Before>,
     /// Where a removed part went in the same commit.
     pub(super) after: Option<Before>,
+    /// A new name around a value that was not there. It is listed only if the value came back under another path.
+    is_hidden: bool,
 }
 
 /// The values that are followed below a place.
@@ -103,8 +105,17 @@ pub(super) struct Event {
 enum Choice {
     /// Everything, also what is gone today.
     AllBut(HashSet<PathId>),
-    /// Only these, each with its path of today.
-    Only(HashMap<PathId, PathId>),
+    /// Only these, each with its paths of today: two parts of today can come from the same old part.
+    Only(HashMap<PathId, Vec<PathId>>),
+}
+
+fn add_todays(paths: &mut HashMap<PathId, Vec<PathId>>, path: PathId, todays: Vec<PathId>) {
+    let known = paths.entry(path).or_default();
+    for today in todays {
+        if !known.contains(&today) {
+            known.push(today);
+        }
+    }
 }
 
 /// Something that is followed back through one file.
@@ -112,6 +123,8 @@ enum Choice {
 struct Strand {
     prefix: PathId,
     choice: Choice,
+    /// The parts around chosen values that may not be there, and perhaps some more.
+    around_lost: HashSet<PathId>,
     /// Only new names are wanted, because the value itself came from another side of a merge.
     is_name_only: bool,
 }
@@ -129,6 +142,8 @@ impl Strand {
         // the place where an aliased value is written tells the same change already
         let is_told = |origin: Option<PathId>| origin.is_some_and(|origin| names.contains(self.prefix, origin));
         match (difference.old, difference.new) {
+            // the entries tell this themselves, only the overview has nothing else for an empty list
+            (Some(old), Some(new)) if old.is_only_filled(new) => !self.todays(path).is_empty(),
             (Some(old), Some(new)) => !(old.origin == new.origin && is_told(old.origin)),
             (Some(entry), None) | (None, Some(entry)) => !(entry.is_merged && is_told(entry.origin)),
             (None, None) => false,
@@ -145,10 +160,15 @@ impl Strand {
     }
 
     /// Only these values of the strand.
-    fn only(&self, paths: impl Iterator<Item = PathId>) -> Strand {
-        let chosen = paths.map(|path| (path, self.today(path).unwrap_or(path)));
+    fn only(&self, paths: impl Iterator<Item = PathId>, names: &Names) -> Strand {
+        let chosen: HashMap<_, _> = paths.map(|path| (path, self.todays(path).to_vec())).collect();
+        let mut around_lost = self.around_lost.clone();
+        for path in chosen.keys() {
+            around_lost.extend(names.upwards(*path).skip(1));
+        }
         Strand {
-            choice: Choice::Only(chosen.collect()),
+            choice: Choice::Only(chosen),
+            around_lost,
             ..self.clone_empty()
         }
     }
@@ -157,14 +177,38 @@ impl Strand {
         Strand {
             prefix: self.prefix,
             choice: Choice::Only(HashMap::new()),
+            around_lost: HashSet::new(),
             is_name_only: self.is_name_only,
         }
     }
 
-    fn today(&self, path: PathId) -> Option<PathId> {
+    /// The paths of today, only in the overview.
+    fn todays(&self, path: PathId) -> &[PathId] {
         match &self.choice {
-            Choice::AllBut(_) => None,
-            Choice::Only(paths) => paths.get(&path).copied(),
+            Choice::AllBut(_) => &[],
+            Choice::Only(paths) => paths.get(&path).map_or(&[], Vec::as_slice),
+        }
+    }
+
+    /// New parts around values that are not there. Such a part may have had another name, and then the value was lost
+    /// on the way from there.
+    fn parts_around_lost(&self, new: Option<&Snapshot>, differences: &[Difference], names: &Names) -> Vec<PathId> {
+        let Some(new) = new.filter(|_| !self.is_name_only) else {
+            return Vec::new();
+        };
+        let fresh = differences.iter().filter(|one| one.old.is_none());
+        let fresh = fresh.map(|one| one.path);
+        match &self.choice {
+            Choice::AllBut(_) if new.has(self.prefix) => Vec::new(),
+            Choice::AllBut(_) => fresh.filter(|path| names.contains(*path, self.prefix)).collect(),
+            Choice::Only(paths) => {
+                let mut parts: Vec<_> = fresh.filter(|path| self.around_lost.contains(path)).collect();
+                if !parts.is_empty() {
+                    let lost: Vec<_> = paths.keys().filter(|path| !new.has(**path)).collect();
+                    parts.retain(|part| lost.iter().any(|path| names.contains(*part, **path)));
+                }
+                parts
+            }
         }
     }
 
@@ -177,9 +221,14 @@ impl Strand {
         if self.prefix != other.prefix || self.is_name_only != other.is_name_only {
             return Some(other);
         }
+        self.around_lost.extend(&other.around_lost);
         match (&mut self.choice, other.choice) {
             (Choice::AllBut(one), Choice::AllBut(two)) => one.retain(|path| two.contains(path)),
-            (Choice::Only(one), Choice::Only(two)) => one.extend(two),
+            (Choice::Only(one), Choice::Only(two)) => {
+                for (path, todays) in two {
+                    add_todays(one, path, todays);
+                }
+            }
             (Choice::AllBut(except), Choice::Only(mut paths)) => {
                 paths.retain(|path, _| !except.remove(path) && !names.contains(other.prefix, *path));
                 let rest = Strand {
@@ -216,6 +265,22 @@ struct Assumption {
     event: Event,
     new: (FileId, PathId),
     old: (FileId, PathId),
+}
+
+/// A value that was at the old place of a part and is not at the new one.
+struct Lost {
+    /// Where it would be now.
+    place: PathId,
+    file: FileId,
+    old: Rc<Snapshot>,
+    entry: Entry,
+}
+
+/// Where the new things of a commit were before.
+#[derive(Default)]
+struct Trace {
+    origins: Vec<Origin>,
+    lost: Vec<Lost>,
 }
 
 /// The commit that is looked at.
@@ -311,12 +376,13 @@ impl<'run> Walk<'run> {
     /// Follows everything at a place and below it, or only some values with their path of today.
     pub(super) fn follow(&mut self, file: FileId, commit: CommitId, prefix: PathId, only: Option<Vec<PathId>>) {
         let choice = match only {
-            Some(paths) => Choice::Only(paths.into_iter().map(|path| (path, path)).collect()),
+            Some(paths) => Choice::Only(paths.into_iter().map(|path| (path, vec![path])).collect()),
             None => Choice::AllBut(HashSet::new()),
         };
         let strand = Strand {
             prefix,
             choice,
+            around_lost: HashSet::new(),
             is_name_only: false,
         };
         self.send(file, Some(commit), strand);
@@ -474,11 +540,17 @@ impl<'run> Walk<'run> {
                 .iter()
                 .map(|differences| self.concerning(&strand, differences))
                 .collect();
-            if let Some(side) = concerning
-                .iter()
-                .position(HashSet::is_empty)
-                .and_then(|same| sides.get(same))
-            {
+            let is_same = |side: usize| concerning.get(side).is_some_and(HashSet::is_empty);
+            let has_part = |side: usize| {
+                compared.get(side).is_some_and(|differences| {
+                    let parts = strand.parts_around_lost(scene.new.as_deref(), differences, self.names);
+                    !parts.is_empty()
+                })
+            };
+            // a side without the parts around a value says nothing about it, so it is the last choice
+            let same = (0..sides.len()).find(|side| is_same(*side) && !has_part(*side));
+            let same = same.or_else(|| (0..sides.len()).find(|side| is_same(*side) && sides.len() > 1));
+            if let Some(side) = same.and_then(|same| sides.get(same)) {
                 self.send(side.file, side.commit, strand);
                 continue;
             }
@@ -601,16 +673,17 @@ impl<'run> Walk<'run> {
             Choice::AllBut(_) => old.below(strand.prefix, self.names).next().is_some(),
             Choice::Only(paths) => paths.keys().any(|path| old.has(*path)),
         };
-        if was_there && self.aim == Aim::Everything {
+        if self.aim == Aim::Everything {
             let before = Before {
                 file: side.file,
                 path: WHOLE_FILE,
                 matching,
             };
-            self.tell(Event {
+            let renamed = Event {
                 before: Some(before),
                 ..event(scene, ChangeKind::Renamed, WHOLE_FILE)
-            });
+            };
+            self.tell_if(was_there, renamed);
         }
     }
 
@@ -624,7 +697,8 @@ impl<'run> Walk<'run> {
             .copied()
             .collect();
         let added = concerning.iter().filter(|difference| difference.old.is_none());
-        let added: Vec<_> = added.map(|difference| difference.path).collect();
+        let mut added: Vec<_> = added.map(|difference| difference.path).collect();
+        added.extend(strand.parts_around_lost(scene.new.as_deref(), &compared, self.names));
         let mut origins = Vec::new();
         for parent in parents {
             let new = compared
@@ -637,8 +711,56 @@ impl<'run> Walk<'run> {
                 break;
             }
         }
-        self.tell_changes(scene, &strand, side, &concerning, &origins, parents)?;
-        self.pass_on(scene, strand, side, &concerning, origins, parents)
+        let lost = self.lost_on_the_way(scene, &strand, side, &origins);
+        let trace = Trace { origins, lost };
+        self.tell_changes(scene, &strand, side, &concerning, &trace, parents)?;
+        self.pass_on(scene, strand, side, &concerning, trace, parents)
+    }
+
+    /// Values that were at an old place and are not at the new one.
+    fn lost_on_the_way(&mut self, scene: &Scene, strand: &Strand, side: &Side, origins: &[Origin]) -> Vec<Lost> {
+        let Some(new) = scene.new.clone().filter(|_| !strand.is_name_only) else {
+            return Vec::new();
+        };
+        let mut lost = Vec::new();
+        for origin in origins.iter().filter(|origin| !origin.is_copy) {
+            let places: Vec<(PathId, PathId)> = match &strand.choice {
+                // what is gone from its own place is told anyway
+                Choice::AllBut(_)
+                    if origin.old_file == side.file && self.names.contains(strand.prefix, origin.old_path) =>
+                {
+                    Vec::new()
+                }
+                Choice::AllBut(_) => {
+                    let old: Vec<_> = origin.old.below(origin.old_path, self.names).copied().collect();
+                    let old = old.into_iter().filter(|entry| !entry.is_merged);
+                    let places = old.map(|entry| {
+                        let place = self.names.transfer(entry.path, origin.old_path, origin.path);
+                        (place, entry.path)
+                    });
+                    let places: Vec<_> = places.collect();
+                    let is_wanted = |place: PathId| self.names.contains(strand.prefix, place);
+                    places.into_iter().filter(|(place, _)| is_wanted(*place)).collect()
+                }
+                Choice::Only(paths) if strand.around_lost.contains(&origin.path) => {
+                    let inner = paths.keys().filter(|path| self.names.contains(origin.path, **path));
+                    let inner: Vec<_> = inner.copied().collect();
+                    let old_place = |path| (path, self.names.transfer(path, origin.path, origin.old_path));
+                    inner.into_iter().map(old_place).collect()
+                }
+                Choice::Only(_) => Vec::new(),
+            };
+            let gone = places.into_iter().filter(|(place, _)| !new.has(*place));
+            lost.extend(gone.filter_map(|(place, old_place)| {
+                Some(Lost {
+                    place,
+                    file: origin.old_file,
+                    old: Rc::clone(&origin.old),
+                    entry: *origin.old.get(old_place)?,
+                })
+            }));
+        }
+        lost
     }
 
     /// The texts of the values that can tell where something came from.
@@ -775,9 +897,10 @@ impl<'run> Walk<'run> {
         strand: &Strand,
         side: &Side,
         concerning: &[Difference],
-        origins: &[Origin],
+        trace: &Trace,
         parents: &[CommitId],
     ) -> Result<()> {
+        let Trace { origins, lost } = trace;
         let empty = Rc::new(Snapshot::empty());
         let new = scene.new.clone().unwrap_or_else(|| Rc::clone(&empty));
         let old = side.version.clone().unwrap_or(empty);
@@ -845,37 +968,23 @@ impl<'run> Walk<'run> {
                 shapes.insert(*path);
             }
         }
-        // what was lost on the way from the old place to the new one
-        if let Choice::AllBut(_) = strand.choice {
-            for number in &used {
-                let Some(origin) = origins.get(*number).filter(|origin| !origin.is_copy) else {
-                    continue;
-                };
-                if origin.old_file == side.file && self.names.contains(strand.prefix, origin.old_path) {
-                    continue;
-                }
-                for before in origin
-                    .old
-                    .below(origin.old_path, self.names)
-                    .copied()
-                    .collect::<Vec<_>>()
-                {
-                    let place = self.names.transfer(before.path, origin.old_path, origin.path);
-                    if self.names.contains(strand.prefix, place) && !new.has(place) && !before.is_merged {
-                        let files = removed
-                            .entry(origin.old_file)
-                            .or_insert_with(|| (Rc::clone(&origin.old), HashMap::new()));
-                        files.1.insert(before.path, before);
-                    }
-                }
-            }
+        let mut todays: HashMap<_, Vec<_>> = HashMap::new();
+        for one in lost {
+            let files = removed
+                .entry(one.file)
+                .or_insert_with(|| (Rc::clone(&one.old), HashMap::new()));
+            files.1.insert(one.entry.path, one.entry);
+            let todays = todays.entry((one.file, one.entry.path)).or_default();
+            todays.extend(strand.todays(one.place));
         }
         let is_overview = self.aim == Aim::LastChange;
-        let mut used: Vec<_> = used.into_iter().collect();
-        used.sort_unstable();
-        for origin in used.into_iter().filter_map(|number| origins.get(number)) {
-            if !is_overview {
-                self.tell_origin(scene, side.file, origin);
+        for (number, origin) in origins.iter().enumerate().filter(|_| !is_overview) {
+            let Some(event) = self.event_of(scene, side.file, origin) else {
+                continue;
+            };
+            let was_there = used.contains(&number);
+            if was_there || !origin.is_copy {
+                self.tell_if(was_there, event);
             }
         }
         if strand.is_name_only {
@@ -887,23 +996,23 @@ impl<'run> Walk<'run> {
                 self.tell_comment(scene, path, Some((&before, &snapshot)), Some((&entry, &new)));
                 continue;
             }
-            self.tell(Event {
-                today: strand.today(path),
+            let changed = Event {
                 old: Some(self.piece(&snapshot, &before)),
                 new: Some(self.piece(&new, &entry)),
                 ..event(scene, ChangeKind::Changed, path)
-            });
+            };
+            self.tell_each(strand.todays(path), changed);
         }
         for (path, entry) in tops(&added, &shapes, self.names) {
             if entry.content.shape == Shape::Comment {
                 self.tell_comment(scene, path, None, Some((&entry, &new)));
                 continue;
             }
-            self.tell(Event {
-                today: strand.today(path),
+            let added = Event {
                 new: Some(self.piece(&new, &entry)),
                 ..event(scene, ChangeKind::Added, path)
-            });
+            };
+            self.tell_each(strand.todays(path), added);
         }
         for (file, (snapshot, entries)) in removed {
             for (path, entry) in tops(&entries, &shapes, self.names) {
@@ -917,13 +1026,14 @@ impl<'run> Walk<'run> {
                 } else {
                     None
                 };
-                self.tell(Event {
+                let removed = Event {
                     file,
-                    today: strand.today(path),
                     old: Some(self.piece(&snapshot, &entry)),
                     after,
                     ..event(scene, ChangeKind::Removed, path)
-                });
+                };
+                let todays = todays.get(&(file, path)).map_or(strand.todays(path), Vec::as_slice);
+                self.tell_each(todays, removed);
             }
         }
         Ok(())
@@ -1011,12 +1121,6 @@ impl<'run> Walk<'run> {
         Ok(Search::new(Rc::clone(old), side.file, sources, self.names))
     }
 
-    fn tell_origin(&mut self, scene: &Scene, old_name: FileId, origin: &Origin) {
-        if let Some(event) = self.event_of(scene, old_name, origin) {
-            self.tell(event);
-        }
-    }
-
     /// The change that a guess about an old place stands for.
     fn event_of(&self, scene: &Scene, old_name: FileId, origin: &Origin) -> Option<Event> {
         let is_same_file = origin.old_file == old_name;
@@ -1101,11 +1205,35 @@ impl<'run> Walk<'run> {
             .filter(|(_, entry)| entry.content.shape != Shape::Comment)
             .collect();
         for (path, entry) in tops(&there, &HashSet::new(), self.names) {
-            self.tell(Event {
-                today: strand.today(path),
+            let present = Event {
                 new: Some(self.piece(&new, &entry)),
                 ..event(scene, ChangeKind::Present, path)
+            };
+            self.tell_each(strand.todays(path), present);
+        }
+    }
+
+    /// In the overview each value of today has an event of its own.
+    fn tell_each(&mut self, todays: &[PathId], event: Event) {
+        if todays.is_empty() {
+            self.tell(event);
+            return;
+        }
+        for today in todays {
+            self.tell(Event {
+                today: Some(*today),
+                ..event.clone()
             });
+        }
+    }
+
+    /// A new name is told only if the value was there. Otherwise it is kept in case that the value came back later.
+    fn tell_if(&mut self, was_there: bool, event: Event) {
+        if was_there {
+            self.tell(event);
+        } else {
+            let is_hidden = true;
+            self.events.push(Event { is_hidden, ..event });
         }
     }
 
@@ -1147,9 +1275,10 @@ impl<'run> Walk<'run> {
         mut strand: Strand,
         side: &Side,
         concerning: &[Difference],
-        origins: Vec<Origin>,
+        trace: Trace,
         parents: &[CommitId],
     ) -> Result<()> {
+        let Trace { origins, lost } = trace;
         if self.aim == Aim::LastChange {
             // a value that is new may have been there before, so it is followed a little further
             let set: HashSet<_> = self
@@ -1159,9 +1288,13 @@ impl<'run> Walk<'run> {
                 .map(|event| event.path)
                 .collect();
             strand = strand.without(&set);
-            let is_gone = |path: &PathId| concerning.iter().any(|one| one.path == *path && one.new.is_none());
-            if let Choice::Only(paths) = &mut strand.choice {
-                paths.retain(|path, _| !is_gone(path));
+            let gone = concerning.iter().filter(|one| one.new.is_none()).map(|one| one.path);
+            let gone: HashSet<_> = gone.chain(lost.iter().map(|one| one.place)).collect();
+            strand = strand.without(&gone);
+        }
+        if let Choice::Only(_) = &strand.choice {
+            for added in concerning.iter().filter(|one| one.old.is_none()) {
+                strand.around_lost.extend(self.names.upwards(added.path).skip(1));
             }
         }
         for origin in origins {
@@ -1173,7 +1306,12 @@ impl<'run> Walk<'run> {
                     commit = commit.or(self.before(origin.old_file, scene.commit, *parent)?);
                 }
             }
+            let is_there = |path: PathId| scene.new.as_ref().is_some_and(|new| new.has(path));
             let is_around = self.names.contains(origin.path, strand.prefix);
+            // a value that is not in a copy has nothing to do with the one in the source
+            if origin.is_copy && is_around && matches!(strand.choice, Choice::AllBut(_)) && !is_there(strand.prefix) {
+                continue;
+            }
             let is_covered = origin.old_file == side.file && self.names.contains(strand.prefix, origin.old_path);
             let moved = match &mut strand.choice {
                 Choice::AllBut(except) => {
@@ -1198,19 +1336,22 @@ impl<'run> Walk<'run> {
                     Strand {
                         prefix,
                         choice: Choice::AllBut(moved_except),
-                        is_name_only: strand.is_name_only,
+                        ..strand.clone_empty()
                     }
                 }
                 Choice::Only(paths) => {
-                    let inner: Vec<_> = paths
-                        .iter()
-                        .map(|(path, today)| (*path, *today))
-                        .filter(|(path, _)| self.names.contains(origin.path, *path))
-                        .collect();
+                    let inner = paths.keys().copied();
+                    let inner = inner.filter(|path| self.names.contains(origin.path, *path));
+                    let inner: Vec<_> = inner.filter(|path| !origin.is_copy || is_there(*path)).collect();
                     let mut moved = HashMap::new();
-                    for (path, today) in inner {
-                        paths.remove(&path);
-                        moved.insert(self.names.transfer(path, origin.path, origin.old_path), today);
+                    let mut around_lost = HashSet::new();
+                    for path in inner {
+                        let todays = paths.remove(&path).unwrap_or_default();
+                        let old_path = self.names.transfer(path, origin.path, origin.old_path);
+                        if !origin.old.has(old_path) {
+                            around_lost.extend(self.names.upwards(old_path).skip(1));
+                        }
+                        add_todays(&mut moved, old_path, todays);
                     }
                     let prefix = if origin.old_file == side.file {
                         strand.prefix
@@ -1220,6 +1361,7 @@ impl<'run> Walk<'run> {
                     Strand {
                         prefix,
                         choice: Choice::Only(moved),
+                        around_lost,
                         is_name_only: strand.is_name_only,
                     }
                 }
@@ -1295,7 +1437,7 @@ impl<'run> Walk<'run> {
                     let old_path = self.names.transfer(path, above, origin.old_path);
                     let is_same = origin.old.get(old_path).zip(new.get(path));
                     if is_same.is_some_and(|(old, new)| old.is_same(new)) {
-                        moved.insert(old_path, strand.today(path).unwrap_or(path));
+                        add_todays(&mut moved, old_path, strand.todays(path).to_vec());
                         own.remove(&path);
                         names_wanted.insert(path);
                         assumed.push((path, side.file, old_path, self.event_of(scene, side.file, &origin)));
@@ -1347,7 +1489,7 @@ impl<'run> Walk<'run> {
                     .iter()
                     .copied()
                     .filter(|path| side.version.as_ref().is_some_and(|version| version.has(*path)));
-                let mut named = strand.only(there);
+                let mut named = strand.only(there, self.names);
                 named.is_name_only = true;
                 self.send(side.file, side.commit, named);
             }
@@ -1370,14 +1512,14 @@ impl<'run> Walk<'run> {
                     group.1.insert(*path);
                 }
             }
-            let only = strand.only(own.iter().copied());
+            let only = strand.only(own.iter().copied(), self.names);
             for (side, paths) in groups.into_values() {
                 let compared = differences(side.version.as_deref(), scene.new.as_deref());
                 let changed: Vec<_> = compared
                     .into_iter()
                     .filter(|difference| paths.contains(&difference.path))
                     .collect();
-                self.tell_changes(scene, &only, &side, &changed, &[], parents)?;
+                self.tell_changes(scene, &only, &side, &changed, &Trace::default(), parents)?;
             }
             if self.aim == Aim::Everything {
                 for taken in &mut taken {
@@ -1389,7 +1531,7 @@ impl<'run> Walk<'run> {
         for (number, (side, taken)) in sides.iter().zip(&taken).enumerate() {
             if number != main {
                 elsewhere.extend(taken.iter().filter(|path| !own.contains(path)));
-                self.send(side.file, side.commit, strand.only(taken.iter().copied()));
+                self.send(side.file, side.commit, strand.only(taken.iter().copied(), self.names));
             }
         }
         if self.aim == Aim::LastChange {
@@ -1401,31 +1543,93 @@ impl<'run> Walk<'run> {
         Ok(())
     }
 
-    /// A value that is new and was removed in an older commit came back.
+    /// A value that is new and was removed in an older commit came back, also if a part around it has a new name since then.
     fn mark_returns(&mut self) {
-        let mut removed: HashSet<(FileId, PathId)> = HashSet::new();
-        for number in (0..self.events.len()).rev() {
-            let Some(event) = self.events.get_mut(number) else {
-                continue;
-            };
-            let names = &self.names;
-            match event.kind {
-                ChangeKind::Removed => {
-                    removed.insert((event.file, event.path));
+        if self.aim == Aim::LastChange {
+            let removed = self.events.iter().filter(|event| event.kind == ChangeKind::Removed);
+            let removed: HashSet<_> = removed.filter_map(|event| event.today).collect();
+            for event in &mut self.events {
+                if event.kind == ChangeKind::Added && event.today.is_some_and(|today| removed.contains(&today)) {
+                    event.kind = ChangeKind::CameBack;
                 }
-                ChangeKind::Added => {
-                    let file = event.file;
-                    let is_back = names.upwards(event.path).any(|path| removed.contains(&(file, path)));
-                    if is_back {
-                        event.kind = ChangeKind::CameBack;
+            }
+            return;
+        }
+        let mut gone: HashMap<(FileId, PathId), Gone> = HashMap::new();
+        let mut shown: Vec<usize> = Vec::new();
+        let numbers: Vec<_> = (0..self.events.len()).collect();
+        let commit = |number: usize| self.events.get(number).map(|event| event.commit);
+        let groups: Vec<_> = numbers.chunk_by(|one, two| commit(*one) == commit(*two)).collect();
+        for group in groups.into_iter().rev() {
+            for number in group {
+                let Some(event) = self.events.get(*number) else {
+                    continue;
+                };
+                if event.kind == ChangeKind::Removed {
+                    let place = (event.file, event.path);
+                    let names = Vec::new();
+                    gone.insert(place, Gone { place, names });
+                }
+            }
+            for number in group {
+                let renamed = self
+                    .events
+                    .get(*number)
+                    .filter(|event| event.kind != ChangeKind::Copied);
+                let Some((event, before)) = renamed.and_then(|event| Some((event, event.before?))) else {
+                    continue;
+                };
+                let was_there =
+                    |place: &(FileId, PathId)| place.0 == before.file && self.names.contains(before.path, place.1);
+                let moved: Vec<_> = gone.iter().filter(|(place, _)| was_there(place)).collect();
+                let moved: Vec<_> = moved
+                    .into_iter()
+                    .map(|((_, path), gone)| (*path, gone.clone()))
+                    .collect();
+                for (path, mut value) in moved {
+                    let path = self.names.transfer(path, before.path, event.path);
+                    value.names.push(*number);
+                    gone.entry((event.file, path)).or_insert(value);
+                }
+            }
+            for number in group {
+                let Some(event) = self
+                    .events
+                    .get_mut(*number)
+                    .filter(|event| event.kind == ChangeKind::Added)
+                else {
+                    continue;
+                };
+                let (file, added) = (event.file, event.path);
+                let mut above = self.names.upwards(added).map(|path| (file, path));
+                if let Some((place, value)) = above.find_map(|place| Some((place, gone.get(&place)?))) {
+                    event.kind = ChangeKind::CameBack;
+                    if value.place != place {
+                        shown.extend(&value.names);
                     }
-                    let added = event.path;
-                    removed.retain(|(other, path)| *other != file || !names.contains(added, *path));
                 }
-                _ => {}
+                gone.retain(|(other, path), _| *other != file || !self.names.contains(added, *path));
             }
         }
+        for number in shown {
+            if let Some(event) = self.events.get_mut(number)
+                && event.is_hidden
+            {
+                let key = (event.commit, event.file, event.path, event.kind);
+                event.is_hidden = !self.told.insert(key);
+            }
+        }
+        self.events.retain(|event| !event.is_hidden);
     }
+}
+
+/// A value that was removed.
+#[derive(Clone, Debug)]
+struct Gone {
+    /// Where it was last.
+    place: (FileId, PathId),
+    /// The events since then that gave a part around it another name.
+    names: Vec<usize>,
 }
 
 fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
@@ -1440,6 +1644,7 @@ fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
         new: None,
         before: None,
         after: None,
+        is_hidden: false,
     }
 }
 
@@ -1486,10 +1691,11 @@ mod tests {
         let strand = |choice| Strand {
             prefix: WHOLE_FILE,
             choice,
+            around_lost: HashSet::new(),
             is_name_only: false,
         };
         let all_but = |paths: &[PathId]| strand(Choice::AllBut(paths.iter().copied().collect()));
-        let only = |paths: &[PathId]| strand(Choice::Only(paths.iter().map(|path| (*path, *path)).collect()));
+        let only = |paths: &[PathId]| strand(Choice::Only(paths.iter().map(|path| (*path, vec![*path])).collect()));
         let misses = |strand: &Strand| match &strand.choice {
             Choice::AllBut(except) => except.iter().copied().collect::<std::collections::BTreeSet<_>>(),
             Choice::Only(_) => panic!("it follows everything"),
@@ -1506,7 +1712,7 @@ mod tests {
         }
         let mut one = only(&[a]);
         assert!(one.join(only(&[b]), &names).is_none());
-        assert_eq!((one.today(a), one.today(b), one.today(c)), (Some(a), Some(b), None));
+        assert_eq!([one.todays(a), one.todays(b), one.todays(c)], [&[a][..], &[b], &[]]);
         let names_only = Strand {
             is_name_only: true,
             ..only(&[c])
