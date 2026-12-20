@@ -2667,6 +2667,42 @@ fn a_merge_that_leaves_a_value_of_the_main_line_out() {
     assert_eq!(report.notes, [note]);
 }
 
+/// On the main line both names meet in a merge, and by then most of the values are other ones.
+#[test]
+fn a_file_renamed_and_changed_on_a_branch_had_the_value_on_the_main_line() {
+    let repository = Repository::new("renamed-on-a-branch");
+    let text = |tag: &str| {
+        let keys = ["image", "host", "mail", "zone", "team"].map(|key| format!("{key}: {key}-{tag}\n"));
+        format!("{}user: shop\n", keys.concat())
+    };
+    let with_limit = format!("{}limit: 5\n", text("1"));
+    repository.commit("Alice", "first", &[("old.yml", &with_limit)]);
+    repository.commit("Bob", "no limit", &[("old.yml", &text("1"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.delete("old.yml");
+    repository.commit("Carol", "other name", &[("new.yml", &text("1"))]);
+    repository.commit("Dave", "other values", &[("new.yml", &text("2"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Erin", "something else", &[("x", "x")]);
+    repository.merge("Frank", "merge", "side", &[]);
+    let report = ask(&repository, "new.yml", "limit");
+    assert_eq!(lines(&report), ["Bob removed limit: 5", "Alice added limit: 5"]);
+    assert_eq!(report.notes, [""; 0]);
+    // a value that is only on the branch is still called so, also under the older name
+    repository.git(&["switch", "-qc", "second", "main~1"]);
+    repository.commit("Grace", "only here", &[("old.yml", &format!("{}only: 1\n", text("1")))]);
+    repository.commit("Heidi", "not any more", &[("old.yml", &text("1"))]);
+    repository.delete("old.yml");
+    repository.commit("Ivan", "other name", &[("third.yml", &text("1"))]);
+    repository.commit("Judy", "other values", &[("third.yml", &text("3"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.merge("Karl", "merge", "second", &[]);
+    let report = ask(&repository, "third.yml", "only");
+    assert_eq!(lines(&report), ["Heidi removed only: 1", "Grace added only: 1"]);
+    let note = "this was only on a branch, and it was gone before the branch was merged";
+    assert_eq!(report.notes, [note]);
+}
+
 /// The same file name was there before, so git lists commits behind the one that gave the file this name again.
 #[test]
 fn a_value_on_a_branch_before_the_file_was_renamed_there_and_back() {
