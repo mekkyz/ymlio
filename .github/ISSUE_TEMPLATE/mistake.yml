@@ -1,12 +1,11 @@
 name: Something is wrong
-description: ymlio did something else than it should
+description: ymlio did not do what it should
 labels: [bug]
 body:
   - type: textarea
     id: call
     attributes:
-      label: The command and everything that it printed
-      description: Copy it from the terminal, with the messages.
+      label: The command and everything it printed
       placeholder: |
         $ ymlio set compose.yml services.web.image nginx:1.29
         error: ...

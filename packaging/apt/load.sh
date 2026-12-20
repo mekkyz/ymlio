@@ -1,7 +1,5 @@
 #!/bin/sh
-# Loads the .deb files of the newest releases of every tool in the folder "tools".
-# Each file must have been made by the release workflow of its own repository.
-# Usage: load.sh FOLDER
+# Downloads the .deb files of the newest releases of every tool in "tools". Usage: load.sh FOLDER
 set -eu
 
 folder=$1

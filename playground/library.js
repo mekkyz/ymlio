@@ -1,4 +1,4 @@
-// The library of ymlio, built for the browser. It has no access to anything but the texts that are given to it.
+// Passes texts to the wasm library and reads its answers.
 
 const questions = { look: 0, colours: 1, putBack: 2, repairs: 3 };
 
@@ -17,7 +17,7 @@ export class Library {
     for (const text of texts) {
       const bytes = new TextEncoder().encode(text);
       const place = room(bytes.length);
-      // the memory is another one after it has grown
+      // the buffer is a new one after the memory has grown
       new Uint8Array(memory.buffer, place, bytes.length).set(bytes);
     }
     const length = ask(question);

@@ -13,9 +13,9 @@ const create = (name, properties = {}, ...content) => {
   return made;
 };
 
-// ---- the library, in a worker of its own
+// ---- the library in a worker
 
-/** A worker from a blob keeps the rules of this page, so it cannot reach any other address either. */
+/** A worker from a blob keeps the Content-Security-Policy of this page. */
 const startWorker = () => {
   const source = `import ${JSON.stringify(new URL("worker.js", import.meta.url).href)};`;
   const address = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -39,9 +39,8 @@ const ask = (kind, texts, transfer) =>
 const file = { name: "compose.yml", base: "", at: "" };
 let parts = [];
 let chosen = 0;
-let seen = null;
 let isChangedInParts = false;
-/** The text before something other than typing replaced it. */
+/** The text before an example, a file or a repair replaced it. */
 let before = null;
 
 const whole = new Editor(byId("whole"), {
@@ -51,7 +50,7 @@ const whole = new Editor(byId("whole"), {
 });
 const part = new Editor(byId("part"), { label: "The part", placeholder: "", describedBy: "summary" });
 
-// ---- one question after the other, and only for the newest text
+// ---- one question at a time, and only for the newest text
 
 let isWorking = false;
 let wanted = null;
@@ -81,7 +80,6 @@ const want = (job) => {
   work();
 };
 
-/** Reads the whole file again and takes it apart. */
 const lookAgain = () => {
   const { text } = whole;
   clearTimeout(repairTimer);
@@ -107,7 +105,6 @@ const colourPart = async (isNewest) => {
   return answer.broken;
 };
 
-/** Puts the parts back into the file. */
 const putBack = () => {
   const selected = parts[chosen];
   clearTimeout(repairTimer);
@@ -130,7 +127,6 @@ const mistake = (broken, text) => {
 };
 
 const showWhole = (text, answer) => {
-  seen = answer;
   isChangedInParts = false;
   file.base = text;
   file.at = answer.at;
@@ -289,7 +285,6 @@ const showNames = () => {
   byId("names").replaceChildren(...names);
 };
 
-/** Marks the chosen name and the ones with a change. */
 const markNames = () => {
   byId("names").querySelectorAll("[role=tab]").forEach((tab, number) => {
     const isChosen = number === chosen;
@@ -382,7 +377,7 @@ const notice = byId("notice");
 const showNotice = (text, hasWayBack) => {
   notice.hidden = !text;
   notice.querySelector("span").textContent = text;
-  // it keeps its room, so that nothing moves while somebody types
+  // invisible and not gone, so that nothing moves while somebody types
   notice.querySelector("button").style.visibility = hasWayBack ? "" : "hidden";
 };
 
@@ -391,7 +386,6 @@ const forgetBefore = () => {
   notice.querySelector("button").style.visibility = "hidden";
 };
 
-/** Gives the page another text, with a way back to the one before. */
 const replace = (text, name, words) => {
   const last = { text: whole.text, name: file.name, at: file.at };
   show(text, name, name === file.name ? file.at : "");
@@ -543,14 +537,14 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   button.addEventListener("click", () => copy(button, byId(button.dataset.copy).textContent));
 }
 
-/** Tells a screen reader something, but not while somebody types. */
+/** For screen readers, but not while somebody types. */
 let sayTimer;
 const say = (text) => {
   clearTimeout(sayTimer);
   sayTimer = setTimeout(() => (byId("status").textContent = text), pause);
 };
 
-// ---- the start: everything is loaded now, so that the page needs no connection later
+// ---- the start loads everything, so that the page needs no connection later
 
 const load = async (address) => {
   const answer = await fetch(new URL(address, import.meta.url));

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the manual pages and the completion scripts that the packages bring along.
-
-Usage: shell-files.py PROGRAM OUTPUT_FOLDER
-The manual pages are made from the pages of "ymlio docs", so they never say something else than the help.
-"""
+"""Writes the manual pages and completion scripts for the packages. Usage: shell-files.py PROGRAM OUTPUT_FOLDER"""
 
 import gzip
 import pathlib
@@ -21,7 +17,7 @@ def escaped(text):
 
 
 def manual_page(name, page):
-    """The pages have a fixed form: a title, perhaps a sentence, and sections with one block of text each."""
+    """Expects a page of "ymlio docs": a title, maybe a sentence, and sections with one block of text each."""
     parts = re.split(r"^## (.+)\n", page, flags=re.MULTILINE)
     start, sections = parts[0], dict(zip(parts[1::2], parts[2::2]))
 
@@ -54,7 +50,7 @@ def main():
         subprocess.run([program, "docs", folder], check=True, stderr=subprocess.DEVNULL)
         for page in sorted(pathlib.Path(folder).glob("*.md")):
             text = manual_page(page.stem, page.read_text(encoding="utf-8"))
-            # without a time and a name, so that two builds give the same bytes
+            # no time in it, so that two builds give the same bytes
             data = gzip.compress(text.encode(), 9, mtime=0)
             (output / "man" / f"{page.stem}.1.gz").write_bytes(data)
 
