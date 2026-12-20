@@ -208,8 +208,7 @@ title: Note: read this
 ```console
 $ ymlio lint syntax.yml
 syntax.yml:1:12: This is not valid YAML: "Note: read this" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Note: read this". (syntax)
-syntax.yml:1: this value has a colon and a space in it, so it needs quotes
-  possible repair: write "Note: read this"
+syntax.yml:1: possible repair: write "Note: read this"
   - 1 | title: Note: read this
   + 1 | title: "Note: read this"
 
