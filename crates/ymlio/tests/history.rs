@@ -89,11 +89,33 @@ fn expect_each_value_once(repository: &Repository, file: &str, expected: &[&str]
     assert_eq!(paths, expected);
 }
 
+/// The sides of a merge both start at the first commit. Each one is a list of commits, and the last text is the merge.
+fn merged(name: &str, first: &str, side: &[(&str, &str)], main: &[(&str, &str)], merge: &str) -> Repository {
+    let repository = Repository::new(name);
+    repository.commit("Alice", "first", &[("a.yml", first)]);
+    repository.git(&["switch", "-qc", "side"]);
+    for (author, text) in side {
+        repository.commit(author, "side", &[("a.yml", text)]);
+    }
+    repository.git(&["switch", "-q", "main"]);
+    for (author, text) in main {
+        repository.commit(author, "main", &[("a.yml", text)]);
+    }
+    repository.merge("Max", "merge", "side", &[("a.yml", merge)]);
+    repository
+}
+
+fn short_head(repository: &Repository) -> String {
+    let head = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    head.trim().to_string()
+}
+
 fn table(report: &Report) -> String {
     let layout = Layout {
         width: Some(80),
         has_colour: false,
         has_lines: false,
+        now: None,
     };
     to_text(report, &layout)
 }
@@ -2063,6 +2085,7 @@ fn the_table_fits_into_80_columns() {
             width: None,
             has_colour: false,
             has_lines: false,
+            now: None,
         };
         let text = to_text(&report, &layout);
         assert!(!text.contains("...") || text.contains("word ... (2 lines)"), "{text}");
@@ -2109,6 +2132,7 @@ fn a_table_for_a_narrow_terminal_and_one_for_a_pipe() {
             width,
             has_colour: false,
             has_lines: false,
+            now: None,
         };
         repository.hide_ids(&to_text(&history(&asked).unwrap(), &layout))
     };
@@ -2163,6 +2187,7 @@ fn the_lines_of_a_change_are_shown() {
         width: Some(80),
         has_colour: false,
         has_lines: true,
+        now: None,
     };
     let report = history(&asked).unwrap();
     let text = repository.hide_ids(&to_text(&report, &layout));
@@ -2223,6 +2248,7 @@ fn nothing_from_a_file_reaches_the_terminal_as_it_is() {
             width: Some(80),
             has_colour: false,
             has_lines: true,
+            now: None,
         };
         for text in [to_text(&report, &layout), to_json(&report)] {
             assert!(!text.contains(['\x1b', '\u{202e}']), "{text}");
@@ -3051,7 +3077,12 @@ fn a_merge_that_leaves_a_value_of_the_main_line_out() {
     repository.commit("Ivan", "not on the branch", &[("a.yml", "a: 4\n")]);
     repository.git(&["switch", "-q", "main"]);
     repository.merge("Judy", "take second", "second", &[("a.yml", "a: 4\n")]);
-    let expected = ["Ivan removed limit: 7", "Heidi added limit: 7"];
+    let expected = [
+        "Ivan removed limit: 7",
+        "Heidi came back limit: 7",
+        "Dave removed limit: 5",
+        "Carol added limit: 5",
+    ];
     let report = ask(&repository, "a.yml", "limit");
     assert_eq!(lines(&report), expected);
     let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
@@ -3217,7 +3248,11 @@ fn the_list_of_all_values_has_the_aliases_too() {
     assert_eq!(resources(&repository), carol);
     text = text.replace("&small", &steps[2].1).replace("*small", "*little");
     repository.commit("Dave", steps[2].0, &[("b.yml", &text)]);
-    assert_eq!(resources(&repository), carol);
+    assert_eq!(
+        resources(&repository),
+        ["Carol changed web.resources: *small -> *little"],
+        "the list has the name of today"
+    );
     // a part around it has a new name, and it points to something else
     let renamed = text
         .replace("web:", "front:")
@@ -3266,6 +3301,7 @@ fn a_line_with_an_alias_means_its_place() {
         width: None,
         has_colour: false,
         has_lines: true,
+        now: None,
     };
     let request = Request {
         file: repository.path("a.yml"),
@@ -3333,6 +3369,7 @@ fn characters_that_nobody_can_see_are_shown() {
         width: None,
         has_colour: false,
         has_lines: false,
+        now: None,
     };
     let shown = to_text(&report, &layout);
     for expected in [
@@ -3900,4 +3937,860 @@ fn missing_contents_under_an_older_name_are_said() {
     assert_eq!(lines(&report), ["Bob added services.web.restart: always"]);
     let note = "1 older version is not in this copy of the repository, so the history ends there: use a full copy";
     assert_eq!(report.notes, [note]);
+}
+
+const ONE_FILE: &str =
+    "web:\n  image: nginx\ndb:\n  image: postgres\n  cpu: 2\n  memory: 4\n  host: db\n  port: 5432\n";
+const OWN_FILE: &str = "image: postgres\ncpu: 2\nmemory: 4\nhost: db\nport: 5432\n";
+const BACKUP: &str = "backup:\n  time: \"03:00\"\n  keep: 14\n";
+
+/// One side gives a part its own file, the other one changes it at its old place.
+#[test]
+fn a_merge_brings_changes_into_a_file_that_was_split_in_the_meantime() {
+    let split = |repository: &Repository| {
+        repository.commit(
+            "Cora",
+            "split",
+            &[("all.yml", "web:\n  image: nginx\n"), ("db.yml", OWN_FILE)],
+        );
+    };
+    let change = |repository: &Repository| {
+        let backup = "  backup:\n    time: \"03:00\"\n    keep: 14\n";
+        let text = ONE_FILE.replace("memory: 4", "memory: 8") + backup;
+        repository.commit("Bob", "backup and more memory", &[("all.yml", &text)]);
+    };
+    for is_split_on_main in [true, false] {
+        let repository = Repository::new(&format!("split-meanwhile-{is_split_on_main}"));
+        repository.commit("Alice", "first", &[("all.yml", ONE_FILE)]);
+        repository.git(&["switch", "-qc", "side"]);
+        if is_split_on_main {
+            change(&repository)
+        } else {
+            split(&repository)
+        }
+        repository.git(&["switch", "-q", "main"]);
+        if is_split_on_main {
+            split(&repository)
+        } else {
+            change(&repository)
+        }
+        let db = OWN_FILE.replace("memory: 4", "memory: 8") + BACKUP;
+        let files = [("all.yml", "web:\n  image: nginx\n"), ("db.yml", db.as_str())];
+        repository.merge("Dora", "merge", "side", &files);
+        let mut list = overview(&repository, "db.yml");
+        list.sort_unstable();
+        let expected = [
+            "Alice added cpu: 2",
+            "Alice added host: db",
+            "Alice added image: postgres",
+            "Alice added port: 5432",
+            "Bob added backup.keep: 14",
+            "Bob added backup.time: \"03:00\"",
+            "Bob changed memory: 4 -> 8",
+        ];
+        assert_eq!(list, expected);
+        expect_list_like_paths(&repository, "db.yml");
+        let moved = "Cora moved  from all.yml db (5 of 5)";
+        let changed = "Bob changed db.memory: 4 -> 8";
+        let added = "Bob added db.backup.keep: 14";
+        let first = "Alice added db.memory: 4";
+        if is_split_on_main {
+            expect(&repository, "db.yml", "memory", &[moved, changed, first]);
+            expect(&repository, "db.yml", "backup.keep", &[moved, added]);
+        } else {
+            // the new name is older than the value, so the merge brought it into the new file
+            let merge = "Dora moved backup from all.yml db.backup (2 of 2)";
+            expect(&repository, "db.yml", "memory", &[changed, moved, first]);
+            expect(&repository, "db.yml", "backup.keep", &[merge, added]);
+        }
+        let whole = lines(&ask(&repository, "db.yml", ""));
+        assert_eq!(
+            whole.iter().filter(|line| line.contains("db.memory")).count(),
+            1,
+            "{whole:?}"
+        );
+    }
+}
+
+/// Too few values are still at the same place, but the branch changed exactly this one to exactly this text.
+#[test]
+fn a_merge_has_a_value_from_a_file_that_got_another_name_and_other_keys() {
+    let repository = Repository::new("renamed-and-changed");
+    let parts = |one: &str, two: &str| {
+        let part = |name: &str| format!("{name}:\n  host: {name}-host\n  user: {name}-user\n  mail: {name}-mail\n");
+        part("a") + &part("b").replace("b:", &format!("{one}:")) + &part("c").replace("c:", &format!("{two}:"))
+    };
+    let old = format!("image: shop-1\n{}", parts("b", "c"));
+    repository.commit("Alice", "first", &[("old.yml", &old)]);
+    repository.git(&["switch", "-qc", "side"]);
+    let changed = old.replace("shop-1", "shop-2") + "queue: fast-one\n";
+    repository.commit("Bob", "new image", &[("old.yml", &changed)]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.delete("old.yml");
+    repository.commit(
+        "Cora",
+        "other names",
+        &[("new.yml", &format!("image: shop-1\n{}", parts("x", "y")))],
+    );
+    let more = format!(
+        "image: shop-1\n{}d: {{one: first, two: second, three: third}}\n",
+        parts("x", "y")
+    );
+    repository.commit("Cora", "more", &[("new.yml", &more)]);
+    repository.delete("old.yml");
+    let merge = more.replace("shop-1", "shop-2") + "queue: fast-one\n";
+    repository.merge("Dora", "merge", "side", &[("new.yml", &merge)]);
+    let list = overview(&repository, "new.yml");
+    let bob: Vec<_> = list.iter().filter(|line| line.starts_with("Bob")).collect();
+    assert_eq!(
+        bob,
+        ["Bob changed image: shop-1 -> shop-2", "Bob added queue: fast-one"]
+    );
+    assert!(list.iter().all(|line| !line.starts_with("Dora")), "{list:?}");
+    expect_list_like_paths(&repository, "new.yml");
+    // a third value on both sides is nobody's but the one of the merge
+    repository.git(&["switch", "-qc", "second", "main~1"]);
+    repository.delete("old.yml");
+    repository.commit("Erin", "own value", &[("new.yml", &more.replace("shop-1", "shop-3"))]);
+    repository.merge(
+        "Frank",
+        "merge",
+        "side",
+        &[("new.yml", &more.replace("shop-1", "shop-4"))],
+    );
+    let image = lines(&ask(&repository, "new.yml", "image"));
+    assert_eq!(
+        image[..2],
+        [
+            "Frank changed image: shop-3 -> shop-4",
+            "Erin changed image: shop-1 -> shop-3"
+        ]
+    );
+}
+
+/// Both sides of the merge have the value. The main one counts for the list and for the question.
+#[test]
+fn a_value_that_a_branch_removed_and_brought_back() {
+    let repository = merged(
+        "back-on-a-branch",
+        "image: nginx:1\nlimit: 5\nport: 80\n",
+        &[
+            ("Bob", "image: nginx:2\nport: 80\n"),
+            ("Bill", "image: nginx:2\nlimit: 5\nport: 80\n"),
+        ],
+        &[("Cora", "image: nginx:1\nlimit: 5\nport: 80\n# the shop\n")],
+        "image: nginx:2\nlimit: 5\nport: 80\n# the shop\n",
+    );
+    expect(&repository, "a.yml", "limit", &["Alice added limit: 5"]);
+    let expected = [
+        "Bob changed image: nginx:1 -> nginx:2",
+        "Alice added limit: 5",
+        "Alice added port: 80",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    expect_list_like_paths(&repository, "a.yml");
+}
+
+#[test]
+fn a_merge_that_throws_a_change_of_the_main_line_away() {
+    let text = |limit: &str, other: &str, third: &str| format!("limit: {limit}\nother: {other}\nthird: {third}\n");
+    let undone = [
+        "Max changed limit: 2 -> 1",
+        "Mia changed limit: 1 -> 2",
+        "Alice added limit: 1",
+    ];
+    // the merge has the file of the branch, or one that is like none of both, or the branch never had another file
+    for (name, side, main, merge) in [
+        (
+            "thrown-away",
+            text("1", "7", "1"),
+            text("2", "1", "1"),
+            text("1", "7", "1"),
+        ),
+        (
+            "thrown-away-mixed",
+            text("1", "7", "1"),
+            text("2", "1", "3"),
+            text("1", "7", "3"),
+        ),
+        (
+            "thrown-away-old",
+            text("1", "1", "1"),
+            text("2", "1", "1"),
+            text("1", "1", "1"),
+        ),
+    ] {
+        let repository = merged(name, &text("1", "1", "1"), &[("Lea", &side)], &[("Mia", &main)], &merge);
+        expect(&repository, "a.yml", "limit", &undone);
+        let report = ask(&repository, "a.yml", "limit");
+        assert_eq!(report.notes, [""; 0]);
+        let list = overview(&repository, "a.yml");
+        assert!(list.contains(&undone[0].to_string()), "{list:?}");
+        expect_list_like_paths(&repository, "a.yml");
+        let whole = lines(&ask(&repository, "a.yml", ""));
+        assert!(whole.contains(&undone[0].to_string()), "{whole:?}");
+    }
+    // a value that was removed on the main line is back
+    let repository = merged(
+        "thrown-away-removal",
+        "a: 1\ndebug: on\nc: 1\n",
+        &[("Lea", "a: 2\ndebug: on\nc: 1\n")],
+        &[("Mia", "a: 1\nc: 1\n")],
+        "a: 2\ndebug: on\nc: 1\n",
+    );
+    expect(
+        &repository,
+        "a.yml",
+        "debug",
+        &[
+            "Max came back debug: on",
+            "Mia removed debug: on",
+            "Alice added debug: on",
+        ],
+    );
+    let list = history(&Request {
+        file: repository.path("a.yml"),
+        ..Request::default()
+    });
+    let debug = list
+        .unwrap()
+        .changes
+        .into_iter()
+        .find(|change| change.place.path == "debug");
+    assert_eq!(debug.unwrap().kind, ChangeKind::CameBack);
+}
+
+/// The main line is merged into the branch, and there somebody keeps the old value.
+#[test]
+fn a_change_of_the_main_line_is_lost_on_a_branch() {
+    let repository = Repository::new("lost-on-a-branch");
+    let text = |limit: &str, other: &str| format!("limit: {limit}\nother: {other}\nlast: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Lea", "other", &[("a.yml", &text("1", "7"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Mia", "limit", &[("a.yml", &text("2", "1"))]);
+    repository.git(&["switch", "-q", "side"]);
+    repository.merge("Lea", "main into side", "main", &[("a.yml", &text("1", "7"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.merge("Max", "side into main", "side", &[("a.yml", &text("1", "7"))]);
+    let expected = [
+        "Lea changed limit: 2 -> 1",
+        "Mia changed limit: 1 -> 2",
+        "Alice added limit: 1",
+    ];
+    expect(&repository, "a.yml", "limit", &expected);
+    expect_list_like_paths(&repository, "a.yml");
+}
+
+/// Nobody saw these values on the main line, or somebody had to choose one of two. Then a note has to do.
+#[test]
+fn a_note_says_what_a_merge_did_not_take() {
+    let text = |limit: &str, other: &str| format!("limit: {limit}\nother: {other}\n");
+    let repository = merged(
+        "kept-the-main-line",
+        &text("1", "1"),
+        &[("Lea", &text("2", "1"))],
+        &[("Mia", &text("1", "3"))],
+        &text("1", "3"),
+    );
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), ["Alice added limit: 1"]);
+    let merge = short_head(&repository);
+    assert_eq!(
+        report.notes,
+        [format!("the merge {merge} did not take over \"2\" from its other side")]
+    );
+    let mut late = request(&repository, "a.yml", "limit");
+    late.since = Some("2026-06-01".into());
+    assert_eq!(history(&late).unwrap().notes, [""; 0], "the merge is older");
+
+    let repository = merged(
+        "both-changed",
+        &text("1", "1"),
+        &[("Lea", &text("2", "1"))],
+        &[("Mia", &text("3", "1"))],
+        &text("2", "1"),
+    );
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), ["Lea changed limit: 1 -> 2", "Alice added limit: 1"]);
+    let merge = short_head(&repository);
+    let note = format!("the main line had \"3\" until the merge {merge}, which took the value of its other side");
+    assert_eq!(report.notes, [note]);
+    // on a branch the main line goes on with its own value
+    let repository = Repository::new("both-changed-on-a-branch");
+    repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Lea", "limit", &[("a.yml", &text("2", "1"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Mia", "limit", &[("a.yml", &text("3", "1"))]);
+    repository.git(&["switch", "-q", "side"]);
+    repository.merge("Lea", "main into side", "main", &[("a.yml", &text("2", "1"))]);
+    let before = short_head(&repository);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Mia", "other", &[("a.yml", &text("3", "5"))]);
+    repository.merge("Max", "side into main", "side", &[("a.yml", &text("2", "5"))]);
+    let notes = ask(&repository, "a.yml", "limit").notes;
+    assert!(notes.iter().all(|note| !note.contains(&before)), "{notes:?}");
+    // a merge that did its work has nothing to say
+    let repository = merged(
+        "both-taken",
+        &text("1", "1"),
+        &[("Lea", &text("2", "1"))],
+        &[("Mia", &text("1", "3"))],
+        &text("2", "3"),
+    );
+    for path in ["limit", "other"] {
+        assert_eq!(ask(&repository, "a.yml", path).notes, [""; 0]);
+    }
+}
+
+/// Git leaves out a side of a merge if the whole file is the one of the other side.
+#[test]
+fn a_change_that_was_taken_back_is_told_whatever_else_changed() {
+    let text = |limit: &str, other: &str, third: &str| format!("limit: {limit}\nother: {other}\nthird: {third}\n");
+    for third in ["1", "3"] {
+        let repository = merged(
+            &format!("taken-back-{third}"),
+            &text("1", "1", "1"),
+            &[("Lea", &text("1", "7", "1"))],
+            &[("Mia", &text("2", "1", "1")), ("Mia", &text("1", "1", third))],
+            &text("1", "7", third),
+        );
+        let expected = [
+            "Mia changed limit: 2 -> 1",
+            "Mia changed limit: 1 -> 2",
+            "Alice added limit: 1",
+        ];
+        expect(&repository, "a.yml", "limit", &expected);
+        expect_list_like_paths(&repository, "a.yml");
+    }
+}
+
+/// Both sides are merged into each other, so they have two last commits in common.
+#[test]
+fn sides_that_were_merged_crosswise() {
+    let repository = Repository::new("crosswise");
+    let text = |one: &str, two: &str| format!("one: {one}\ntwo: {two}\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Lea", "two", &[("a.yml", &text("1", "2"))]);
+    repository.git(&["branch", "side-before"]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Mia", "one", &[("a.yml", &text("2", "1"))]);
+    repository.git(&["branch", "main-before"]);
+    repository.merge("Max", "side into main", "side-before", &[("a.yml", &text("2", "2"))]);
+    repository.git(&["switch", "-q", "side"]);
+    repository.merge("Lea", "main into side", "main-before", &[("a.yml", &text("2", "2"))]);
+    repository.commit("Lea", "three", &[("a.yml", &text("3", "2"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Mia", "three", &[("a.yml", &text("2", "3"))]);
+    repository.merge("Max", "again", "side", &[("a.yml", &text("3", "3"))]);
+    let one = [
+        "Lea changed one: 2 -> 3",
+        "Mia changed one: 1 -> 2",
+        "Alice added one: 1",
+    ];
+    let two = [
+        "Mia changed two: 2 -> 3",
+        "Lea changed two: 1 -> 2",
+        "Alice added two: 1",
+    ];
+    for (path, expected) in [("one", one), ("two", two)] {
+        expect(&repository, "a.yml", path, &expected);
+        assert_eq!(ask(&repository, "a.yml", path).notes, [""; 0]);
+    }
+    expect_list_like_paths(&repository, "a.yml");
+}
+
+/// Git is asked only for the history of the file that was the source.
+#[cfg(unix)]
+#[test]
+fn a_commit_that_moved_many_files_is_read_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let repository = Repository::new("moved-many");
+    let text = |number: usize| format!("name: role-{number}\nport: {}\nuser: user-{number}\n", 4000 + number);
+    for number in 0..40 {
+        repository.write(&format!("roles/r{number}/main.yml"), &text(number));
+    }
+    // two files with the same contents, and only their names say which one is which
+    repository.write("roles/one/main.yml", "kind: shared\nhost: example.org\n");
+    repository.commit(
+        "Alice",
+        "first",
+        &[("roles/two/main.yml", "kind: shared\nhost: example.net\n")],
+    );
+    repository.commit(
+        "Bob",
+        "the same",
+        &[("roles/two/main.yml", "kind: shared\nhost: example.org\n")],
+    );
+    std::fs::rename(repository.path("roles"), repository.path("custom")).unwrap();
+    repository.commit("Carol", "other folder", &[]);
+    let program = repository.git(&["--exec-path"]);
+    let program = std::path::Path::new(program.trim()).join("git");
+    let calls = repository.path("calls");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n",
+        program.display()
+    );
+    repository.write("bin/git", &script);
+    let file = repository.path("bin/git");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = log_program()
+        .arg(repository.path("custom/r7/main.yml"))
+        .arg("port")
+        .env("PATH", repository.path("bin"))
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert!(shown.contains("roles/r7/main.yml -> custom/r7/main.yml"), "{output:?}");
+    let calls = std::fs::read_to_string(calls).unwrap();
+    assert!((4..10).contains(&calls.lines().count()), "{calls}");
+    let host = lines(&ask(&repository, "custom/two/main.yml", "host"));
+    let expected = [
+        "Carol renamed  from roles/two/main.yml (2 of 2)",
+        "Bob changed host: example.net -> example.org",
+        "Alice added host: example.net",
+    ];
+    assert_eq!(host, expected);
+}
+
+/// Nothing is read that cannot change the answer any more.
+#[cfg(unix)]
+#[test]
+fn the_search_ends_with_the_answer() {
+    let repository = Repository::new("early-end");
+    for number in 0..5 {
+        repository.commit("Alice", "change", &[("a.yml", &format!("a: {number}\nb: 1\n"))]);
+    }
+    let old = repository.git(&["rev-parse", "HEAD~3:a.yml"]);
+    repository.loose_objects();
+    repository.remove_object(old.trim());
+    let ask = |path: Option<&str>, most: Option<usize>, since: Option<&str>| {
+        let report = history(&Request {
+            file: repository.path("a.yml"),
+            path: path.map(str::to_string),
+            most,
+            since: since.map(str::to_string),
+            ..Request::default()
+        });
+        let report = report.unwrap();
+        (report.changes.len(), report.notes.len())
+    };
+    assert_eq!(ask(Some("a"), None, None), (3, 1), "the missing content is noticed");
+    assert_eq!(ask(Some("a"), Some(1), None), (1, 0));
+    assert_eq!(ask(Some("a"), None, Some("2026-01-06")), (1, 0));
+    assert_eq!(ask(None, Some(1), None), (1, 0));
+    assert_eq!(ask(None, None, Some("2026-01-06")), (1, 0));
+    // whether something new was there before is only known at the end
+    repository.commit("Bob", "new", &[("a.yml", "a: 4\nb: 1\nc: 1\n")]);
+    assert_eq!(ask(Some("c"), Some(1), None), (1, 1));
+}
+
+#[test]
+fn recent_changes_have_a_time_of_day() {
+    let repository = Repository::new("time-of-day");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: 1\n")]);
+    repository.commit("Bob", "written earlier", &[("a.yml", "a: 2\nb: 1\n")]);
+    // the same as a rebase: another time of the commit, the old one of the author
+    repository.git(&[
+        "-c",
+        "user.name=x",
+        "-c",
+        "user.email=x",
+        "commit",
+        "--amend",
+        "-q",
+        "--no-edit",
+    ]);
+    let made = repository.git(&["show", "-s", "--date=format-local:%Y-%m-%d %H:%M", "--format=%cd"]);
+    let now = repository
+        .git(&["show", "-s", "--format=%ct"])
+        .trim()
+        .parse::<i64>()
+        .unwrap();
+    let report = ask(&repository, "a.yml", "a");
+    let text = |now: Option<i64>| {
+        let layout = Layout {
+            width: Some(80),
+            has_colour: false,
+            has_lines: false,
+            now,
+        };
+        repository.hide_ids(&to_text(&report, &layout))
+    };
+    let (made, day) = (made.trim(), made.split_once(' ').unwrap().0);
+    let recent = format!(
+        "{made}  ID  Bob    changed  1 -> 2  written earlier\n2026-01-02        ID  Alice  added    1       first\n"
+    );
+    assert_eq!(text(Some(now + 60)), recent);
+    let later =
+        format!("{day}  ID  Bob    changed  1 -> 2  written earlier\n2026-01-02  ID  Alice  added    1       first\n");
+    for now in [Some(now + 8 * 86_400), None] {
+        assert_eq!(text(now), later);
+    }
+    let json = read_json(&to_json(&report));
+    let change = &json.get("changes").list()[0];
+    assert!(
+        change.get("date").text().starts_with("2026-01-03T10:00:00"),
+        "{change:?}"
+    );
+    let committed = repository.git(&["show", "-s", "--format=%cI"]);
+    assert_eq!(change.get("committed").text(), committed.trim());
+}
+
+#[test]
+fn the_list_says_that_values_were_removed() {
+    let repository = Repository::new("removed-note");
+    let text = "web:\n  memory: 64Mi\n  env:\n    MODE: live\n    LEVEL: info\nold: 1\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    repository.commit("Bob", "no old", &[("a.yml", &text.replace("old: 1\n", ""))]);
+    repository.commit(
+        "Cora",
+        "less",
+        &[(
+            "a.yml",
+            "web:\n  memory: 32Mi\n  env:\n    MODE: live\n    LEVEL: info\n",
+        )],
+    );
+    repository.commit("Dora", "tidy up", &[("a.yml", "web:\n  memory: 32Mi\n")]);
+    let removed = |since: Option<&str>, path: Option<&str>| {
+        let asked = Request {
+            file: repository.path("a.yml"),
+            path: path.map(str::to_string),
+            since: since.map(str::to_string),
+            ..Request::default()
+        };
+        history(&asked).unwrap().removed
+    };
+    assert_eq!(removed(Some("2026-01-04"), None), 2);
+    assert_eq!(removed(Some("2026-01-03"), None), 3);
+    assert_eq!(removed(Some("2026-01-06"), None), 0);
+    assert_eq!((removed(None, None), removed(Some("2026-01-04"), Some("web"))), (0, 0));
+    let file = repository.path("a.yml");
+    let output = log_program().args([&file, "--since", "2026-01-04"]).output().unwrap();
+    let note = String::from_utf8_lossy(&output.stderr).into_owned();
+    let command = format!("ymlio log {file} --since 2026-01-04 ''");
+    let expected = format!("note: 2 values were removed in this time, {command} shows them\n");
+    assert_eq!(note, expected);
+    let output = log_program()
+        .args([&file, "--since", "2026-01-04", ""])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("web.env  a map with 2 values"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn a_shown_path_can_be_typed() {
+    let repository = Repository::new("typed-again");
+    let text = |one: &str| format!("\"my web\":\n  image: {one}\n  port: 80\n  image: nginx:2\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("nginx:1"))]);
+    repository.commit("Bob", "second", &[("a.yml", &text("nginx:3"))]);
+    let shown = history(&Request {
+        file: repository.path("a.yml"),
+        ..Request::default()
+    });
+    let shown = shown.unwrap().changes;
+    let path = r#""my web".image (key number 1)"#;
+    assert_eq!(shown[0].place.path, path);
+    let expected = [
+        format!("Bob changed {path}: nginx:1 -> nginx:3"),
+        format!("Alice added {path}: nginx:1"),
+    ];
+    assert_eq!(lines(&ask(&repository, "a.yml", path)), expected);
+    let output = log_program().arg(repository.path("a.yml")).arg(path).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let wrong = history(&request(&repository, "a.yml", "\"my web\".port (key number 1)")).unwrap_err();
+    assert_eq!(wrong.code, "no-such-key");
+    assert!(wrong.message.contains("no other key with the number 1"), "{wrong}");
+}
+
+#[test]
+fn another_spelling_of_the_same_value_is_no_change() {
+    let repository = Repository::new("spelling");
+    let first = "a: False\nb: ~\nc: 1.0\nd: 0x1F\ne: yes\nf: 1\ng: 1_000\n";
+    let second = "a: false\nb: null\nc: 1.00\nd: 31\ne: Yes\nf: 1.0\ng: 1000\n";
+    repository.commit("Alice", "first", &[("a.yml", first)]);
+    repository.commit("Bob", "other spelling", &[("a.yml", second)]);
+    // what some programs read in another way is a change
+    let expected = [
+        "Bob changed e: yes -> Yes",
+        "Bob changed f: 1 -> 1.0",
+        "Bob changed g: 1_000 -> 1000",
+        "Alice added a: false",
+        "Alice added b: null",
+        "Alice added c: 1.00",
+        "Alice added d: 31",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    expect(&repository, "a.yml", "a", &["Alice added a: False"]);
+    let report = ask(&repository, "a.yml", "c");
+    let new = report.changes[0].new.as_ref().unwrap();
+    assert_eq!((new.value.as_deref(), new.type_name.as_str()), (Some("1.0"), "float"));
+}
+
+#[test]
+fn a_typing_mistake_gets_the_similar_key_as_a_tip() {
+    let repository = Repository::new("mistyped");
+    let names = [
+        "init",
+        "api",
+        "worker",
+        "beat",
+        "web",
+        "cache",
+        "proxy",
+        "queue",
+        "db_postgres",
+    ];
+    let services = names.map(|name| format!("  {name}:\n    image: {name}:1\n"));
+    let text = format!(
+        "services:\n{}steps:\n  - name: build\n    run: make\n",
+        services.concat()
+    );
+    repository.commit("Alice", "first", &[("a.yml", &text)]);
+    let hint = |path: &str| history(&request(&repository, "a.yml", path)).unwrap_err().hint;
+    for (typed, meant) in [
+        ("services.db_postgress.image", "services.db_postgres.image"),
+        ("services.db_postgress", "services.db_postgres"),
+        ("services.worker.imgae", "services.worker.image"),
+        ("services.workr.ports", "services.worker"),
+        ("steps[name=biuld].run", "steps[name=build].run"),
+    ] {
+        assert_eq!(hint(typed), format!("did you mean {meant}"), "{typed}");
+    }
+    assert!(
+        hint("services.something").starts_with("there is services.init"),
+        "{}",
+        hint("services.something")
+    );
+    // today there is no file that another part of the program could look at
+    repository.delete("a.yml");
+    repository.commit("Bob", "away", &[]);
+    assert_eq!(
+        hint("services.db_postgress.image"),
+        "did you mean services.db_postgres.image"
+    );
+}
+
+#[test]
+fn the_list_has_the_line_and_the_spelling_of_today() {
+    let repository = Repository::new("line-of-today");
+    repository.commit("Alice", "first", &[("a.yml", "web:\n  image: nginx\n  empty: ~\n")]);
+    repository.commit(
+        "Bob",
+        "above",
+        &[("a.yml", "top: 1\nweb:\n  image: \"nginx\"\n  empty: null\n")],
+    );
+    let mut asked = Request {
+        file: repository.path("a.yml"),
+        has_lines: true,
+        ..Request::default()
+    };
+    let list = history(&asked).unwrap().changes;
+    let shown = |change: &Change| {
+        let new = change.new.clone().unwrap();
+        (change.place.path.clone(), new.raw, new.line, new.lines)
+    };
+    let found: Vec<_> = list.iter().map(shown).collect();
+    let expected = [
+        ("top", "1", 1, "top: 1"),
+        ("web.image", "\"nginx\"", 3, "  image: nginx"),
+        ("web.empty", "null", 4, "  empty: ~"),
+    ];
+    let expected =
+        expected.map(|(path, raw, line, lines)| (path.to_string(), raw.to_string(), line, lines.to_string()));
+    assert_eq!(found, expected, "the lines are those that the commit wrote");
+    // the question for one value is about each commit
+    asked.path = Some("web.image".into());
+    let one = history(&asked).unwrap().changes;
+    assert_eq!(shown(&one[0]).1, "nginx");
+    assert_eq!(one[0].new.as_ref().unwrap().line, 2);
+}
+
+#[test]
+fn what_comes_through_a_merge_key_counts_like_an_alias() {
+    let repository = Repository::new("behind-a-merge-key");
+    let text = "x-base: &base\n  A: 1\n  B: yes\nsvc:\n  <<: *base\n  same: *base\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    // neither a comment nor the order of the keys is a change
+    let sorted = text.replace("  A: 1\n  B: yes\n", "  B: yes # on\n  A: 1\n");
+    repository.commit("Bob", "sorted", &[("a.yml", &sorted)]);
+    let found = overview(&repository, "a.yml");
+    assert!(found.iter().all(|line| line.starts_with("Alice")), "{found:?}");
+    repository.commit("Carol", "types", &[("a.yml", &sorted.replace("yes", "true"))]);
+    let expected = [
+        "Carol changed x-base.B: yes -> true",
+        "Carol changed svc.<<: *base -> *base",
+        "Carol changed svc.same: *base -> *base",
+        "Alice added x-base.A: 1",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    let report = ask(&repository, "a.yml", "svc.\"<<\"");
+    assert_eq!(lines(&report)[1], "Alice added svc.<<: *base");
+    assert!(
+        table(&report).contains("changed  what *base stands for"),
+        "{}",
+        table(&report)
+    );
+    // the part around it tells the value and not the merge key
+    let svc = lines(&ask(&repository, "a.yml", "svc"));
+    let expected = [
+        "Carol changed svc.B: yes -> true",
+        "Carol changed svc.same.B: yes -> true",
+        "Alice added svc: 5 values",
+    ];
+    assert_eq!(svc, expected);
+}
+
+/// In a fork the main line is the second side of a merge, and the first commits of the fork are copies.
+#[test]
+fn the_main_line_is_followed_also_if_it_is_merged_into_a_branch() {
+    let repository = Repository::new("fork");
+    let text = |one: &str, two: &str| format!("one: {one}\ntwo: {two}\nlast: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
+    repository.commit("Bob", "one", &[("a.yml", &text("2", "1"))]);
+    repository.git(&["switch", "-q", "--orphan", "fork"]);
+    repository.commit("Eve", "a copy of everything", &[("a.yml", &text("2", "1"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "two", &[("a.yml", &text("2", "2"))]);
+    repository.git(&["switch", "-q", "fork"]);
+    let merge = [
+        "-c",
+        "user.name=x",
+        "-c",
+        "user.email=x",
+        "merge",
+        "-q",
+        "--no-commit",
+        "--allow-unrelated-histories",
+        "main",
+    ];
+    repository.try_git(&merge);
+    repository.commit(
+        "Eve",
+        "main into the fork",
+        &[("a.yml", &format!("{}# mine\n", text("2", "2")))],
+    );
+    repository.commit("Eve", "new", &[("a.yml", &format!("{}new: 1\n", text("2", "2")))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.merge("Dave", "merge the fork", "fork", &[]);
+    let expected = [
+        "Eve added new: 1",
+        "Carol changed two: 1 -> 2",
+        "Bob changed one: 1 -> 2",
+        "Alice added last: 1",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    expect_list_like_paths(&repository, "a.yml");
+}
+
+/// The part around a value got another name, but at the place of the value is something else now.
+#[test]
+fn a_removed_value_did_not_go_where_something_else_is() {
+    let repository = Repository::new("went-nowhere");
+    let text = |name: &str, step: &str| {
+        let keys = ["image", "host", "user", "mail"].map(|key| format!("  {key}: {key}-1\n"));
+        format!(
+            "{name}:\n{}  steps:\n    - first one\n    - {step}\n    - third one\n",
+            keys.concat()
+        )
+    };
+    repository.commit("Alice", "first", &[("a.yml", &text("web", "second one"))]);
+    repository.commit(
+        "Bob",
+        "new name",
+        &[("a.yml", &text("front", "{run: make, with: care}"))],
+    );
+    let step = ask(&repository, "a.yml", "web.steps[1]");
+    assert_eq!(lines(&step)[0], "Bob removed web.steps[1]: second one");
+    let image = ask(&repository, "a.yml", "web.image");
+    assert_eq!(lines(&image)[0], "Bob removed web.image: image-1 to a.yml front.image");
+}
+
+/// The main line got a copy of a file that had been written on a branch, so the branch has its history.
+#[test]
+fn a_copy_on_the_main_line_does_not_hide_the_original() {
+    for copy in ["one: 2\ntwo: 2\nlast: 1\n", "one: 2\ntwo: 2\nlast: 1\n# a copy\n"] {
+        let repository = Repository::new("original-on-a-branch");
+        repository.commit("Alice", "something else", &[("other", "x")]);
+        repository.git(&["switch", "-qc", "beta"]);
+        repository.commit("Bob", "first", &[("a.yml", "one: 1\ntwo: 1\nlast: 1\n")]);
+        repository.commit("Bob", "one", &[("a.yml", "one: 2\ntwo: 1\nlast: 1\n")]);
+        repository.commit("Carol", "two", &[("a.yml", "one: 2\ntwo: 2\nlast: 1\n")]);
+        repository.git(&["switch", "-q", "main"]);
+        repository.commit("Dave", "a copy", &[("a.yml", copy)]);
+        repository.git(&["switch", "-q", "beta"]);
+        repository.merge(
+            "Erin",
+            "main into beta",
+            "main",
+            &[("a.yml", "one: 2\ntwo: 2\nlast: 1\n")],
+        );
+        repository.git(&["switch", "-q", "main"]);
+        repository.merge(
+            "Frank",
+            "beta into main",
+            "beta",
+            &[("a.yml", "one: 2\ntwo: 2\nlast: 1\n")],
+        );
+        let expected = [
+            "Carol changed two: 1 -> 2",
+            "Bob changed one: 1 -> 2",
+            "Bob added : 3 values",
+        ];
+        expect(&repository, "a.yml", "", &expected);
+        expect_list_like_paths(&repository, "a.yml");
+    }
+}
+
+/// Git knows the commit that took the first name away, but the file was somewhere else in the meantime.
+#[test]
+fn a_file_that_gets_its_first_name_back_is_renamed() {
+    let repository = Repository::new("first-name-again");
+    let names = ["a.yml", "b.yml", "a.yml"];
+    for (number, name) in names.iter().enumerate() {
+        repository.delete("a.yml");
+        repository.delete("b.yml");
+        // one more value each time, so it is not the same file
+        let text = format!(
+            "{COMPOSE}{}",
+            "more: 1\nagain: 2\n"
+                .lines()
+                .take(number)
+                .map(|line| format!("{line}\n"))
+                .collect::<String>()
+        );
+        repository.commit(["Alice", "Bob", "Carol"][number], "name", &[(name, &text)]);
+    }
+    let expected = [
+        "Carol renamed  from b.yml (7 of 8)",
+        "Bob renamed  from a.yml (6 of 7)",
+        "Alice added services.db.user: shop",
+    ];
+    expect(&repository, "a.yml", "services.db.user", &expected);
+}
+
+#[test]
+fn a_broken_version_is_noted_only_on_the_way_of_the_value() {
+    let repository = Repository::new("broken-on-a-branch");
+    let text = |one: &str, two: &str| format!("one: {one}\ntwo: {two}\nlast: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "two", &[("a.yml", &text("1", "2"))]);
+    repository.commit("Carol", "broken", &[("a.yml", "one: 1\ntwo: [\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Dave", "main", &[("a.yml", &text("2", "1"))]);
+    repository.merge("Erin", "merge", "side", &[("a.yml", &text("2", "2"))]);
+    for path in ["one", "last"] {
+        let report = ask(&repository, "a.yml", path);
+        assert_eq!((report.notes.len(), report.skipped.len()), (0, 0), "{path}");
+    }
+    let report = ask(&repository, "a.yml", "two");
+    assert_eq!(lines(&report), ["Bob changed two: 1 -> 2", "Alice added two: 1"]);
+    assert_eq!((report.notes.len(), report.skipped.len()), (1, 1));
 }
