@@ -185,9 +185,12 @@ impl Repository {
             for item in std::fs::read_dir(folder).unwrap() {
                 let item = item.unwrap();
                 let about = item.metadata().unwrap();
-                found.insert(item.path(), (about.len(), about.modified().unwrap()));
                 if about.is_dir() {
+                    // Windows writes the time of a folder later
+                    found.insert(item.path(), (0, std::time::SystemTime::UNIX_EPOCH));
                     open.push(item.path());
+                } else {
+                    found.insert(item.path(), (about.len(), about.modified().unwrap()));
                 }
             }
         }

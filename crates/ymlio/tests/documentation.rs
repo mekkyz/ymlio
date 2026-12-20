@@ -172,6 +172,16 @@ fn played(name: &str, page: &str) -> String {
     result
 }
 
+/// git shows 7 or 8 letters of a commit, depending on its version.
+fn with_short_ids(text: &str) -> String {
+    let short = |word: &str| -> String {
+        let is_id = (7..=40).contains(&word.len()) && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        word.chars().take(if is_id { 7 } else { usize::MAX }).collect()
+    };
+    let line = |line: &str| line.split(' ').map(short).collect::<Vec<_>>().join(" ");
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
 #[test]
 fn every_command_gives_the_output_of_the_page() {
     let mut count = 0;
@@ -179,7 +189,7 @@ fn every_command_gives_the_output_of_the_page() {
     for (name, page) in pages() {
         let played = played(&name, &page);
         count += page.matches("\n$ ").count();
-        if played == page {
+        if with_short_ids(&played) == with_short_ids(&page) {
             continue;
         }
         if is_renewing() {
@@ -189,7 +199,7 @@ fn every_command_gives_the_output_of_the_page() {
         let first = page
             .lines()
             .zip(played.lines())
-            .position(|(shown, real)| shown != real)
+            .position(|(shown, real)| with_short_ids(shown) != with_short_ids(real))
             .unwrap_or(0);
         let shown: Vec<&str> = page.lines().skip(first).take(6).collect();
         let real: Vec<&str> = played.lines().skip(first).take(6).collect();
