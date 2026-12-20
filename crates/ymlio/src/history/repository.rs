@@ -1,9 +1,10 @@
 //! What the history needs from a repository: commits, the versions of a file, and which files a commit changed.
 
 use super::git::{Git, ObjectKind, Objects, existing_folder};
+use super::graph::{Listed, simplify};
 use super::names::Names;
 use super::snapshot::{Reading, Snapshot};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::{Rc, Weak};
@@ -40,7 +41,7 @@ pub(super) struct FileId(u32);
 /// Stands for the file on the disk.
 pub(super) const NOT_COMMITTED: CommitId = CommitId(0);
 
-/// A commit that changed a file, as git simplifies the history.
+/// A commit that changed a file, or a merge of two sides that both did.
 #[derive(Clone, Debug)]
 struct Node {
     commit: Rc<Commit>,
@@ -135,6 +136,8 @@ pub(super) struct Repository {
     /// Author and subject of merges that git does not list for a file.
     merges: HashMap<CommitId, Rc<Commit>>,
     content_ids: HashMap<(FileId, CommitId), Option<String>>,
+    /// The last commit and always the first parent before it.
+    main_line: Option<HashSet<CommitId>>,
 }
 
 impl Repository {
@@ -170,6 +173,7 @@ impl Repository {
             changed: None,
             merges: HashMap::new(),
             content_ids: HashMap::new(),
+            main_line: None,
         };
         let Some(head) = repository.objects.read("HEAD^{commit}")? else {
             return Err(Problem::new(
@@ -210,6 +214,11 @@ impl Repository {
 
     pub(super) fn head(&self) -> CommitId {
         self.head
+    }
+
+    /// True if this copy does not have all commits.
+    pub(super) fn has_ends(&self) -> bool {
+        !self.ends.is_empty()
     }
 
     pub(super) fn has_end_at(&self, commit: CommitId) -> bool {
@@ -390,6 +399,61 @@ impl Repository {
         Ok(found)
     }
 
+    /// The last commits of a file that two others have in common, several ones after crosswise merges.
+    pub(super) fn common_versions(&self, file: FileId, one: CommitId, two: CommitId) -> Vec<CommitId> {
+        const ONE: u8 = 1;
+        const TWO: u8 = 2;
+        const BOTH: u8 = ONE | TWO;
+        const OLD: u8 = 4;
+        let mut marks: HashMap<CommitId, u8> = HashMap::new();
+        let mut queue = BinaryHeap::new();
+        // entries that can still lead to a new one
+        let mut open = 0_usize;
+        let add = |commit: CommitId, mark: u8, marks: &mut HashMap<CommitId, u8>, open: &mut usize| {
+            let known = marks.entry(commit).or_default();
+            if *known | mark != *known {
+                *known |= mark;
+                let is_old = *known & OLD != 0;
+                *open += usize::from(!is_old);
+                return Some((self.order(file, commit), commit, is_old));
+            }
+            None
+        };
+        queue.extend(add(one, ONE, &mut marks, &mut open));
+        queue.extend(add(two, TWO, &mut marks, &mut open));
+        let mut found = Vec::new();
+        while let Some((_, commit, is_old)) = queue.pop().filter(|_| open > 0) {
+            open -= usize::from(!is_old);
+            let mut mark = marks.get(&commit).copied().unwrap_or_default();
+            if mark == BOTH && !found.contains(&commit) {
+                found.push(commit);
+            }
+            if mark & BOTH == BOTH {
+                mark |= OLD;
+            }
+            for parent in self.parents(file, commit) {
+                queue.extend(add(*parent, mark, &mut marks, &mut open));
+            }
+        }
+        found.retain(|commit| marks.get(commit).is_some_and(|mark| mark & OLD == 0));
+        found
+    }
+
+    pub(super) fn is_on_main_line(&mut self, commit: CommitId) -> Result<bool> {
+        let line = match self.main_line.take() {
+            Some(line) => line,
+            None => {
+                let head = self.id(self.head).to_string();
+                let answer = self.git.run(&["rev-list", "--first-parent", &head].map(OsStr::new))?;
+                let answer = String::from_utf8_lossy(&answer);
+                answer.lines().map(|id| self.add_commit(id)).collect()
+            }
+        };
+        let is_there = line.contains(&commit);
+        self.main_line = Some(line);
+        Ok(is_there)
+    }
+
     /// The last commits that two lines have in common.
     pub(super) fn common_commits(&mut self, one: CommitId, two: CommitId) -> Result<Vec<CommitId>> {
         let range = format!("{}...{}", self.id(one), self.id(two));
@@ -402,11 +466,33 @@ impl Repository {
     fn list_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Node)>> {
         let start = self.id(start).to_string();
         let place = format!(":(top,literal){}", self.name(file));
-        let commits = self.read_commits(&["--topo-order", "--parents", &start, "--", &place])?;
+        let options = ["--topo-order", "--parents", "--full-history"];
+        let commits = self.read_commits(&[&options[..], &[&start, "--", &place]].concat())?;
+        let mut known = HashMap::new();
+        let mut listed = Vec::new();
+        for ((number, commit), parents) in commits {
+            known.insert(number, commit);
+            listed.push((number, parents));
+        }
+        let contents = self.contents_of(file, &listed)?;
+        let mut mistake = None;
+        let found = simplify(&listed, &contents, |merge, sides| {
+            let side = self.side_on_main_line(merge, sides);
+            side.unwrap_or_else(|problem| {
+                mistake = Some(problem);
+                None
+            })
+        });
+        if let Some(problem) = mistake {
+            return Err(problem);
+        }
         let mut nodes = Vec::new();
         // no parent may have a later time than its child, also if a clock was wrong
         let mut latest: HashMap<CommitId, i64> = HashMap::new();
-        for ((number, commit), parents) in commits {
+        for (number, parents) in found {
+            let Some(commit) = known.remove(&number) else {
+                continue;
+            };
             let time = latest
                 .get(&number)
                 .map_or(commit.time, |latest| commit.time.min(*latest));
@@ -424,6 +510,42 @@ impl Repository {
             nodes.push((number, Node { commit, parents, order }));
         }
         Ok(nodes)
+    }
+
+    /// The id of the file in each commit that has it.
+    fn contents_of(&mut self, file: FileId, listed: &[Listed<CommitId>]) -> Result<HashMap<CommitId, String>> {
+        let name = self.name(file).to_string();
+        let mut found = HashMap::new();
+        let names: Vec<_> = listed
+            .iter()
+            .map(|(commit, _)| format!("{}:{name}", self.id(*commit)))
+            .collect();
+        let ids = if name.contains('\n') {
+            vec![None; names.len()]
+        } else {
+            self.git.ids_of(&names)?
+        };
+        for ((commit, _), id) in listed.iter().zip(ids) {
+            // a copy without all contents still knows their ids
+            let id = match id {
+                Some(id) => Some(id),
+                None => self.find_in_commit(*commit, file)?,
+            };
+            if let Some(id) = id {
+                found.insert(*commit, id);
+            }
+        }
+        Ok(found)
+    }
+
+    fn side_on_main_line(&mut self, merge: CommitId, sides: &[CommitId]) -> Result<Option<CommitId>> {
+        let parents = self.raw_commit(merge)?.parents;
+        for (parent, side) in parents.iter().zip(sides).filter(|_| parents.len() == sides.len()) {
+            if self.is_on_main_line(*parent)? {
+                return Ok(Some(*side));
+            }
+        }
+        Ok(None)
     }
 
     /// Commits with author and subject, and with the ids behind each one.
@@ -515,6 +637,7 @@ impl Repository {
         if object.kind != ObjectKind::File {
             return Ok(Version::Absent);
         }
+        self.content_ids.insert((file, commit), Some(object.id.clone()));
         Ok(self.read_version(object.id, object.content, names, reading))
     }
 
