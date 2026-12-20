@@ -178,6 +178,12 @@ impl Names {
         matches!(self.last_step(path), Some(Step::Number(_) | Step::Missing(..)))
     }
 
+    /// True if an entry without a name around this place, or the place itself, is not in the version.
+    pub(super) fn is_missing(&self, path: PathId) -> bool {
+        let mut steps = self.upwards(path).map(|path| self.last_step(path));
+        steps.any(|step| matches!(step, Some(Step::Missing(..))))
+    }
+
     pub(super) fn is_document(&self, path: PathId) -> bool {
         matches!(self.last_step(path), Some(Step::Document(_)))
     }

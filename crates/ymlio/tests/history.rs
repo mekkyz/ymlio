@@ -3706,3 +3706,69 @@ fn a_value_comes_back_after_a_new_name_of_the_file_and_new_numbers() {
     }
     expect_list_like_paths(&repository, "b.yml");
 }
+
+/// A branch starts at the other side of a merge, and the merge takes over only a part of it. Git then names only one side.
+#[test]
+fn a_merge_that_takes_only_a_part_of_a_branch() {
+    let repository = Repository::new("partly-taken");
+    repository.commit("Alice", "first", &[("a.yml", COMPOSE)]);
+    repository.git(&["switch", "-qc", "side"]);
+    let front = COMPOSE.replace("web:", "front:").replace("postgres:16", "postgres:17");
+    repository.commit("Bob", "other name", &[("a.yml", &format!("{front}limit: 5\n"))]);
+    repository.git(&["switch", "-q", "main"]);
+    let taken = COMPOSE.replace("postgres:16", "postgres:17");
+    repository.merge("Carol", "only postgres", "side", &[("a.yml", &taken)]);
+    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    repository.commit("Dave", "later", &[("a.yml", &taken.replace("1.27", "1.28"))]);
+    let note = format!(
+        "this was only on a branch, and the merge {} did not take it over",
+        merge.trim()
+    );
+    for (path, expected) in [
+        ("limit", &["Bob added limit: 5"][..]),
+        (
+            "services.front.image",
+            &[
+                "Bob renamed services.front from a.yml services.web (3 of 3)",
+                "Alice added services.web.image: nginx:1.27",
+            ],
+        ),
+    ] {
+        let report = ask(&repository, "a.yml", path);
+        assert_eq!(lines(&report), expected, "{path}");
+        assert_eq!(report.notes, [note.as_str()], "{path}");
+    }
+    // the merge itself can remove what both sides have
+    repository.git(&["switch", "-qc", "second"]);
+    repository.commit("Erin", "second", &[("a.yml", &COMPOSE.replace("1.27", "1.29"))]);
+    repository.git(&["switch", "-q", "main"]);
+    let without = COMPOSE.replace("1.27", "1.29").replace("    restart: always\n", "");
+    repository.merge("Frank", "no restart", "second", &[("a.yml", &without)]);
+    let expected = [
+        "Frank removed services.web.restart: always",
+        "Alice added services.web.restart: always",
+    ];
+    expect(&repository, "a.yml", "services.web.restart", &expected);
+}
+
+/// The note can be about a list in an entry that is gone today. Then it has the last name that it had.
+#[test]
+fn a_note_about_a_list_that_is_gone_today() {
+    let repository = Repository::new("gone-list");
+    let text = |entries: &str| format!("steps: [first, {entries}]\n");
+    let entry = |args: &str| format!("{{run: make, shell: bash, if: on, args: [{args}]}}");
+    repository.commit("Alice", "first", &[("a.yml", &text(&entry("one, two, three")))]);
+    repository.commit("Bob", "two of them", &[("a.yml", &text(&entry("four, seven, three")))]);
+    repository.commit(
+        "Carol",
+        "in front",
+        &[("a.yml", &text(&format!("zero, {}", entry("four, seven, three"))))],
+    );
+    repository.commit("Dave", "away", &[("a.yml", &text("zero"))]);
+    let report = ask(&repository, "a.yml", "steps");
+    assert!(
+        report.notes.len() == 1 && report.notes[0].ends_with(": steps[2].args"),
+        "{:?}",
+        report.notes
+    );
+}
