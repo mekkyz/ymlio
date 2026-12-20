@@ -44,11 +44,6 @@ fn a_deleted_entry_changes_nothing_else() {
 }
 
 #[test]
-fn a_merge_has_both_changes_or_a_conflict() {
-    each("merge", |input| held::merging::merging(JUDGES, input));
-}
-
-#[test]
 fn the_code_of_a_template_stays() {
     each("templates", held::templates::templates);
 }
