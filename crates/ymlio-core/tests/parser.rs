@@ -306,6 +306,9 @@ fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
         ("[a, ?b]\n", "mark-in-brackets", 1, 5),
         ("{a: :b}\n", "mark-in-brackets", 1, 5),
         ("--- |\na\n", "text-without-indentation", 2, 1),
+        ("[a, : b]\n", "empty-key-in-brackets", 1, 5),
+        ("{:}\n", "empty-key-in-brackets", 1, 2),
+        ("a\n...\n\u{FEFF}b\n", "late-byte-order-mark", 3, 1),
     ] {
         for is_strict in [false, true] {
             let options = Options {
@@ -317,6 +320,8 @@ fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
         }
     }
     for text in [
+        "\u{FEFF}a: 1\n",
+        ": b\n",
         "a: \"\\L\"\n",
         "a: &x-y_1 1\n",
         "a?: ?b\n",

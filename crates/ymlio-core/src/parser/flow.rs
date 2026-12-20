@@ -141,6 +141,13 @@ impl Parser<'_> {
                     return Ok(());
                 }
                 if is_colon {
+                    let message = "some programs refuse a colon without a key before it in brackets";
+                    self.note(
+                        at,
+                        "empty-key-in-brackets",
+                        message,
+                        "write null as the key, or use quotes",
+                    );
                     let key = self.add_node(Kind::Scalar, Style::Empty, Properties::default(), at, at);
                     self.change_frame(|frame| frame.is_key_closed = false);
                     self.attach(key);
