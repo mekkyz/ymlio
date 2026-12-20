@@ -3597,7 +3597,7 @@ fn a_file_in_another_folder_is_suggested() {
     let files: Vec<_> = files.iter().map(|name| (*name, "a: 1\n")).collect();
     repository.commit("Alice", "first", &files);
     let hint = |file: &str| history(&request(&repository, file, "a")).unwrap_err().hint;
-    let path = |file: &str| repository.path(file);
+    let path = |file: &str| repository.path(file).replace(std::path::MAIN_SEPARATOR, "/");
     let expected = format!(
         "did you mean {} or {} or {}",
         path("docker/compose.yml"),
