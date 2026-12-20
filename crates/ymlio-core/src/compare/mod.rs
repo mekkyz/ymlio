@@ -7,7 +7,7 @@ mod show;
 pub use data::Data;
 
 use crate::path::{Path, Step};
-use crate::text::Place;
+use crate::text::{Place, visible};
 use crate::tree::Kind;
 use data::{Shape, ValueId};
 use std::collections::HashMap;
@@ -53,6 +53,8 @@ pub enum What {
 pub struct Difference {
     /// The number of the document, the first one is 0. `None` if both files have only one.
     pub document: Option<usize>,
+    /// The kind and the name of this document, such as "Deployment web".
+    pub document_name: Option<String>,
     /// The place in the old file, or in the new file for an added value. Empty for a whole document.
     pub path: Path,
     /// The path as a person should see it: a key such as `"1"` has quotes if it is a text.
@@ -65,11 +67,13 @@ impl fmt::Display for Difference {
     /// One line: `~` changed, `+` added, `-` removed, `>` moved.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = &self.shown_path;
+        let name = self.document_name.as_ref().map(|name| format!(" ({})", visible(name)));
+        let document = |number: usize| format!("document {}{}", number + 1, name.as_deref().unwrap_or_default());
         let place = match (self.document, path.as_str()) {
             (None, "") => "the whole document".to_string(),
             (None, path) => path.to_string(),
-            (Some(number), "") => format!("document {}", number + 1),
-            (Some(number), path) => format!("document {}, {path}", number + 1),
+            (Some(number), "") => document(number),
+            (Some(number), path) => format!("{}, {path}", document(number)),
         };
         match &self.what {
             What::Changed { old, new } => write!(formatter, "~ {place}: {} -> {}", old.text, new.text),
@@ -112,6 +116,7 @@ pub fn compare(old: &Data, new: &Data) -> Report {
         steps: Vec::new(),
         tasks: Vec::new(),
         document: None,
+        document_name: None,
         differences: Vec::new(),
         is_complete: true,
     };
@@ -122,6 +127,10 @@ pub fn compare(old: &Data, new: &Data) -> Report {
             let one = pair.old.and_then(|place| old.documents.get(place).copied());
             let two = pair.new.and_then(|place| new.documents.get(place).copied());
             comparison.document = pair.old.or(pair.new);
+            let name = one
+                .map(|one| old.identity(one))
+                .or_else(|| two.map(|two| new.identity(two)));
+            comparison.document_name = name.flatten().map(|name| name.show());
             if let (true, Some(one), Some(to)) = (pair.is_moved, one, pair.new) {
                 comparison.add(
                     None,
@@ -205,6 +214,7 @@ struct Comparison<'data> {
     /// The next one is the last.
     tasks: Vec<Task>,
     document: Option<usize>,
+    document_name: Option<String>,
     differences: Vec<Difference>,
     is_complete: bool,
 }
@@ -247,6 +257,7 @@ impl Comparison<'_> {
         let (path, shown_path) = self.path(step);
         self.differences.push(Difference {
             document: self.document,
+            document_name: self.document_name.clone(),
             path,
             shown_path,
             what,

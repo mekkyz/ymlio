@@ -75,6 +75,7 @@ fn the_same_meaning_has_no_difference() {
             "? {d: 2, c: 1}\n: 2\n? [a, b]\n: 1\n",
         ),
         ("y: 1\nb: n\n", "'y': 1\nb: 'n'\n"),
+        ("l: [b, a]\nm: {a: 1, b: 2}\n", "m: {b: 2, a: 1}\nl: [b, a]\n"),
     ] {
         assert_eq!(lines(old, new), [""; 0], "{old:?} {new:?}");
     }
@@ -193,6 +194,11 @@ fn every_difference_is_one_line() {
             "a: {b: 1}\n",
             &["- a.\"<<\": {b: 1}", "+ a.b: 1"],
         ),
+        (
+            "a: {<<: [{b: 1}, 2]}\n",
+            "a: {b: 1}\n",
+            &["- a.\"<<\": [{b: 1}, 2]", "+ a.b: 1"],
+        ),
         ("? [a, b]\n: 1\n", "? [a, b]\n: 2\n", &["~ \"[a, b]\": 1 -> 2"]),
         ("a: 'b:'\n", "a: c\n", &["~ a: \"b:\" -> \"c\""]),
         ("a: \"\\e[31m\\u202e\"\n", "a: 1\n", &["~ a: \"\\x1b[31m\\u202e\" -> 1"]),
@@ -209,19 +215,29 @@ fn items_and_documents_find_their_partner_at_another_place() {
     let (service, job) = (object("Service", "web", 1), object("Job", "web", 1));
     assert_eq!(
         lines(&format!("{service}---\n{job}"), &format!("{job}---\n{service}")),
-        ["> document 1: {kind: Service, metadata: {name: web}, port: 1} is now document 2"]
+        ["> document 1 (Service web): {kind: Service, metadata: {name: web}, port: 1} is now document 2"]
     );
     let (new_service, new_job) = (object("Service", "web", 3), object("Job", "web", 2));
     assert_eq!(
         lines(&format!("{service}---\n{job}"), &format!("{new_job}---\n{new_service}")),
         [
-            "> document 1: {kind: Service, metadata: {name: web}, port: 1} is now document 2",
-            "~ document 1, port: 1 -> 3",
-            "~ document 2, port: 1 -> 2"
+            "> document 1 (Service web): {kind: Service, metadata: {name: web}, port: 1} is now document 2",
+            "~ document 1 (Service web), port: 1 -> 3",
+            "~ document 2 (Job web), port: 1 -> 2"
         ]
+    );
+    let named = format!("{service}---\n{}", service.replace("name: web", "name: api"));
+    assert_eq!(
+        lines(&service, &named),
+        ["+ document 2 (Service api): {kind: Service, metadata: {name: api}, port: 1}"]
     );
     let expected: &[(&str, &str, &[&str])] = &[
         ("[a, b, c, d]", "[d, a, b, c]", &["> [3]: d is now at [0]"]),
+        (
+            "[b, a, {a: 1, b: 2}, c]",
+            "[b, a, c, {b: 2, a: 1}]",
+            &["> [2]: {a: 1, b: 2} is now at [3]"],
+        ),
         ("[a, a, b]", "[b, a, a]", &["> [2]: b is now at [0]"]),
         (
             "s: [{name: a, v: 1}, {name: b, v: 1}, {name: c, v: 1}]",
