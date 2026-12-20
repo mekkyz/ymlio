@@ -63,8 +63,8 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 
 ### A page to try it
 
-`playground/` is a page that takes a YAML file apart in the browser and puts changed parts back. Nothing is sent anywhere. It is
-built by hand and has no address yet, see [its page](playground/README.md).
+`playground/` is a page that takes a YAML file apart in the browser and puts changed parts back. Nothing is sent anywhere. It has no
+public address yet, [its page](playground/README.md) says how to build and open it.
 
 ### Tests of the Go version that were changed
 
