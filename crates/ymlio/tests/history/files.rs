@@ -434,7 +434,7 @@ fn a_commit_that_moved_many_files_is_read_once() {
     for number in 0..40 {
         repository.write(&format!("roles/r{number}/main.yml"), &text(number));
     }
-    // two files with the same contents, and only their names say which one is which
+    // two files with the same contents, only their names are different
     repository.write("roles/one/main.yml", "kind: shared\nhost: example.org\n");
     repository.commit(
         "Alice",
@@ -477,7 +477,7 @@ fn a_commit_that_moved_many_files_is_read_once() {
     assert_eq!(host, expected);
 }
 
-/// Git knows the commit that took the first name away, but the file was somewhere else in the meantime.
+/// The file was somewhere else in the meantime.
 #[test]
 fn a_file_that_gets_its_first_name_back_is_renamed() {
     let repository = Repository::new("first-name-again");

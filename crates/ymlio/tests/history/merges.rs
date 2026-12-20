@@ -664,7 +664,7 @@ fn a_merge_brings_changes_into_a_file_that_was_split_in_the_meantime() {
     }
 }
 
-/// Too few values are still at the same place, but the branch changed exactly this one to exactly this text.
+/// Too few values are still at the same place, but the branch made exactly this change.
 #[test]
 fn a_merge_has_a_value_from_a_file_that_got_another_name_and_other_keys() {
     let repository = Repository::new("renamed-and-changed");
@@ -700,7 +700,7 @@ fn a_merge_has_a_value_from_a_file_that_got_another_name_and_other_keys() {
     );
     assert!(list.iter().all(|line| !line.starts_with("Dora")), "{list:?}");
     expect_list_like_paths(&repository, "new.yml");
-    // a third value on both sides is nobody's but the one of the merge
+    // a value that no side has comes from the merge itself
     repository.git(&["switch", "-qc", "second", "main~1"]);
     repository.delete("old.yml");
     repository.commit("Erin", "own value", &[("new.yml", &more.replace("shop-1", "shop-3"))]);

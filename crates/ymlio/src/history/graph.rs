@@ -1,5 +1,4 @@
-//! The commits that count in the history of a file. Git can list them in several ways, but each one hides something: the
-//! usual one a change that a merge threw away, `--simplify-merges` the main line if a branch did something and took it back.
+//! The commits that count in the history of a file. Every way in which git simplifies it hides some changes.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -7,29 +6,26 @@ use std::hash::Hash;
 /// A commit with the commits before it.
 pub(super) type Listed<Id> = (Id, Vec<Id>);
 
-/// A commit that counts, with the ones before it.
 #[derive(Clone, Debug)]
 pub(super) struct Kept<Id> {
     pub(super) id: Id,
     pub(super) parents: Vec<Id>,
-    /// For each of them its place among the listed ones.
+    /// Where each of them is in the parents that git listed.
     pub(super) places: Vec<usize>,
     /// The time of the oldest commit before it.
     pub(super) began: i64,
 }
 
-/// Leaves out merges that only bring two lines together.
-///
-/// `listed` are the commits that changed the file and all merges, each one before its parents. `contents` has the file of
-/// each one, if it is there. `lead` chooses one of several sides that all have the file of the merge.
+/// Leaves out merges that only bring two lines together. `lead` chooses if several sides have the file of the merge.
 pub(super) fn simplify<Id: Copy + Eq + Hash>(
+    // each commit stands before its parents
     listed: &[Listed<Id>],
     contents: &HashMap<Id, String>,
     time: impl Fn(Id) -> i64,
     mut lead: impl FnMut(Id, &[Id]) -> Option<Id>,
 ) -> Vec<Kept<Id>> {
     let ranks: HashMap<Id, usize> = listed.iter().enumerate().map(|(rank, (id, _))| (*id, rank)).collect();
-    // what stands for a commit: the commit itself, or the next one before it that counts
+    // the commit itself, or the next one before it that counts
     let mut stands_for: HashMap<Id, Option<Id>> = HashMap::new();
     let mut kept: HashMap<Id, Kept<Id>> = HashMap::new();
     for (id, parents) in listed.iter().rev() {
@@ -88,7 +84,7 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
     ids.filter_map(|id| kept.remove(id)).collect()
 }
 
-/// The place of the smallest time, if it is there only once.
+/// The place of the smallest time, `None` if it is there twice.
 pub(super) fn only_first(times: &[i64]) -> Option<usize> {
     let first = times.iter().min()?;
     let mut places = times.iter().enumerate().filter(|(_, time)| *time == first);
@@ -96,7 +92,6 @@ pub(super) fn only_first(times: &[i64]) -> Option<usize> {
     places.next().is_none().then_some(place)
 }
 
-/// True if the first commit is in the history of the second one.
 fn is_before<Id: Copy + Eq + Hash>(one: Id, two: Id, kept: &HashMap<Id, Kept<Id>>, ranks: &HashMap<Id, usize>) -> bool {
     let mut seen = HashSet::new();
     let mut open = vec![two];

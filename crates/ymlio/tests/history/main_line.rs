@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The sides of a merge both start at the first commit. Each one is a list of commits, and the last text is the merge.
+/// Both sides start at the first commit, each is a list of authors and texts.
 fn merged(name: &str, first: &str, side: &[(&str, &str)], main: &[(&str, &str)], merge: &str) -> Repository {
     let repository = Repository::new(name);
     repository.commit("Alice", "first", &[("a.yml", first)]);
@@ -23,7 +23,7 @@ fn short_head(repository: &Repository) -> String {
     head.trim().to_string()
 }
 
-/// Both sides of the merge have the value. The main one counts for the list and for the question.
+/// Both sides have the value, and the main line counts.
 #[test]
 fn a_value_that_a_branch_removed_and_brought_back() {
     let repository = merged(
@@ -54,7 +54,7 @@ fn a_merge_that_throws_a_change_of_the_main_line_away() {
         "Mia changed limit: 1 -> 2",
         "Alice added limit: 1",
     ];
-    // the merge has the file of the branch, or one that is like none of both, or the branch never had another file
+    // the merge has the file of the branch, a mixed one, or the branch never changed the file
     for (name, side, main, merge) in [
         (
             "thrown-away",
@@ -110,7 +110,7 @@ fn a_merge_that_throws_a_change_of_the_main_line_away() {
     assert_eq!(debug.unwrap().kind, ChangeKind::CameBack);
 }
 
-/// The main line is merged into the branch, and there somebody keeps the old value.
+/// Somebody merges the main line into the branch and keeps the old value.
 #[test]
 fn a_change_of_the_main_line_is_lost_on_a_branch() {
     let repository = Repository::new("lost-on-a-branch");
@@ -133,7 +133,7 @@ fn a_change_of_the_main_line_is_lost_on_a_branch() {
     expect_list_like_paths(&repository, "a.yml");
 }
 
-/// Nobody saw these values on the main line, or somebody had to choose one of two. Then a note has to do.
+/// Such a value was never on the main line, or somebody had to choose one of two.
 #[test]
 fn a_note_says_what_a_merge_did_not_take() {
     let text = |limit: &str, other: &str| format!("limit: {limit}\nother: {other}\n");
@@ -182,7 +182,7 @@ fn a_note_says_what_a_merge_did_not_take() {
     repository.merge("Max", "side into main", "side", &[("a.yml", &text("2", "5"))]);
     let notes = ask(&repository, "a.yml", "limit").notes;
     assert!(notes.iter().all(|note| !note.contains(&before)), "{notes:?}");
-    // a merge that did its work has nothing to say
+    // both changes are in the merge, so there is no note
     let repository = merged(
         "both-taken",
         &text("1", "1"),
@@ -195,7 +195,7 @@ fn a_note_says_what_a_merge_did_not_take() {
     }
 }
 
-/// Git leaves out a side of a merge if the whole file is the one of the other side.
+/// Git leaves out a side if the merge has the whole file of the other one.
 #[test]
 fn a_change_that_was_taken_back_is_told_whatever_else_changed() {
     let text = |limit: &str, other: &str, third: &str| format!("limit: {limit}\nother: {other}\nthird: {third}\n");

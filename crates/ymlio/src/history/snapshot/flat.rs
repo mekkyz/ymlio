@@ -36,7 +36,7 @@ pub(super) struct Flat<'run, 'text> {
     pub(super) objects: Vec<(PathId, TextId)>,
     /// Where the nodes with an anchor are written.
     anchors: HashMap<NodeId, PathId>,
-    /// Everything at a node as one number.
+    /// A hash of everything at a node.
     meanings: HashMap<NodeId, u64>,
     pub(super) follows_aliases: bool,
     /// How many more places may come from aliases.
@@ -400,7 +400,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         self.entries.push(self.entry(merge, (content, raw), true, target));
     }
 
-    /// Everything at a node and behind its aliases as one number.
+    /// A hash of everything at a node and behind its aliases.
     fn meaning(&mut self, node: NodeId) -> u64 {
         let tree = self.tree;
         let mut started = HashSet::new();

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use ymlio_core::Result;
 
-/// The side from which a merge itself moved something, so its history goes on there.
+/// Where the history goes on if the merge itself moved something.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lead {
     Nobody,
@@ -21,7 +21,6 @@ pub(super) enum Lead {
     Side(CommitId),
 }
 
-/// Values of a merge that had another place on one of its sides.
 #[derive(Default)]
 pub(super) struct Elsewhere {
     pub(super) strands: Vec<(FileId, Option<CommitId>, Strand)>,
@@ -183,7 +182,7 @@ impl Walk<'_> {
         Ok(found)
     }
 
-    /// Values that this side changed since the sides began, and that went away at their place.
+    /// Values that this side changed since the sides split, and that are gone from their place.
     pub(super) fn find_changed_there(
         &mut self,
         scene: &Scene,
@@ -229,7 +228,7 @@ impl Walk<'_> {
         Ok(found)
     }
 
-    /// Follows only the names of values that came from another side.
+    /// For values that came from another side, only their names are followed here.
     pub(super) fn follow_names(&mut self, side: &Side, strand: &Strand, paths: &HashSet<PathId>) {
         let there = paths
             .iter()
@@ -240,7 +239,6 @@ impl Walk<'_> {
         self.send_back(side, named);
     }
 
-    /// Remembers the names that values of a merge must have got on the way.
     pub(super) fn assume(&mut self, scene: &Scene, sides: &[Side], assumed: Vec<Assumed>) {
         if self.aim != Aim::Everything {
             return;
