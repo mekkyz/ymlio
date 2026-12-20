@@ -182,6 +182,10 @@ pub(crate) fn is_inside(name: &Path) -> bool {
 /// Reads a file below a folder. `None` if a link leads out of the folder.
 pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Vec<u8>>> {
     let place = fs::canonicalize(folder.join(name))?;
+    // a pipe or a device could keep the program waiting forever
+    if !fs::metadata(&place)?.is_file() {
+        return Err(Error::other("this is no normal file"));
+    }
     if place.starts_with(fs::canonicalize(folder)?) {
         fs::read(place).map(Some)
     } else {

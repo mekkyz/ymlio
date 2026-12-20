@@ -68,10 +68,24 @@ impl Call {
         format!("did you mean {}", self.corrected(wrong, right))
     }
 
-    /// The whole command with one more flag or word at its end.
-    pub(crate) fn with(&self, added: &str) -> String {
-        format!("{} {added}", self.corrected("", ""))
+    /// The whole command with one more flag, which has to stand before a `--`.
+    pub(crate) fn with(&self, flag: &str) -> String {
+        with_flag(&self.arguments, flag)
     }
+}
+
+fn with_flag(arguments: &[String], flag: &str) -> String {
+    let end = arguments
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(arguments.len());
+    let (before, behind) = arguments.split_at_checked(end).unwrap_or((arguments, &[]));
+    let mut command = format!("{} {flag}", corrected(before, "", ""));
+    for word in behind {
+        command.push(' ');
+        command.push_str(&shell_word(word));
+    }
+    command
 }
 
 /// Puts another word in place of a wrong one and writes everything as a person can paste it into a shell.
@@ -130,6 +144,9 @@ mod tests {
         ] {
             assert_eq!(corrected(&arguments(typed), wrong, right), expected);
         }
+        let with = |text: &str| with_flag(&arguments(text), "--yaml");
+        assert_eq!(with("set a.yml b c"), "ymlio set a.yml b c --yaml");
+        assert_eq!(with("set a.yml b -- -c"), "ymlio set a.yml b --yaml -- -c");
         let long = vec!["set".to_string(), "a.yml".into(), "imgae".into(), "x".repeat(300)];
         assert_eq!(corrected(&long, "imgae", "image"), "image");
         let lines = vec!["set".to_string(), "a.yml".into(), "imgae".into(), "a\nb".into()];

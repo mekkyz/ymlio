@@ -255,7 +255,8 @@ impl Choice {
                     Failure::new(format!("no document with {conditions} has {typed}")).in_file(source.shown_name());
                 return Err(match similar.first() {
                     Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-                    None => failure.tip(format!("{} adds it", call.with("--create"))),
+                    None if call.command() == "ymlio set" => failure.tip(format!("{} adds it", call.with("--create"))),
+                    None => failure,
                 });
             }
             return found

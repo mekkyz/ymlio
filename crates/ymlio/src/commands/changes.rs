@@ -18,6 +18,13 @@ pub(super) enum Work {
     Delete { wanted: Wanted },
 }
 
+impl Work {
+    pub(super) fn wanted(&self) -> &Wanted {
+        let (Work::Set { wanted, .. } | Work::Delete { wanted }) = self;
+        wanted
+    }
+}
+
 /// Everything that one call wants to change.
 pub(super) struct Request {
     pub(super) steps: Vec<Work>,
@@ -156,7 +163,7 @@ fn broken_value(source: &Source, value: &str, problem: &Problem) -> Option<Failu
 }
 
 /// Refuses a new key that looks like a typing mistake, and a single value in place of a whole map.
-fn check_value(
+pub(super) fn check_value(
     call: &Call,
     source: &Source,
     tree: &Tree,
