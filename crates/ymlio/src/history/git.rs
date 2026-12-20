@@ -72,24 +72,27 @@ impl Git {
         command
     }
 
-    pub(super) fn run(&self, arguments: &[&OsStr]) -> Result<Vec<u8>> {
+    pub(super) fn run(&self, arguments: &[&str]) -> Result<String> {
         let output = self.command().args(arguments).output().map_err(not_started)?;
         if output.status.success() {
-            return Ok(output.stdout);
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         Err(explain(&String::from_utf8_lossy(&output.stderr)))
     }
 
-    /// Nothing is stored.
-    pub(super) fn id_of(&self, content: &[u8]) -> Result<String> {
-        let mut child = self
-            .command()
-            .args(["hash-object", "--stdin"])
+    fn start(&self, arguments: &[&str]) -> Result<Child> {
+        let mut command = self.command();
+        command
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(not_started)?;
+            .stderr(Stdio::null());
+        command.spawn().map_err(not_started)
+    }
+
+    /// Nothing is stored.
+    pub(super) fn id_of(&self, content: &[u8]) -> Result<String> {
+        let mut child = self.start(&["hash-object", "--stdin"])?;
         if let Some(mut input) = child.stdin.take() {
             // git reads everything before it answers, and if it stops early there is no id
             let _ = input.write_all(content);
@@ -99,21 +102,10 @@ impl Git {
     }
 
     pub(super) fn objects(&self) -> Result<Objects> {
-        let mut child = self
-            .command()
-            .args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(not_started)?;
-        let (input, output) = (
-            child.stdin.take(),
-            child
-                .stdout
-                .take()
-                .map(|output| BufReader::with_capacity(BUFFER, output)),
-        );
+        let mut child = self.start(&["cat-file", "--batch"])?;
+        let input = child.stdin.take();
+        let output = child.stdout.take();
+        let output = output.map(|output| BufReader::with_capacity(BUFFER, output));
         Ok(Objects { child, input, output })
     }
 }

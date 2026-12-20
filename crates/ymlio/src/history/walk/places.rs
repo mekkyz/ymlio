@@ -40,13 +40,7 @@ impl<'run> Walk<'run> {
             return Vec::new();
         };
         let mut lost = Vec::new();
-        let mut inner = match &strand.choice {
-            Choice::AllBut(_) => Vec::new(),
-            Choice::Only(paths) => paths_by_origin(paths.keys().copied(), origins, self.names),
-        }
-        .into_iter();
-        for origin in origins {
-            let inner = inner.next().unwrap_or_default();
+        for (origin, inner) in origins.iter().zip(paths_by_origin(strand, origins, self.names)) {
             if origin.is_copy {
                 continue;
             }
@@ -322,19 +316,21 @@ pub(super) fn real_place(origin: &Origin, side: &Side, path: PathId, names: &mut
     }
 }
 
-/// One list of paths for each origin. No origin is inside another one.
-pub(super) fn paths_by_origin(
-    paths: impl Iterator<Item = PathId>,
-    origins: &[Origin],
-    names: &Names,
-) -> Vec<Vec<PathId>> {
-    let numbers = origins.iter().enumerate();
-    let numbers: HashMap<_, _> = numbers.map(|(number, origin)| (origin.path, number)).collect();
+/// The paths of the strand for each origin. No origin is inside another one.
+pub(super) fn paths_by_origin(strand: &Strand, origins: &[Origin], names: &Names) -> Vec<Vec<PathId>> {
     let mut found = vec![Vec::new(); origins.len()];
-    for path in paths.filter(|_| !numbers.is_empty()) {
-        let number = names.upwards(path).find_map(|above| numbers.get(&above));
+    let Choice::Only(paths) = &strand.choice else {
+        return found;
+    };
+    let numbers: HashMap<_, _> = origins
+        .iter()
+        .enumerate()
+        .map(|(number, origin)| (origin.path, number))
+        .collect();
+    for path in paths.keys().filter(|_| !numbers.is_empty()) {
+        let number = names.upwards(*path).find_map(|above| numbers.get(&above));
         if let Some(inner) = number.and_then(|number| found.get_mut(*number)) {
-            inner.push(path);
+            inner.push(*path);
         }
     }
     found

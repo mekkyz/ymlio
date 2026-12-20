@@ -4,7 +4,6 @@ use super::git::{Git, ObjectKind, Objects, existing_folder};
 use super::names::Names;
 use super::snapshot::{Reading, Snapshot};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::{Rc, Weak};
 use ymlio_core::{Problem, Result};
@@ -145,8 +144,7 @@ impl Repository {
             "shallow",
             "--show-prefix",
         ];
-        let answer = git.run(&wanted.map(OsStr::new))?;
-        let answer = String::from_utf8_lossy(&answer).into_owned();
+        let answer = git.run(&wanted)?;
         let mut lines = answer.lines();
         let (is_shallow, ends, prefix) = (lines.next(), lines.next(), lines.next().unwrap_or_default());
         let mut repository = Repository {
@@ -195,8 +193,7 @@ impl Repository {
         }
         let start_of_day = if is_day(text) { " 00:00" } else { "" };
         let argument = format!("--since={text}{start_of_day}");
-        let answer = self.git.run(&["rev-parse", argument.as_str()].map(OsStr::new))?;
-        let answer = String::from_utf8_lossy(&answer);
+        let answer = self.git.run(&["rev-parse", &argument])?;
         let time = answer
             .trim()
             .strip_prefix("--max-age=")
@@ -370,9 +367,7 @@ impl Repository {
         let mut arguments = vec!["rev-list"];
         arguments.extend(options);
         arguments.extend([start.as_str(), "--", &place]);
-        let arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
         let answer = self.git.run(&arguments)?;
-        let answer = String::from_utf8_lossy(&answer);
         let mut found = Vec::new();
         for line in answer.lines() {
             let mut ids = line.split(' ').map(|id| self.add_commit(id));
@@ -383,8 +378,7 @@ impl Repository {
 
     pub(super) fn common_commits(&mut self, one: CommitId, two: CommitId) -> Result<Vec<CommitId>> {
         let range = format!("{}...{}", self.id(one), self.id(two));
-        let answer = self.git.run(&["rev-parse", range.as_str()].map(OsStr::new))?;
-        let answer = String::from_utf8_lossy(&answer);
+        let answer = self.git.run(&["rev-parse", &range])?;
         let ids = answer.lines().filter_map(|line| line.strip_prefix('^'));
         Ok(ids.map(|id| self.add_commit(id)).collect())
     }
@@ -420,9 +414,7 @@ impl Repository {
         const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
         let mut arguments = vec!["rev-list", "--encoding=UTF-8", FORMAT];
         arguments.extend(options);
-        let arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
         let answer = self.git.run(&arguments)?;
-        let answer = String::from_utf8_lossy(&answer);
         let mut found = Vec::new();
         let mut lines = answer.split('\n');
         while let (Some(header), Some(line)) = (lines.next(), lines.next()) {
