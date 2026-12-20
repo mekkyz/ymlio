@@ -187,7 +187,10 @@ impl Folder<'_, '_, '_> {
     /// True if the new value is still the one behind the alias, and the alias would lead there at its place.
     fn can_be_alias(&self, alias: NodeId, target: NodeId, new: NodeId, through: Option<NodeId>) -> bool {
         let part = self.part;
-        let has_comment = !part.comments_between(part.start(new), part.end(new)).is_empty();
+        let inside = part.comments_between(part.start(new), part.end(new));
+        // the comment beside an alias stands behind the | of its text now
+        let is_beside = part.is_block_text(new) && inside.len() == 1 && self.written.contains_key(&alias);
+        let has_comment = !inside.is_empty() && !is_beside;
         let has_anchor = part
             .tree
             .below(new)
@@ -232,8 +235,22 @@ impl Folder<'_, '_, '_> {
         let edits = match block.and_then(|entry| entry.mark) {
             Some(mark) if mark <= start => {
                 let beside = part.comments_between(mark, start);
+                let header_end = part.header_end(new);
+                let in_header = part
+                    .comments_between(start, end)
+                    .first()
+                    .filter(|_| part.is_block_text(new));
                 let gap = form.map_or(" ", |(gap, _)| gap.as_str());
                 match beside {
+                    [] if let Some(comment) = in_header => {
+                        let after = form.map_or(" ", |(_, after)| after.as_str());
+                        let (comment_start, comment_end) = (comment.span.start as usize, comment.span.end as usize);
+                        vec![
+                            edit(mark, header_end, format!("{gap}{name}")),
+                            edit(header_end, comment_start, after),
+                            edit(comment_end, end, ""),
+                        ]
+                    }
                     [] => vec![edit(mark, end, format!("{gap}{name}"))],
                     [comment] if !comment.has_own_line => {
                         let after = form.map_or(" ", |(_, after)| after.as_str());

@@ -567,7 +567,7 @@ fn changed_part<'p, 't>(
         None => {}
     }
     let keeps_directives = source.path.is_empty() && places.has_directives(source.document);
-    let wanted = normal_part(places, given, keeps_directives)?;
+    let wanted = with_same_end(&source.text, normal_part(places, given, keeps_directives)?);
     if wanted == source.text {
         return Ok(None);
     }
@@ -588,6 +588,20 @@ fn changed_part<'p, 't>(
         folded,
         is_layout_only,
     }))
+}
+
+/// Takes the last line break away if the part has none, and if it does not count.
+fn with_same_end(part: &str, wanted: String) -> String {
+    if part.is_empty() || part.ends_with(['\n', '\r']) {
+        return wanted;
+    }
+    let Some(short) = wanted.strip_suffix('\n') else {
+        return wanted;
+    };
+    let short = short.strip_suffix('\r').unwrap_or(short);
+    let (before, after) = (parse_plain(&wanted), parse_plain(short));
+    let is_same = Expected::like(&Places::new(&before)).check(&after).is_ok();
+    if is_same { short.to_string() } else { wanted }
 }
 
 /// Reads a file like the text around it: with its line breaks, and without `---` and empty lines around.
@@ -1299,6 +1313,14 @@ mod tests {
                 "replaced b.yml".into(),
             ),
             (
+                "open end that does not count",
+                "a: 1\nb:\n  c: 2\n  d: >-\n    x",
+                whole,
+                vec![("b.yml", "c: 3\nd: >-\n  x\n")],
+                "a: 1\nb:\n  c: 3\n  d: >-\n    x".into(),
+                "replaced b.yml".into(),
+            ),
+            (
                 "odd indentation",
                 "a:\n  b: 'x\n y\n   z'\n  c: [1,\n 2]\nd: 1\n",
                 whole,
@@ -1547,7 +1569,7 @@ mod tests {
     /// Only the alias whose value really changed is written out.
     #[test]
     fn untouched_aliases_stay() {
-        let anchors = "y: &y [a, b]\nx: &x\n  k: 1\n  m: *y\nz: &z {v: 1}\n";
+        let anchors = "y: &y [a, b]\nx: &x\n  k: 1\n  m: *y\nz: &z {v: 1}\nt: &t |+\n  one\n\n";
         for (name, part, change, expected) in [
             (
                 "a value next to a merge key",
@@ -1602,6 +1624,12 @@ mod tests {
                 "p: *z\nq: 1\n",
                 vec![("{v: 1}", "{v:   1}")],
                 "p: *z\nq: 1\n",
+            ),
+            (
+                "a comment beside block text",
+                "p: *t # why\nq: 1\n",
+                vec![("q: 1", "q: 2")],
+                "p: *t # why\nq: 2\n",
             ),
             (
                 "a comment in it",

@@ -690,8 +690,10 @@ impl<'p, 't> Cutter<'p, 't> {
                 .collect();
             let result = edits.and_then(|edits| {
                 let text = apply(text, &edits.concat())?;
-                let checked = expected.check(&parse_plain(&text))?;
-                Ok((text, checked))
+                let tree = parse_plain(&text);
+                let checked = expected.check(&tree)?;
+                let is_empty = tree.documents().is_empty() && tree.comments().next().is_none();
+                Ok((if is_empty { String::new() } else { text }, checked))
             });
             match result {
                 Ok(result) => {
@@ -1356,6 +1358,7 @@ mod tests {
                 "e",
                 "f:\n  b:\n    d: 1\n",
             ),
+            ("only an anchor as the whole value", "a: &a\nb: *a\n", "b", ""),
             (
                 "only an anchor",
                 "a: &a # why\nb:\n  - *a\n  - c: *a\n",

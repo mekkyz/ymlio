@@ -8,7 +8,7 @@ use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
 use crate::text::{Span, excerpt};
-use crate::tree::{Kind, NodeId, TokenKind, Tree, Visit, Walk};
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::collections::{HashMap, HashSet};
 
 /// A node of one of the trees.
@@ -166,6 +166,11 @@ impl<'a> Expected<'a> {
             return Err(problem.clone());
         }
         let found = after.documents();
+        if found.is_empty() && matches!(self.documents.as_slice(), [item] if self.is_empty(*item)) {
+            // a text without any value holds an empty one
+            let comments = self.check_comments(after)?;
+            return Ok(Checked { nodes: 1, comments });
+        }
         if found.len() != self.documents.len() {
             let (old, new) = (self.documents.len(), found.len());
             return Err(self.wrong(None, format!("the number of documents changes from {old} to {new}")));
@@ -184,6 +189,18 @@ impl<'a> Expected<'a> {
             nodes: check.nodes,
             comments: self.check_comments(after)?,
         })
+    }
+
+    /// True for a value without any character, also behind an alias that is written out.
+    fn is_empty(&self, item: Item) -> bool {
+        let Item::Value(source) = item else {
+            return matches!(item, Item::Nothing);
+        };
+        let tree = source.tree;
+        let is_alias = tree.node(source.node).kind == Kind::Alias && self.is_written_out(source, false);
+        let target = tree.anchors().target(source.node).filter(|_| is_alias);
+        let node = tree.node(target.unwrap_or(source.node));
+        node.style == Style::Empty && node.tag.is_none() && (is_alias || node.anchor.is_none())
     }
 
     /// Compares only the first document with one value, without comments.
