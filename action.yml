@@ -1,0 +1,36 @@
+name: ymlio
+description: Finds values in YAML files that programs read in another way than people
+branding: { icon: scissors, color: blue }
+
+inputs:
+  files:
+    description: Files and folders to check, also patterns such as "**/*.yml", separated by spaces. Empty means that ymlio is only installed.
+    default: ""
+  version:
+    description: Version of ymlio, such as 1.2.3. Empty means the version of this action.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install ymlio
+      shell: bash
+      env:
+        ASKED: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        version=${ASKED:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$GITHUB_ACTION_PATH/Cargo.toml" | head -n 1)}
+        export YMLIO_VERSION=$version YMLIO_FOLDER=$RUNNER_TEMP/ymlio
+        sh "$GITHUB_ACTION_PATH/install.sh"
+        if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$YMLIO_FOLDER"; else echo "$YMLIO_FOLDER"; fi >> "$GITHUB_PATH"
+    - name: Check the files
+      if: inputs.files != ''
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+      run: |
+        shopt -s globstar nullglob
+        # shellcheck disable=SC2206 # the patterns must be expanded here
+        files=($FILES)
+        if [ ${#files[@]} -eq 0 ]; then echo "::error::No file fits: $FILES"; exit 2; fi
+        ymlio lint --format github "${files[@]}"

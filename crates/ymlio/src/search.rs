@@ -3,7 +3,7 @@
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
-use crate::input::explain;
+use crate::input::{explain, joined};
 use crate::output::say_note;
 use std::fs;
 use std::io::{Error, ErrorKind};
@@ -18,6 +18,9 @@ pub(crate) struct FoundFile {
     /// The person named this file and not only its folder or a pattern.
     pub(crate) is_named: bool,
 }
+
+/// The signs between folders in a pattern. Windows has two, and neither can be part of a name there.
+const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
 pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
@@ -64,13 +67,10 @@ fn add_place(call: &Call, found: &mut Vec<FoundFile>, place: &str, is_named: boo
     let mut below = Vec::new();
     walk(Path::new(place), "", &mut |name, kind| match kind {
         Met::File => below.push(name.to_string()),
-        Met::Link => {
-            let link = Path::new(place).join(name);
-            say_note(format!(
-                "{} is a symbolic link and left out, name it directly to add it",
-                link.display()
-            ));
-        }
+        Met::Link => say_note(format!(
+            "{} is a symbolic link and left out, name it directly to add it",
+            joined(place, name)
+        )),
     })
     .map_err(|(place, error)| wrong(&place.to_string_lossy(), &error))?;
     let start = place.trim_end_matches(['/', '\\']);
@@ -147,7 +147,7 @@ pub(crate) fn stored_name(place: &str) -> String {
 
 /// The folder in front of the first part with a sign of a pattern, `.` without one.
 pub(crate) fn fixed_folder(pattern: &str) -> String {
-    let parts: Vec<&str> = pattern.split('/').collect();
+    let parts: Vec<&str> = pattern.split(BETWEEN_FOLDERS).collect();
     let fixed: Vec<&str> = parts.iter().copied().take_while(|part| !is_pattern(part)).collect();
     let fixed = if fixed.len() == parts.len() {
         fixed.get(..fixed.len() - 1).unwrap_or_default()
@@ -163,9 +163,9 @@ pub(crate) fn fixed_folder(pattern: &str) -> String {
 
 /// All files and folders that fit a pattern, sorted by name.
 fn matches(pattern: &str) -> Vec<String> {
-    let mut parts = pattern.split('/').peekable();
+    let mut parts = pattern.split(BETWEEN_FOLDERS).peekable();
     let mut found = vec![String::new()];
-    if pattern.starts_with('/') {
+    if pattern.starts_with(BETWEEN_FOLDERS) {
         parts.next();
         found = vec!["/".to_string()];
     }

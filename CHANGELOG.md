@@ -16,6 +16,14 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 - A name or a key never leads out of the target folder, and `__IMPORT` reads only below the folder of the file, unless
   `--allow-outside` is given.
 
+### Installation
+
+- Programs for Linux, macOS and Windows, each for x86_64 and aarch64. The Linux ones are static and start everywhere.
+- A script for Linux and macOS, packages for apt, dnf, zypper and apk, Homebrew, Scoop, winget, pip, npm, cargo, a container
+  image, a GitHub Action and a hook for pre-commit.
+- `go install` does not work any more, because ymlio is not a Go program now. [Coming from 0.1](docs/coming-from-0.1.md) has
+  the details.
+
 ### New commands
 
 - `combine DIR --into FILE` puts changed parts back, and `check` tells whether both still fit.
@@ -50,6 +58,13 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
   not come back as new ones after lines above them have changed.
 - If a changed part holds an anchor, `combine --into` names the aliases outside of the parts that get the new value too.
 - The tab key completes commands, flags, files and the keys of the file.
+- Messages write `/` between folders on Windows too, and patterns there can have both signs.
+- `ymlio version` also names the system that the program was built for.
+
+### A page to try it
+
+`playground/` is a page that takes a YAML file apart in the browser and puts changed parts back. Nothing is sent anywhere. It has no
+public address yet, [its page](playground/README.md) says how to build and open it.
 
 ### Tests of the Go version that were changed
 

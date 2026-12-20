@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 pub(crate) struct Repository {
@@ -20,7 +20,9 @@ impl Repository {
 
     /// A new repository with more arguments for `git init`.
     pub(crate) fn with(name: &str, arguments: &[&str]) -> Repository {
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("history").join(name);
+        // git on Windows needs the letter of the drive, also if the tests were built on another system
+        let place = std::path::absolute(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let folder = place.join("history").join(name);
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let repository = Repository {
@@ -163,7 +165,8 @@ impl Repository {
 
     pub(crate) fn clone(&self, name: &str, arguments: &[&str]) -> Repository {
         let folder = PathBuf::from(self.beside(name));
-        let from = format!("file://{}", self.folder.display());
+        let from = self.folder.to_str().unwrap().replace(std::path::MAIN_SEPARATOR, "/");
+        let from = format!("file:///{}", from.trim_start_matches('/'));
         let mut all = vec!["clone", "-q"];
         all.extend(arguments);
         all.extend([from.as_str(), folder.to_str().unwrap()]);

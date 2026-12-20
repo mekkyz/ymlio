@@ -3,10 +3,9 @@
 use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
-use std::borrow::Cow;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use ymlio_core::suggest::closest;
 use ymlio_core::{Tree, is_yaml_name, parse, text};
 
@@ -79,7 +78,7 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     let known = || names.iter().map(String::as_str);
     let similar = known().find(same_start).or_else(|| closest(wrong, known()))?;
     Some(match folder {
-        Some(folder) => folder.join(similar).to_string_lossy().into_owned(),
+        Some(folder) => joined(&folder.to_string_lossy(), similar),
         None => similar.to_string(),
     })
 }
@@ -201,18 +200,14 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
     }
 }
 
-/// A file below a folder, without `./` in front.
+/// A file below a folder, without `./` in front. Always with `/`, which Windows understands too.
 pub(crate) fn joined(folder: &str, name: &str) -> String {
-    let folder = folder
-        .strip_prefix("./")
-        .unwrap_or(folder)
-        .trim_end_matches(['/', '\\']);
-    if folder == "." || folder.is_empty() {
+    let short = folder.strip_prefix("./").unwrap_or(folder);
+    let folder = short.trim_end_matches(['/', '\\']);
+    if folder == "." || short.is_empty() {
         return name.to_string();
     }
-    let path: PathBuf = [folder, name].iter().collect();
-    let shown: Cow<str> = path.to_string_lossy();
-    shown.into_owned()
+    format!("{folder}/{name}")
 }
 
 #[cfg(test)]
@@ -256,11 +251,10 @@ mod tests {
             ("./", "a.yml"),
             ("out/", "out/a.yml"),
             ("./out", "out/a.yml"),
-            ("/", "a.yml"),
+            ("", "a.yml"),
+            ("/", "/a.yml"),
         ] {
-            if folder != "/" {
-                assert_eq!(joined(folder, "a.yml").replace('\\', "/"), expected, "{folder}");
-            }
+            assert_eq!(joined(folder, "a.yml"), expected, "{folder}");
         }
     }
 }

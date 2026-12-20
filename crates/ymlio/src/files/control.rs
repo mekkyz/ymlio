@@ -224,6 +224,8 @@ mod tests {
         pub(super) static BEFORE_LOCK: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     }
 
+    /// On Windows nobody else can open the file before it is closed, so this cannot happen there.
+    #[cfg(unix)]
     #[test]
     fn the_lock_of_a_file_that_is_gone_is_worth_nothing() {
         let folder = TestFolder::new();

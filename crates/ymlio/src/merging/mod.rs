@@ -1,16 +1,18 @@
 //! The command `merge`: two changed files with the one that both come from, by hand, for a new version of somebody else,
 //! or called by git.
 
+mod attributes;
+mod git;
 mod list;
 mod setup;
 
-pub use setup::{Place as SetupPlace, Report as SetupReport, install, uninstall};
+pub use setup::{Installed, Place as SetupPlace, Report as SetupReport, install, uninstall};
 
 use crate::files::{Options, Problems, read_file, write_file};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use ymlio_core::text::{decode, visible};
-use ymlio_core::three_way::{Labels, Merged, Origin, Way, merge};
+use ymlio_core::three_way::{Labels, Origin, Way, merge};
 use ymlio_core::{Note, Problem, Result};
 
 /// The three files, and where the result goes.
@@ -46,16 +48,34 @@ pub struct Answer {
 /// The name of standard input.
 const INPUT: &str = "-";
 
+fn read_bytes(file: &Path) -> Result<Vec<u8>> {
+    if file != Path::new(INPUT) {
+        return read_file(file);
+    }
+    let mut bytes = Vec::new();
+    let read = std::io::stdin().lock().read_to_end(&mut bytes);
+    read.map_err(|error| Problem::new("file-access", format!("standard input cannot be read: {error}"), ""))?;
+    Ok(bytes)
+}
+
+/// git takes a file with a zero byte as data that has no lines.
+fn is_binary(bytes: &[u8]) -> bool {
+    bytes.contains(&0)
+}
+
 fn read(file: &Path) -> Result<String> {
-    let bytes = if file == Path::new(INPUT) {
-        let mut bytes = Vec::new();
-        let read = std::io::stdin().lock().read_to_end(&mut bytes);
-        read.map_err(|error| Problem::new("file-access", format!("standard input cannot be read: {error}"), ""))?;
-        bytes
-    } else {
-        read_file(file)?
-    };
-    let text = decode(&bytes).map_err(|problem| Problem {
+    let bytes = read_bytes(file)?;
+    let text = decode(&bytes).and_then(|text| {
+        let binary = || {
+            Problem::new(
+                "binary",
+                "this is binary data, it cannot be merged",
+                "take one of the two files",
+            )
+        };
+        if is_binary(&bytes) { Err(binary()) } else { Ok(text) }
+    });
+    let text = text.map_err(|problem| Problem {
         message: format!("{}: {}", file.display(), problem.message),
         ..problem
     })?;
@@ -73,7 +93,7 @@ pub fn merge_files(request: &Request) -> Result<Answer, Problems> {
         ..Labels::default()
     };
     let text = merged.text(&labels);
-    let mut notes = notes(&merged, &our_name, &their_name);
+    let mut notes = merged.notes_for(&our_name, &their_name);
     if let Some(output) = &request.output {
         let options = Options {
             force: request.force,
@@ -121,22 +141,6 @@ fn is_same_file(one: &Path, two: &Path) -> bool {
             .is_ok_and(|one| two.canonicalize().is_ok_and(|two| one == two))
 }
 
-/// The notes of the core speak of ours and theirs, people know the names of their files.
-fn notes(merged: &Merged, ours: &str, theirs: &str) -> Vec<Note> {
-    let named = |note: &Note| {
-        let words = note.message.split(' ').map(|word| match word {
-            "ours" => ours,
-            "theirs" => theirs,
-            word => word,
-        });
-        Note {
-            message: words.collect::<Vec<_>>().join(" "),
-            ..note.clone()
-        }
-    };
-    merged.notes.iter().map(named).collect()
-}
-
 /// What git hands over when it merges a file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct FromGit {
@@ -154,14 +158,51 @@ pub struct FromGit {
     pub our_label: String,
     /// What git calls their version.
     pub their_label: String,
+    /// Where the result goes. Without it, it takes the place of our version.
+    pub output: Option<PathBuf>,
+}
+
+/// How a merge for git ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ForGit {
+    /// The result is written.
+    Merged,
+    /// The result is written, and a person has to decide something in it.
+    Conflict,
+    /// Nothing is written, so git merges the file itself.
+    LeftToGit,
+}
+
+/// git merges two common versions first if the branches were merged with each other before. Nobody has to know about the
+/// conflicts between them.
+fn is_inner_merge(call: &FromGit) -> bool {
+    let labels = [&call.our_label, &call.their_label];
+    let is_known = |label: &&String| !label.is_empty() && !label.starts_with('%');
+    if labels.iter().any(is_known) {
+        return labels.iter().all(|label| label.starts_with("Temporary merge branch"));
+    }
+    // an old git does not say the names, but the marks get longer by two each time
+    call.size > 7 && call.size % 2 == 1 && call.size < 20
+}
+
+/// A long path without its middle.
+fn short_path(path: &str) -> String {
+    const LONGEST: usize = 100;
+    let length = path.chars().count();
+    if length <= LONGEST {
+        return path.to_string();
+    }
+    let start: String = path.chars().take(LONGEST / 2).collect();
+    let end: String = path.chars().skip(length - LONGEST / 2).collect();
+    format!("{start} … {end}")
 }
 
 /// Writes the result beside the file and puts it in its place at once. If ymlio is stopped before, git still has our
 /// whole version.
-fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+fn replace(file: &Path, content: &[u8]) -> std::io::Result<()> {
     let mut beside = file.as_os_str().to_owned();
     beside.push(".ymlio");
-    let written = std::fs::write(&beside, text).and_then(|()| std::fs::rename(&beside, file));
+    let written = std::fs::write(&beside, content).and_then(|()| std::fs::rename(&beside, file));
     if written.is_err() {
         // there may be nothing to remove
         let _ = std::fs::remove_file(&beside);
@@ -169,10 +210,62 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     written
 }
 
-/// Merges a file for git and returns the lines for people. The result has a conflict if the second value is true.
-pub fn merge_for_git(call: &FromGit) -> Result<(Vec<String>, bool)> {
-    let (base, ours, theirs) = (read(&call.base)?, read(&call.ours)?, read(&call.theirs)?);
-    let merged = merge(&base, &ours, &theirs);
+/// Merges a file for git and returns the lines for people.
+pub fn merge_for_git(call: &FromGit) -> (Vec<String>, ForGit) {
+    let is_inner = is_inner_merge(call);
+    // a name may hold a line break, which would start a line of its own
+    let line = |text: String| {
+        visible(&format!("ymlio: {}: {text}", call.name))
+            .replace('\n', "\\n")
+            .replace('\t', "\\t")
+    };
+    let (lines, answer) = match try_for_git(call) {
+        Ok(found) => found,
+        Err(problem) => {
+            let place = problem
+                .place
+                .map(|place| format!(" (line {}, column {})", place.line, place.column));
+            let reason = format!("{}{}", problem.message, place.unwrap_or_default());
+            let line = format!("{reason}, so git merges it line by line");
+            (vec![line], ForGit::LeftToGit)
+        }
+    };
+    let lines = if is_inner {
+        Vec::new()
+    } else {
+        lines.into_iter().map(line).collect()
+    };
+    (lines, answer)
+}
+
+fn try_for_git(call: &FromGit) -> Result<(Vec<String>, ForGit)> {
+    let load = |file: &Path, name: &str| {
+        // the files have names that only git knows
+        read_bytes(file).map_err(|_| Problem::new("file-access", format!("{name} cannot be read"), ""))
+    };
+    let base = load(&call.base, "the base")?;
+    let (ours, theirs) = (load(&call.ours, "ours")?, load(&call.theirs, "theirs")?);
+    let store = |content: &[u8]| {
+        let stored = match &call.output {
+            Some(output) => std::fs::write(output, content),
+            None => replace(&call.ours, content),
+        };
+        stored.map_err(|error| Problem::new("file-access", format!("the result cannot be written ({error})"), ""))
+    };
+    if ours == theirs || theirs == base {
+        store(&ours)?;
+        return Ok((Vec::new(), ForGit::Merged));
+    }
+    if ours == base {
+        store(&theirs)?;
+        return Ok((Vec::new(), ForGit::Merged));
+    }
+    if [&base, &ours, &theirs].into_iter().any(|bytes| is_binary(bytes)) {
+        store(&ours)?;
+        let line = "this is binary data, so nothing was merged and the file is the one of ours";
+        return Ok((vec![line.into()], ForGit::Conflict));
+    }
+    let merged = merge(decode(&base)?, decode(&ours)?, decode(&theirs)?);
     let label = |given: &str, name: &str| {
         let is_given = !given.is_empty() && !given.starts_with('%');
         if is_given { given.to_string() } else { name.to_string() }
@@ -182,34 +275,27 @@ pub fn merge_for_git(call: &FromGit) -> Result<(Vec<String>, bool)> {
         theirs: label(&call.their_label, "theirs"),
         size: call.size.max(1),
     };
-    replace(&call.ours, &merged.text(&labels)).map_err(|error| {
-        let message = format!("{} cannot be written: {error}", call.ours.display());
-        Problem::new("file-access", message, "check the rights and the free space")
-    })?;
-    let name = visible(&call.name).into_owned();
-    let mut lines: Vec<String> = merged
-        .notes
-        .iter()
-        .map(|note| format!("ymlio: {name}: {note}"))
-        .collect();
+    store(merged.text(&labels).as_bytes())?;
+    let mut lines: Vec<String> = merged.notes.iter().map(ToString::to_string).collect();
     let conflicts = merged.conflicts();
-    if conflicts > 0 {
-        let changes = merged.changes().filter(|_| merged.way != Way::Nothing);
-        let undecided = changes.iter().flat_map(|changes| &changes.list);
-        let undecided = undecided.filter(|change| change.origin == Origin::Undecided);
-        let paths: Vec<_> = undecided.map(|change| change.path.as_str()).collect();
-        let places = match paths.as_slice() {
-            [] => String::new(),
-            [one] => format!(" at {one}"),
-            [one, two] => format!(" at {one} and {two}"),
-            [one, two, rest @ ..] => format!(" at {one}, {two} and {} more places", rest.len()),
-        };
-        let number = if conflicts == 1 {
-            "a conflict".into()
-        } else {
-            format!("{conflicts} conflicts")
-        };
-        lines.push(format!("ymlio: {name}: {number}{places}"));
+    if conflicts == 0 {
+        return Ok((lines, ForGit::Merged));
     }
-    Ok((lines, conflicts > 0))
+    let changes = merged.changes().filter(|_| merged.way != Way::Nothing);
+    let undecided = changes.iter().flat_map(|changes| &changes.list);
+    let undecided = undecided.filter(|change| change.origin == Origin::Undecided);
+    let paths: Vec<_> = undecided.map(|change| short_path(&change.path)).collect();
+    let places = match paths.as_slice() {
+        [] => String::new(),
+        [one] => format!(" at {one}"),
+        [one, two] => format!(" at {one} and {two}"),
+        [one, two, rest @ ..] => format!(" at {one}, {two} and {} more places", rest.len()),
+    };
+    let number = if conflicts == 1 {
+        "a conflict".into()
+    } else {
+        format!("{conflicts} conflicts")
+    };
+    lines.push(format!("{number}{places}"));
+    Ok((lines, ForGit::Conflict))
 }

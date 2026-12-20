@@ -1,0 +1,12 @@
+{
+  "name": "ymlio-playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "puppeteer-core": "24.43.1"
+  }
+}

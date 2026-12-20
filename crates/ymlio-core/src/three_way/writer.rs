@@ -58,6 +58,10 @@ pub(super) struct Writer {
     pub(super) is_inline: bool,
     /// Some lines get another indentation.
     pub(super) is_moved: bool,
+    /// The places where a side added or removed empty lines, and the result does not have this.
+    pub(super) lost_lines: Vec<(Three<Span>, Side)>,
+    /// The places where a side has another indentation than the result.
+    pub(super) lost_columns: Vec<(Three<Span>, Side)>,
     pub(super) newline: &'static str,
 }
 
@@ -65,6 +69,8 @@ pub(super) struct Writer {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Mark {
     pieces: usize,
+    lost_lines: usize,
+    lost_columns: usize,
     is_inline: bool,
     is_moved: bool,
 }
@@ -80,6 +86,8 @@ impl Writer {
     pub(super) fn mark(&self) -> Mark {
         Mark {
             pieces: self.pieces.len(),
+            lost_lines: self.lost_lines.len(),
+            lost_columns: self.lost_columns.len(),
             is_inline: self.is_inline,
             is_moved: self.is_moved,
         }
@@ -87,6 +95,8 @@ impl Writer {
 
     pub(super) fn go_back(&mut self, mark: Mark) {
         self.pieces.truncate(mark.pieces);
+        self.lost_lines.truncate(mark.lost_lines);
+        self.lost_columns.truncate(mark.lost_columns);
         self.is_inline = mark.is_inline;
         self.is_moved = mark.is_moved;
     }
@@ -114,10 +124,19 @@ impl Writer {
 
     /// Takes over what was written with ours and theirs the other way round.
     pub(super) fn add_swapped(&mut self, other: Writer) {
-        for piece in other.pieces {
-            self.push(piece.swapped());
+        let mut pieces = other.pieces.into_iter().map(Piece::swapped);
+        if let Some(first) = pieces.next() {
+            self.push(first);
         }
+        // the lines between the others are right already
+        self.pieces.extend(pieces);
         self.is_moved |= other.is_moved;
+        for (own, lost) in [
+            (&mut self.lost_lines, other.lost_lines),
+            (&mut self.lost_columns, other.lost_columns),
+        ] {
+            own.extend(lost.into_iter().map(|(from, side)| (from.swapped(), side.other())));
+        }
     }
 
     pub(super) fn has_conflicts(&self) -> bool {
@@ -130,6 +149,7 @@ impl Writer {
         let mut claims = Claims {
             taken: self.has_conflicts().then_some(taken),
             is_moved: self.is_moved,
+            loses_lines: !self.lost_lines.is_empty(),
             ..Claims::default()
         };
         for piece in &self.pieces {

@@ -25,7 +25,7 @@ fn many_files_are_changed_at_once() {
     let before = place.all();
     let list = "k8s/deep/mail.yaml:4  spec.replicas  2 -> 3\nk8s/shop.yml:4        spec.replicas  1 -> 3\n";
     let change = |word: &'static str| vec!["set", word, "spec.replicas", "3", "--where", "kind=Deployment"];
-    for word in ["k8s", "k8s/**/*.y*ml"] {
+    for word in ["k8s", "k8s/", "k8s//**/*.y*ml", "k8s/**/*.y*ml"] {
         place.run(&[change(word), vec!["--dry-run"]].concat()).expect(
             0,
             list,
@@ -45,6 +45,35 @@ fn many_files_are_changed_at_once() {
     place
         .run(&change("k8s"))
         .expect(0, "", &["0 values in 0 files changed, 2 are so already"]);
+}
+
+/// A folder and a pattern can be written in several ways, and the files below it have to be found again for writing.
+#[test]
+fn many_files_are_written_however_the_folder_is_spelled() {
+    let words = [
+        "k8s/",
+        "./k8s",
+        "k8s//*.yml",
+        "./k8s/./*.yml",
+        "k8s/../k8s/*.yml",
+        "*/*.yml",
+        ".",
+    ];
+    let for_windows: &[&str] = if cfg!(windows) {
+        &["k8s\\", ".\\k8s", "k8s\\*.yml"]
+    } else {
+        &[]
+    };
+    for word in words.iter().chain(for_windows) {
+        let place = kubernetes();
+        let result = place.run(&["set", word, "spec.replicas", "5", "--where", "metadata.name=shop"]);
+        result.expect(0, "", &["1 value in 1 file changed"]);
+        assert_eq!(
+            place.read("k8s/shop.yml"),
+            SHOP.replace("replicas: 1", "replicas: 5"),
+            "{word}"
+        );
+    }
 }
 
 #[test]

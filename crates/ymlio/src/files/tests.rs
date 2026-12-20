@@ -55,7 +55,8 @@ impl TestFolder {
         let mut open = vec![self.0.clone()];
         while let Some(folder) = open.pop() {
             for path in fs::read_dir(folder).unwrap().map(|found| found.unwrap().path()) {
-                names.push(path.strip_prefix(&self.0).unwrap().to_string_lossy().into_owned());
+                let name = path.strip_prefix(&self.0).unwrap().to_string_lossy();
+                names.push(name.replace(std::path::MAIN_SEPARATOR, "/"));
                 if fs::symlink_metadata(&path).unwrap().is_dir() {
                     open.push(path);
                 }
@@ -905,11 +906,10 @@ fn a_named_file_may_have_an_unusual_name() {
             assert_eq!(folder.text(name), "new");
         }
     }
-    for path in ["new.yml/", "x/", "..", "/"] {
-        expect(
-            write_file(&folder.join(path), b"a".to_vec(), None, &FORCE),
-            &["is a folder"],
-        );
+    // `join` would take the sign at the end away on Windows
+    let below = |name: &str| PathBuf::from(format!("{}{}{name}", folder.display(), std::path::MAIN_SEPARATOR));
+    for path in [below("new.yml/"), below("x/"), below(".."), "/".into()] {
+        expect(write_file(&path, b"a".to_vec(), None, &FORCE), &["is a folder"]);
     }
 }
 

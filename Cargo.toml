@@ -1,15 +1,14 @@
 [workspace]
-members = ["crates/ymlio", "crates/ymlio-core"]
+members = ["crates/ymlio", "crates/ymlio-core", "crates/ymlio-wasm"]
 resolver = "3"
 
 [workspace.package]
 version = "1.0.0-dev"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.95"
 license = "MIT"
 authors = ["Mostafa Mekky"]
 repository = "https://github.com/mekkyz/ymlio"
-publish = false
 
 [workspace.dependencies]
 ymlio-core = { path = "crates/ymlio-core", version = "1.0.0-dev" }
@@ -30,3 +29,13 @@ unwrap_used = "warn"
 
 [profile.release]
 overflow-checks = true
+strip = true
+
+# the page in playground/ is loaded by visitors, so its size counts more than its speed
+[profile.playground]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

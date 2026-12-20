@@ -5,7 +5,7 @@ use super::names::{Field, Names, PathId, Step, WHOLE_FILE, Wanted};
 use super::snapshot::{Entry, Shape, Snapshot};
 use std::fs::File;
 use std::io::Read;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use ymlio_core::{Problem, Result};
 
 /// Larger files are not read.
@@ -84,14 +84,43 @@ impl Address {
         Ok(Some(content))
     }
 
-    pub(super) fn unknown_to_git(&self) -> Problem {
+    /// `similar` are files of the repository that could be meant, seen from its top, as `prefix` is for the folder of the file.
+    pub(super) fn unknown_to_git(&self, prefix: &str, similar: &[String]) -> Problem {
         if self.file.exists() {
             let message = format!("git has no version of {} yet", self.typed);
             return Problem::new("not-in-git", message, "there is a history after the first commit of it");
         }
         let message = format!("there is no file {}, and git has never had one", self.typed);
-        Problem::new("no-such-file", message, "check the name")
+        let folder = existing_folder(&self.file);
+        let shown: Vec<_> = similar.iter().map(|file| path_from(&folder, prefix, file)).collect();
+        let hint = match shown.as_slice() {
+            [] => "check the name".to_string(),
+            shown => format!("did you mean {}", shown.join(" or ")),
+        };
+        Problem::new("no-such-file", message, hint)
     }
+}
+
+/// The path to a file as somebody types it, if a folder is known by its own path and by the one from the top.
+fn path_from(folder: &Path, prefix: &str, file: &str) -> String {
+    let steps: Vec<_> = prefix.split('/').filter(|step| !step.is_empty()).collect();
+    let target: Vec<_> = file.split('/').collect();
+    let shared = steps.iter().zip(&target).take_while(|(one, two)| one == two).count();
+    let mut path = if folder == Path::new(".") {
+        PathBuf::new()
+    } else {
+        folder.to_path_buf()
+    };
+    for _ in shared..steps.len() {
+        // the folder above a link is another one than it looks
+        let has_name = matches!(path.components().next_back(), Some(Component::Normal(_)));
+        if !has_name || path.is_symlink() || !path.pop() {
+            path.push("..");
+        }
+    }
+    path.extend(target.into_iter().skip(shared));
+    let shown = path.display().to_string();
+    if cfg!(windows) { shown.replace('\\', "/") } else { shown }
 }
 
 fn cannot_read(file: &str, error: &std::io::Error) -> Problem {
@@ -349,6 +378,29 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_of_the_repository_is_shown_as_it_is_typed() {
+        for (folder, prefix, file, expected) in [
+            (".", "", "docker/a.yml", "docker/a.yml"),
+            (".", "docker/", "docker/a.yml", "a.yml"),
+            (".", "docker/x/", "docker/a.yml", "../a.yml"),
+            ("docker", "docker/", "web/a.yml", "web/a.yml"),
+            ("/home/x/shop", "", "docker/a.yml", "/home/x/shop/docker/a.yml"),
+        ] {
+            let expected: PathBuf = expected.split('/').collect();
+            let expected = if folder.starts_with('/') {
+                PathBuf::from("/").join(expected)
+            } else {
+                expected
+            };
+            assert_eq!(
+                Path::new(&path_from(Path::new(folder), prefix, file)),
+                expected,
+                "{folder} {file}"
+            );
+        }
+    }
 
     #[test]
     fn a_line_is_taken_off_the_name() {

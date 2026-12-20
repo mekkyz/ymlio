@@ -76,9 +76,15 @@ fn run(call: &Call) -> Result<Answer> {
     // a line and a JSON Pointer mean the same value here as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let (document, path) = choice.one(call, &source, &source.tree()?, wanted)?;
-        request.path = Some(path.to_string());
-        request.document = Some((document + 1).to_string());
+        let tree = source.tree()?;
+        let (document, path) = choice.one(call, &source, &tree, wanted)?;
+        if named.line.is_some() && tree.find(document, &path).is_err() {
+            // a key is there twice, so only the line says which one is meant
+            request.file = word.clone();
+        } else {
+            request.path = Some(path.to_string());
+            request.document = Some((document + 1).to_string());
+        }
     }
     let report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
     if has_json {
@@ -120,14 +126,26 @@ fn width() -> usize {
 
 /// The same words as in all other commands, if they fit.
 fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, problem: Problem) -> Failure {
+    let typed = call.value("path").unwrap_or_default();
+    let has_similar = |failure: &Failure| {
+        let mut tips = failure.messages.iter().flat_map(|message| &message.tips);
+        tips.any(|tip| tip.starts_with("did you mean"))
+    };
+    let similar = problem.hint.strip_prefix("did you mean ");
     match problem.code {
         "wrong-path" | "wrong-time" | "wrong-number" => return Failure::wrong_use(problem.message).tip(problem.hint),
+        "merge-key" => {
+            let tip = call.did_you_mean(&typed, similar.unwrap_or_default());
+            return Failure::new(problem.message).tip(tip);
+        }
         "no-such-file" => {
             let failure = explain(call, &named.file, &Error::from(ErrorKind::NotFound));
-            let mut tips = failure.messages.iter().flat_map(|message| &message.tips);
-            let has_similar = tips.any(|tip| tip.starts_with("did you mean"));
-            let tip = "check the name, git has never had such a file";
-            return if has_similar { failure } else { failure.only_tip(tip) };
+            return match similar {
+                _ if has_similar(&failure) => failure,
+                Some(several) if several.contains(" or ") => failure.only_tip(problem.hint),
+                Some(similar) => failure.only_tip(call.did_you_mean(&named.file, similar)),
+                None => failure.only_tip("check the name, git has never had such a file"),
+            };
         }
         _ => {}
     }
@@ -144,7 +162,10 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
             if let Some(message) = failure.messages.first_mut().filter(|_| problem.code == "no-such-key") {
                 message.text.push_str(", and no older version has it");
             }
-            return failure;
+            return match similar {
+                Some(similar) if !has_similar(&failure) => failure.only_tip(call.did_you_mean(&typed, similar)),
+                _ => failure,
+            };
         }
     }
     Failure::from(problem)
