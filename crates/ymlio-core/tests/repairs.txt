@@ -224,7 +224,7 @@ trigger:<U+200B>
 pool: 1
 -> 1) 1:9 invisible-character: there is a character that nobody sees (U+200B, zero width space)
    remove it
--> 2) 1:9 no-space-after-colon: a space is missing after the colon in "trigger:​"
+-> 2) 1:9 no-space-after-colon: a space is missing after the colon in "trigger:\u200b"
    write a space after the colon
 -> text
 trigger:

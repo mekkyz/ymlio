@@ -3593,9 +3593,10 @@ fn a_file_in_another_folder_is_suggested() {
         let output = command.args([file, "a"]).current_dir(path(folder)).output().unwrap();
         String::from_utf8(output.stderr).unwrap()
     };
-    assert!(run("", "values.yml").contains("tip: did you mean web/values.yml\n"));
-    assert!(run("web/app", "values.yml").contains("tip: did you mean ../values.yml\n"));
-    assert!(run("docker", "web/values.yml").contains("tip: did you mean ../web/values.yml\n"));
+    assert!(run("", "compose.yml").contains("tip: did you mean docker/compose.yml or z/compose.yml or "));
+    assert!(run("", "values.yml").contains("tip: did you mean ymlio log web/values.yml a\n"));
+    assert!(run("web/app", "values.yml").contains("tip: did you mean ymlio log ../values.yml a\n"));
+    assert!(run("docker", "web/values.yml").contains("tip: did you mean ymlio log ../web/values.yml a\n"));
 }
 
 /// An entry is mostly the same, although the numbers inside of it are other ones, and the one before it goes away.

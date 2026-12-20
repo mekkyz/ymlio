@@ -156,11 +156,11 @@ fn nothing_is_lost_without_a_word() {
             "run: |\n  a\n  ours\nb: 1\n",
             "run: |\n  a\n  theirs\nb: 1\n",
         ),
-        // one changes the name of an entry, the other one something in it
+        // one changes the name of an entry and most of what is in it, the other one something in it
         (
             step,
-            &step.replace("name: one", "name: new"),
-            &step.replace("run: x", "run: z"),
+            &step.replace("name: one\n  run: x", "name: new\n  run: w"),
+            &step.replace("env: 1", "env: 2"),
         ),
         // one removes what the other one changes
         ("a: 1\nb: 2\n", "b: 2\n", "a: 3\nb: 2\n"),
