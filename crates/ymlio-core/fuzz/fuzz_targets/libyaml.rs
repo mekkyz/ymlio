@@ -1,0 +1,20 @@
+#![no_main]
+//! The same data as libyaml, if both accept the text. Where it follows YAML 1.1, the tree has to have a remark.
+use libfuzzer_sys::fuzz_target;
+use ymlio_core::{Options, Templates, parse_with};
+use ymlio_core_fuzz::libyaml;
+
+const OTHER_IN_YAML11: [&str; 4] =
+    ["old-line-break", "unusual-anchor-name", "question-in-brackets", "text-without-indentation"];
+
+fuzz_target!(|data: &[u8]| {
+    let Ok(text) = ymlio_core::text::decode(data) else { return };
+    let tree = parse_with(text, Options { templates: Templates::Never, ..Options::default() });
+    let has_remark = tree.remarks().iter().any(|remark| OTHER_IN_YAML11.contains(&remark.code));
+    if tree.problems().is_empty()
+        && !has_remark
+        && let Some(difference) = libyaml::difference(&tree)
+    {
+        panic!("{difference}");
+    }
+});
