@@ -352,14 +352,16 @@ impl Search {
         if !matches!(names.last_step(path), Some(Step::Key(_) | Step::Entry(..))) {
             return None;
         }
+        let new = Rc::clone(&self.new);
+        // half of the values have to be the same, so most places need no closer look
+        let count = new.values(path, names).count();
         let gone = votes
-            .keys()
-            .filter(|(number, _)| *number == 0)
-            .map(|(_, old_path)| *old_path);
+            .iter()
+            .filter(|((number, _), same)| *number == 0 && **same * 2 >= count);
         let gone: Vec<_> = gone
+            .map(|((_, old_path), _)| *old_path)
             .filter(|old_path| own.has_lost(*old_path) && !self.taken.contains(&(0, *old_path)))
             .collect();
-        let new = Rc::clone(&self.new);
         let mut pairs = Vec::new();
         for old_path in gone {
             pairs.extend(Pair::new((&new, path), (&own.before, old_path), names));
@@ -377,9 +379,10 @@ impl Search {
                 return None;
             }
         }
-        let others: Vec<_> = added.like(&own.before, best.old_path, names)?.into_keys().collect();
+        let count = own.before.values(best.old_path, names).count();
+        let others = added.like(&own.before, best.old_path, names)?;
         let mut rivals = Vec::new();
-        for other in others {
+        for (other, _) in others.into_iter().filter(|(_, same)| *same * 2 >= count) {
             rivals.extend(Pair::new((&new, other), (&own.before, best.old_path), names));
         }
         let is_mutual = only_best(&rivals).is_some_and(|rival| rival.path == path);
@@ -390,7 +393,8 @@ impl Search {
     fn may_be_alone(&self, source: &Source, path: PathId, names: &Names) -> bool {
         let is_own = || self.own().is_some_and(|own| own.file == source.file);
         let is_whole_file = || self.own().is_none() && names.is_document(path);
-        let has_nothing_else = || source.after.is_none() && source.before.values(WHOLE_FILE, names).count() == 1;
+        let has_nothing_else =
+            || source.after.is_none() && source.before.values(WHOLE_FILE, names).take(2).count() == 1;
         is_own() || is_whole_file() || has_nothing_else()
     }
 
