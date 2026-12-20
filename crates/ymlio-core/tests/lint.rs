@@ -78,6 +78,7 @@ fn traps_are_found() {
         ),
         ("a: 1\na: 2\na: 3\n", &["2:1 duplicate-key", "3:1 duplicate-key"]),
         ("~: 1\nnull: 2\n", &["2:1 duplicate-key"]),
+        ("0x10: 1\n16: 2\n\"16\": 3\n", &["2:1 duplicate-key"]),
         ("x: &x name\n*x : 1\nname: 2\n", &["3:1 duplicate-key"]),
         (
             "a: *x\nb: [*.js, 1]\n*k : 1\n",

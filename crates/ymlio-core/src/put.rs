@@ -386,6 +386,12 @@ impl<'t> Put<'t> {
         if let Some(comment) = beside.filter(|_| value.has_block_style() || !value.places.comments.is_empty()) {
             // it stood beside the last line of the old value
             end = comment.span.start as usize;
+            let (header, body) = moved.split_at(line_end(&moved, 0));
+            if value.is_block_text() && body.trim().is_empty() && !header.contains('#') {
+                // below a text of empty lines it would be read as a part of the text
+                let moved = format!("{header} {}{body}", places.comment_text(comment));
+                return self.change(start, comment.span.end as usize, format!("{before}{moved}"));
+            }
             moved.push_str(places.newline);
             moved.push_str(&spaces(site.indent));
         }
