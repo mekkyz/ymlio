@@ -3,12 +3,13 @@
 //! The main line counts first, that is the last commit and always the first parent before it. If the value was never there,
 //! it was only on a branch. Such a branch is searched in the whole history, because git leaves out what a merge did not take.
 
-use super::names::{Names, PathId};
+use super::address::find_path;
+use super::names::{Names, PathId, Wanted};
 use super::repository::{CommitId, FileId, NOT_COMMITTED, Version};
 use super::snapshot::Snapshot;
 use super::walk::{OlderFile, Scene, Walk};
 use std::collections::{HashMap, HashSet, VecDeque};
-use ymlio_core::Result;
+use ymlio_core::{Problem, Result};
 
 /// Finds a path in a version.
 pub(super) type Find<'all> = &'all dyn Fn(&Snapshot, &mut Names) -> Option<PathId>;
@@ -115,6 +116,33 @@ pub(super) fn find(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -
         }
     }
     Ok(Some(explain_side(walk, removal, was_on_main_line)))
+}
+
+/// Why a path leads to nothing if the file is deleted. Its last version says what could be meant.
+pub(super) fn explain_deleted(
+    walk: &mut Walk,
+    file: FileId,
+    typed: &str,
+    wanted: &[Wanted],
+    document: Option<&str>,
+) -> Result<Problem> {
+    let message = format!("the file is deleted, and no version of it has {typed}");
+    let mut line = MainLine::new(walk, file, walk.repository.head())?;
+    while let Some((file, commit)) = line.next(walk)? {
+        let Version::Readable(snapshot) = walk.version(file, commit)? else {
+            continue;
+        };
+        let hint = match find_path(&snapshot, wanted, document, walk.names) {
+            Err(problem) => problem.hint,
+            Ok(_) => String::new(),
+        };
+        let hint = match hint.strip_prefix("there is ") {
+            Some(keys) => format!("the last version had {keys}"),
+            None => hint,
+        };
+        return Ok(Problem::new("no-such-key", message, hint));
+    }
+    Ok(Problem::new("no-such-key", message, ""))
 }
 
 /// The last version of the main line with a value.

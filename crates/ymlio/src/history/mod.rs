@@ -229,18 +229,21 @@ impl Question<'_> {
             _ => None,
         });
         let document = request.document.as_deref();
-        let wanted = names::read_path(request.path.as_deref().unwrap_or_default())?;
+        let typed = request.path.as_deref().unwrap_or_default();
+        let wanted = names::read_path(typed)?;
         let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &wanted, document, names).ok();
         let prefix = match (&request.path, address.line, &today) {
             (Some(_), _, _) => {
                 let found = match &today {
                     Some(today) => address::find_path(today, &wanted, document, walk.names),
-                    None => Err(Problem::new("no-such-key", "the file is deleted", "")),
+                    None => Err(past::explain_deleted(&mut walk, file, typed, &wanted, document)?),
                 };
                 match found {
                     Ok(path) => path,
                     Err(problem) if problem.code == "several-documents" => return Err(problem),
                     Err(problem) => {
+                        // git lists only one of the lines on which a file was deleted
+                        let start = if today.is_some() { start } else { walk.repository.head() };
                         let mut past = past::find(&mut walk, file, start, &find)?.ok_or(problem)?;
                         // the number of an entry can mean another one in each version
                         let has_path =

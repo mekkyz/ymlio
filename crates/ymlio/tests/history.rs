@@ -3216,3 +3216,55 @@ fn a_part_with_three_usual_values_goes_to_another_parent() {
         expect_list_like_paths(&repository, "a.yml");
     }
 }
+
+/// One line of the history deleted the file, another one changed it once more, and the merge keeps it away.
+#[test]
+fn a_value_of_a_deleted_file_is_found_on_every_side() {
+    let repository = Repository::new("deleted-elsewhere");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\n"), ("o.yml", "o: 1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "new value", &[("a.yml", "a: 1\nnew: on\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.delete("a.yml");
+    repository.commit("Carol", "away", &[]);
+    let merge_away = |author: &str, branch: &str| {
+        repository.try_git(&[
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x",
+            "merge",
+            "-q",
+            "--no-commit",
+            branch,
+        ]);
+        repository.delete("a.yml");
+        repository.commit(author, "merge", &[]);
+    };
+    // the side takes over that the file is gone
+    repository.git(&["switch", "-q", "side"]);
+    merge_away("Dave", "main");
+    let report = ask(&repository, "a.yml", "new");
+    assert_eq!(lines(&report), ["Dave removed new: on", "Bob added new: on"]);
+    assert!(report.is_single && report.notes.is_empty(), "{report:?}");
+    expect(&repository, "a.yml", "a", &["Carol removed a: 1", "Alice added a: 1"]);
+    // seen from the line that deleted the file the value was only on a branch
+    repository.git(&["switch", "-q", "main"]);
+    repository.git(&["branch", "-qf", "side", "side~1"]);
+    merge_away("Erin", "side");
+    let report = ask(&repository, "a.yml", "new");
+    assert_eq!(lines(&report), ["Bob added new: on"]);
+    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    let note = format!(
+        "this was only on a branch, and the merge {} did not take it over",
+        merge.trim()
+    );
+    assert_eq!(report.notes, [note]);
+    expect(&repository, "a.yml", "a", &["Carol removed a: 1", "Alice added a: 1"]);
+    // a value that never was there is not only an answer about the file
+    let problem = history(&request(&repository, "a.yml", "b.c")).unwrap_err();
+    assert_eq!(problem.message, "the file is deleted, and no version of it has b.c");
+    assert_eq!(problem.hint, "the last version had a");
+    let problem = history(&request(&repository, "a.yml", "x.a")).unwrap_err();
+    assert_eq!(problem.hint, "the last version had a", "{problem}");
+}
