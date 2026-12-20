@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use ymlio_core::{Note, Problem};
 
-/// So many files may be open and not yet on the disk.
-const MOST_UNSYNCED: usize = 128;
+/// So many files may be open and not yet on the disk. macOS allows 256 open files in all.
+const MOST_UNSYNCED: usize = 64;
 
 /// What a write means for taking it back.
 #[derive(Default)]
@@ -399,10 +399,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The file is private until it has its owner and its mode.
     fn replacement(&self, name: &str, content: &[u8], owner: Owner, mode: u32) -> IoResult<File> {
-        let mut file = self.folder.create(name, 0o600)?;
-        file.write_all(content)?;
+        let file = write_private(self.folder, name, content)?;
         set_owner_and_mode(&file, owner, mode)?;
         Ok(file)
     }
@@ -492,6 +490,13 @@ impl Run<'_> {
 
 fn changed_files(entries: &[Entry]) -> impl Iterator<Item = (usize, &Entry)> {
     entries.iter().enumerate().filter(|(_, entry)| entry.is_changed_file())
+}
+
+/// A replacement stays private until it has the owner and the mode of the old file.
+pub(super) fn write_private(folder: &Folder, name: &str, content: &[u8]) -> IoResult<File> {
+    let mut file = folder.create(name, 0o600)?;
+    file.write_all(content)?;
+    Ok(file)
 }
 
 /// Waits until all files are on the disk. Several at once are much faster, the disk writes them together.

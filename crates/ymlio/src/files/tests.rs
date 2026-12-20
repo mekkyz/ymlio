@@ -10,10 +10,10 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
 
 /// A folder that goes at the end of its test.
-pub(super) struct TestFolder(PathBuf);
+pub(crate) struct TestFolder(PathBuf);
 
 impl TestFolder {
-    pub(super) fn new() -> TestFolder {
+    pub(crate) fn new() -> TestFolder {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("ymlio-test-{}-{number}-{}", std::process::id(), random()));
@@ -21,19 +21,19 @@ impl TestFolder {
         TestFolder(fs::canonicalize(path).unwrap())
     }
 
-    pub(super) fn add(&self, name: &str, content: &str) -> PathBuf {
+    pub(crate) fn add(&self, name: &str, content: &str) -> PathBuf {
         let path = self.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path
     }
 
-    pub(super) fn text(&self, name: &str) -> String {
+    pub(crate) fn text(&self, name: &str) -> String {
         fs::read_to_string(self.join(name)).unwrap_or_else(|error| format!("{name}: {error}"))
     }
 
     /// Every name with its kind, its mode and its content.
-    pub(super) fn snapshot(&self) -> BTreeMap<String, String> {
+    pub(crate) fn snapshot(&self) -> BTreeMap<String, String> {
         let describe = |name: String| {
             let path = self.join(&name);
             let found = fs::symlink_metadata(&path).unwrap();
@@ -51,7 +51,7 @@ impl TestFolder {
     }
 
     /// The names of all files and folders.
-    pub(super) fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         let mut names = Vec::new();
         let mut open = vec![self.0.clone()];
         while let Some(folder) = open.pop() {
@@ -586,6 +586,32 @@ fn a_run_that_was_killed_while_it_removed_old_copies_is_finished() {
     assert_eq!(
         (folder.text("a.yml"), folder.text("b.yml")),
         ("new a".into(), "new b".into())
+    );
+    assert_eq!(folder.names(), ["a.yml", "b.yml"]);
+}
+
+#[test]
+fn a_run_that_began_to_remove_old_copies_is_never_taken_back() {
+    let folder = TestFolder::new();
+    folder.add("a.yml", "old a");
+    folder.add("b.yml", "old b");
+    kill(
+        &folder,
+        vec![file("a.yml", "new a"), file("b.yml", "new b")],
+        State::Ready,
+        2,
+    );
+    let copy = folder
+        .names()
+        .into_iter()
+        .find(|name| name.ends_with("-0.old"))
+        .unwrap();
+    fs::remove_file(folder.join(copy)).unwrap();
+    folder.add("b.yml", "changed b");
+    repair(&folder, &FORCE).unwrap();
+    assert_eq!(
+        (folder.text("a.yml"), folder.text("b.yml")),
+        ("new a".into(), "changed b".into())
     );
     assert_eq!(folder.names(), ["a.yml", "b.yml"]);
 }
@@ -1203,11 +1229,11 @@ mod unix {
         );
     }
 
-    /// Runs [`helper_in_another_process`] with a job. The shell lets a write fail instead of ending the process.
+    /// Runs [`helper_in_another_process`] with a job. The shell sets the limits.
     fn helper(job: &str, folder: &Path, limit: &str) -> std::process::Command {
         let mut command = std::process::Command::new("sh");
         let name = "files::tests::unix::helper_in_another_process";
-        let script = format!("trap '' XFSZ; ulimit -f {limit}; exec \"$0\" --exact {name} --nocapture");
+        let script = format!("trap '' XFSZ; ulimit -f {limit}; ulimit -n 200; exec \"$0\" --exact {name} --nocapture");
         command.args(["-c", &script]).arg(std::env::current_exe().unwrap());
         command.env("YMLIO_TEST_JOB", job).env("YMLIO_TEST_FOLDER", folder);
         command
@@ -1224,6 +1250,12 @@ mod unix {
         if job == "full disk" {
             let planned = vec![file("small.yml", "new"), file("new/big.yml", &"x".repeat(100_000))];
             println!("{}", write(folder, planned, &FORCE).unwrap_err());
+            return;
+        }
+        if job == "many folders" {
+            let planned = || (0..600).map(|number| file(&format!("{number}/a.yml"), "a")).collect();
+            write(folder, planned(), &CAREFUL).unwrap();
+            assert!(write(folder, planned(), &CAREFUL).unwrap().is_unchanged());
             return;
         }
         for letter in ["a", "b", "c"].into_iter().cycle() {
@@ -1277,10 +1309,19 @@ mod unix {
     #[test]
     fn more_folders_than_may_be_open_are_no_problem() {
         let folder = TestFolder::new();
-        let planned = || (0..1500).map(|number| file(&format!("{number}/a.yml"), "a")).collect();
-        write(&folder, planned(), &CAREFUL).unwrap();
-        assert_eq!(folder.names().len(), 3000);
-        assert!(write(&folder, planned(), &CAREFUL).unwrap().is_unchanged());
+        let output = helper("many folders", &folder, "unlimited").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(folder.names().len(), 1200);
+    }
+
+    #[test]
+    fn a_replacement_is_private_until_its_mode_is_set() {
+        let folder = TestFolder::new();
+        super::super::run::write_private(&Folder::open(&folder).unwrap(), "a.yml", b"secret").unwrap();
+        assert_eq!(
+            (mode(folder.join("a.yml")), folder.text("a.yml")),
+            (0o600, "secret".into())
+        );
     }
 }
 
