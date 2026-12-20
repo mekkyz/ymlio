@@ -1,6 +1,6 @@
 //! The value and the tag of a node, worked out from its place in the text.
 
-use crate::reader::{Reading, read};
+use crate::reader::{Reading, has_old_break, read};
 use crate::text::break_length;
 use crate::tree::{Kind, NodeId, Style, TagPrefix, Tree};
 use std::borrow::Cow;
@@ -71,10 +71,14 @@ impl Tree<'_> {
         })
     }
 
-    /// What programs make of a single value. Everything in quotes or with a tag is the text itself here.
+    /// What programs make of a single value. Everything in quotes or with a tag is the text itself here, unless it has
+    /// a line break that only YAML 1.1 knows.
     pub fn reading(&self, id: NodeId) -> Reading {
-        if self.node(id).is_plain() {
+        let node = self.node(id);
+        if node.is_plain() {
             read(&self.value(id))
+        } else if node.kind == Kind::Scalar && has_old_break(self.raw(node.span)) {
+            Reading::OLD_BREAK
         } else {
             Reading::TEXT
         }
@@ -134,23 +138,14 @@ fn fold(raw: &str) -> Cow<'_, str> {
         return Cow::Borrowed(raw);
     }
     let mut folded = String::with_capacity(raw.len());
-    let mut lines = raw
-        .split('\n')
-        .flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))
-        .peekable();
-    folded.push_str(lines.next().unwrap_or_default().trim_end_matches(BLANKS));
-    let mut breaks = 1;
-    while let Some(line) = lines.next() {
-        let is_last = lines.peek().is_none();
-        let line = line.trim_start_matches(BLANKS);
-        if line.is_empty() && !is_last {
-            breaks += 1;
-            continue;
-        }
+    let mut rest = raw;
+    while let Some((line, after)) = rest.find(['\n', '\r']).and_then(|end| rest.split_at_checked(end)) {
+        folded.push_str(line.trim_end_matches(BLANKS));
+        let (breaks, next) = skip_breaks(after.as_bytes(), 0);
         push_breaks(&mut folded, breaks);
-        folded.push_str(if is_last { line } else { line.trim_end_matches(BLANKS) });
-        breaks = 1;
+        rest = after.get(next..).unwrap_or_default();
     }
+    folded.push_str(rest);
     Cow::Owned(folded)
 }
 
@@ -360,10 +355,40 @@ mod tests {
         assert_eq!(value("a: one  \n  two\n\n\n  three # no\n"), "one two\n\nthree");
         assert_eq!(value("a: one\r\n  two\r\n\r\n  three"), "one two\nthree");
         assert_eq!(value("a: 'it''s \n\n  here '"), "it's\nhere ");
+        for line_break in ["\n", "\r", "\r\n"] {
+            for quote in ["'", "\""] {
+                let text = |inside: &str| value(&format!("a: {quote}{}{quote}", inside.replace('\n', line_break)));
+                assert_eq!(text(" one \n"), " one ", "{line_break:?}");
+                assert_eq!(text("one\n \t\n"), "one\n", "{line_break:?}");
+                assert_eq!(text("\n\n two"), "\ntwo", "{line_break:?}");
+            }
+        }
         assert_eq!(
             value("a: \"one \\\n  two \\x41\\u00e4\\U0001F389\\ud83c\\udf89\\t\n  \\\"x\\\"\""),
             "one two Aä🎉🎉\t \"x\""
         );
+    }
+
+    #[test]
+    fn old_line_breaks_are_not_the_same_as_their_escapes() {
+        let reading = |text: &str| {
+            let tree = parse(text).valid().unwrap();
+            tree.reading(tree.documents()[0].root.unwrap())
+        };
+        for character in ['\u{85}', '\u{2028}', '\u{2029}'] {
+            for text in [
+                format!("a{character}b"),
+                format!("'a{character}b'"),
+                format!("|\n a{character}b"),
+            ] {
+                assert!(
+                    reading(&text).is_ambiguous() && reading(&text).needs_quotes(),
+                    "{text:?}"
+                );
+            }
+        }
+        assert!(!reading("\"a\\Lb\\N\"").is_ambiguous());
+        assert!(!reading("\"äöü\"").is_ambiguous());
     }
 
     #[test]
