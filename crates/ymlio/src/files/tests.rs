@@ -55,7 +55,8 @@ impl TestFolder {
         let mut open = vec![self.0.clone()];
         while let Some(folder) = open.pop() {
             for path in fs::read_dir(folder).unwrap().map(|found| found.unwrap().path()) {
-                names.push(path.strip_prefix(&self.0).unwrap().to_string_lossy().into_owned());
+                let name = path.strip_prefix(&self.0).unwrap().to_string_lossy();
+                names.push(name.replace(std::path::MAIN_SEPARATOR, "/"));
                 if fs::symlink_metadata(&path).unwrap().is_dir() {
                     open.push(path);
                 }
