@@ -1,4 +1,4 @@
-//! The notes of a run, so that the next one can finish or take back what a killed one has begun.
+//! The notes of a run, with which the next one can repair it after a kill.
 
 use super::key::Key;
 use super::name::{clean, escape, halves, is_git, is_run, unescape};
@@ -7,7 +7,7 @@ use std::fmt;
 const HEADER: &str = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this folder repairs it.\n\
      ymlio run 1\nstate ";
 
-/// Shows that a content is still the same. It is no protection against somebody who wants to fool it.
+/// Shows that a content is still the same, but is no protection against somebody who wants to fool it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Fingerprint {
     pub(super) length: u64,
@@ -43,11 +43,11 @@ impl fmt::Display for Fingerprint {
 /// How far a run is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum State {
-    /// The notes are not complete, so nothing else was done.
+    /// The notes are not complete, and nothing else is done yet.
     Writing,
     /// New and old copies are made, no file has changed yet.
     Planned,
-    /// All copies are on the disk, the files get their new content one after the other.
+    /// All copies are on the disk, and the files get their new content.
     Ready,
     /// The old content comes back.
     Back,
@@ -75,7 +75,7 @@ impl State {
 /// One file of a run.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Change {
-    /// Belongs to the names of its copies.
+    /// Part of the names of its copies.
     pub(super) number: usize,
     pub(super) name: String,
     /// `None` for a new file.
@@ -87,7 +87,7 @@ pub(super) struct Change {
 pub(super) struct Journal {
     pub(super) run: String,
     pub(super) state: State,
-    /// The folders that the run creates, the outer ones first.
+    /// New folders, the outer ones first.
     pub(super) folders: Vec<String>,
     pub(super) changes: Vec<Change>,
 }
@@ -97,7 +97,7 @@ pub(super) struct Journal {
 pub(super) enum Left {
     Nothing,
     Run(Journal),
-    /// Somebody else wrote these notes, perhaps in a repository or an archive.
+    /// Not written on this computer, perhaps from a repository.
     Foreign(Journal),
     /// It is not from ymlio, or from another version.
     Unknown,
@@ -176,7 +176,7 @@ impl Journal {
     }
 }
 
-/// A name that leads out of the folder or into the data of git never counts.
+/// `None` for a name that leads out of the folder or into the data of git.
 fn safe(name: &str) -> Option<String> {
     let name = unescape(name).filter(|name| !name.starts_with('/'))?;
     let (folder, last) = halves(&name);
