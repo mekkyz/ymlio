@@ -584,6 +584,14 @@ fn it_does_not_matter_which_file_is_called_ours() {
     ] {
         is_clean(base, ours, theirs, expected, false);
     }
+    // theirs sorted the file, and both changed the same item
+    is_clean(
+        "on: 1\nl:\n  - name: a\n    x: 1\n    y: 1\n",
+        "on: 1\nl:\n  - name: a\n    x: 2\n    y: 1\n",
+        "l:\n  - name: a\n    x: 1\n    y: 2\non: 1\n",
+        "l:\n  - name: a\n    x: 2\n    y: 2\non: 1\n",
+        false,
+    );
     let mut numbers = Numbers(33);
     for _ in 0..rounds(3000) {
         let form = numbers.below(3);
