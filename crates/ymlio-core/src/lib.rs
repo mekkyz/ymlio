@@ -8,7 +8,10 @@
 
 mod anchors;
 mod change;
+mod entries;
+mod expected;
 mod find;
+mod lines;
 mod parser;
 mod path;
 mod plan;
