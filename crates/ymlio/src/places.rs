@@ -289,6 +289,11 @@ impl Choice {
         if problem.code == "several-documents" {
             return self.several_documents(call, name, &problem);
         }
+        if let (Wanted::Line { typed, .. }, "several-values", Some(place)) = (wanted, problem.code, problem.place) {
+            let with_column = format!("{typed}:{}", place.column);
+            let failure = Failure::new(problem.message).in_file(name);
+            return failure.tip(format!("{} takes the first one", call.corrected(typed, &with_column)));
+        }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document
         {
