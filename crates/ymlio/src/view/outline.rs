@@ -67,7 +67,7 @@ pub(super) struct Entry {
     pub(super) is_quoted: bool,
     /// Only the template knows the value.
     pub(super) has_action: bool,
-    /// The same key is in this map once more.
+    /// The same key is in this map once more. This is only known after a while, see [`Outline::mark_double_keys`].
     pub(super) is_double: bool,
     /// Stays the same when something else in the text changes.
     pub(super) identity: u64,
@@ -123,7 +123,6 @@ impl Outline {
             }
         }
         outline.count_entries();
-        outline.mark_double_keys(tree);
         outline.add_runs(tree);
         outline
     }
@@ -237,18 +236,14 @@ impl Outline {
         }
     }
 
-    fn mark_double_keys(&mut self, tree: &Tree) {
-        for double in tree.double_keys() {
-            for key in [double.first, double.second] {
-                let start = tree.node(key).span.range().start;
-                let first = self.entries.partition_point(|entry| entry.start() < start);
-                let same = self.entries.iter_mut().skip(first);
-                if let Some(entry) = same
-                    .take_while(|entry| entry.start() == start)
-                    .find(|entry| entry.key.is_some())
-                {
-                    entry.is_double = true;
-                }
+    /// Marks the entries whose keys start at these places.
+    pub(super) fn mark_double_keys(&mut self, starts: &[usize]) {
+        for start in starts {
+            let first = self.entries.partition_point(|entry| entry.start() < *start);
+            let same = self.entries.iter_mut().skip(first);
+            let mut same = same.take_while(|entry| entry.start() == *start);
+            if let Some(entry) = same.find(|entry| entry.key.is_some()) {
+                entry.is_double = true;
             }
         }
     }
@@ -698,7 +693,9 @@ mod tests {
 
     #[test]
     fn double_keys_are_marked_both() {
-        let double = outline("a: 1\nb: {c: 1, d: 2, c: 3}\na: 2\n");
+        let tree = parse("a: 1\nb: {c: 1, d: 2, c: 3}\na: 2\n");
+        let mut double = Outline::new(&tree);
+        double.mark_double_keys(&crate::view::engine::starts_of_double_keys(&tree));
         let marked: Vec<_> = double.entries.iter().filter(|entry| entry.is_double).collect();
         assert_eq!(
             marked.iter().map(|entry| &*entry.name).collect::<Vec<_>>(),

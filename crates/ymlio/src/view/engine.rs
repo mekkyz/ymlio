@@ -102,7 +102,8 @@ pub(super) struct Reading {
 
 pub(super) enum Answer {
     Read(Result<Box<Reading>>),
-    Traps(Vec<Finding>),
+    /// All traps, and the places of the keys that are there twice.
+    Traps(Vec<Finding>, Vec<usize>),
     Draft(u64, Result<Draft>),
     Check(u64, Box<Outline>),
     EditText(Result<String>),
@@ -195,8 +196,9 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
         }
         let Some(question) = open.pop_front() else {
             if !std::mem::replace(&mut has_traps, true) {
-                let traps = careful(|| Ok(find_traps(tree))).unwrap_or_default();
-                if answers.send(Answer::Traps(traps)).is_err() {
+                let traps = careful(|| Ok((find_traps(tree), starts_of_double_keys(tree))));
+                let (traps, double_keys) = traps.unwrap_or_default();
+                if answers.send(Answer::Traps(traps, double_keys)).is_err() {
                     return Next::End;
                 }
             } else if let Ok(question) = questions.recv() {
@@ -247,6 +249,18 @@ fn valid<'tree, 'text>(tree: &'tree Tree<'text>) -> Result<&'tree Tree<'text>> {
 fn find_traps(tree: &Tree) -> Vec<Finding> {
     let report = lint(tree.text().as_bytes(), &[]);
     report.map(|report| report.findings).unwrap_or_else(|_| check(tree))
+}
+
+/// Where both of two equal keys start. In a template they can be the two sides of an if, so nothing is wrong there.
+pub(super) fn starts_of_double_keys(tree: &Tree) -> Vec<usize> {
+    if tree.is_template() {
+        return Vec::new();
+    }
+    let keys = tree
+        .double_keys()
+        .into_iter()
+        .flat_map(|double| [double.first, double.second]);
+    keys.map(|key| tree.node(key).span.range().start).collect()
 }
 
 /// Makes a change and proves it, with the second opinion.
@@ -490,7 +504,7 @@ mod tests {
             panic!("the outline comes first")
         };
         assert_eq!(reading.outline.entries.len(), 3);
-        let Answer::Traps(traps) = engine.wait().unwrap() else {
+        let Answer::Traps(traps, _) = engine.wait().unwrap() else {
             panic!("then the traps")
         };
         assert_eq!(traps.len(), 1);
@@ -524,7 +538,7 @@ mod tests {
             panic!("a draft is ready")
         };
         assert_eq!(draft.new_lines, ["a: 3"]);
-        assert!(matches!(answers.recv().unwrap(), Answer::Traps(_)));
+        assert!(matches!(answers.recv().unwrap(), Answer::Traps(..)));
         drop(questions);
         assert!(answers.recv().is_err());
     }

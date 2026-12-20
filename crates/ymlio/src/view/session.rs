@@ -216,8 +216,9 @@ impl Session {
 
     fn take(&mut self, answer: Answer) {
         match answer {
-            Answer::Traps(findings) => {
+            Answer::Traps(findings, double_keys) => {
                 self.waits_for_traps = false;
+                self.outline.mark_double_keys(&double_keys);
                 self.traps = self.traps_of(findings);
             }
             Answer::Draft(number, draft) if self.waits_for_draft == Some(number) => {
