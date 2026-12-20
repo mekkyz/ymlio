@@ -130,7 +130,7 @@ fn deeper(tree: &Tree, document: usize, root: NodeId, wrong: &Path) -> Vec<Path>
 }
 
 /// The way from the root to a value.
-fn path_of(tree: &Tree, mut id: NodeId) -> Path {
+pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     let mut steps = Vec::new();
     while let Some(around) = tree.parent(id) {
         let step = match tree.entries(around).find(|(key, value)| *value == id || *key == id) {
