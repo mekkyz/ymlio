@@ -56,6 +56,10 @@ pub(super) struct Order {
 }
 
 impl Order {
+    pub(super) fn is_before(self, time: i64) -> bool {
+        self.time < time
+    }
+
     const FIRST: Order = Order {
         time: i64::MAX,
         rank: std::cmp::Reverse(0),
@@ -313,6 +317,14 @@ impl Repository {
         self.merges
             .extend(found.into_iter().map(|(commit, _)| (commit.0, commit.1)));
         Ok(())
+    }
+
+    /// True if a commit since this time has an older child.
+    pub(super) fn has_wrong_clock(&self, since: i64) -> bool {
+        let nodes = self.file_list.iter().flat_map(|(_, history)| history.nodes.values());
+        nodes
+            .into_iter()
+            .any(|node| node.commit.time >= since && node.order.is_before(since))
     }
 
     pub(super) fn short_id(&self, commit: CommitId) -> String {

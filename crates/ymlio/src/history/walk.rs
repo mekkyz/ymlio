@@ -426,6 +426,17 @@ pub(super) enum Aim {
     LastChange,
 }
 
+/// When the walk may end before the oldest commit.
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct End {
+    /// Nothing that is older counts.
+    pub(super) since: Option<i64>,
+    /// So many commits, in the overview so many values.
+    pub(super) most: Option<usize>,
+    /// Nobody wants to know whether something new was there before.
+    pub(super) only_changes: bool,
+}
+
 /// The walk with everything it has found so far.
 pub(super) struct Walk<'run> {
     pub(super) repository: &'run mut Repository,
@@ -433,6 +444,7 @@ pub(super) struct Walk<'run> {
     pub(super) reading: Reading<'run>,
     pub(super) aim: Aim,
     pub(super) has_lines: bool,
+    pub(super) end: End,
     waiting: HashMap<(FileId, CommitId), Vec<Strand>>,
     queue: BinaryHeap<(Order, FileId, CommitId)>,
     versions: HashMap<(FileId, CommitId), Version>,
@@ -467,6 +479,7 @@ impl<'run> Walk<'run> {
             reading,
             aim,
             has_lines,
+            end: End::default(),
             waiting: HashMap::new(),
             queue: BinaryHeap::new(),
             versions: HashMap::new(),
@@ -531,10 +544,13 @@ impl<'run> Walk<'run> {
         // only a history that was made to be tangled comes back to the same commits so often
         const MOST_VISITS: usize = 200;
         let mut visits: HashMap<(FileId, CommitId), usize> = HashMap::new();
-        while let Some((_, file, commit)) = self.queue.pop() {
+        while let Some((order, file, commit)) = self.queue.pop() {
             // the versions have to be read again, so nothing of this counts
             if self.names.is_outdated {
                 return Ok(());
+            }
+            if self.is_answered(commit, order) {
+                break;
             }
             let Some(strands) = self.waiting.remove(&(file, commit)) else {
                 continue;
@@ -550,6 +566,43 @@ impl<'run> Walk<'run> {
         self.check_assumptions();
         self.mark_returns();
         self.read_older_lists()
+    }
+
+    /// True if this commit and all older ones cannot change what will be shown.
+    fn is_answered(&self, next: CommitId, order: Order) -> bool {
+        let End {
+            since,
+            most,
+            only_changes,
+        } = self.end;
+        let is_late = |event: &Event| {
+            let time = || {
+                self.repository
+                    .commit(event.seen_in, event.commit)
+                    .map(|commit| commit.time)
+            };
+            since.is_none_or(|since| event.commit == NOT_COMMITTED || time().is_none_or(|time| time >= since))
+        };
+        let is_too_old = since.is_some_and(|since| order.is_before(since) && !self.repository.has_wrong_clock(since));
+        let shown = self.events.iter().filter(|event| !event.is_hidden && is_late(event));
+        let is_enough = || {
+            let last = self
+                .events
+                .iter()
+                .rev()
+                .find(|event| !event.is_hidden && event.commit != next);
+            let last = last.and_then(|event| self.repository.commit(event.seen_in, event.commit));
+            let Some(most) = most.filter(|_| last.is_some_and(|last| order.is_before(last.time))) else {
+                return false;
+            };
+            if self.aim == Aim::LastChange {
+                return shown.clone().filter(|event| event.kind != ChangeKind::Removed).count() >= most;
+            }
+            shown.clone().map(|event| event.commit).collect::<HashSet<_>>().len() >= most
+        };
+        // an older commit can say that something new was there before, or explain a name
+        let is_open = || !self.assumptions.is_empty() || shown.clone().any(|event| event.kind == ChangeKind::Added);
+        (is_too_old || is_enough()) && (only_changes || !is_open())
     }
 
     /// An entry that is known by its number looks changed if another one comes before it. Whether such entries have names
@@ -905,50 +958,72 @@ impl<'run> Walk<'run> {
     ) -> Result<Option<Side>> {
         let name = self.repository.name(scene.file).to_string();
         let changed = self.repository.changed_files(parent, commit)?;
-        let mut best: Option<(Side, Match, Back)> = None;
+        let mut best: Option<(FileId, Rc<Snapshot>, Match, usize)> = None;
         let mut missing = Vec::new();
         for file in changed.iter() {
-            if file.old.is_none() || file.new.is_some() || !may_be_yaml(&file.name, &name) {
+            let (Some(id), None, true) = (&file.old, &file.new, may_be_yaml(&file.name, &name)) else {
                 continue;
-            }
+            };
             let number = self.repository.add_file(&file.name);
-            let start = self.before(number, commit, parent)?;
-            let back = self.read_back(number, start.into_iter().collect())?;
-            let readable = back.found.iter().find_map(|(commit, version)| match version {
-                Version::Readable(old) => Some((*commit, Rc::clone(old))),
-                _ => None,
-            });
-            let Some((start, old)) = readable else {
-                missing.extend(back.missing.into_iter().map(|commit| (number, commit)));
-                continue;
+            let old = match self.repository.version_of(id, self.names, self.reading)? {
+                Version::Readable(old) => old,
+                Version::Missing | Version::Absent => {
+                    missing.push((number, parent));
+                    continue;
+                }
+                Version::Unreadable(_) => {
+                    let start = self.before(number, commit, parent)?;
+                    let versions = self.read_back(number, start.into_iter().collect())?.found;
+                    let readable = versions.into_iter().find_map(|(_, version)| match version {
+                        Version::Readable(old) => Some(old),
+                        _ => None,
+                    });
+                    let Some(old) = readable else {
+                        continue;
+                    };
+                    old
+                }
             };
             let Some(matching) = compare_files(new, &old, self.reading.hasher, self.names) else {
                 continue;
             };
             // the file that brings the most values along, also if a smaller one is more alike
-            let score = |matching: &Match| (matching.same, std::cmp::Reverse(matching.of));
-            if best.as_ref().is_none_or(|(_, best, _)| score(&matching) > score(best)) {
-                let side = Side {
-                    older_name: Some(OlderName {
-                        matching,
-                        commit,
-                        before: parent,
-                    }),
-                    ..Side::new(number, Some(start), Some(old))
-                };
-                best = Some((side, matching, back));
+            let score = |matching: &Match, alike: usize| (matching.same, std::cmp::Reverse(matching.of), alike);
+            let alike = same_ending(&file.name, &name);
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, best, other)| score(&matching, alike) > score(best, *other))
+            {
+                best = Some((number, old, matching, alike));
             }
         }
-        let Some((side, _, back)) = best else {
+        let Some((number, old, matching, _)) = best else {
             // one of them can be the older name, so the history may go on there
             missing.retain(|place| !self.missing.contains(place));
             self.missing.extend(missing);
             return Ok(None);
         };
+        // only now, because a commit can move hundreds of files
+        let start = self.before(number, commit, parent)?;
+        let back = self.read_back(number, start.into_iter().collect())?;
         let broken = back.broken.into_iter();
         self.skipped
-            .extend(broken.map(|(commit, reason)| ((side.file, commit), reason)));
-        Ok(Some(side))
+            .extend(broken.map(|(commit, reason)| ((number, commit), reason)));
+        let Some((start, _)) = back
+            .found
+            .into_iter()
+            .find(|(_, version)| matches!(version, Version::Readable(_)))
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Side {
+            older_name: Some(OlderName {
+                matching,
+                commit,
+                before: parent,
+            }),
+            ..Side::new(number, Some(start), Some(old))
+        }))
     }
 
     /// The newest change of a file before a commit, seen from one of its parents.
@@ -2209,6 +2284,12 @@ fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
         is_hidden: false,
         numberings: Vec::new(),
     }
+}
+
+/// How many folders and names at the end of two paths are the same.
+fn same_ending(one: &str, two: &str) -> usize {
+    let pairs = one.rsplit('/').zip(two.rsplit('/'));
+    pairs.take_while(|(one, two)| one == two).count()
 }
 
 /// The commit that gave the file another name than it has on this side.
