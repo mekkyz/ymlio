@@ -5,6 +5,7 @@ mod branches;
 mod characters;
 mod documents;
 mod flow;
+mod mistakes;
 mod recover;
 mod scalar;
 mod template;
@@ -127,11 +128,14 @@ struct Restart {
     tokens: usize,
 }
 
+impl From<Finding> for Box<Fault> {
+    fn from(finding: Finding) -> Box<Fault> {
+        Box::new(Fault { finding, restart: None })
+    }
+}
+
 fn fault<Value>(at: usize, code: &'static str, message: impl Into<String>, hint: impl Into<String>) -> Parsed<Value> {
-    Err(Box::new(Fault {
-        finding: Finding::new(at, code, message, hint),
-        restart: None,
-    }))
+    Err(Finding::new(at, code, message, hint).into())
 }
 
 /// The anchor and the tag before a node.

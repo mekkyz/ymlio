@@ -184,7 +184,7 @@ impl Parser<'_> {
                 start,
                 "wrong-directive",
                 "this line needs the form %TAG !name! prefix",
-                "",
+                "write it in this form, or remove the line",
             ),
         }
     }

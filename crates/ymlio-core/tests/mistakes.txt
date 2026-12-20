@@ -1,0 +1,550 @@
+=== a colon is missing before a map
+services
+  web:
+    image: nginx
+-> 1:1 key-over-lines: "services" has no colon, so it and the next line are read as one key
+   add a colon after it, or put the whole text in quotes
+=== a colon is missing before a list
+volumes:
+  data: {}
+ports
+  - 80
+  - 443
+-> 3:6 missing-colon: a colon is missing after "ports"
+   add a colon and a space after the key, or indent the line if it belongs to the value above
+=== a colon is missing between two keys
+name: web
+image nginx
+port: 80
+-> 2:12 missing-colon: a colon is missing after "image nginx"
+   add a colon and a space after the key, or indent the line if it belongs to the value above
+=== no space after the colon, at the top
+name:web
+port: 80
+-> 1:6 no-space-after-colon: a space is missing after the colon in "name:web"
+   write "name: web"
+=== no space after the colon, between two keys
+name: web
+port:80
+image: nginx
+-> 2:6 no-space-after-colon: a space is missing after the colon in "port:80"
+   write "port: 80"
+=== no space after the colon, first key of an item
+steps:
+  - name:Build
+    run: make
+-> 2:10 no-space-after-colon: a space is missing after the colon in "name:Build"
+   write "name: Build"
+=== no space after the colon of the last key
+name: web
+port:80
+-> 2:6 no-space-after-colon: a space is missing after the colon in "port:80"
+   write "port: 80"
+=== an equals sign instead of a colon
+name = web
+port = 80
+-> nothing
+=== an equals sign between two keys
+name: web
+port=80
+image: nginx
+-> 2:5 equals-sign: "port=80" has an equals sign and not a colon
+   write "port: 80"
+=== a full-width colon
+valueFrom：
+  key: a
+-> 1:10 foreign-colon: the colon in "valueFrom：" is not the normal one
+   write : and a space after it
+=== a colon with a space in a text
+title: Note: read this first
+-> 1:12 second-colon: "Note: read this first" has a colon with a space, so it looks like a second key
+   put the whole value in quotes: "Note: read this first"
+=== two pairs on one line
+name: web, port: 80
+-> 1:16 second-colon: "web, port: 80" has a colon with a space, so it looks like a second key
+   write each key on its own line, or put the whole value in quotes: "web, port: 80"
+=== a colon at the end of a text
+run: echo done:
+next: 1
+-> 1:15 second-colon: "echo done:" has a colon with a space, so it looks like a second key
+   put the whole value in quotes: "echo done:"
+=== a tab at the start of a line
+web:
+<TAB>image: nginx
+-> 2:1 tab: a tab is used for the indentation
+   use spaces, YAML does not allow tabs here
+=== a tab behind spaces
+web:
+  build:
+  <TAB>context: .
+-> 3:3 tab: a tab is used for the indentation
+   use spaces, YAML does not allow tabs here
+=== one space too many, first line of a map
+web:
+   image: nginx
+  port: 80
+  name: web
+-> 2:4 wrong-indentation: this line has 3 spaces, but the lines below it have 2
+   use 2 spaces
+=== one space too many, between others
+web:
+  image: nginx
+   port: 80
+  name: web
+-> 3:4 wrong-indentation: this line has 3 spaces, so it is read as a part of the value "nginx" above
+   use 2 spaces, like the keys before it
+=== one space too few, first line of a map
+web:
+ image: nginx
+  port: 80
+  name: web
+-> 2:2 wrong-indentation: this line has 1 space, but the lines below it have 2
+   use 2 spaces
+=== one space too few, between others
+web:
+  build: .
+ image: nginx
+  port: 80
+-> 3:2 wrong-indentation: this line has 1 space, but the keys before it have 2
+   use 2 spaces, like the keys before it
+=== a map below a value
+image: nginx
+  tag: 1.25
+-> 2:3 wrong-indentation: this line has 2 spaces, so it is read as a part of the value "nginx" above
+   use 0 spaces, like the keys before it
+=== a map below an item
+- web
+  port: 80
+-> 2:3 wrong-indentation: this line has 2 spaces, so it is read as a part of the value "web" above
+   write a colon after "web" if this line belongs to it
+=== a key deeper than the one before
+env:
+  name: a
+    value: b
+-> 3:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value "a" above
+   use 2 spaces, like the keys before it
+=== list items with different indentation
+ports:
+  - 80
+    - 443
+  - 8080
+   - 9090
+-> nothing
+=== a list item further left
+ports:
+    - 80
+  - 443
+-> 3:3 wrong-indentation: this line has 2 spaces, but the items before it have 4
+   use 4 spaces, like the items before it
+=== a key beside list items
+web:
+  - image: nginx
+  port: 80
+-> 3:3 missing-dash: this line is among the items of a list, but it has no dash
+   write "- " before it, or use more spaces if it belongs to the item above
+=== a list item beside keys
+web:
+  image: nginx
+  - port: 80
+-> 3:3 unexpected-dash: this line starts with a dash, but the lines before it are keys of a map
+   use more spaces if it belongs to the key above, or remove the dash
+=== a list on the line of its key
+ports: - 80
+-> 1:8 collection-on-key-line: a list cannot start on this line
+   start it on the next line, or put the text in quotes if it is a plain value
+=== a missing space after a dash
+ports:
+- 80
+-443
+- 8080
+-> 3:2 no-space-after-dash: a space is missing after the dash of "-443"
+   write a dash, a space and then the value
+=== a missing dash
+ports:
+- 80
+443
+-> 3:1 missing-dash: this line is among the items of a list, but it has no dash
+   write "- " before it, or use more spaces if it belongs to the item above
+=== a double quote that is not closed
+name: "web
+port: 80
+image: nginx
+-> 1:7 unclosed-quote: the quote " is never closed
+   add the missing quote at the end of this line
+-> remark 2:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+-> remark 3:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+=== a double quote that is closed by the next one
+name: "web
+port: 80
+image: "nginx"
+-> 1:7 unclosed-quote: the quote opened here ends only 2 lines below, and what follows makes no sense
+   add the missing quote at the end of this line
+-> remark 2:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+-> remark 3:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+=== a single quote that is not closed
+name: 'web
+port: 80
+-> 1:7 unclosed-quote: the quote ' is never closed
+   add the missing quote at the end of this line
+-> remark 2:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+=== a quote that is not closed at the end
+a: 1
+name: "web
+-> 2:7 unclosed-quote: the quote " is never closed
+   add the missing quote at the end of the text
+=== an apostrophe in single quotes
+text: 'it's here'
+-> 1:11 quote-in-quotes: the single quotes end before "s here'"
+   write '' for a quote inside of single quotes, or use double quotes around the text
+=== double quotes in double quotes
+text: "say "hello" to them"
+-> 1:13 quote-in-quotes: the double quotes end before "hello" to them""
+   write \" for a quote inside of double quotes, or use single quotes around the text
+=== text after a quoted value
+command: "npm" run build
+-> 1:16 text-after-value: "run build" stands behind the closing quote
+   put the whole value in quotes
+=== a path of Windows in double quotes
+path: "C:\Users\me"
+-> 1:10 wrong-escape: "\U" is not an escape that YAML knows
+   write \\ for a backslash, or use single quotes
+=== a regular expression in double quotes
+pattern: "\d+"
+-> 1:11 wrong-escape: "\d" is not an escape that YAML knows
+   write \\ for a backslash, or use single quotes
+=== a value that starts with an at sign
+user: @admin
+-> 1:7 reserved-character: a value cannot start with @
+   put the whole value in quotes: "@admin"
+=== a value that starts with a percent sign
+format: %d.%m.%Y
+-> 1:9 reserved-character: a value cannot start with %
+   put the whole value in quotes: "%d.%m.%Y"
+=== a value that starts with a backtick
+command: `date`
+-> 1:10 reserved-character: a value cannot start with `
+   put the whole value in quotes: "`date`"
+=== a fence of Markdown around the text
+```yaml
+name: web
+```
+-> 1:1 markdown: this line is a mark of Markdown, it is no YAML
+   remove the lines with ```
+-> 3:1 markdown: this line is a mark of Markdown, it is no YAML
+   remove the lines with ```
+=== a star for everything
+hosts: *
+-> 1:8 empty-alias: a name is missing after the *
+   put the text in quotes if the * belongs to it
+=== a pattern that starts with a star
+files: *.txt
+-> 1:8 unknown-alias: the alias "*.txt" has no anchor before it
+   check the name, or put the text in quotes if the * belongs to it
+-> remark 1:8 unusual-anchor-name: some programs allow only English letters, digits, - and _ in the name of an anchor
+   choose a simpler name
+=== a pattern in a list that starts with two stars
+files:
+  - **/*.js
+-> 2:5 unknown-alias: the alias "**/*.js" has no anchor before it
+   check the name, or put the text in quotes if the * belongs to it
+-> remark 2:5 unusual-anchor-name: some programs allow only English letters, digits, - and _ in the name of an anchor
+   choose a simpler name
+=== an ampersand
+name: & co
+-> 1:7 empty-anchor: a name is missing after the &
+   put the text in quotes if the & belongs to it
+=== a pattern that starts with an exclamation mark
+files:
+  - !*.txt
+-> remark 2:5 text-as-tag: the text after a ! is read as a tag and not as a value
+   put the text in quotes if the ! belongs to it
+=== a value of Jinja without quotes
+name: {{ user }} and more
+-> nothing
+=== a bracket that is not closed
+ports: [80, 443
+name: web
+-> 1:8 unclosed-bracket: the [ is not closed before the next line that starts with a key
+   add a ], or put the text in quotes if the [ belongs to it
+-> remark 2:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+=== a bracket that is not closed, with lines below
+ports: [80,
+  443
+name: web
+image: nginx
+-> 1:8 unclosed-bracket: the [ is not closed before the next line that starts with a key
+   add a ], or put the text in quotes if the [ belongs to it
+-> remark 3:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+=== a brace that is not closed
+labels: {app: web, tier: front
+name: web
+-> 1:9 unclosed-bracket: the { is not closed before the next line that starts with a key
+   add a }, or put the text in quotes if the { belongs to it
+-> remark 2:1 flow-indentation: the lines inside brackets and quotes must be indented further than the key around them
+   add a space in front, most programs read it anyway
+=== a brace that is not closed at the end
+labels: {app: web
+-> 1:9 unclosed-bracket: the { is never closed
+   add a }, or put the text in quotes if the { belongs to it
+=== the wrong bracket
+ports: [80, 443}
+-> 1:16 wrong-bracket: } closes nothing, the open bracket is [
+   write ] here
+=== one bracket too many
+ports: [80, 443]]
+-> 1:17 extra-bracket: this ] closes nothing
+   remove it, or add the bracket that opens it
+=== a missing comma in a list
+ports: ["80" "443"]
+-> 1:14 missing-comma: a comma is missing between two entries
+   add a comma, or put the whole text in quotes
+=== a missing comma in a map
+labels: {app: web tier: front}
+-> 1:19 missing-comma: a comma is missing before "tier"
+   add it, or put the whole text in quotes
+=== a missing comma between lines of JSON
+{
+  "name": "web"
+  "port": 80
+}
+-> 3:3 missing-comma: a comma is missing between two entries
+   add a comma, or put the whole text in quotes
+=== two commas
+ports: [80,, 443]
+-> 1:12 extra-comma: there is nothing before this comma
+   remove it
+=== a comment of JavaScript
+{
+  // the name
+  "name": "web"
+}
+-> nothing
+=== text after a bracket
+ports: [80, 443] # fine
+hosts: [a, b] or c
+-> 2:15 text-after-value: "or c" stands behind the closing bracket
+   put the whole value in quotes, or start a new line
+=== text on the line of a bar
+run: | echo one
+  echo two
+-> 1:8 text-after-block-mark: nothing may follow "|" on its line
+   start the text on the next line, or use quotes
+=== text below a bar without indentation
+run: |
+echo one
+echo two
+-> 2:1 text-not-indented: the text below | needs more spaces than the line above it
+   indent all lines of the text by 2 spaces
+=== text below a bar that goes back
+run: |
+    echo one
+  echo two
+-> 3:3 wrong-indentation: this line has 2 spaces, but the text above it starts with 4 spaces
+   use at least 4 spaces if it belongs to the text, or 0 spaces if it does not
+=== an empty line with more spaces than the text
+run: |
+     
+  echo one
+-> 2:1 blank-line-too-deep: this empty line has more spaces than the text below it
+   remove the spaces on the empty line
+=== a wrong number behind a bar
+run: |0
+  echo one
+-> 1:7 wrong-block-mark: "|" may only be followed by + or - and a number from 1 to 9
+   remove the other characters, or use quotes if this is a value on one line
+=== marks of a merge conflict
+name: web
+<<<<<<< HEAD
+port: 80
+=======
+port: 8080
+>>>>>>> other
+-> 2:1 merge-conflict: this line is a mark of a merge conflict in git
+   keep one of the two versions and remove the lines with <<<<<<<, ======= and >>>>>>>
+-> 5:1 double-key: the key "port" is there twice, on line 3 and on line 5
+   remove one of them
+=== spaces from a web page
+web:
+<NBSP><NBSP>image: nginx
+  port: 80
+-> 2:1 foreign-space: this line starts with the character U+00A0, which looks like a space but is none
+   delete it and type normal spaces
+=== a character that nobody can see
+name: web<U+0001>
+-> 1:10 control-character: the character U+0001 is not allowed in YAML
+   remove it, or write it as an escape in double quotes
+=== a line with a percent sign without a document
+%YAML 1.2
+name: web
+-> 1:1 directive-without-document: a line with % needs a line with --- after it
+   add a line with --- below the lines with %
+=== a map on the line of the three dashes
+--- name: web
+port: 80
+-> 1:5 collection-on-key-line: a map cannot start on the line of the ---
+   start it on the next line
+=== two values without three dashes
+{"a": 1}
+{"a": 2}
+-> 2:1 second-value: the document is already complete, but more text follows
+   indent it in the same way as the first line, or start a new document with ---
+=== an alias without an anchor
+web: *base
+-> 1:6 unknown-alias: the alias "*base" has no anchor before it
+   check the name, or put the text in quotes if the * belongs to it
+=== an anchor that comes later
+web: *base
+base: &base 1
+-> 1:6 unknown-alias: the alias "*base" has no anchor before it, the anchor comes only on line 2
+   put the value with the anchor before its first alias
+=== an alias inside its own anchor
+base: &base
+  next: *base
+-> 2:9 endless-alias: the alias "*base" is inside the value of its own anchor on line 1, so the value never ends
+   write the value out, or put the anchor on a smaller part
+=== two anchors
+a: &x &y 1
+-> 1:7 two-anchors: a value can have only one anchor
+   remove one of them
+=== an anchor on an alias
+a: &x 1
+b: &y *x
+-> 2:7 alias-with-property: an alias cannot have an anchor or a tag of its own
+   remove it
+=== an unknown short form of a tag
+a: !e!name 1
+-> 1:4 unknown-tag-prefix: the tag prefix !e! is not known
+   add a line "%TAG !e! ..." before the document
+=== a key on two lines
+"a long
+  key": 1
+-> 1:1 key-over-lines: the key that starts with ""a long" goes over several lines
+   write it on one line, or write "? " before it
+=== a comment without a space
+name: "web"#why
+-> remark 1:12 comment-without-space: a comment needs a space before the #
+   add a space before the #, or put the text in quotes if the # belongs to it
+=== a key that is there twice
+port: 80
+name: web
+port: 8080
+-> 3:1 double-key: the key "port" is there twice, on line 1 and on line 3
+   remove one of them
+=== a JSON text with a comma at the start
+, a: 1
+-> 1:1 reserved-character: a value cannot start with ,
+   put the whole value in quotes: ", a: 1"
+=== a command of the shell around the text
+cat <<EOF
+name: web
+-> 1:1 key-over-lines: "cat <<EOF" has no colon, so it and the next line are read as one key
+   add a colon after it, or put the whole text in quotes
+=== a text in the shell that ends in the middle
+cat <<EOF
+name: web
+port: 80
+-> 1:1 key-over-lines: "cat <<EOF" has no colon, so it and the next line are read as one key
+   add a colon after it, or put the whole text in quotes
+=== three dots as a placeholder
+web:
+  image: nginx
+  ...
+  port: 80
+-> 3:3 indented-mark: the line with ... has spaces at its start, so it is read as a text
+   remove the spaces
+=== an arrow instead of a colon, between two keys
+name: web
+port => 80
+image: nginx
+-> 2:6 equals-sign: "port => 80" has an equals sign and not a colon
+   write "port: 80"
+=== commas from JSON at the ends of the lines
+"name": "web",
+"port": 80
+-> 1:14 extra-comma: a comma after a value has no meaning here
+   remove it, or put { } around all the lines as in JSON
+=== a long dash from a web page
+ports:
+  – port: 80
+    name: web
+-> 2:3 foreign-dash: the dash of "– port: 80" is longer than the normal one
+   write - and a space after it
+=== no space after the colon before a path
+mounts:
+  - name: data
+    path:/mnt/data
+-> 3:10 no-space-after-colon: a space is missing after the colon in "path:/mnt/data"
+   write "path: /mnt/data"
+=== three dashes that are not at the start of the line
+  ---
+name: web
+-> 1:3 indented-mark: the line with --- has spaces at its start, so it is read as a text
+   remove the spaces
+=== quotes in quotes in brackets
+command: ["say "hi"", now]
+-> 1:17 quote-in-quotes: the double quotes end before "hi"", now]"
+   write \" for a quote inside of double quotes, or use single quotes around the text
+=== two spaces too many, all lines below too
+web:
+  image: nginx
+    port: 80
+    name: web
+-> 2:3 wrong-indentation: this line has 2 spaces, but the lines below it have 4
+   use 4 spaces
+=== an if with more spaces in a template
+spec:
+  type: LoadBalancer
+  {{- if .Values.address }}
+    address: {{ .Values.address }}
+  {{- end }}
+-> 4:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value "LoadBalancer" above
+   use 2 spaces, like the keys before it, because the text of every branch has to fit to the text around it
+=== a list item of a template beside keys
+items:
+{{- if .Values.first }}
+  - name: a
+{{- end }}
+  name: b
+-> 5:3 missing-dash: this line is among the items of a list, but it has no dash
+   write "- " before it, or use more spaces if it belongs to the item above, because the text of every branch has to fit to the text around it
+=== a value that belongs to no branch
+web:
+  {{- if .Values.port }}
+  port: 80
+  {{- else }}
+    port: 81
+  {{- end }}
+  name: web
+-> 7:3 wrong-indentation: this line has 2 spaces, but the keys before it have 4
+   use 4 spaces, like the keys before it, because the text of every branch has to fit to the text around it
+-> 5:5 double-key: the key "port" is there twice, on line 3 and on line 5, and only the template decides which one is written
+   change it in the template yourself
+=== a tag without a closing mark
+a: !<tag:x 1
+-> 1:4 wrong-tag: a tag that starts with !< needs a > at its end
+   add the >, or put the text in quotes if it is a value
+=== a percent sign in a tag
+a: !x%zz 1
+-> 1:6 wrong-tag: a % in a tag needs two hexadecimal digits after it
+   write %25 for the character itself
+=== a block of text as a key
+? a
+| text
+: 1
+-> 2:1 block-text-as-key: a block of text cannot be a key here
+   use quotes
+=== a question mark in brackets
+[?name, b]
+-> remark 1:2 question-in-brackets: some programs read a ? in brackets as the mark of a key
+   put the value in quotes
+=== a line break of YAML 1.1
+a: one<U+2028>two
+-> remark 1:7 old-line-break: programs with YAML 1.1 start a new line at the character U+2028, others do not
+   remove it, or write it as \L in double quotes

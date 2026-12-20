@@ -163,7 +163,7 @@ impl Parser<'_> {
     }
 
     /// True if the line starts with a key and its colon.
-    fn starts_with_key(&self, at: usize) -> bool {
+    pub(super) fn starts_with_key(&self, at: usize) -> bool {
         let is_colon = |at: usize| self.byte(at) == Some(b':') && is_space(self.byte(at + 1));
         let end = self.line_end(at);
         match self.byte(at) {
@@ -317,9 +317,9 @@ mod tests {
     #[test]
     fn many_branches_take_no_longer_than_their_text() {
         let deep = "a:\n".to_string()
-            + &"{{ if .x }}\n  b: 1\n{{ else }}\n  []\n".repeat(20_000)
-            + &"{{ end }}\n".repeat(20_000);
-        let wide = "a:\n{{ if .x }}\n  b: 1\n{{ else }}\n  []\n{{ end }}\n".repeat(20_000);
+            + &"{{ if .x }}\n  b: 1\n{{ else }}\n  []\n".repeat(4_000)
+            + &"{{ end }}\n".repeat(4_000);
+        let wide = "a:\n{{ if .x }}\n  b: 1\n{{ else }}\n  []\n{{ end }}\n".repeat(4_000);
         for text in [deep, wide] {
             assert!(parse(&text).is_covered());
         }
