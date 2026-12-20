@@ -723,7 +723,8 @@ fn a_stopped_split_changes_nothing() {
 }
 
 /// Kills a run in the middle of writing. The files hold `a: 1`, and the killed run wanted 777 there.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 fn killed_in_the_middle(start: &[&str]) -> Workplace {
     use std::process::Stdio;
     for count in [300, 1200, 4800] {
@@ -796,6 +797,30 @@ fn whoever_reads_after_a_kill_hears_of_it_once() {
         &["its changes are taken back", "changed v/sub/f0001.yml"],
     );
     assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
+}
+
+/// They promise that nothing is written.
+#[cfg(unix)]
+#[test]
+fn check_and_a_trial_never_repair_a_folder() {
+    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
+    place.write("all.yml", "f0000.yml:\n  a: 1 # keep\n  b: 2\n");
+    let before = place.all();
+    let note = "a run of ymlio was stopped in the middle of writing into v, so some files there are new";
+    for arguments in [
+        vec!["check", "all.yml", "v"],
+        vec!["combine", "v", "-o", "new.yml", "--dry-run"],
+        vec!["combine", "v", "--into", "all.yml", "--dry-run"],
+    ] {
+        let ran = place.run(&arguments);
+        assert_eq!(ran.messages.matches(note).count(), 1, "{arguments:?}: {}", ran.messages);
+        assert_eq!(place.all(), before, "{arguments:?}");
+    }
+    place
+        .run(&["combine", "v", "--into", "all.yml"])
+        .expect(0, "", &["its changes are taken back"]);
+    assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
+    assert!(place.read("all.yml").starts_with("f0000.yml:\n  a: 1 # keep\n  b: 2\n"));
 }
 
 /// A repository can hold the notes of a stopped run too.

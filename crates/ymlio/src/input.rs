@@ -24,9 +24,7 @@ static STOPPED_RUNS: Mutex<StoppedRuns> = Mutex::new(StoppedRuns::new());
 /// The content of a file that the person named, or of standard input.
 pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     if name != STANDARD_INPUT {
-        for note in stopped_runs().notes(Path::new(name)) {
-            say_note(note.message);
-        }
+        note_stopped(name);
         return read_content(Path::new(name)).map_err(|error| explain(call, name, &error));
     }
     check_input(call)?;
@@ -36,6 +34,18 @@ pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
         .read_to_end(&mut content)
         .map_err(|error| Failure::new(format!("standard input cannot be read: {error}")))?;
     Ok(content)
+}
+
+/// Says if a run was stopped in the middle that has this file in its notes.
+pub(crate) fn note_stopped(name: &str) {
+    let notes = stopped_runs().notes(Path::new(name));
+    notes.iter().for_each(|note| say_note(&note.message));
+}
+
+/// The same for a folder with parts.
+pub(crate) fn note_stopped_in(folder: &str) {
+    let note = stopped_runs().note_in(Path::new(folder));
+    note.iter().for_each(|note| say_note(&note.message));
 }
 
 /// Takes back what a stopped run did to a file, before it is read to be changed. True if there was something.
