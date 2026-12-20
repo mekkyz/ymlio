@@ -672,6 +672,34 @@ impl Repository {
         Ok(found)
     }
 
+    /// Files of the last commit that have this name in another folder or with the other ending of YAML, the nearest ones first.
+    pub(super) fn files_called(&mut self, wanted: &str) -> Result<Vec<String>> {
+        const MOST_FOLDERS: usize = 20_000;
+        const MOST: usize = 3;
+        let name_of = |file: &str| {
+            let name = file.rsplit('/').next().unwrap_or_default().to_lowercase();
+            let stem = name.strip_suffix(".yaml").or_else(|| name.strip_suffix(".yml"));
+            stem.map_or(name.clone(), |stem| format!("{stem}.yml"))
+        };
+        let wanted_name = name_of(wanted);
+        let mut open = vec![(String::new(), format!("{}^{{tree}}", self.id(self.head)))];
+        let (mut found, mut folders) = (Vec::new(), 0);
+        while let Some((folder, id)) = open.pop().filter(|_| folders < MOST_FOLDERS) {
+            folders += 1;
+            for item in self.read_folder(&id)? {
+                let path = format!("{folder}{}", item.name);
+                if item.is_folder() {
+                    open.push((format!("{path}/"), item.id));
+                } else if item.is_file() && name_of(&path) == wanted_name {
+                    found.push(path);
+                }
+            }
+        }
+        found.sort_by_cached_key(|file| (distance(file, wanted), file.clone()));
+        found.truncate(MOST);
+        Ok(found)
+    }
+
     /// The files next to a file, above it and below its folder, as they are in a commit.
     pub(super) fn files_near(&mut self, commit: CommitId, file: FileId, most: usize) -> Result<Vec<(String, String)>> {
         let name = self.name(file).to_string();
@@ -770,6 +798,18 @@ pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading
     }
 }
 
+/// How far two files are apart, counted in folders that they do not share.
+pub(super) fn distance(one: &str, two: &str) -> usize {
+    let folders = |name: &str| -> Vec<String> {
+        let mut parts: Vec<_> = name.split('/').map(str::to_string).collect();
+        parts.pop();
+        parts
+    };
+    let (one, two) = (folders(one), folders(two));
+    let shared = one.iter().zip(&two).take_while(|(one, two)| one == two).count();
+    one.len() + two.len() - 2 * shared
+}
+
 /// The short form of an id.
 pub(super) fn short_id(id: &str) -> &str {
     const LENGTH: usize = 8;
@@ -862,6 +902,13 @@ mod tests {
         assert_eq!(items[0].id, "ab".repeat(20));
         assert_eq!(read_items(&content[..60], 20).len(), 1, "a damaged folder ends early");
         assert!(read_items(b"100644 x", 20).is_empty());
+    }
+
+    #[test]
+    fn files_next_to_each_other_are_near() {
+        assert_eq!(distance("a/b.yml", "a/c.yml"), 0);
+        assert_eq!(distance("a/b.yml", "c.yml"), 1);
+        assert_eq!(distance("a/x/b.yml", "a/y/z/c.yml"), 3);
     }
 
     #[test]

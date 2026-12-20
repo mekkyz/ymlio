@@ -3,8 +3,8 @@
 //! So the lists of two versions are put next to each other. An entry with the same contents stays the same entry, whatever
 //! its number is. Then comes an entry that is mostly the same, and only if there is none its place in the list decides.
 
-use super::names::{Names, PathId, Step};
-use super::snapshot::{Entry, Shape, Snapshot, differences};
+use super::names::{Names, PathId, Step, WHOLE_FILE};
+use super::snapshot::{Shape, Snapshot, differences};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 
@@ -127,6 +127,12 @@ impl<'all> Comparison<'all> {
             .map(|(new, old)| Pair { new, old, named: old })
             .collect();
         while let Some(pair) = open.pop() {
+            if pair.new == WHOLE_FILE && pair.old == WHOLE_FILE {
+                for document in children(self.new, pair.new, names) {
+                    open.extend(self.same_step(pair, document, names));
+                }
+                continue;
+            }
             let (Some(new), Some(old)) = (self.new.get(pair.new), self.old.get(pair.old)) else {
                 continue;
             };
@@ -245,13 +251,26 @@ impl<'all> Comparison<'all> {
                 (same + same_end).min(longest) * 100 / longest.max(1)
             }
             (Shape::Map, Shape::Map) | (Shape::List, Shape::List) => {
-                let values = |snapshot: &Snapshot, path| -> HashSet<u64> {
-                    let values = snapshot.values(path, names);
-                    let value = |entry: &Entry| (names.steps_between(path, entry.path), entry.content);
-                    values.map(|entry| self.hasher.hash_one(value(entry))).collect()
+                let values = |snapshot: &Snapshot, path| -> HashMap<u64, usize> {
+                    let mut counts = HashMap::new();
+                    for value in snapshot.values(path, names) {
+                        let mut steps = names.steps_between(path, value.path);
+                        for step in &mut steps {
+                            // the numbers further inside can be other ones too
+                            if matches!(step, Step::Number(_)) {
+                                *step = Step::Number(0);
+                            }
+                        }
+                        *counts.entry(self.hasher.hash_one((steps, value.content))).or_default() += 1;
+                    }
+                    counts
                 };
                 let (one, two) = (values(self.new, new), values(self.old, old));
-                one.intersection(&two).count() * 100 / one.len().max(two.len()).max(1)
+                let shared = one
+                    .iter()
+                    .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
+                let most = one.values().sum::<usize>().max(two.values().sum());
+                shared.sum::<usize>() * 100 / most.max(1)
             }
             _ => 0,
         }
