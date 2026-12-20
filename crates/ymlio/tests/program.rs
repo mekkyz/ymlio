@@ -365,7 +365,7 @@ fn bash_completes_the_keys_of_the_file() {
         return;
     };
     assert!(version.status.success());
-    let script = "source <(ymlio completion bash); COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
+    let script = "eval \"$(ymlio completion bash)\"; COMP_WORDS=(ymlio get compose.yml services.web.i); COMP_CWORD=3; \
                   COMP_LINE=\"${COMP_WORDS[*]}\"; COMP_POINT=${#COMP_LINE}; COMP_TYPE=9; _clap_complete_ymlio ymlio services.web.i compose.yml; \
                   printf '%s\\n' \"${COMPREPLY[@]}\"";
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
