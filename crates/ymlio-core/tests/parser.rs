@@ -318,8 +318,8 @@ fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
 }
 
 #[test]
-fn an_action_right_behind_the_colon_stands_for_the_value() {
-    let tree = parse("{{- if x }}\n:{{- y }}\na:{{- z }}\n{{- end }}\n")
+fn an_action_right_behind_a_key_stands_for_the_value() {
+    let tree = parse("{{- if x }}\na:{{- y }}\nb: :{{- z }}\n{{- end }}\n")
         .valid()
         .unwrap();
     let nodes: Vec<_> = tree
@@ -334,10 +334,10 @@ fn an_action_right_behind_the_colon_stands_for_the_value() {
         })
         .collect();
     let expected = [
-        (Style::Empty, "", false),
-        (Style::Empty, "", true),
         (Style::Plain, "a", false),
         (Style::Empty, "", true),
+        (Style::Plain, "b", false),
+        (Style::Plain, ":{{- z }}", true),
     ];
     assert_eq!(
         nodes,
