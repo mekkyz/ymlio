@@ -5,9 +5,10 @@ use crate::cut::steps_in_words;
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
+use crate::json;
 use crate::lines::{
-    BYTE_ORDER_MARK, count_breaks, first_break, is_blank_line, is_first_on_line, line_end, line_start_of_text,
-    next_line, slice, spaces, with_breaks,
+    count_breaks, first_break, is_blank_line, is_first_on_line, line_end, line_start_of_text, next_line, slice, spaces,
+    with_breaks,
 };
 use crate::parser::{Options, Templates, parse, parse_with};
 use crate::path::{Path, Position, Step};
@@ -18,10 +19,10 @@ use crate::put::{
 };
 use crate::reader::{Form, Meaning, Reading};
 use crate::template;
-use crate::text::Span;
+use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{
-    Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, json_text, literal, parse_plain,
+    Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, literal, parse_plain,
     quoted_if_needed, shortened, single_quoted,
 };
 
@@ -622,7 +623,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     let has_own_tag = old.is_some_and(|old| keeps_tag(places.tree, old));
     let mut styles = Vec::new();
     if is_json(places) {
-        return vec![json_text(text)];
+        return vec![json::string_for_file(text)];
     }
     match style {
         Some(Style::Double) => {}
@@ -1088,7 +1089,7 @@ pub(crate) fn flow_text(entry: &NewEntry, way: Way, is_json: bool) -> Result<Str
     })?;
     Ok(match &entry.key {
         None => value,
-        Some(key) if is_json => format!("{}: {value}", json_text(key)),
+        Some(key) if is_json => format!("{}: {value}", json::string_for_file(key)),
         Some(key) => format!("{}: {value}", quoted_if_needed(key, Spot::Brackets)),
     })
 }

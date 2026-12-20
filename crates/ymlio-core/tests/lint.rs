@@ -1,0 +1,599 @@
+//! The rules of lint from outside: what they find, what they leave alone, and how the findings are written.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
+
+use ymlio_core::lint::{Checked, Finding, Format, Rule, check, lint};
+use ymlio_core::parse;
+
+fn findings(text: &str) -> Vec<Finding> {
+    let report = lint(text.as_bytes(), &[]).unwrap();
+    assert_eq!(report.template, None, "{text}");
+    report.findings
+}
+
+fn places(findings: &[Finding]) -> Vec<String> {
+    let show = |finding: &Finding| format!("{}:{} {}", finding.place.line, finding.place.column, finding.rule);
+    findings.iter().map(show).collect()
+}
+
+fn expect(cases: &[(&str, &[&str])]) {
+    for (text, expected) in cases {
+        assert_eq!(places(&findings(text)), *expected, "{text:?}");
+    }
+}
+
+#[test]
+fn traps_are_found() {
+    expect(&[
+        (
+            "a: no\nb: Yes\nc: OFF\nd: [on, x, No]\n",
+            &[
+                "1:4 boolean-word",
+                "2:4 boolean-word",
+                "3:4 boolean-word",
+                "4:5 boolean-word",
+                "4:12 boolean-word",
+            ],
+        ),
+        (
+            "off: 1\non: push\njobs: {on: 1, jobs: 1}\n",
+            &["1:1 boolean-word", "3:8 boolean-word"],
+        ),
+        (
+            "no: Norway\nswitch:\n  on: 1\n",
+            &["1:1 boolean-word", "3:3 boolean-word"],
+        ),
+        (
+            "a: 1.10\npython: [3.9, 3.10, 3.11]\nkubernetes: 1.100\n",
+            &["1:4 lost-zero", "2:15 lost-zero", "3:13 lost-zero"],
+        ),
+        (
+            "version: 1.0\nappVersion: 0.10\nimage: {tag: 2.00}\nKUBE_VERSIONS: [0.50]\n",
+            &["1:10 lost-zero", "2:13 lost-zero", "3:14 lost-zero", "4:17 lost-zero"],
+        ),
+        ("3.10: new\n2.0: old\n", &["1:1 lost-zero", "2:1 lost-zero"]),
+        (
+            "zip: 01234\nagent: 007\nday: 08\ndate: 01.10\nnumber: -012\nminute: 00\n",
+            &[
+                "1:6 leading-zero",
+                "2:8 leading-zero",
+                "3:6 leading-zero",
+                "4:7 leading-zero",
+                "5:9 leading-zero",
+                "6:9 leading-zero",
+            ],
+        ),
+        (
+            "a: 12:30:00\nb: [22:22, 12:30]\nc: 52:54:00:12:34:56\nd: 12:30:00.5\n",
+            &[
+                "1:4 base-60",
+                "2:5 base-60",
+                "2:12 base-60",
+                "3:4 base-60",
+                "4:4 base-60",
+            ],
+        ),
+        (
+            "a: 1\nb: {c: 1, 'c': 2}\n\"a\": 3\n",
+            &["2:11 duplicate-key", "3:1 duplicate-key"],
+        ),
+        ("a: 1\na: 2\na: 3\n", &["2:1 duplicate-key", "3:1 duplicate-key"]),
+        ("~: 1\nnull: 2\n", &["2:1 duplicate-key"]),
+        ("x: &x name\n*x : 1\nname: 2\n", &["3:1 duplicate-key"]),
+        (
+            "a: *x\nb: [*.js, 1]\n*k : 1\n",
+            &["1:4 unknown-alias", "2:5 unknown-alias", "3:1 unknown-alias"],
+        ),
+        ("a: *x\nb: &x 1\nc: *x\n", &["1:4 unknown-alias"]),
+        ("a: &x 1\n---\nb: *x\n", &["3:4 unknown-alias"]),
+        ("a: {<<: *x}\n", &["1:9 unknown-alias"]),
+        (
+            "a: 1\n---\na: no\n---\n- 1.10\n",
+            &["3:4 boolean-word", "5:3 lost-zero"],
+        ),
+        ("ä: {ö: no}\n", &["1:8 boolean-word"]),
+        ("a: 1\r\nb: no\r\n", &["2:4 boolean-word"]),
+        ("\u{feff}a: no\n", &["1:4 boolean-word"]),
+        ("a: no\n---\nb: c: d\n", &["1:4 boolean-word", "3:5 syntax"]),
+        ("a: no\nb: c: no\nd: no\n", &["1:4 boolean-word", "2:5 syntax"]),
+        (
+            "a: 1e-5\nb: 1_000\nc: 0o17\nd: 0b101\ne: -0x1F\nf: 1_000.5\ntag: 12e4567\n",
+            &[
+                "1:4 number-or-text",
+                "2:4 number-or-text",
+                "3:4 number-or-text",
+                "4:4 number-or-text",
+                "5:4 number-or-text",
+                "6:4 number-or-text",
+                "7:6 number-or-text",
+            ],
+        ),
+        (
+            "id: 12345678901234567891\nserver: 9007199254740993\n",
+            &["1:5 rounded-number", "2:9 rounded-number"],
+        ),
+        (
+            "color: #fff\nlist:\n  - #A0B1C2 \n",
+            &["1:8 lost-color", "3:5 lost-color"],
+        ),
+    ]);
+}
+
+#[test]
+fn what_is_fine_gives_no_alarm() {
+    for text in [
+        "",
+        "# no: 1.10\n",
+        "a: 'no'\nb: \"1.10\"\nc: '007'\nd: '12:30:00'\n'on': 1\ne: '1e3'\nf: '12345678901234567891'\ng: '#fff'\n",
+        "a: |\n  no\nb: >-\n  1.10\n",
+        "a: !!str no\nb: !!str 1.10\nc: !!int 010\n",
+        "a: true\nb: False\nc: null\nd: ~\n",
+        "x: 1\ny: 2\nn: 3\nanswer: y\n",
+        "a: no way\nb: on time\nc: yEs\nd: nO\n",
+        "name: x\non: push\njobs: {}\n",
+        "price: 2.50\ncpus: 1.50\ntimeout: 10.0\nratio: 0.50\nmaxWeight: 3.10\nCPU_LIMIT: 1.50\n",
+        "a: 1.0\nb: 0.10\nc: 1.250\nd: 3.14150\ne: 10.00\nf: -1.10\ng: 1.1\nh: 1.101\n",
+        "conversion: 2.0\n",
+        "version: 3\na: 10\nb: 0\nc: 100\n",
+        "mode: 0644\ndefaultMode: 0400\numask: 022\nfile_permissions: 0755\nmode2: {mode: 04755}\n",
+        "a: 0.5\nb: 0\nc: -0.25\n",
+        "a: 0x1F\nb: 1.5e+3\nc: 1.0e-5\nd: .inf\ne: 1.5\n",
+        "a: 2024-01-01\nb: 2024-01-01T12:30:00Z\nc: 2024-01-01 12:30:00\n",
+        "a: 08:30\nb: 12:75\n",
+        "a: 8080:80\nb: 3306:3306\nc: 127.0.0.1\nd: ::1\ne: 1.2.3\n",
+        "a: {b: 1}\nc: {b: 1}\n",
+        "1: a\n'1': b\n",
+        "a: 1\nA: 2\n",
+        "a: 1\n---\na: 1\n",
+        "x: &x {a: 1}\ny: &y {b: 1}\nz:\n  <<: *x\n  <<: *y\n",
+        "a: &x 1\nb: *x\nc: &x 2\nd: *x\ne: &s [*s]\n",
+        "a: 1\nb: &x {c: 1}\nd: *x\ne: *x\n",
+        "a: '*.js'\nb: x*y\n",
+        "a: 👨\u{200d}👩\u{200d}👧 ok\n",
+        "a: 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}\n",
+        "a: ❤️\n",
+        "a: می\u{200c}خواهم\nمی\u{200c}خواهم: 1\n",
+        "a: क्\u{200d}ष\n",
+        "a: \"שלום\u{200f}!\"\n",
+        "a: \"مرحبا \u{2068}x\u{2069}\"\n",
+        "a: ภาษา\u{200b}ไทย\n",
+        "a: \"Attention\u{a0}: 10\u{a0}000\u{202f}€ «\u{a0}non\u{a0}»\"\n",
+        "a: \u{3000}日本\n日\u{3000}本: 1\n",
+        "a: Donau\u{ad}dampf\n",
+        "a: 1 # no\u{a0} \u{200b}problem\n# \u{a0}x\n",
+        "a: \"\\u200b\\u00a0\\u202e\"\n",
+        "\u{feff}a: 1\n",
+        "a:\nb: ''\n",
+        "? [a, b]\n: 1\n? [a, b]\n: 2\n",
+        "!!set {a, b}\n",
+        "id: 9007199254740992\nlarge: 12345678901234567168\n",
+        "a: #TODO\nb: # fff\nc: x#fff\nd: x #fff\ne: #fffff\nf: #fff\n  g: 1\n",
+        "if: ${{ github.ref }}\na: {{ x }}\n",
+    ] {
+        assert_eq!(places(&findings(text)), [""; 0], "{text:?}");
+    }
+}
+
+#[test]
+fn hidden_characters_are_found_where_they_do_harm() {
+    expect(&[
+        ("na\u{200b}me: 1\n", &["1:3 invisible-character"]),
+        ("a: o\u{200b}k\n", &["1:5 invisible-character"]),
+        ("a: |\n  one\n  t\u{2060}wo\n", &["3:4 invisible-character"]),
+        ("a: | # \u{200b}\n  one\n", &[]),
+        ("a: 'x' \nb: \"\u{200d}x\"\n", &["2:5 invisible-character"]),
+        (
+            "a: 1\n\u{a0}\u{a0}b: 2\n",
+            &["2:1 invisible-character", "2:2 invisible-character"],
+        ),
+        ("a\u{a0}b: 1\n", &["1:2 invisible-character"]),
+        ("a: b\u{a0}\n", &["1:5 invisible-character"]),
+        ("a: b \u{a0}c\n", &["1:6 invisible-character"]),
+        ("a:\u{a0}b\n", &["1:3 invisible-character"]),
+        ("a\u{ad}b: 1\n", &["1:2 invisible-character"]),
+        ("a: 1\n\u{feff}b: 1\n", &["2:1 invisible-character"]),
+        (
+            "a: x\u{202e}y # \u{2066}z\n",
+            &["1:5 invisible-character", "1:10 invisible-character"],
+        ),
+        ("a: \"שלום\u{202e}\"\n", &["1:9 invisible-character"]),
+        (
+            "a: 'x\u{2028}y'\nb: 1 # \u{85}\n",
+            &["1:6 invisible-character", "2:8 invisible-character"],
+        ),
+        ("a: x\u{200e}y\n", &["1:5 invisible-character"]),
+        ("a: שלום\u{200f}!\nb: x\u{200f}y\n", &["2:5 invisible-character"]),
+        ("a: x\u{e0041}\n", &["1:5 invisible-character"]),
+        ("a: 1 # \u{200b}\nb: \u{200b}x\n", &["2:4 invisible-character"]),
+        ("a: 1\r\nb: \u{200b}x\r\n", &["2:4 invisible-character"]),
+        ("\u{feff}a: \u{200b}x\n", &["1:4 invisible-character"]),
+        ("a: 1\nb: ä\x07\n", &["2:5 invisible-character"]),
+    ]);
+    let broken = findings("x: 1\ny:\u{a0}b\n");
+    assert!(places(&broken).contains(&"2:3 invisible-character".to_string()));
+    assert!(
+        broken
+            .iter()
+            .any(|finding| finding.message.contains("the reason for the error"))
+    );
+}
+
+#[test]
+fn messages_say_what_happens_and_what_helps() {
+    for (text, message, fix) in [
+        (
+            "a: no\n",
+            "Programs with YAML 1.1 read no as false, others read it as text.",
+            "Write \"no\" in quotes if it is a text, or false if it is a switch.",
+        ),
+        (
+            "On: 1\n",
+            "Programs with YAML 1.1 read On as true, others read it as text.",
+            "Write \"On\" in quotes.",
+        ),
+        (
+            "a: 1.10\n",
+            "This is read as a number, so 1.10 becomes 1.1.",
+            "Write \"1.10\" in quotes if it is a version or a name.",
+        ),
+        (
+            "version: 20.0\n",
+            "This is read as a number, so 20.0 can become 20.",
+            "",
+        ),
+        (
+            "a: 0123\n",
+            "Programs with YAML 1.1 read 0123 as the octal number 83, others as 123.",
+            "Write \"0123\" in quotes if it is a text, or without the zero if it is a number.",
+        ),
+        ("a: 007\n", "This is read as a number, so 007 becomes 7.", ""),
+        ("a: 000\n", "This is read as a number, so 000 becomes 0.", ""),
+        (
+            "a: 089\n",
+            "Some programs read 089 as the number 89, others as text.",
+            "",
+        ),
+        ("a: 01.10\n", "This is read as a number, so 01.10 becomes 1.1.", ""),
+        ("a: 00.50\n", "This is read as a number, so 00.50 becomes 0.5.", ""),
+        ("a: 00.0\n", "This is read as a number, so 00.0 becomes 0.", ""),
+        (
+            "a: 12:30:00\n",
+            "Programs with YAML 1.1 read 12:30:00 as the number 45000.",
+            "Write \"12:30:00\" in quotes.",
+        ),
+        ("a: -1:30\n", "Programs with YAML 1.1 read -1:30 as the number -90.", ""),
+        (
+            "a: 12:30.5\n",
+            "Programs with YAML 1.1 read 12:30.5 as the number 750.5.",
+            "",
+        ),
+        (
+            "a: 1\na: 2\n",
+            "The key a is already in line 1, so one of the two values is lost or the file is refused.",
+            "Remove one of them or rename it.",
+        ),
+        (
+            "a: *x\n",
+            "There is no anchor &x above *x in this document, so the file cannot be read.",
+            "Put &x in front of the value to repeat, or write '*x' in quotes if it is a text.",
+        ),
+        (
+            "a: b\u{a0}\n",
+            "The invisible character U+00A0 (no-break space) is part of this value, so it is not the text that you see.",
+            "Type a normal space.",
+        ),
+        (
+            "a\u{200b}: b\n",
+            "The invisible character U+200B (zero width space) is part of this key, so programs do not find the key.",
+            "Delete it.",
+        ),
+        (
+            "a: \0\n",
+            "The control character U+0000 is not allowed in YAML, so the file cannot be read.",
+            "Delete it.",
+        ),
+        (
+            "a: 1e-05\n",
+            "Programs with YAML 1.2 read 1e-05 as the number 0.00001, others read it as text.",
+            "Write \"1e-05\" in quotes if it is a text, or 1.0e-05 if it is a number.",
+        ),
+        (
+            "a: 12e3\n",
+            "Programs with YAML 1.2 read 12e3 as the number 12000, others read it as text.",
+            "Write \"12e3\" in quotes if it is a text, or 12.0e+3 if it is a number.",
+        ),
+        (
+            "a: 1e400\n",
+            "Programs with YAML 1.2 read 1e400 as an infinite number, others read it as text.",
+            "Write \"1e400\" in quotes.",
+        ),
+        (
+            "a: 1_000\n",
+            "Programs with YAML 1.1 read 1_000 as the number 1000, others read it as text.",
+            "Write \"1_000\" in quotes if it is a text, or 1000 if it is a number.",
+        ),
+        (
+            "id: 123456789012345678\n",
+            "JavaScript and other programs that round large numbers read 123456789012345678 as 123456789012345680.",
+            "Write \"123456789012345678\" in quotes if it is an id.",
+        ),
+        (
+            "color: #fff\n",
+            "The # starts a comment, so this value is empty and #fff is lost.",
+            "Write \"#fff\" in quotes.",
+        ),
+        (
+            "a: b: c\n",
+            "This is not valid YAML: \"b: c\" has a colon with a space, so it looks like a second key.",
+            "Put the whole value in quotes: \"b: c\".",
+        ),
+    ] {
+        let found = findings(text);
+        assert_eq!(found.len(), 1, "{text:?}: {found:?}");
+        assert_eq!(found[0].message, message);
+        assert!(fix.is_empty() || found[0].fix == fix, "{text:?}: {}", found[0].fix);
+    }
+}
+
+#[test]
+fn a_finding_knows_its_end() {
+    let text = "ä: no # x\nb: \"a\u{200b}\"\n";
+    let pieces: Vec<_> = findings(text)
+        .iter()
+        .map(|finding| {
+            (
+                text.get(finding.place.offset..finding.end.offset).unwrap(),
+                finding.end.column,
+            )
+        })
+        .collect();
+    assert_eq!(pieces, [("no", 6), ("\u{200b}", 7)]);
+}
+
+#[test]
+fn files_that_are_no_text_or_no_yaml_give_one_finding() {
+    for (content, place, message) in [
+        (&b"a: ok\nb: \xff\n"[..], "2:4 syntax", "not UTF-8"),
+        (b"\xff\xfea\0", "1:1 syntax", "not UTF-8"),
+        (b"a:\n\tb: 1\n", "2:1 syntax", "tab"),
+        (b"a: 1\nb: 'x\nc: 1\n", "2:4 syntax", "never closed"),
+        (b"a: [1, 2\n", "1:4 syntax", "never closed"),
+    ] {
+        let found = lint(content, &[]).unwrap().findings;
+        assert_eq!(places(&found), [place]);
+        assert!(found[0].message.contains(message), "{}", found[0].message);
+        assert!(lint(content, &[Rule::Syntax]).unwrap().findings.is_empty());
+    }
+}
+
+#[test]
+fn templates_are_not_checked_but_broken_workflows_are() {
+    let template = |text: &str| lint(text.as_bytes(), &[]).unwrap().template.map(|place| place.line);
+    assert_eq!(template("a: no\n{{- if .x }}\nb: no\n{{- end }}\n"), Some(2));
+    assert_eq!(template("{{ if x }}\na: 1\n{{ end }}\nb: c: d\n"), Some(2));
+    assert_eq!(template("{% if x %}\na: 1\n{% endif %}\n"), Some(1));
+    assert_eq!(template("a: {{ x }}\nb: \"{{ y }}\"\n"), None);
+    assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
+    assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
+    // a program that shows a template can still ask for what is sure
+    let tree = parse("{{- if .x }}\na: no\n{{- else }}\na: {{ .no }}\n{{- end }}\n");
+    assert!(tree.is_template() && tree.problems().is_empty());
+    assert_eq!(places(&check(&tree)), ["2:4 boolean-word"]);
+    let tree = parse("{{- if .x }}\na: {{ .y }} #fff\nb: {{- .y }} #fff\nc:\n  {{- .y }} #fff\n{{- end }}\n");
+    assert!(tree.is_template() && check(&tree).is_empty(), "{:?}", check(&tree));
+}
+
+#[test]
+fn comments_allow_a_rule() {
+    expect(&[
+        ("a: no # ymlio: ignore boolean-word\nb: no\n", &["2:4 boolean-word"]),
+        ("# ymlio: ignore boolean-word\na: no\nb: no\n", &["3:4 boolean-word"]),
+        (
+            "x:\n  # ymlio: ignore boolean-word\n  # this is for Ansible\n  a: no\n  b: no\n",
+            &["5:6 boolean-word"],
+        ),
+        ("# ymlio: ignore boolean-word\n\na: no\n", &["3:4 boolean-word"]),
+        ("# ymlio: ignore boolean-word\n\n# more\na: no\n", &["4:4 boolean-word"]),
+        ("a: 1 # ymlio: ignore boolean-word\nb: no\n", &["2:4 boolean-word"]),
+        ("a: [no, 1.10] # ymlio: ignore lost-zero\n", &["1:5 boolean-word"]),
+        (
+            "a: [no, 1.10, 010] # ymlio: ignore lost-zero, boolean-word leading-zero\n",
+            &[],
+        ),
+        (
+            "# ymlio: ignore lost-zero\n# ymlio: ignore boolean-word\na: [no, 1.10]\n",
+            &[],
+        ),
+        ("a: no # yamllint disable-line # ymlio: ignore boolean-word\n", &[]),
+        ("a: no #ymlio:ignore boolean-word # Ansible wants it\n", &[]),
+        (
+            "a: no\nb: 1.10\n---\nc: no\n# ymlio: ignore file boolean-word\n",
+            &["2:4 lost-zero"],
+        ),
+        ("a: 1\na: 2 # ymlio: ignore duplicate-key\n", &[]),
+        (
+            "a: [\n  no, # ymlio: ignore boolean-word\n  no]\n",
+            &["3:3 boolean-word"],
+        ),
+        (
+            "t: |\n  # ymlio: ignore file boolean-word\n  # ymlio: ignore nonsense\na: no\n",
+            &["4:4 boolean-word"],
+        ),
+        (
+            "t: \"x # ymlio: ignore file boolean-word\"\na: 'x\n  # ymlio: ignore file boolean-word'\nb: no\n",
+            &["4:4 boolean-word"],
+        ),
+        ("a: no\nt: x#ymlio:ignore file boolean-word\n", &["1:4 boolean-word"]),
+        (
+            "a: no # ymlio: ignored boolean-word\nb: no # see ymlio: ignore boolean-word\n",
+            &["1:4 boolean-word", "2:4 boolean-word"],
+        ),
+        (
+            "# ymlio: ignore boolean-word\r\na: no\r\nb: no # ymlio: ignore boolean-word\r\n",
+            &[],
+        ),
+        ("a: *x # ymlio: ignore unknown-alias\nb: no\n", &["2:4 boolean-word"]),
+        (
+            "a: no # ymlio: ignore boolean-word\nb: no\n---\nb: c: d\n",
+            &["2:4 boolean-word", "4:5 syntax"],
+        ),
+        (
+            "# ymlio: ignore boolean-word\na: no # beside\nb: no\n",
+            &["3:4 boolean-word"],
+        ),
+        ("a: 1 # ymlio: ignore nonsense\n---\nb: c: d\n", &["3:5 syntax"]),
+    ]);
+    let ignored = [Rule::BooleanWord, Rule::LeadingZero];
+    let found = lint(b"a: no\nb: 1.10\nc: 010\n", &ignored).unwrap().findings;
+    assert_eq!(places(&found), ["2:4 lost-zero"]);
+}
+
+#[test]
+fn a_wrong_name_in_an_exception_is_an_error() {
+    for (text, message, hint) in [
+        (
+            "a: 1\nb: 2 # ymlio: ignore booleanword\n",
+            "line 2, column 6: there is no rule \"booleanword\", the rules are boolean-word, lost-zero,",
+            "did you mean boolean-word",
+        ),
+        (
+            "# ymlio: ignore\na: 1\n",
+            "line 1, column 1: the name of a rule is missing after ignore",
+            "",
+        ),
+        (
+            "\n# ymlio: ignore file\na: 1\n",
+            "line 2, column 1: the name of a rule is missing",
+            "",
+        ),
+        (
+            "# ymlio: ignore boolean-word because\na: 1\n",
+            "there is no rule \"because\"",
+            "",
+        ),
+    ] {
+        let problem = lint(text.as_bytes(), &[]).unwrap_err();
+        assert!(problem.to_string().contains(message), "{problem}");
+        assert!(hint.is_empty() || problem.hint == hint, "{}", problem.hint);
+    }
+}
+
+#[test]
+fn every_rule_has_a_name_and_finds_something() {
+    let text = "a: [no, 1.10, 010, 12:30:00, *x, \"a\u{200b}b\", 1e3, 12345678901234567891]\na: 1\nc: #fff\n";
+    let mut rules: Vec<_> = findings(text).iter().map(|finding| finding.rule).collect();
+    rules.extend(findings("a: b: c\n").iter().map(|finding| finding.rule));
+    for rule in Rule::ALL {
+        assert!(rules.contains(&rule), "{rule} was not found");
+        assert_eq!(rule.name().parse::<Rule>().unwrap(), rule);
+        assert!(!rule.summary().is_empty() && rule.explanation().ends_with('.'));
+    }
+}
+
+#[test]
+fn long_names_are_cut() {
+    let key = "ü".repeat(100);
+    let found = findings(&format!("{key}: 1\n{key}: 2\n"));
+    assert!(found[0].message.contains("ü…") && found[0].message.chars().count() < 160);
+}
+
+#[test]
+fn aliases_that_explode_are_visited_once() {
+    let mut text = String::from("a0: &a0 [no]\n");
+    for level in 1..=40 {
+        text.push_str(&format!("a{level}: &a{level} [*a{0}, *a{0}, *a{0}]\n", level - 1));
+    }
+    assert_eq!(places(&findings(&text)), ["1:10 boolean-word"]);
+}
+
+#[test]
+fn one_very_long_line_takes_no_longer_than_many_short_ones() {
+    let start = std::time::Instant::now();
+    assert_eq!(findings(&format!("[{}]", "no, ".repeat(100_000))).len(), 100_000);
+    assert_eq!(
+        findings(&format!("a: {}\n", "x\u{200b}".repeat(100_000))).len(),
+        100_000
+    );
+    assert_eq!(
+        findings(&format!("{}a: no\n", "# ymlio: ignore lost-zero\n".repeat(100_000))).len(),
+        1
+    );
+    assert!(start.elapsed().as_secs() < 20);
+}
+
+fn files(text: &str, name: &str) -> Vec<Checked> {
+    vec![Checked {
+        name: name.into(),
+        findings: findings(text),
+    }]
+}
+
+#[test]
+fn findings_are_written_for_people_and_for_programs() {
+    let checked = files("a: 1.10\nb: *x\n", "a,b%.yml");
+    assert_eq!(
+        Format::Text.write(&checked),
+        "a,b%.yml:1:4: This is read as a number, so 1.10 becomes 1.1. Write \"1.10\" in quotes if it is a version or a \
+         name. (lost-zero)\na,b%.yml:2:4: There is no anchor &x above *x in this document, so the file cannot be read. \
+         Put &x in front of the value to repeat, or write '*x' in quotes if it is a text. (unknown-alias)\n"
+    );
+    let lines = Format::GitHub.write(&checked);
+    let lines: Vec<_> = lines.lines().collect();
+    assert!(lines[0].starts_with("::warning file=a%2Cb%25.yml,line=1,col=4,title=lost-zero::This is read"));
+    assert!(lines[1].starts_with("::error file=a%2Cb%25.yml,line=2,col=4,title=unknown-alias::There is"));
+    assert_eq!(
+        Format::Json.write(&files("a: 007\n", "x.yml")),
+        "[\n  {\n    \"file\": \"x.yml\",\n    \"line\": 1,\n    \"column\": 4,\n    \"rule\": \"leading-zero\",\n    \
+         \"message\": \"This is read as a number, so 007 becomes 7.\",\n    \"fix\": \"Write \\\"007\\\" in quotes if it \
+         is a text, or without the zero if it is a number.\"\n  }\n]\n"
+    );
+    let nothing = files("a: 1\n", "x.yml");
+    assert_eq!(Format::Json.write(&nothing), "[]\n");
+    assert_eq!(Format::Text.write(&nothing) + &Format::GitHub.write(&nothing), "");
+    assert!(Format::Sarif.write(&nothing).contains("\"results\": []"));
+    assert_eq!("sarif".parse::<Format>().unwrap(), Format::Sarif);
+    let problem = "xml".parse::<Format>().unwrap_err();
+    assert_eq!(
+        problem.message,
+        "the format is text, json, github or sarif, not \"xml\""
+    );
+}
+
+#[test]
+fn sarif_has_places_levels_and_addresses() {
+    let sarif = Format::Sarif.write(&files("a: 1.10\nb: *x\n", "sub folder/ü.yml"));
+    for part in [
+        "\"version\": \"2.1.0\"",
+        "\"columnKind\": \"unicodeCodePoints\"",
+        "{\"ruleId\": \"lost-zero\", \"ruleIndex\": 1, \"level\": \"warning\"",
+        "{\"ruleId\": \"unknown-alias\", \"ruleIndex\": 8, \"level\": \"error\"",
+        "{\"uri\": \"sub%20folder/%C3%BC.yml\"}, \"region\": {\"startLine\": 1, \"startColumn\": 4, \"endLine\": 1, \
+         \"endColumn\": 8}",
+    ] {
+        assert!(sarif.contains(part), "{part} is missing in {sarif}");
+    }
+    let sarif = Format::Sarif.write(&files("'[x](http://y)': 1\n'[x](http://y)': 2\n", "a.yml"));
+    assert!(
+        sarif.contains("[x] (http://y)") && !sarif.contains("]("),
+        "a key must not become a link"
+    );
+    for (name, uri) in [
+        ("/tmp/a.yml", "file:///tmp/a.yml"),
+        ("C:/a b.yml", "file:///C:/a%20b.yml"),
+        ("a:b.yml", "./a:b.yml"),
+        ("conf/a:b#?.yml", "conf/a:b%23%3F.yml"),
+    ] {
+        let sarif = Format::Sarif.write(&files("a: 007\n", name));
+        assert!(sarif.contains(&format!("{{\"uri\": \"{uri}\"}}")), "{name}");
+    }
+}
+
+#[test]
+fn nothing_dangerous_reaches_a_terminal() {
+    let checked = files("\"\\e[31m\\u202e\\n\": 1\n\"\\e[31m\\u202e\\n\": 2\n", "\x1b[31m\n.yml");
+    for format in Format::ALL {
+        let text = format.write(&checked);
+        assert!(!text.contains(['\x1b', '\u{202e}']), "{text}");
+    }
+    assert_eq!(Format::Text.write(&checked).lines().count(), 1);
+    assert_eq!(Format::GitHub.write(&checked).lines().count(), 1);
+}

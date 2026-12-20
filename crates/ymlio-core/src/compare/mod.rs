@@ -1,0 +1,374 @@
+//! The differences in meaning between two texts. Comments, quotes, the order of keys and other layout do not count.
+
+mod align;
+mod data;
+mod show;
+
+pub use data::Data;
+
+use crate::path::{Path, Step};
+use crate::text::{Place, visible};
+use crate::tree::Kind;
+use data::{Shape, ValueId};
+use std::collections::HashMap;
+use std::fmt;
+
+/// A report ends after so many differences.
+pub const MOST_DIFFERENCES: usize = 1000;
+
+/// A value as one short line, and where it stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Shown {
+    /// The value, cut if it is long.
+    pub text: String,
+    /// Where it is written in its own file, at the anchor for an alias. `None` for a file without a value.
+    pub place: Option<Place>,
+}
+
+/// What is different at one place.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum What {
+    /// Another value.
+    Changed {
+        /// The value in the old file.
+        old: Shown,
+        /// The value in the new file.
+        new: Shown,
+    },
+    /// Only in the new file.
+    Added(Shown),
+    /// Only in the old file.
+    Removed(Shown),
+    /// At another place in its list or among the documents, the first one is 0.
+    Moved {
+        /// The new place.
+        to: usize,
+        /// The value in the old file.
+        value: Shown,
+    },
+}
+
+/// One place where two files do not mean the same.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Difference {
+    /// The number of the document, the first one is 0. `None` if both files have only one.
+    pub document: Option<usize>,
+    /// The kind and the name of this document, such as "Deployment web".
+    pub document_name: Option<String>,
+    /// The place in the old file, or in the new file for an added value. Empty for a whole document.
+    pub path: Path,
+    /// The path as a person should see it: a key such as `"1"` has quotes if it is a text.
+    pub shown_path: String,
+    /// What is different.
+    pub what: What,
+}
+
+impl fmt::Display for Difference {
+    /// One line: `~` changed, `+` added, `-` removed, `>` moved.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = &self.shown_path;
+        let name = self.document_name.as_ref().map(|name| format!(" ({})", visible(name)));
+        let document = |number: usize| format!("document {}{}", number + 1, name.as_deref().unwrap_or_default());
+        let place = match (self.document, path.as_str()) {
+            (None, "") => "the whole document".to_string(),
+            (None, path) => path.to_string(),
+            (Some(number), "") => document(number),
+            (Some(number), path) => format!("{}, {path}", document(number)),
+        };
+        match &self.what {
+            What::Changed { old, new } => write!(formatter, "~ {place}: {} -> {}", old.text, new.text),
+            What::Added(value) => write!(formatter, "+ {place}: {}", value.text),
+            What::Removed(value) => write!(formatter, "- {place}: {}", value.text),
+            What::Moved { to, value } if path.is_empty() => {
+                write!(formatter, "> {place}: {} is now document {}", value.text, to + 1)
+            }
+            What::Moved { to, value } => write!(formatter, "> {place}: {} is now at [{to}]", value.text),
+        }
+    }
+}
+
+/// The differences in the order of the old file.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Report {
+    /// At most [`MOST_DIFFERENCES`].
+    pub differences: Vec<Difference>,
+    /// False if there are more differences than the report has.
+    pub is_complete: bool,
+}
+
+/// Lists what is different in the new text.
+///
+/// ```
+/// use ymlio_core::compare::{Data, compare};
+/// use ymlio_core::parse;
+///
+/// let (old, new) = (parse("a: 1\nb: [x, y]\n"), parse("b: ['x', z]  # comment\na: 1\n"));
+/// let report = compare(&Data::read(&old)?, &Data::read(&new)?);
+/// let lines: Vec<_> = report.differences.iter().map(ToString::to_string).collect();
+/// assert_eq!(lines, ["~ b[1]: y -> z"]);
+/// # Ok::<(), ymlio_core::Problem>(())
+/// ```
+pub fn compare(old: &Data, new: &Data) -> Report {
+    let mut comparison = Comparison {
+        old,
+        new,
+        translation: translate(old, new),
+        steps: Vec::new(),
+        tasks: Vec::new(),
+        document: None,
+        document_name: None,
+        differences: Vec::new(),
+        is_complete: true,
+    };
+    if let ([old], [new]) = (old.documents.as_slice(), new.documents.as_slice()) {
+        comparison.values(None, *old, *new);
+    } else {
+        for pair in comparison.align(&old.documents, &new.documents) {
+            let one = pair.old.and_then(|place| old.documents.get(place).copied());
+            let two = pair.new.and_then(|place| new.documents.get(place).copied());
+            comparison.document = pair.old.or(pair.new);
+            let name = one
+                .map(|one| old.identity(one))
+                .or_else(|| two.map(|two| new.identity(two)));
+            comparison.document_name = name.flatten().map(|name| name.show());
+            if let (true, Some(one), Some(to)) = (pair.is_moved, one, pair.new) {
+                comparison.add(
+                    None,
+                    What::Moved {
+                        to,
+                        value: shown(old, one),
+                    },
+                );
+            }
+            comparison.pair(None, one, two);
+            comparison.run();
+        }
+    }
+    comparison.run();
+    Report {
+        differences: comparison.differences,
+        is_complete: comparison.is_complete,
+    }
+}
+
+fn shown(data: &Data, id: ValueId) -> Shown {
+    Shown {
+        text: data.show(id),
+        place: place(data, id),
+    }
+}
+
+fn place(data: &Data, id: ValueId) -> Option<Place> {
+    let node = data.value(id).node?;
+    Some(data.tree.place(data.tree.node(node).outer_start))
+}
+
+/// The number that each meaning of the new text has in the old one, or a number that the old one does not have.
+fn translate(old: &Data, new: &Data) -> Vec<usize> {
+    let mut translation: Vec<usize> = Vec::with_capacity(new.shapes.len());
+    for shape in &new.shapes {
+        // a meaning comes after those that it holds
+        let number = |meaning: &usize| translation.get(*meaning).copied().unwrap_or(usize::MAX);
+        let shape = match &**shape {
+            Shape::Map(tag, entries) => {
+                let mut entries: Vec<_> = entries
+                    .iter()
+                    .map(|(key, value)| (number(key), number(value)))
+                    .collect();
+                entries.sort_unstable();
+                Shape::Map(tag.clone(), entries)
+            }
+            Shape::List(tag, items) => Shape::List(tag.clone(), items.iter().map(number).collect()),
+            other => other.clone(),
+        };
+        let unknown = old.shapes.len() + translation.len();
+        translation.push(old.meanings.get(&shape).copied().unwrap_or(unknown));
+    }
+    translation
+}
+
+/// A step from a value to one below it.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    OldKey(ValueId),
+    NewKey(ValueId),
+    Index(usize),
+}
+
+/// Two values that are still to compare, or one without a partner.
+#[derive(Clone, Copy, Debug)]
+struct Task {
+    /// The number of its last step.
+    step: Option<usize>,
+    old: Option<ValueId>,
+    new: Option<ValueId>,
+    moved_to: Option<usize>,
+}
+
+struct Comparison<'data> {
+    old: &'data Data<'data>,
+    new: &'data Data<'data>,
+    translation: Vec<usize>,
+    /// All steps with the number of the one before, so that no path is copied.
+    steps: Vec<(Option<usize>, Way)>,
+    /// The next one is the last.
+    tasks: Vec<Task>,
+    document: Option<usize>,
+    document_name: Option<String>,
+    differences: Vec<Difference>,
+    is_complete: bool,
+}
+
+impl Comparison<'_> {
+    fn new_meaning(&self, id: ValueId) -> usize {
+        self.translation
+            .get(self.new.meaning(id))
+            .copied()
+            .unwrap_or(usize::MAX)
+    }
+
+    fn run(&mut self) {
+        while let Some(task) = self.tasks.pop() {
+            if !self.is_complete {
+                return;
+            }
+            if let (Some(to), Some(old)) = (task.moved_to, task.old) {
+                let value = shown(self.old, old);
+                self.add(task.step, What::Moved { to, value });
+            }
+            self.pair(task.step, task.old, task.new);
+        }
+    }
+
+    fn pair(&mut self, step: Option<usize>, old: Option<ValueId>, new: Option<ValueId>) {
+        match (old, new) {
+            (Some(old), Some(new)) => self.values(step, old, new),
+            (Some(old), None) => self.add(step, What::Removed(shown(self.old, old))),
+            (None, Some(new)) => self.add(step, What::Added(shown(self.new, new))),
+            (None, None) => {}
+        }
+    }
+
+    fn add(&mut self, step: Option<usize>, what: What) {
+        if self.differences.len() == MOST_DIFFERENCES {
+            self.is_complete = false;
+            return;
+        }
+        let (path, shown_path) = self.path(step);
+        self.differences.push(Difference {
+            document: self.document,
+            document_name: self.document_name.clone(),
+            path,
+            shown_path,
+            what,
+        });
+    }
+
+    fn path(&self, mut step: Option<usize>) -> (Path, String) {
+        let mut ways = Vec::new();
+        while let Some((before, way)) = step.and_then(|step| self.steps.get(step)) {
+            ways.push(*way);
+            step = *before;
+        }
+        let (mut steps, mut shown) = (Vec::new(), String::new());
+        for way in ways.into_iter().rev() {
+            let (data, key) = match way {
+                Way::Index(index) => {
+                    shown.push_str(&format!("[{index}]"));
+                    steps.push(Step::Index(index));
+                    continue;
+                }
+                Way::OldKey(key) => (self.old, key),
+                Way::NewKey(key) => (self.new, key),
+            };
+            if !shown.is_empty() {
+                shown.push('.');
+            }
+            shown.push_str(&data.show_key(key));
+            let value = data.value(key);
+            steps.push(Step::Key(if value.kind == Kind::Scalar {
+                value.text.to_string()
+            } else {
+                data.show(key)
+            }));
+        }
+        (steps.into_iter().collect(), shown)
+    }
+
+    fn values(&mut self, step: Option<usize>, old_id: ValueId, new_id: ValueId) {
+        if self.old.meaning(old_id) == self.new_meaning(new_id) {
+            return;
+        }
+        let (old, new) = (self.old.value(old_id), self.new.value(new_id));
+        if old.kind != new.kind || old.tag != new.tag || old.kind == Kind::Scalar {
+            let (old_text, new_text) = show::show_both((self.old, old_id), (self.new, new_id));
+            let (old, new) = (place(self.old, old_id), place(self.new, new_id));
+            let what = What::Changed {
+                old: Shown {
+                    text: old_text,
+                    place: old,
+                },
+                new: Shown {
+                    text: new_text,
+                    place: new,
+                },
+            };
+            self.add(step, what);
+            return;
+        }
+        let before = self.tasks.len();
+        if old.kind == Kind::List {
+            for pair in self.align(&old.items, &new.items) {
+                let Some(index) = pair.old.or(pair.new) else { continue };
+                let item = |items: &[ValueId], place: Option<usize>| place.and_then(|place| items.get(place).copied());
+                let moved_to = pair.new.filter(|_| pair.is_moved);
+                let (one, two) = (item(&old.items, pair.old), item(&new.items, pair.new));
+                self.add_task(step, Way::Index(index), one, two, moved_to);
+            }
+        } else {
+            self.entries(step, &old.entries, &new.entries);
+        }
+        // the first one has to be the last, because it is done first
+        if let Some(added) = self.tasks.get_mut(before..) {
+            added.reverse();
+        }
+    }
+
+    fn add_task(
+        &mut self,
+        before: Option<usize>,
+        way: Way,
+        old: Option<ValueId>,
+        new: Option<ValueId>,
+        moved_to: Option<usize>,
+    ) {
+        if let (Some(one), Some(two), None) = (old, new, moved_to)
+            && self.old.meaning(one) == self.new_meaning(two)
+        {
+            return;
+        }
+        self.steps.push((before, way));
+        self.tasks.push(Task {
+            step: Some(self.steps.len() - 1),
+            old,
+            new,
+            moved_to,
+        });
+    }
+
+    fn entries(&mut self, step: Option<usize>, old: &[(ValueId, ValueId)], new: &[(ValueId, ValueId)]) {
+        let mut new_values: HashMap<usize, ValueId> = new
+            .iter()
+            .map(|(key, value)| (self.new_meaning(*key), *value))
+            .collect();
+        for (key, value) in old {
+            let other = new_values.remove(&self.old.meaning(*key));
+            self.add_task(step, Way::OldKey(*key), Some(*value), other, None);
+        }
+        for (key, value) in new {
+            if new_values.contains_key(&self.new_meaning(*key)) {
+                self.add_task(step, Way::NewKey(*key), None, Some(*value), None);
+            }
+        }
+    }
+}

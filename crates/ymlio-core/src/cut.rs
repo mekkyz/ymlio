@@ -503,7 +503,6 @@ const MOST_WRITTEN: u64 = 10 << 20;
 /// Cuts parts out of a text. Values of anchors that several parts need are worked out only once.
 pub(crate) struct Cutter<'p, 't> {
     places: &'p Places<'t>,
-    sizes: HashMap<NodeId, u64>,
     values: HashMap<NodeId, String>,
     budget: u64,
 }
@@ -512,7 +511,6 @@ impl<'p, 't> Cutter<'p, 't> {
     pub(crate) fn new(places: &'p Places<'t>) -> Cutter<'p, 't> {
         Cutter {
             places,
-            sizes: sizes(places),
             values: HashMap::new(),
             budget: MOST_WRITTEN + 10 * places.text.len() as u64,
         }
@@ -528,21 +526,20 @@ impl<'p, 't> Cutter<'p, 't> {
         for entry in entries {
             let span = tree.node(entry.value).outer();
             for alias in tree.below(entry.value) {
-                let target = tree
-                    .anchors()
-                    .target(alias)
-                    .filter(|target| !span.contains(tree.node(*target).outer()));
-                let size = target
-                    .and_then(|target| self.sizes.get(&target))
-                    .copied()
-                    .unwrap_or_default();
-                rest = rest.checked_sub(size).ok_or_else(|| self.too_large(alias))?;
+                let leads_out = |target: &NodeId| !span.contains(tree.node(*target).outer());
+                if let Some(target) = tree.anchors().target(alias).filter(leads_out) {
+                    let size = tree.anchors().size(target).bytes;
+                    rest = rest.checked_sub(size).ok_or_else(|| self.too_large(alias, target))?;
+                }
             }
         }
         Ok(())
     }
 
-    fn too_large(&self, alias: NodeId) -> Problem {
+    fn too_large(&self, alias: NodeId, target: NodeId) -> Problem {
+        if let Err(problem) = self.needed_anchors(vec![target]) {
+            return problem;
+        }
         let place = self.places.tree.place(self.places.node(alias).span.start);
         let message = format!(
             "the aliases would become more than {} MiB if they were written out, so nothing is written",
@@ -752,13 +749,16 @@ impl<'p, 't> Cutter<'p, 't> {
 
     /// Refuses aliases that explode before anything is written.
     fn spend(&mut self, alias: NodeId, target: NodeId) -> Result<()> {
-        let size = self.sizes.get(&target).copied().unwrap_or_default();
-        self.budget = self.budget.checked_sub(size).ok_or_else(|| self.too_large(alias))?;
+        let size = self.places.tree.anchors().size(target).bytes;
+        self.budget = self
+            .budget
+            .checked_sub(size)
+            .ok_or_else(|| self.too_large(alias, target))?;
         Ok(())
     }
 
-    /// Works out the texts of some anchors and of all anchors in them, each of them once.
-    fn prepare(&mut self, mut open: Vec<NodeId>) -> Result<()> {
+    /// The anchors whose texts are still to be worked out, with all anchors in them.
+    fn needed_anchors(&self, mut open: Vec<NodeId>) -> Result<HashSet<NodeId>> {
         let tree = self.places.tree;
         let mut wanted = HashSet::new();
         while let Some(target) = open.pop() {
@@ -781,7 +781,13 @@ impl<'p, 't> Cutter<'p, 't> {
                 open.push(inner);
             }
         }
-        let mut wanted: Vec<_> = wanted.into_iter().collect();
+        Ok(wanted)
+    }
+
+    /// Works out the texts of some anchors and of all anchors in them, each of them once.
+    fn prepare(&mut self, open: Vec<NodeId>) -> Result<()> {
+        let tree = self.places.tree;
+        let mut wanted: Vec<_> = self.needed_anchors(open)?.into_iter().collect();
         for target in &wanted {
             self.spend(*target, *target)?;
         }
@@ -941,44 +947,6 @@ impl Places<'_> {
         }
         edit(before, end, "")
     }
-}
-
-/// About how many bytes each anchor needs with all its aliases written out. One walk through the text is enough.
-fn sizes(places: &Places) -> HashMap<NodeId, u64> {
-    const LARGEST: u128 = 1 << 50;
-    let tree = places.tree;
-    let mut sizes: HashMap<NodeId, u64> = HashMap::new();
-    if tree.anchors().are_unused() {
-        return sizes;
-    }
-    for root in tree.documents().iter().filter_map(|document| document.root) {
-        // what all aliases up to here need
-        let mut written: u128 = 0;
-        let mut open = Vec::new();
-        for visit in tree.walk(root) {
-            let id = match visit {
-                crate::tree::Visit::Enter(id) => {
-                    let alias_target = tree.anchors().target(id);
-                    written += alias_target
-                        .and_then(|target| sizes.get(&target))
-                        .map_or(0, |size| u128::from(*size));
-                    if tree.node(id).is_collection() {
-                        open.push(written);
-                        continue;
-                    }
-                    open.push(written);
-                    id
-                }
-                crate::tree::Visit::Leave(id) => id,
-            };
-            let before = open.pop().unwrap_or(written);
-            if tree.node(id).anchor.is_some() {
-                let size = tree.node(id).outer().len() as u128 + (written - before);
-                sizes.insert(id, u64::try_from(size.min(LARGEST)).unwrap_or(u64::MAX));
-            }
-        }
-    }
-    sizes
 }
 
 // ---- what people call

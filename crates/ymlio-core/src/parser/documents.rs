@@ -1,10 +1,8 @@
 //! The text between documents: marks and lines with `%`.
 
 use super::{Expected, Margin, Parsed, Parser, State, fault};
-use crate::text::{Span, offset};
+use crate::text::{BYTE_ORDER_MARK, Span, offset};
 use crate::tree::{Document, TagPrefix, TokenKind};
-
-const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 impl Parser<'_> {
     pub(super) fn between_documents(&mut self) -> Parsed {
@@ -49,7 +47,7 @@ impl Parser<'_> {
     }
 
     fn is_at_byte_order_mark(&self) -> bool {
-        self.position == self.line_start && self.has(self.position, BYTE_ORDER_MARK)
+        self.position == self.line_start && self.has(self.position, BYTE_ORDER_MARK.as_bytes())
     }
 
     fn no_open_directives(&mut self) -> Parsed {
