@@ -48,7 +48,7 @@ pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
                 _ => {
                     if let Some(document) = documents.last_mut() {
                         let mut step = step(event);
-                        step.start += mark;
+                        step.start += if step.kind.is_some() { mark } else { 0 };
                         document.push(step);
                     }
                 }
@@ -128,7 +128,8 @@ pub fn ours(tree: &Tree) -> Vec<Vec<Step>> {
             value: tree.value(id).into_owned(),
             style: Some(if node.style == Style::Empty { Style::Plain } else { node.style }),
             anchor: tree.anchor(id).map(String::from),
-            tag: tree.explicit_tag(id),
+            // a text of C ends at a zero byte, which a tag can only have as %00
+            tag: tree.explicit_tag(id).map(|tag| tag.split('\0').next().unwrap_or_default().into()),
             start: node.outer_start as usize,
         }
     });

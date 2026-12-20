@@ -162,6 +162,18 @@ impl Parser<'_> {
         Ok(true)
     }
 
+    /// The place after the closing quote, if it is on the same line.
+    fn quote_end(&self, mut at: usize, end: usize, quote: u8) -> Option<usize> {
+        while at < end {
+            at = match self.byte(at) {
+                Some(byte) if byte == quote => return Some(at + 1),
+                Some(b'\\') if quote == b'"' => at + 2,
+                _ => self.action_end(at).unwrap_or(at + 1),
+            };
+        }
+        None
+    }
+
     /// True if the line starts with a key and its colon.
     pub(super) fn starts_with_key(&self, at: usize) -> bool {
         let is_colon = |at: usize| self.byte(at) == Some(b':') && is_space(self.byte(at + 1));
@@ -169,8 +181,8 @@ impl Parser<'_> {
         match self.byte(at) {
             Some(b'?') if is_space(self.byte(at + 1)) => return true,
             Some(quote @ (b'"' | b'\'')) => {
-                let after = self.slice(at + 1, end).find(char::from(quote));
-                return after.is_some_and(|length| is_colon(self.skip_blanks(at + length + 2)));
+                let after = self.quote_end(at + 1, end, quote);
+                return after.is_some_and(|after| is_colon(self.skip_blanks(after)));
             }
             Some(b'[' | b'{') if self.action_end(at).is_none() => return false,
             _ => {}
@@ -269,6 +281,22 @@ mod tests {
         assert_eq!(leaves(text), [".a=one!", ".d=1"]);
         let item = "- {{ if .x }}\n  a: 1\n  {{ else }}\n  [b]\n  {{ end }}\n- c\n";
         assert_eq!(leaves(item), ["[0]!", "[0].a=1", "[1]=c"]);
+    }
+
+    #[test]
+    fn keys_in_quotes_may_have_actions_and_escapes() {
+        for key in [
+            r#""{{ include "a" . }}-x""#,
+            r#""a\"b""#,
+            "'{{ 'a' }}'",
+            "{{ .x }}",
+            "a{{ .x }}",
+        ] {
+            let text = format!("a:\n{{{{- if .x }}}}\n  b: 1\n{{{{- else }}}}\n    {key}: 2\n{{{{- end }}}}\n");
+            let tree = read(&text);
+            let (_, value) = tree.entries(tree.documents()[0].root.unwrap()).next().unwrap();
+            assert_eq!(tree.entries(value).count(), 2, "{text}");
+        }
     }
 
     #[test]

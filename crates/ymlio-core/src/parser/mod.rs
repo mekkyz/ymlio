@@ -65,13 +65,23 @@ pub fn parse(text: &str) -> Tree<'_> {
 
 /// Reads a text with options.
 pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
-    if options.templates != Templates::Always {
-        let tree = Parser::new(text, options, Reading::Plain).parse();
-        let has_marks = || text.contains("{{") || text.contains("{%");
-        if options.templates == Templates::Never || tree.problems.is_empty() || !has_marks() {
-            return tree;
-        }
+    if options.templates == Templates::Always {
+        return parse_template(text, options);
     }
+    let plain = Parser::new(text, options, Reading::Plain).parse();
+    if options.templates == Templates::Never || plain.problems.is_empty() || !template::has_marks(text) {
+        return plain;
+    }
+    let template = parse_template(text, options);
+    // the same mistake has nothing to do with the actions
+    if template.problems.first() == plain.problems.first() {
+        plain
+    } else {
+        template
+    }
+}
+
+fn parse_template(text: &str, options: Options) -> Tree<'_> {
     let tree = Parser::new(text, options, Reading::Template).parse();
     if tree.problems.is_empty() || !template::has_definition(text) {
         return tree;

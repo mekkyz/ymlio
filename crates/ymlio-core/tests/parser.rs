@@ -168,6 +168,16 @@ fn templates_are_read_only_if_it_is_needed() {
         !parse("a: \"{{ x }}\"\n").is_template(),
         "this is valid without a template"
     );
+    for (text, is_template) in [
+        ("if: ${{ contains(x, 'a: b') }}\n", false),
+        ("a: \"{{ x }}\"\nb: c: d\n", false),
+        ("{{ if x }}\na: 1\n{{ end }}\nb: c: d\n", true),
+        ("{{ if x\na: 1\n", false),
+    ] {
+        let tree = parse(text);
+        assert!(!tree.problems().is_empty(), "{text}");
+        assert_eq!(tree.is_template(), is_template, "{text}");
+    }
     let never = parse_with(
         CHART,
         Options {
