@@ -116,6 +116,12 @@ impl<'text> Places<'text> {
         self.node(id).outer().is_empty()
     }
 
+    /// True for a tag without a value. Many programs read it in brackets only with a space behind it.
+    pub(crate) fn is_only_tag(&self, id: NodeId) -> bool {
+        let node = self.node(id);
+        node.style == Style::Empty && node.tag.is_some()
+    }
+
     pub(crate) fn has_properties(&self, id: NodeId) -> bool {
         self.node(id).outer_start < self.node(id).span.start
     }

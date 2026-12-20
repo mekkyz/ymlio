@@ -1071,7 +1071,9 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     match comma {
         Some(comma) => end = comma + 1,
         // libyaml refuses a comma directly behind the colon of an empty value
-        None if slice(text, end.saturating_sub(1), end) == ":" => edits.push(edit(end, end, " ,")),
+        None if slice(text, end.saturating_sub(1), end) == ":" || places.is_only_tag(last.value) => {
+            edits.push(edit(end, end, " ,"));
+        }
         None => edits.push(edit(end, end, ",")),
     }
     if has_own_line && let Some(comment) = places.comments_between(end, line_end(text, end)).first() {
@@ -1662,6 +1664,23 @@ mod tests {
                 "3",
                 false,
                 "[a: , 3]\n",
+            ),
+            (
+                "behind a tag",
+                "{a: !!null }\n",
+                "c",
+                "3",
+                false,
+                "{a: !!null , c: 3 }\n",
+            ),
+            ("a tag in brackets", "{a: 1}\n", "c", "!x", false, "{a: 1, c: !x }\n"),
+            (
+                "a tag and an anchor in brackets",
+                "[1]\n",
+                "[+]",
+                "&y !x",
+                false,
+                "[1, &y !x ]\n",
             ),
             (
                 "brackets over lines",
