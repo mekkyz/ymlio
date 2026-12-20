@@ -1203,6 +1203,77 @@ mod unix {
         );
     }
 
+    /// Runs [`helper_in_another_process`] with a job. The shell lets a write fail instead of ending the process.
+    fn helper(job: &str, folder: &Path, limit: &str) -> std::process::Command {
+        let mut command = std::process::Command::new("sh");
+        let name = "files::tests::unix::helper_in_another_process";
+        let script = format!("trap '' XFSZ; ulimit -f {limit}; exec \"$0\" --exact {name} --nocapture");
+        command.args(["-c", &script]).arg(std::env::current_exe().unwrap());
+        command.env("YMLIO_TEST_JOB", job).env("YMLIO_TEST_FOLDER", folder);
+        command
+    }
+
+    const ENDLESS: usize = 20;
+
+    #[test]
+    fn helper_in_another_process() {
+        let (Ok(job), Ok(folder)) = (std::env::var("YMLIO_TEST_JOB"), std::env::var("YMLIO_TEST_FOLDER")) else {
+            return;
+        };
+        let folder = Path::new(&folder);
+        if job == "full disk" {
+            let planned = vec![file("small.yml", "new"), file("new/big.yml", &"x".repeat(100_000))];
+            println!("{}", write(folder, planned, &FORCE).unwrap_err());
+            return;
+        }
+        for letter in ["a", "b", "c"].into_iter().cycle() {
+            let planned =
+                (0..ENDLESS).map(|number| file(&format!("{}/{number}.yml", number % 3), &letter.repeat(20_000)));
+            write(folder, planned.collect(), &FORCE).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_full_disk_changes_nothing() {
+        let folder = TestFolder::new();
+        folder.add("small.yml", "old");
+        let before = folder.snapshot();
+        let output = helper("full disk", &folder, "40").output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("new/big.yml") && text.contains("nothing was changed"),
+            "{output:?}"
+        );
+        assert_eq!(folder.snapshot(), before);
+    }
+
+    #[test]
+    fn a_kill_never_leaves_half_a_run_for_long() {
+        for round in 0..10 {
+            let folder = TestFolder::new();
+            let mut process = helper("endless", &folder, "unlimited")
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while !folder.join("1/19.yml").exists() && start.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(round * 3));
+            process.kill().unwrap();
+            process.wait().unwrap();
+            repair(&folder, &FORCE).unwrap();
+            let texts: std::collections::BTreeSet<String> = (0..ENDLESS)
+                .map(|number| folder.text(&format!("{}/{number}.yml", number % 3)))
+                .collect();
+            assert!(
+                texts.len() == 1 && texts.iter().all(|text| text.len() == 20_000),
+                "round {round}"
+            );
+            assert_eq!(folder.names().len(), ENDLESS + 3, "round {round}");
+        }
+    }
+
     #[test]
     fn more_folders_than_may_be_open_are_no_problem() {
         let folder = TestFolder::new();
