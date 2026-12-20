@@ -462,6 +462,7 @@ impl<S: Surface> View<S> {
                 let action = Action::Set {
                     value: field.text().into(),
                     read_as,
+                    is_odd_key: false,
                 };
                 self.session.ask_for_draft(Change { document, path, action });
                 self.mode = Mode::Value {

@@ -17,23 +17,33 @@ pub(super) fn quoted(word: &str) -> String {
     }
 }
 
-/// One call of the program, with everything behind the file.
+/// One call of the program.
 struct Call {
+    /// The command with its flags.
     command: String,
     arguments: Vec<String>,
+    /// A value looks like a flag, so the flags have to end before it.
+    has_dash: bool,
 }
 
 pub(super) fn for_changes(file: &str, changes: &[Change], has_documents: bool) -> Vec<String> {
     let mut calls: Vec<Call> = Vec::new();
     for change in changes {
         let path = quoted(&change.path.to_string());
+        let mut has_dash = path.starts_with('-');
         let (name, argument) = match &change.action {
-            Action::Set { value, read_as } => {
+            Action::Set {
+                value,
+                read_as,
+                is_odd_key,
+            } => {
                 let name = match read_as {
+                    ReadAs::LikeBefore if *is_odd_key => "set --create",
                     ReadAs::LikeBefore => "set",
                     ReadAs::Text => "set --text",
                     ReadAs::Yaml => "set --yaml",
                 };
+                has_dash |= value.starts_with('-');
                 (name, format!("{path} {}", quoted(value)))
             }
             Action::Delete => ("delete", path),
@@ -44,25 +54,31 @@ pub(super) fn for_changes(file: &str, changes: &[Change], has_documents: bool) -
         } else {
             String::new()
         };
-        let command = format!("ymlio {name}{document} {}", quoted(file));
+        let command = format!("ymlio {name}{document}");
         match calls.last_mut() {
             // one call changes several values, but edits only one part
-            Some(last) if last.command == command && name != "edit" => last.arguments.push(argument),
+            Some(last) if last.command == command && name != "edit" => {
+                last.arguments.push(argument);
+                last.has_dash |= has_dash;
+            }
             _ => calls.push(Call {
                 command,
                 arguments: vec![argument],
+                has_dash,
             }),
         }
     }
-    calls.into_iter().map(show).collect()
+    calls.into_iter().map(|call| show(&call, file)).collect()
 }
 
-fn show(call: Call) -> String {
-    let short = format!("{} {}", call.command, call.arguments.join(" "));
+fn show(call: &Call, file: &str) -> String {
+    let end = if call.has_dash { " --" } else { "" };
+    let start = format!("{}{end} {}", call.command, quoted(file));
+    let short = format!("{start} {}", call.arguments.join(" "));
     if width(&short) <= LONGEST {
         return short;
     }
-    format!("{} \\\n  {}", call.command, call.arguments.join(" \\\n  "))
+    format!("{start} \\\n  {}", call.arguments.join(" \\\n  "))
 }
 
 #[cfg(test)]
@@ -76,6 +92,7 @@ mod tests {
             action: Action::Set {
                 value: value.into(),
                 read_as,
+                is_odd_key: false,
             },
         }
     }
@@ -120,6 +137,12 @@ mod tests {
             for_changes("f.yml", changes.get(..1).unwrap(), true),
             ["ymlio set --document 1 f.yml a 1"]
         );
+    }
+
+    #[test]
+    fn a_value_that_looks_like_a_flag_is_none() {
+        let changes = [set("a", "-5", ReadAs::LikeBefore), set("b", "--x", ReadAs::LikeBefore)];
+        assert_eq!(for_changes("f.yml", &changes, false), ["ymlio set -- f.yml a -5 b --x"]);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use std::path::{Path as FilePath, PathBuf};
 use std::time::{Duration, SystemTime};
 use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
+use ymlio_core::suggest::closest;
 use ymlio_core::why::Why;
 use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Result, Step, parse, same_value};
 
@@ -763,6 +764,7 @@ impl Session {
         let action = Action::Set {
             value: value.into(),
             read_as,
+            is_odd_key: false,
         };
         if !self.commit(Change { document, path, action })? {
             self.say(Tone::Information, "nothing changed");
@@ -846,12 +848,18 @@ impl Session {
                 "enter on it changes it",
             ));
         }
+        let names = self
+            .outline
+            .children(around)
+            .map(|child| &*self.outline.entry(child).name);
+        let is_odd_key = step.as_key().is_some_and(|key| closest(key, names).is_some());
         Ok(Change {
             document,
             path: path.join(step),
             action: Action::Set {
                 value,
                 read_as: ReadAs::LikeBefore,
+                is_odd_key,
             },
         })
     }
@@ -1250,6 +1258,23 @@ impl Session {
 
     pub(super) fn file(&self) -> Option<&FilePath> {
         self.file.as_deref()
+    }
+
+    /// Starts at a line, or at a place in it. Both count from 1.
+    pub(super) fn start_at(&mut self, line: usize, column: Option<usize>) {
+        let line = line.saturating_sub(1).min(self.outline.line_count().saturating_sub(1));
+        match column {
+            Some(column) => {
+                let letters = self.outline.line(line).char_indices().nth(column.saturating_sub(1));
+                let at = letters.map_or(self.outline.line(line).len(), |(at, _)| at);
+                self.go_to_place(self.outline.line_start(line) + at);
+            }
+            None => self.go_to_line(line),
+        }
+        if let Some(here) = self.here {
+            self.choose(here);
+            self.line = line;
+        }
     }
 
     /// The text of a field for the value of an entry.

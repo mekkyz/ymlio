@@ -48,11 +48,14 @@ pub struct Options {
     pub colours: Colours,
     /// The line where the view starts, the first one is 1.
     pub line: Option<usize>,
+    /// The column in this line, the first one is 1.
+    pub column: Option<usize>,
     /// Finds the older values for the key `h`. Without it the key only says that there is none.
     pub history: Option<History>,
 }
 
-/// True if a person sits in front of a terminal. No terminal, or a build server, means a script.
+/// True if a person sits in front of a terminal. No terminal, or a build server, means a script, which never gets the view
+/// and no questions either.
 pub fn has_person() -> bool {
     let is_set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     stdout().is_terminal() && !is_set("CI")
@@ -86,12 +89,7 @@ pub fn open(file: &Path, options: &Options) -> Result<()> {
     })?;
     let mut session = Session::new((!is_input).then(|| file.to_path_buf()), name, text.to_string())?;
     if let Some(line) = options.line {
-        session.go_to_line(line.saturating_sub(1));
-        if let Some(here) = session.here {
-            let line = session.line;
-            session.choose(here);
-            session.line = line;
-        }
+        session.start_at(line, options.column);
     }
     if is_plain(options) {
         plain::run(session, options, &mut stdin().lock(), &mut stdout().lock())
