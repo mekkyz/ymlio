@@ -336,7 +336,7 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
     let added = if is_list { 1 } else { 2 };
     for (number, (judge, old)) in fair_for(judges, text, value, read_as).into_iter().enumerate() {
         let what = format!("{path} is new, {}", describe(number, text, target, value, &after));
-        let Some(mut new) = documents(judge, &after) else {
+        let Some(new) = documents(judge, &after) else {
             assert!(
                 !can_read(judge, value, read_as),
                 "a judge cannot read the new text, {what}"
@@ -364,7 +364,6 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
             });
             aliases_stay(old, &new[document], |place| Some(place.to_vec()), &what);
         }
-        new.clear();
     }
     none_is_lost(
         &comments(tree),
