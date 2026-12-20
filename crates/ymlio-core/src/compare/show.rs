@@ -17,6 +17,7 @@ pub(super) fn quoted(text: &str) -> String {
     for character in text.chars() {
         match character {
             '"' | '\\' => shown.extend(['\\', character]),
+            '\u{7}' => shown.push_str("\\a"),
             _ if is_unseen(character) => push_escape(&mut shown, character),
             _ => shown.push(character),
         }

@@ -32,7 +32,11 @@ impl Tree<'_> {
         if let Some(wanted) = wanted {
             return self.document_named(wanted);
         }
-        let found = self.documents_with(path)?;
+        self.only_document(self.documents_with(path)?)
+    }
+
+    /// The only one of some documents, or a problem that shows all of them.
+    pub(crate) fn only_document(&self, found: Vec<usize>) -> Result<usize> {
         match found.as_slice() {
             [number] => Ok(*number),
             _ => {
@@ -52,6 +56,11 @@ impl Tree<'_> {
 
     /// All documents that have a path, at least one. A text with one document gives that one, also without the path.
     pub fn documents_with(&self, path: &Path) -> Result<Vec<usize>> {
+        self.documents_where(|number| self.find(number, path).map(drop))
+    }
+
+    /// The documents where something can be found, at least one, or the first problem.
+    pub(crate) fn documents_where(&self, find: impl Fn(usize) -> Result<()>) -> Result<Vec<usize>> {
         let filled = filled_documents(&Places::new(self));
         if self.documents().len() <= 1 || filled.len() == 1 {
             return Ok(vec![filled.first().copied().unwrap_or(0)]);
@@ -64,8 +73,8 @@ impl Tree<'_> {
         let mut first_problem = None;
         let mut found = Vec::new();
         for number in &candidates {
-            match self.find(*number, path) {
-                Ok(_) => found.push(*number),
+            match find(*number) {
+                Ok(()) => found.push(*number),
                 // it is there, even if only the template decides which one counts
                 Err(problem) if problem.code == "double-key" => found.push(*number),
                 Err(problem) => first_problem = first_problem.or(Some((*number, problem))),

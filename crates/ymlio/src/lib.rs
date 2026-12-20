@@ -1,4 +1,15 @@
 //! What the program is made of. This is no library for others, use `ymlio-core` for that.
 #![forbid(unsafe_code)]
 
+mod command_line;
+mod commands;
+mod failure;
 pub mod files;
+mod input;
+mod output;
+mod places;
+mod preview;
+mod search;
+mod writing;
+
+pub use command_line::run;

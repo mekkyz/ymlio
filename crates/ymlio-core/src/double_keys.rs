@@ -81,7 +81,7 @@ impl Tree<'_> {
             first.line, second.line
         );
         if self.is_template() {
-            let message = format!("{message}, and only the template decides which one is written");
+            let message = format!("{message}, and only the template decides which one counts");
             return Problem::new("double-key", message, "change it in the template yourself").at(second);
         }
         Problem::new("double-key", message, "remove one of them").at(second)
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(
             doubles(text),
             [
-                "line 4, column 1: the key \"a\" is there twice, on line 2 and on line 4, and only the template decides which one is written"
+                "line 4, column 1: the key \"a\" is there twice, on line 2 and on line 4, and only the template decides which one counts"
             ]
         );
     }
