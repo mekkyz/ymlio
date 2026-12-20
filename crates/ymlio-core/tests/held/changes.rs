@@ -259,6 +259,12 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
     check_value(judges, text, tree, target, value, read_as, &after);
     let node = tree.node(target.node);
     let (before, behind) = lines_around(text, end_before(tree, target.node), node.span.end as usize);
+    // in place of nothing at all a value can stand before or behind the empty lines
+    let behind = if node.outer().is_empty() {
+        behind.trim_start_matches(['\n', '\r', ' ', '\t'])
+    } else {
+        behind
+    };
     Around { before, behind }.check(&after, &describe(0, text, target, value, &after));
 }
 

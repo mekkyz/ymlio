@@ -64,18 +64,14 @@ pub fn circle(judges: &[Judge], input: &[u8]) {
         deletes_missing: false,
     };
     check_parts(judges, text, &plan, &all);
-    if at.is_none() {
-        let found: Vec<String> = files
-            .iter()
-            .filter(|file| !file.is_text)
-            .flat_map(|file| comments(&yaml(&file.text)))
-            .collect();
-        let is_told = plan.notes().any(|note| note.message.contains("comment"));
-        assert!(
-            is_told || files.iter().any(|file| file.is_text) || !plan.folders().is_empty() || {
-                none_is_lost(&comments(&tree), &found, &format!("in the parts of {text:?}"));
-                true
-            }
+    let is_told = plan.notes().any(|note| note.message.contains("comment"));
+    let has_only_parts = folders.is_empty() && files.iter().all(|file| !file.is_text);
+    if at.is_none() && !files.is_empty() && !is_told && has_only_parts {
+        let found = files.iter().flat_map(|file| comments(&yaml(&file.text)));
+        none_is_lost(
+            &comments(&tree),
+            &found.collect::<Vec<_>>(),
+            &format!("in the parts of {text:?}"),
         );
     }
     let back = tree
