@@ -8,35 +8,34 @@ same files and the programs have started on Linux, macOS and Windows.
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
 2. Write the date into `CHANGELOG.md`.
 3. Tag this commit on `main` and push the tag.
-4. Download `files` from the run of the workflow, and open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs)
-   with the files of `winget/` in `manifests/m/mekkyz/ymlio/VERSION`.
 
 If a job fails, press "Re-run failed jobs". It skips what is already public.
 
-## Once, before the first release
+## Publish everywhere, later
 
-Only the owner of the repository can do this, in this order:
+A release appears on GitHub only, until the repository variable `PUBLISH_EVERYWHERE` is `true`. Before that, the owner has to do this, in
+this order:
 
 1. Make accounts with two-factor login on [crates.io](https://crates.io), [PyPI](https://pypi.org) and
    [npm](https://www.npmjs.com), and the organisation `ymlio` on npm.
-2. In the settings of this repository, make an environment `release` that only accepts tags `v*`. Under "Security", switch on
-   "Private vulnerability reporting".
-3. On PyPI, add a "pending publisher" with the repository `mekkyz/ymlio`, the workflow `release.yml` and the environment `release`.
+2. On PyPI, add a "pending publisher" with the repository `mekkyz/ymlio`, the workflow `release.yml` and the environment `release`.
    This does not reserve the name.
-4. Make the repositories `mekkyz/homebrew-tap` (empty, with a README) and `mekkyz/apt` (with the files of [apt](apt)). Give each one
+3. Make the repositories `mekkyz/homebrew-tap` (empty, with a README) and `mekkyz/apt` (with the files of [apt](apt)). Give each one
    its own deploy key with write access. The private keys are the secrets `TAP_DEPLOY_KEY` and `APT_DEPLOY_KEY` in the environment
    `release`.
-5. Make the signing key for the apt source on your own computer and keep a copy offline. If it is lost, every user has to download
+4. Make the signing key for the apt source on your own computer and keep a copy offline. If it is lost, every user has to download
    the source again. It is the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that
    repository to "GitHub Actions".
-6. Push a test version such as `v0.9.0`. The jobs `crates` and `npm` fail, because the first version has to be published by hand:
+5. Set the variable and push the next version. The jobs `crates` and `npm` fail, because the first version has to be published by hand:
    - `cargo publish --package ymlio-core`, then `cargo publish --package ymlio`
    - `npm publish` in each folder of `registries/npm` from `registries.tar` of the run, the folder `ymlio` last
 
    Then set up "trusted publishing" for both crates and all seven npm packages, with `release.yml` and the environment `release`, and
    press "Re-run failed jobs".
-7. Make the container image public, under "Packages". This cannot be undone.
-8. Remove "Version 1.0 is not released yet" from `README.md` and `docs/installation.md`.
+6. Make the container image public, under "Packages". This cannot be undone.
+7. For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
+   `manifests/m/mekkyz/ymlio/VERSION`, for each version.
+8. Add the new ways to `README.md` and `docs/installation.md`.
 
 ## Build all files here
 
