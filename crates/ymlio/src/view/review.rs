@@ -92,7 +92,7 @@ impl Review {
         layout: &mut Layout,
         session: &Session,
         (width, height): (u16, u16),
-    ) -> Option<(u16, u16)> {
+    ) {
         pen.fill(0..width, 0, theme.bar);
         let title = if session.can_save() {
             format!("save {}?", session.name)
@@ -132,7 +132,6 @@ impl Review {
         }
         keys.push(Key::new("↑↓", "scroll", KeyCode::Down).rank(1));
         foot(pen, theme, layout, height - 1, width, keys, &[]);
-        None
     }
 }
 
