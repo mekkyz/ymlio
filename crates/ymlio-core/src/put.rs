@@ -4,7 +4,7 @@ use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places};
 use crate::lines::{
     blanks_before, count_breaks, count_spaces, is_blank_line, is_first_on_line, is_line_start, line_end,
-    line_start_of_text, lines, move_lines, move_right, next_line, slice, spaces, without_break,
+    line_start_of_text, lines, move_lines, move_right, next_line, skip_blanks, slice, spaces, without_break,
 };
 use crate::problem::{Problem, Result};
 use crate::text::{Span, line_start};
@@ -248,12 +248,30 @@ impl Site<'_> {
         };
         let body_start = next_line(text, value.places.node(root).span.start as usize).min(end);
         let mut moved = move_lines(slice(text, start, body_start), column, self.indent, moves_first);
-        let body = slice(text, body_start, end);
+        let body_end = value.places.end_without_break(root).clamp(body_start, end);
+        let (body, below) = (slice(text, body_start, body_end), slice(text, body_end, end));
         let columns = match self.parent_column {
             Some(_) if starts_at_first_column(body) => self.indent,
             column => column.unwrap_or(0),
         };
         moved.push_str(&move_right(body, columns, true));
+        let text_column = value.places.node(root).indent as usize + columns;
+        match self
+            .parent_column
+            .map(|column| column + 1)
+            .filter(|column| *column < text_column)
+        {
+            // left of the text, so that it is no part of it, and still below the key
+            Some(column) => {
+                for line in lines(below) {
+                    let comment = line.trim_start_matches([' ', '\t']);
+                    let indentation = if comment.starts_with('#') { column } else { 0 };
+                    moved.push_str(&spaces(indentation));
+                    moved.push_str(comment);
+                }
+            }
+            None => moved.push_str(&move_right(below, columns, false)),
+        }
         moved
     }
 }
@@ -363,7 +381,14 @@ impl<'t> Put<'t> {
         } else if value.is_block_collection() && !value.has_properties() {
             before = places.newline;
         }
-        let moved = site.moved(value, value_start, value_end, false);
+        let mut moved = site.moved(value, value_start, value_end, false);
+        let beside = places.comments_between(end, line_end(text, end)).first();
+        if let Some(comment) = beside.filter(|_| value.has_block_style() || !value.places.comments.is_empty()) {
+            // it stood beside the last line of the old value
+            end = comment.span.start as usize;
+            moved.push_str(places.newline);
+            moved.push_str(&spaces(site.indent));
+        }
         self.change(start, end, format!("{before}{moved}"))
     }
 
@@ -439,6 +464,8 @@ impl<'t> Put<'t> {
                 site.key_comment = slice(text, end, comment_end).to_string();
                 comment_end
             }
+            // blanks behind the old value would become a part of the last line
+            None if is_blank_line(text, end) => skip_blanks(text, end),
             None => end,
         }
     }
@@ -471,8 +498,9 @@ impl<'t> Put<'t> {
         let is_collection = places.is_block_collection(old);
         if site.is_in_list {
             let mark = entry.mark.unwrap_or(entry.start);
-            let is_on_dash_line = count_breaks(slice(places.text, mark, places.start(old))) == 0;
-            if is_on_dash_line && is_collection && !places.has_properties(old) {
+            let gap = slice(places.text, mark, places.start(old));
+            let is_on_dash_line = count_breaks(gap) == 0 && !gap.contains('\t');
+            if is_on_dash_line && !places.is_absent(old) {
                 return places.column(places.start(old));
             }
             return parent_column + 2;
@@ -502,6 +530,7 @@ pub(crate) fn with_value<Answer>(
     let places = Places::new(&tree);
     let given = Value::new(&places);
     match given.written(way, is_in_brackets) {
+        None if is_in_brackets && !places.comments.is_empty() => Err(comment_in_brackets()),
         None => Err(no_way()),
         Some(Cow::Borrowed(_)) => then(&given),
         Some(Cow::Owned(text)) => {
@@ -618,9 +647,21 @@ mod tests {
                 "&x\nd: 1",
                 "a: &x # c\n  d: 1\nc: 1\n",
             ),
+            (
+                "a: 1\nb: 2\n",
+                "a",
+                "|\n  x\n\n# one\n\n# two\n",
+                "a: |\n  x\n\n # one\n\n # two\nb: 2\n",
+            ),
+            ("-  a\n-\tb\n", "[0]", "x: 1\ny: 2\n", "-  x: 1\n   y: 2\n-\tb\n"),
+            ("-  a\n-\tb\n", "[1]", "x: 1\ny: 2\n", "-  a\n- x: 1\n  y: 2\n"),
+            ("a: 1  \nb: 2\n", "a", "|\n  x\n", "a: |\n  x\nb: 2\n"),
+            ("- 1 \n- 2\n", "[0]", "a: |\n  x\n", "- a: |\n    x\n- 2\n"),
             ("a: |+\n  x\n\n\nb: 1\n", "a", "5", "a: 5\nb: 1\n"),
             ("# c\na: 1\n# d\n", "", "[1]", "# c\n[1]\n# d\n"),
             ("---\n", "", "a: 1", "---\na: 1\n"),
+            ("a: 1\nb: 2 # c\n", "", "x: 1 # d\n", "x: 1 # d\n# c\n"),
+            ("a: 1\nb: 2 # c\n", "", "5", "5 # c\n"),
             ("a: 1\n", "a", "# new\n5 # five\n", "a:\n  # new\n  5 # five\n"),
         ] {
             assert_eq!(put(text, path, value), expected, "{text:?} at {path} becomes {value:?}");

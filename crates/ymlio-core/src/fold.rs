@@ -69,10 +69,14 @@ fn written_forms(places: &Places, value: NodeId, old: &Places) -> HashMap<NodeId
         let (start, end) = (old.start(in_part), old.end(in_part));
         let gap = slice(old.text, entry.mark?, start);
         let line_end = crate::lines::line_end(old.text, end);
-        let comment = old
-            .comments_between(end, line_end)
-            .first()
-            .map_or(end, |comment| comment.span.start as usize);
+        let is_last = crate::lines::is_blank_line(old.text, end);
+        let blanks_end = if is_last {
+            crate::lines::skip_blanks(old.text, end)
+        } else {
+            end
+        };
+        let comment = old.comments_between(end, line_end).first();
+        let comment = comment.map_or(blanks_end, |comment| comment.span.start as usize);
         (!gap.contains(['\n', '\r', '#']))
             .then(|| (alias, (gap.to_string(), slice(old.text, end, comment).to_string())))
     };
@@ -225,6 +229,13 @@ impl Folder<'_, '_, '_> {
         expected.is_value(self.part.tree, new)
     }
 
+    /// True if a comment stands beside an alias in the whole text.
+    fn had_comment(&self, alias: NodeId) -> bool {
+        let end = self.places.end(alias);
+        let line_end = crate::lines::line_end(self.places.text, end);
+        !self.places.comments_between(end, line_end).is_empty()
+    }
+
     fn put_back(&mut self, alias: NodeId, target: NodeId, new: NodeId) {
         let part = self.part;
         let name = format!("*{}", self.places.tree.alias(alias));
@@ -251,7 +262,17 @@ impl Folder<'_, '_, '_> {
                             edit(comment_end, end, ""),
                         ]
                     }
-                    [] => vec![edit(mark, end, format!("{gap}{name}"))],
+                    [] => {
+                        // the blanks that stood behind the alias, unless there was a comment
+                        let after = form.map_or("", |(_, after)| after.as_str());
+                        let is_at_end = crate::lines::line_end(part.text, end) == end;
+                        let after = if is_at_end && !self.had_comment(alias) {
+                            after
+                        } else {
+                            ""
+                        };
+                        vec![edit(mark, end, format!("{gap}{name}{after}"))]
+                    }
                     [comment] if !comment.has_own_line => {
                         let after = form.map_or(" ", |(_, after)| after.as_str());
                         let comment_start = comment.span.start as usize;

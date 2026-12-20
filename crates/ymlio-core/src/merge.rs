@@ -162,6 +162,9 @@ impl Merge<'_, '_> {
     }
 
     fn replace(&self, start: usize, end: usize, added: &[&str], is_head: bool) -> Option<Vec<Edit>> {
+        // a comment further to the right would belong to the entry before
+        let trimmed: Vec<&str> = added.iter().map(|line| line.trim_start_matches([' ', '\t'])).collect();
+        let added = if is_head { trimmed.as_slice() } else { added };
         if start == end {
             return if added.is_empty() {
                 Some(Vec::new())

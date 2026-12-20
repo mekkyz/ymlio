@@ -334,7 +334,7 @@ impl Work<'_> {
         let value = if file.is_text {
             raw_value(&file.text)?
         } else {
-            normal_part(&places, &file.text, false)?
+            normal_part(&places, &file.text, self.plan.origins().is_by_document, false)?
         };
         let origins = self.plan.origins();
         let (document, path, text, checked) = if origins.is_by_document {
@@ -482,7 +482,7 @@ fn has_same_data(places: &Places, file: &PlannedFile, given: &str) -> bool {
         return true;
     }
     let keeps_directives = file.part.path.is_empty() && places.has_directives(file.part.document);
-    let Ok(wanted) = normal_part(places, given, keeps_directives) else {
+    let Ok(wanted) = normal_part(places, given, file.part.path.is_empty(), keeps_directives) else {
         return false;
     };
     let (old, new) = (parse_plain(&wanted), parse_plain(&file.part.text));
@@ -567,7 +567,10 @@ fn changed_part<'p, 't>(
         None => {}
     }
     let keeps_directives = source.path.is_empty() && places.has_directives(source.document);
-    let wanted = with_same_end(&source.text, normal_part(places, given, keeps_directives)?);
+    let wanted = with_same_end(
+        &source.text,
+        normal_part(places, given, source.path.is_empty(), keeps_directives)?,
+    );
     if wanted == source.text {
         return Ok(None);
     }
@@ -590,6 +593,22 @@ fn changed_part<'p, 't>(
     }))
 }
 
+/// Moves a value to the first column if all its lines are further to the right, and if that does not change it.
+fn at_first_column(value: String) -> String {
+    let full_lines = lines(&value).filter(|line| !crate::lines::is_blank_line(line, 0));
+    let column = full_lines
+        .map(|line| crate::lines::count_spaces(line, 0))
+        .min()
+        .unwrap_or(0);
+    let moved = crate::lines::move_left(&value, column, true);
+    if moved == value {
+        return value;
+    }
+    let (before, after) = (parse_plain(&value), parse_plain(&moved));
+    let is_same = Expected::like(&Places::new(&before)).check(&after).is_ok();
+    if is_same { moved } else { value }
+}
+
 /// Takes the last line break away if the part has none, and if it does not count.
 fn with_same_end(part: &str, wanted: String) -> String {
     if part.is_empty() || part.ends_with(['\n', '\r']) {
@@ -605,7 +624,7 @@ fn with_same_end(part: &str, wanted: String) -> String {
 }
 
 /// Reads a file like the text around it: with its line breaks, and without `---` and empty lines around.
-fn normal_part(places: &Places, text: &str, keeps_directives: bool) -> Result<String> {
+fn normal_part(places: &Places, text: &str, is_document: bool, keeps_directives: bool) -> Result<String> {
     let text = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse_plain(&text);
     if let Some(problem) = tree.problems().first() {
@@ -630,7 +649,8 @@ fn normal_part(places: &Places, text: &str, keeps_directives: bool) -> Result<St
         None if !is_plain => String::new(),
         _ => text.clone(),
     };
-    Ok(without_blank_ends(&value, places.newline))
+    let value = without_blank_ends(&value, places.newline);
+    Ok(if is_document { value } else { at_first_column(value) })
 }
 
 /// Explains which anchor has to stay in a file.
@@ -1321,6 +1341,14 @@ mod tests {
                 "replaced b.yml".into(),
             ),
             (
+                "part that is indented as a whole",
+                "a:\n  b: 1\nc: 2\n",
+                whole,
+                vec![("a.yml", "   b: 1\n   # new\n   d: 3\n"), ("c.yml", "  3\n")],
+                "a:\n  b: 1\n  # new\n  d: 3\nc: 3\n".into(),
+                "replaced a.yml|replaced c.yml".into(),
+            ),
+            (
                 "odd indentation",
                 "a:\n  b: 'x\n y\n   z'\n  c: [1,\n 2]\nd: 1\n",
                 whole,
@@ -1569,7 +1597,7 @@ mod tests {
     /// Only the alias whose value really changed is written out.
     #[test]
     fn untouched_aliases_stay() {
-        let anchors = "y: &y [a, b]\nx: &x\n  k: 1\n  m: *y\nz: &z {v: 1}\nt: &t |+\n  one\n\n";
+        let anchors = "s: &s one\ny: &y [a, b]\nx: &x\n  k: 1\n  m: *y\nz: &z {v: 1}\nt: &t |+\n  one\n\n";
         for (name, part, change, expected) in [
             (
                 "a value next to a merge key",
@@ -1624,6 +1652,18 @@ mod tests {
                 "p: *z\nq: 1\n",
                 vec![("{v: 1}", "{v:   1}")],
                 "p: *z\nq: 1\n",
+            ),
+            (
+                "blanks behind",
+                "p: *x  \nq: *t \nr: 1\n",
+                vec![("r: 1", "r: 2")],
+                "p: *x  \nq: *t \nr: 2\n",
+            ),
+            (
+                "blanks behind a word",
+                "p: *s  \nq: 1\n",
+                vec![("q: 1", "q: 2")],
+                "p: *s  \nq: 2\n",
             ),
             (
                 "a comment beside block text",
