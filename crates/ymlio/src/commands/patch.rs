@@ -65,7 +65,10 @@ fn run(call: &Call) -> Result<Answer> {
             ..Failure::from(problem).in_file(name)
         }
     })?;
-    say_notes(source.shown_name(), &changed.notes);
+    say_notes(
+        source.shown_name(),
+        &super::changes::plain_notes(&tree, changed.notes.clone()),
+    );
     if call.has("dry-run") {
         Changes::new(&source.text, &changed.text).print(source.shown_name())?;
     } else if name == STANDARD_INPUT {

@@ -3,7 +3,7 @@
 use super::parts::{PartFiles, PartOptions, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, joined, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, broken_one, joined, without_old_header};
 use crate::output::{say, say_notes};
 use crate::places::Named;
 use crate::preview::Changes;
@@ -45,7 +45,12 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
             },
         )
     });
-    let back = back.map_err(|problem| explain(call, &source, folder, problem))?;
+    let back = back.map_err(|problem| {
+        let given = parts.files.iter().filter(|file| !file.is_text);
+        let given: Vec<_> = given.map(|file| (joined(folder, &file.name), &file.text)).collect();
+        let broken = broken_one(given.iter().map(|(name, text)| (name.as_str(), text.as_str())));
+        broken.unwrap_or_else(|| explain(call, &source, folder, problem))
+    })?;
     let text = format!("{header}{}", back.changed.text);
     let say_changes = || {
         for change in &back.parts {

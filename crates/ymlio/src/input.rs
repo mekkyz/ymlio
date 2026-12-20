@@ -97,7 +97,13 @@ impl Source {
 }
 
 pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'content str> {
-    text::decode(content).map_err(|problem| Failure::from(problem).in_file(shown_name(name)))
+    text::decode(content).map_err(|problem| {
+        let what = match problem.place {
+            Some(place) => format!("this is not UTF-8 text, {} in line {}", problem.message, place.line),
+            None => "this text is UTF-16, only UTF-8 is read".to_string(),
+        };
+        Failure::new(format!("{}: {what}", shown_name(name))).tip("save the file as UTF-8")
+    })
 }
 
 /// Reads a text as YAML or as a template. Every command explains a broken file in this way.
@@ -112,6 +118,11 @@ pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> 
         };
         Failure::new(format!("{name}: {what}: {problem}")).tip(problem.hint)
     })
+}
+
+/// The first broken file of some, if one of them is the reason for a problem.
+pub(crate) fn broken_one<'file>(files: impl IntoIterator<Item = (&'file str, &'file str)>) -> Option<Failure> {
+    files.into_iter().find_map(|(name, text)| valid(name, text).err())
 }
 
 /// The line that versions before 1.0 wrote at the top. It says nothing about the first part.
