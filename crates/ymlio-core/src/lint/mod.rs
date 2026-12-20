@@ -409,7 +409,7 @@ impl<'tree> Linter<'tree, '_> {
                 };
                 let span = Span { start, ..node.span };
                 self.scalars.push(Scalar { span, is_key });
-                if !is_allowed && !node.has_action {
+                if !is_allowed {
                     self.check_plain(id, &above, is_key);
                 }
             }
@@ -451,7 +451,7 @@ impl<'tree> Linter<'tree, '_> {
         let color = comment.trim_end();
         let digits = color.strip_prefix('#').unwrap_or_default();
         let is_color = matches!(digits.len(), 3 | 4 | 6 | 8) && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if is_color && comment.len() < line.len() {
+        if is_color {
             let start = at + line.len() - comment.len();
             self.add(
                 Rule::LostColor,
@@ -516,31 +516,16 @@ impl<'tree> Linter<'tree, '_> {
         traps
             .into_iter()
             .map(|trap| {
-                place = self.follow(place, trap.span.start as usize);
+                place = self.lines.place_behind(text, place, trap.span.start as usize);
                 Finding {
                     rule: trap.rule,
                     place,
-                    end: self.follow(place, trap.span.end as usize),
+                    end: self.lines.place_behind(text, place, trap.span.end as usize),
                     message: trap.message,
                     fix: trap.fix,
                 }
             })
             .collect()
-    }
-
-    /// A later place, without going back to the start of the line.
-    fn follow(&self, from: Place, at: usize) -> Place {
-        let line = self.lines.line(at);
-        if line != from.line {
-            return self.lines.place(self.tree.text(), at);
-        }
-        let between = self.tree.text().get(from.offset..at).unwrap_or_default();
-        let mark = usize::from(from.offset == 0 && between.starts_with(crate::text::BYTE_ORDER_MARK));
-        Place {
-            offset: at,
-            line,
-            column: from.column + between.chars().count() - mark,
-        }
     }
 }
 

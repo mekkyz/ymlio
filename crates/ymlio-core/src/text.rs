@@ -108,6 +108,19 @@ impl Lines {
             column: 1 + before.iter().filter(|byte| **byte & 0xC0 != 0x80).count(),
         }
     }
+
+    /// The same for a place behind one that is known, without counting a very long line from its start again.
+    pub(crate) fn place_behind(&self, text: &str, known: Place, at: usize) -> Place {
+        let between = text.get(known.offset..at);
+        match between.filter(|_| known.offset > 0 && self.line(at) == known.line) {
+            Some(between) => Place {
+                offset: at,
+                line: known.line,
+                column: known.column + between.chars().count(),
+            },
+            None => self.place(text, at),
+        }
+    }
 }
 
 /// Reads bytes as UTF-8, the only encoding that ymlio takes.
@@ -250,6 +263,11 @@ mod tests {
             (found.line, found.column)
         };
         assert_eq!([0, 3, 6, 11].map(place), [(1, 1), (1, 1), (1, 4), (2, 2)]);
+        let lines = Lines::new(text);
+        for (known, at) in [(0, 6), (3, 6), (6, 6), (6, 11), (8, 11), (11, 3)] {
+            let expected = lines.place(text, at);
+            assert_eq!(lines.place_behind(text, lines.place(text, known), at), expected);
+        }
     }
 
     #[test]
