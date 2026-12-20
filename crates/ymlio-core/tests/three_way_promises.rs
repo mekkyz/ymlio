@@ -239,6 +239,22 @@ fn new_entries_at_other_places_or_with_the_same_name_stay_clean() {
     }
 }
 
+/// The comment can stand above only one of the two new entries.
+#[test]
+fn both_can_add_an_entry_below_the_same_comment() {
+    let base = "# top\na: 1\nb:\n  # in\n  c: 1\n";
+    let with = |name: &str| {
+        base.replace("a: 1", &format!("{name}: 1\na: 1"))
+            .replace("  c: 1", &format!("  {name}: 1\n  c: 1"))
+    };
+    let merged = merge(base, &with("x"), &with("y"));
+    assert!(!merged.has_conflicts(), "{}", text(&merged));
+    assert_eq!(
+        text(&merged),
+        "# top\nx: 1\ny: 1\na: 1\nb:\n  # in\n  x: 1\n  y: 1\n  c: 1\n"
+    );
+}
+
 #[test]
 fn a_moved_entry_with_a_new_name_goes_to_its_new_place() {
     is_clean("a: 1\nb: 2\n", "x: 1\nb: 2\n", "b: 2\na: 1\n", "b: 2\nx: 1\n", false);

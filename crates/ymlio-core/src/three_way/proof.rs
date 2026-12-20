@@ -1013,7 +1013,16 @@ impl<'a> Merge<'a> {
             count(owners.iter().map(|owner| (owner.comment, owner.name.clone())))
         };
         let [ours, theirs] = known.each_ref().map(|owners| number(owners));
-        let all = Three::new(number(&owners(self.sources.base)), ours, theirs);
+        let base = owners(self.sources.base);
+        // if their number is right, one can stand above only one of two new entries
+        let total = |owners: &[Owner<'a>]| count(owners.iter().map(|owner| owner.comment));
+        let totals = Three::new(total(&base), total(&known[0]), total(&known[1]));
+        let total = total(&after);
+        let is_exact = |comment: &str| {
+            let numbers = totals.as_ref().map(|all| all.get(comment).copied().unwrap_or(0));
+            total.get(comment).copied().unwrap_or(0) + numbers.base == numbers.ours + numbers.theirs
+        };
+        let all = Three::new(number(&base), ours, theirs);
         let found = number(&after);
         for pair in all.ours.keys().chain(all.theirs.keys()) {
             let numbers = all.as_ref().map(|all| all.get(pair).copied().unwrap_or(0));
@@ -1023,6 +1032,7 @@ impl<'a> Merge<'a> {
                 // one side was taken somewhere, so only what both have has to be there
                 Some(_) if is_in_both => numbers.ours.min(numbers.theirs),
                 Some(_) => 0,
+                None if is_exact(pair.0) => 0,
                 None => fewest(numbers),
             };
             if here >= least {
