@@ -5,7 +5,9 @@ use super::{Entry, Group, dry_run, force, option, put_back, switch};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, read_content};
-use crate::input::{STANDARD_INPUT, broken_one, decode, explain, is_same_file, settle, without_old_header};
+use crate::input::{
+    STANDARD_INPUT, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
+};
 use crate::output::{print_text, say, say_note, say_notes};
 use crate::preview::Changes;
 use crate::search::{FoundFile, find_files};
@@ -126,15 +128,19 @@ fn run(call: &Call) -> Result<Answer> {
         ));
     }
     for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
-        open_folder(call, folder)?;
+        open_folder(call, folder, is_trial)?;
     }
     let mut found = find_files(call, &target.inputs)?;
-    let mut is_settled = has_output && !is_trial && settle(&target.output)?;
-    for file in &found {
-        is_settled |= settle(&file.place)?;
-    }
-    if is_settled {
-        found = find_files(call, &target.inputs)?;
+    if is_trial {
+        found.iter().for_each(|file| note_stopped(&file.place));
+    } else {
+        let mut is_settled = has_output && settle(&target.output)?;
+        for file in &found {
+            is_settled |= settle(&file.place)?;
+        }
+        if is_settled {
+            found = find_files(call, &target.inputs)?;
+        }
     }
     let count = found.len();
     if has_output {

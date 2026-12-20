@@ -89,7 +89,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let mut report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
     if report.is_overview && request.since.is_some() {
-        report.notes.extend(removed_values(call, &word, &request)?);
+        report.notes.extend(removed_values(call, &word, &request));
     }
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
@@ -109,23 +109,20 @@ fn run(call: &Call) -> Result<Answer> {
 }
 
 /// The list without a path has only the values of today, and the one that somebody removed can be the reason for the question.
-fn removed_values(call: &Call, word: &str, request: &Request) -> Result<Option<String>> {
+fn removed_values(call: &Call, word: &str, request: &Request) -> Option<String> {
     let everything = Request {
         path: Some(String::new()),
         most: None,
         has_lines: false,
         ..request.clone()
     };
-    let report = history(&everything).map_err(Failure::from)?;
+    let report = history(&everything).ok()?;
     let is_gone = |change: &&Change| change.kind == ChangeKind::Removed && change.to.is_none();
     let count = report.changes.iter().filter(is_gone).count();
-    let verb = if count == 1 { "was" } else { "were" };
+    let (verb, them) = if count == 1 { ("was", "it") } else { ("were", "them") };
     let command = call.with_word_behind(word, "");
-    let note = format!(
-        "{} {verb} removed in this time, {command} shows it",
-        plural(count, "value")
-    );
-    Ok((count > 0).then_some(note))
+    let count = (count > 0).then(|| plural(count, "value"))?;
+    Some(format!("{count} {verb} removed in this time, {command} shows {them}"))
 }
 
 fn read_number(number: &str) -> Result<usize> {

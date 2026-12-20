@@ -36,28 +36,34 @@ impl StoppedRuns {
 
     /// What somebody who only reads this file should know. Every run is named once.
     pub fn notes(&mut self, file: &Path) -> Vec<Note> {
-        let mut notes = Vec::new();
-        for folder in self.around(file) {
-            let Some(Some(run)) = self.folders.get_mut(&folder) else {
-                continue;
-            };
-            if run.is_said || run.is_own && !run.is_mixed {
-                continue;
-            }
-            run.is_said = true;
-            let place = from_here(&folder);
-            notes.push(Note::new(if run.is_own {
-                format!(
-                    "a run of ymlio was stopped in the middle of writing into {}, so some files there are new and others \
-                     are old. The next change there takes the new ones back",
-                    in_folder(&place, "")
-                )
-            } else {
-                let control = in_folder(&place, CONTROL_FILE);
-                format!("{control} tells of a stopped run of ymlio, but you did not write it on this computer")
-            }));
+        let folders = self.around(file).into_iter();
+        folders.filter_map(|folder| self.note(&folder)).collect()
+    }
+
+    /// The same for somebody who reads everything in a folder.
+    pub fn note_in(&mut self, folder: &Path) -> Option<Note> {
+        let folder = fs::canonicalize(folder).ok()?;
+        self.folders.entry(folder.clone()).or_insert_with(|| look(&folder));
+        self.note(&folder)
+    }
+
+    fn note(&mut self, folder: &Path) -> Option<Note> {
+        let run = self.folders.get_mut(folder)?.as_mut()?;
+        if run.is_said || run.is_own && !run.is_mixed {
+            return None;
         }
-        notes
+        run.is_said = true;
+        let place = from_here(folder);
+        Some(Note::new(if run.is_own {
+            format!(
+                "a run of ymlio was stopped in the middle of writing into {}, so some files there are new and others are \
+                 old. The next change there takes the new ones back",
+                in_folder(&place, "")
+            )
+        } else {
+            let control = in_folder(&place, CONTROL_FILE);
+            format!("{control} tells of a stopped run of ymlio, but you did not write it on this computer")
+        }))
     }
 
     /// Takes back what stopped runs did to this file, before somebody reads it to change it.

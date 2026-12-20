@@ -5,8 +5,8 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::folded;
 use crate::input::{
-    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, settle, settle_folder,
-    shown_name, similar_name,
+    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, note_stopped, note_stopped_in,
+    read_below, settle_folder, shown_name, similar_name,
 };
 use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
@@ -289,7 +289,7 @@ pub(super) fn about_twin(place: &str, part: &str) -> String {
 /// The text of a part, `None` if its file is missing.
 pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
     let place = joined(folder, name);
-    settle(&place)?;
+    note_stopped(&place);
     match read_below(Folder::new(folder), name) {
         Ok(Some(content)) => Ok(Some(decode(&place, &content)?.to_string())),
         Ok(None) => Err(Failure::new(format!(
@@ -303,8 +303,8 @@ pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
     }
 }
 
-/// Makes sure that a folder with parts is there and complete.
-pub(super) fn open_folder(call: &Call, folder: &str) -> Result<()> {
+/// Makes sure that a folder with parts is there, and complete if it may be repaired.
+pub(super) fn open_folder(call: &Call, folder: &str, only_reads: bool) -> Result<()> {
     let place = Folder::new(folder);
     if place.is_file() {
         return Err(Failure::new(format!(
@@ -319,6 +319,10 @@ pub(super) fn open_folder(call: &Call, folder: &str) -> Result<()> {
                 .map(|similar| call.did_you_mean(folder, &similar))
                 .unwrap_or_default(),
         ));
+    }
+    if only_reads {
+        note_stopped_in(folder);
+        return Ok(());
     }
     // another run writes there right now, or one was stopped in the middle
     settle_folder(folder)

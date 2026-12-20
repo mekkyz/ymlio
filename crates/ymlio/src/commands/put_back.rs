@@ -35,7 +35,13 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let tree = source.tree()?;
     let plan = options.plan(call, &source, &tree, &[])?;
     let place = options.place(call, &source, &tree)?;
-    open_folder(call, folder)?;
+    let is_trial = call.has("dry-run");
+    open_folder(call, folder, is_trial)?;
+    if !is_trial {
+        for file in plan.files() {
+            settle(&joined(folder, &file.name))?;
+        }
+    }
     let parts = PartFiles::read(call, &plan, &source.name, folder)?;
     parts.say_left_out(&source.name);
     let twins = parts.twins.iter();
@@ -67,7 +73,7 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
         }
         say_notes(&source.name, &back.changed.notes);
     };
-    if call.has("dry-run") {
+    if is_trial {
         say_changes();
         Changes::new(&whole.text, &text).print(&source.name)?;
         return Ok(Answer::Fine);
