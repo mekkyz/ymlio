@@ -30,7 +30,7 @@ impl Call {
         self.matches.get_flag(flag)
     }
 
-    /// True if the flag stands on the command line, with or without a value.
+    /// Also for a flag with a value.
     pub(crate) fn is_given(&self, flag: &str) -> bool {
         self.matches.value_source(flag) == Some(ValueSource::CommandLine)
     }
@@ -46,13 +46,11 @@ impl Call {
         values.map(|value| super::numbers::restore(value)).collect()
     }
 
-    /// The word at a place, or an error that names what is missing.
     pub(crate) fn needed(&self, name: &str, shown: &str) -> Result<String> {
         self.value(name)
             .ok_or_else(|| Failure::wrong_use(format!("{shown} is missing")))
     }
 
-    /// Refuses two flags that contradict each other.
     pub(crate) fn only_one(&self, first: &str, second: &str) -> Result<()> {
         if self.is_given(first) && self.is_given(second) {
             return Err(Failure::wrong_use(format!("use --{first} or --{second}, not both")));
@@ -60,12 +58,10 @@ impl Call {
         Ok(())
     }
 
-    /// The whole command with another word in place of a wrong one.
     pub(crate) fn corrected(&self, wrong: &str, right: &str) -> String {
         corrected(&self.arguments, wrong, right)
     }
 
-    /// Refuses a word that is none of the known ones, with the command that was probably meant.
     pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
         let failure = Failure::wrong_use(message);
         match closest(typed, known.iter().copied()) {
@@ -77,7 +73,7 @@ impl Call {
     pub(crate) fn did_you_mean(&self, wrong: &str, right: &str) -> String {
         let command = self.corrected(wrong, right);
         if command == self.corrected("", "") {
-            // the wrong word is only a part of one that was typed
+            // the wrong word is only a part of an argument
             return format!("did you mean {}", shell_word(right));
         }
         format!("did you mean {command}")
@@ -91,7 +87,7 @@ impl Call {
         format!("did you mean {}", corrected(&arguments, "", ""))
     }
 
-    /// The whole command with one more flag, which has to stand before a `--`.
+    /// The whole command with one more flag, in front of a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)
     }
@@ -111,7 +107,7 @@ fn with_flag(arguments: &[String], flag: &str) -> String {
     command
 }
 
-/// Puts another word in place of a wrong one and writes everything as a person can paste it into a shell.
+/// The command with one word replaced, ready to paste into a shell.
 pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> String {
     const LONGEST: usize = 200;
     let mut is_done = wrong.is_empty();
@@ -140,12 +136,12 @@ pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> Strin
     }
 }
 
-/// True for a letter that means only itself in a shell.
+/// True for a letter without a meaning of its own in a shell.
 pub(super) fn is_simple(letter: char) -> bool {
     letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii()
 }
 
-/// Puts a word in quotes if a shell would read it in another way.
+/// Puts a word in quotes if a shell needs them.
 pub(crate) fn shell_word(word: &str) -> String {
     if !word.is_empty() && word.chars().all(is_simple) {
         word.to_string()

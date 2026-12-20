@@ -1,4 +1,4 @@
-//! Mistakes on the command line, in words of our own.
+//! Mistakes on the command line, in our own words.
 
 use super::call::corrected;
 use crate::commands::Entry;

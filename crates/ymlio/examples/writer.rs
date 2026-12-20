@@ -1,12 +1,8 @@
-//! Writes files as the program does, for tests that kill it, start it several times or put links in its way.
-//!
-//! - `writer FOLDER LETTER` writes 20 files that hold only this letter, half of them in the folder `sub`
-//! - `writer FOLDER LETTER FILE` writes only this file
-//! - `writer --add FILE LINE` reads a file and writes it again with one line more
+//! Writes files like the program, for scripts that kill it or start it many times at once.
 
 use std::path::Path;
 use std::process::ExitCode;
-use ymlio::files::{Options, Outcome, Planned, Problems, change_file, write};
+use ymlio::files::{Options, Outcome, Planned, Problems, read_file, write, write_file};
 
 const SIZE: usize = 64 << 10;
 
@@ -19,6 +15,7 @@ fn main() -> ExitCode {
     };
     let result = match arguments.as_slice() {
         ["--add", file, line] => add(Path::new(file), line, &options),
+        // 20 files with only this letter, half of them in a folder
         [folder, letter] => {
             let name = |number| format!("{}part-{number:02}.yml", if number % 2 == 1 { "sub/" } else { "" });
             let planned = (0..20)
@@ -48,6 +45,14 @@ fn main() -> ExitCode {
     }
 }
 
+/// Adds a line, and tries again if another writer was faster.
 fn add(file: &Path, line: &str, options: &Options) -> Result<Outcome, Problems> {
-    change_file(file, options, |old| Ok([old, line.as_bytes(), b"\n"].concat()))
+    loop {
+        let old = read_file(file)?;
+        let new = [&old, line.as_bytes(), b"\n"].concat();
+        match write_file(file, new, Some(old), options) {
+            Err(Problems(problems)) if problems.iter().any(|problem| problem.code == "changed") => {}
+            result => return result,
+        }
+    }
 }

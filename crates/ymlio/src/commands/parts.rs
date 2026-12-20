@@ -1,4 +1,4 @@
-//! How a file is taken apart, for `split`, for `check` and for the way back, and the files that belong to a split.
+//! The flags of `split`, `check` and `combine --into`, and the files of a split.
 
 use super::option;
 use crate::command_line::{Call, completion, shell_word};
@@ -18,7 +18,7 @@ use std::io::ErrorKind;
 use std::path::Path as Folder;
 use ymlio_core::{File, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
 
-/// The flags that say how a file is taken apart.
+/// How a file is taken apart.
 pub(super) struct PartOptions {
     by: SplitBy,
     typed_by: Option<String>,
@@ -54,7 +54,7 @@ impl PartOptions {
             ))
     }
 
-    /// Reads the flags. A line behind the name of the file stands for `--at`.
+    /// `FILE:LINE` means the same as `--at`.
     pub(super) fn of(call: &Call, word: &str, named: &Named) -> Result<PartOptions> {
         let typed_by = call.value("by");
         let by = match typed_by.as_deref() {
@@ -66,19 +66,15 @@ impl PartOptions {
                 return Err(call.unknown_word(message, other, &["key", "document"]));
             }
         };
-        let at = match (call.value("at").filter(|at| !at.is_empty()), named.line) {
-            (Some(_), Some(_)) => {
+        let line = Wanted::line(word, named);
+        let at = match call.value("at").filter(|at| !at.is_empty()) {
+            Some(_) if line.is_some() => {
                 return Err(Failure::wrong_use(format!(
                     "{word} already names a place, so --at is too much"
                 )));
             }
-            (Some(at), None) => Some(Wanted::path(call, &at)?),
-            (None, Some((line, column))) => Some(Wanted::Line {
-                typed: word.to_string(),
-                line,
-                column,
-            }),
-            (None, None) => None,
+            Some(at) => Some(Wanted::path(call, &at)?),
+            None => line,
         };
         Ok(PartOptions {
             by,
@@ -104,7 +100,7 @@ impl PartOptions {
         }
     }
 
-    /// Calls a function with the options for the core.
+    /// Runs something with the options for the core, which borrow the function for imports.
     pub(super) fn with<Found>(
         &self,
         name: &str,
@@ -126,7 +122,6 @@ impl PartOptions {
         })
     }
 
-    /// The parts of a file, without writing anything.
     pub(super) fn plan(&self, call: &Call, source: &Source, tree: &Tree, only: &[String]) -> Result<Plan> {
         let place = self.place(call, source, tree)?;
         self.with(&source.name, place.as_ref(), only, |options| tree.plan_split(options))
@@ -142,7 +137,7 @@ impl PartOptions {
         self.with_flags(command, place)
     }
 
-    /// The command that writes all parts again.
+    /// The command that writes all parts anew.
     pub(super) fn way_there(&self, name: &str, folder: &str, place: Option<&Path>) -> String {
         let command = format!("ymlio split {} -o {} --force", as_word(name), shell_word(folder));
         self.with_flags(command, place)
@@ -167,7 +162,7 @@ impl PartOptions {
     }
 }
 
-/// A name that is never read as a flag.
+/// A name that starts with `-` is not read as a flag then.
 fn as_word(name: &str) -> String {
     shell_word(&if name.starts_with('-') {
         format!("./{name}")
@@ -176,7 +171,7 @@ fn as_word(name: &str) -> String {
     })
 }
 
-/// Reads a file that `__IMPORT` names, next to the file with the mark.
+/// Reads the file that `__IMPORT` names, its place counts from the folder of FILE.
 fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::result::Result<String, String> {
     let name = Folder::new(wanted);
     let shown = folder.display();
@@ -204,24 +199,24 @@ fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::resu
     String::from_utf8(content).map_err(|_| "it is not UTF-8 text".to_string())
 }
 
-/// The files of a folder that belong to a split.
+/// The files in the folder of a split.
 #[derive(Default)]
 pub(super) struct PartFiles {
-    /// The ones with an entry, and the new ones.
+    /// Parts with an entry, and new ones.
     pub(super) files: Vec<File>,
     pub(super) folders: Vec<String>,
     /// The names of the new files.
     pub(super) added: Vec<String>,
-    /// Files whose name is the one of a part in other letters, with the name of the part.
+    /// Files that differ from a part only in capital letters, with the name of the part.
     pub(super) twins: Vec<(String, String)>,
     /// Files without an entry that cannot be parts.
     left_out: Vec<String>,
-    /// The folder also holds the combined file, so other files in it are no parts.
+    /// The combined file is in the folder too, so other files there are no parts.
     is_mixed: bool,
 }
 
 impl PartFiles {
-    /// Reads the files of a plan, and all others in the folder that could be new parts.
+    /// Reads the parts, and all other files in the folder that could be new ones.
     pub(super) fn read(call: &Call, plan: &Plan, name: &str, folder: &str) -> Result<PartFiles> {
         let mut result = PartFiles::default();
         let mut known: HashMap<String, &str> = HashMap::new();
@@ -245,7 +240,7 @@ impl PartFiles {
                 continue;
             }
             if let Some(part) = known.get(&folded(&other.name)) {
-                // some systems take both names for one file
+                // on some systems both names are the same file
                 if *part != other.name && !is_same_file(&other.place, joined(folder, part)) {
                     result.twins.push((other.place, joined(folder, part)));
                 }
@@ -303,7 +298,7 @@ pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
     }
 }
 
-/// Makes sure that a folder with parts is there, and complete if it may be repaired.
+/// Checks that the folder is there, and repairs it after a stopped run.
 pub(super) fn open_folder(call: &Call, folder: &str, only_reads: bool) -> Result<()> {
     let place = Folder::new(folder);
     if place.is_file() {
@@ -324,7 +319,6 @@ pub(super) fn open_folder(call: &Call, folder: &str, only_reads: bool) -> Result
         note_stopped_in(folder);
         return Ok(());
     }
-    // another run writes there right now, or one was stopped in the middle
     settle_folder(folder)
 }
 

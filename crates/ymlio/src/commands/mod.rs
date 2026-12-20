@@ -1,4 +1,4 @@
-//! All commands. Each one has a file with its flags, its help and its work, and one line in the list below.
+//! The list of all commands. Each one has a file of its own.
 
 mod changes;
 mod check;
@@ -26,21 +26,28 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Result};
 use clap::{Arg, ArgAction, Command, ValueHint};
 
-/// A command with its help.
 pub(crate) struct Entry {
     pub(crate) name: &'static str,
     /// Where the first page shows it, `None` for a hidden command.
     pub(crate) group: Option<Group>,
-    /// What the first page says about it.
+    /// Its line on the first page.
     pub(crate) line: &'static str,
     /// The first line of its help.
     pub(crate) summary: &'static str,
     pub(crate) text: &'static str,
-    /// The words behind its name, one line for each form.
+    /// What follows its name, one line for each form.
     pub(crate) usage: &'static str,
     pub(crate) examples: &'static str,
     pub(crate) define: fn(Command) -> Command,
     pub(crate) run: fn(&Call) -> Result<Answer>,
+}
+
+impl Entry {
+    /// Such as `ymlio get FILE PATH [OPTIONS]`.
+    pub(crate) fn usage_lines(&self) -> Vec<String> {
+        let line = |words| format!("ymlio {} {words}", self.name).trim_end().to_string();
+        self.usage.split('\n').map(line).collect()
+    }
 }
 
 /// The parts of the first page.
@@ -85,6 +92,10 @@ pub(crate) const ALL: &[Entry] = &[
     docs::ENTRY,
 ];
 
+pub(crate) fn find(name: &str) -> Option<&'static Entry> {
+    ALL.iter().find(|entry| entry.name == name)
+}
+
 fn file_word(name: &'static str, shown: &'static str, help: &'static str) -> Arg {
     Arg::new(name)
         .value_name(shown)
@@ -127,7 +138,6 @@ fn json_format(help: &'static str) -> Arg {
     option("format", "text|json", help)
 }
 
-/// True for `--format json`.
 fn wants_json(call: &Call) -> Result<bool> {
     match call.value("format").as_deref() {
         None | Some("text") => Ok(false),
