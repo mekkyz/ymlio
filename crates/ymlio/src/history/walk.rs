@@ -204,8 +204,9 @@ impl Strand {
             Choice::Only(paths) => {
                 let mut parts: Vec<_> = fresh.filter(|path| self.around_lost.contains(path)).collect();
                 if !parts.is_empty() {
-                    let lost: Vec<_> = paths.keys().filter(|path| !new.has(**path)).collect();
-                    parts.retain(|part| lost.iter().any(|path| names.contains(*part, **path)));
+                    let lost = paths.keys().filter(|path| !new.has(**path));
+                    let around: HashSet<_> = lost.flat_map(|path| names.upwards(*path)).collect();
+                    parts.retain(|part| around.contains(part));
                 }
                 parts
             }
