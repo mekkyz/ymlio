@@ -201,7 +201,7 @@ fn is_plain_piece(piece: &str) -> bool {
     }
     let is_digit = |sign: char| sign.is_ascii_digit();
     if !piece.contains(char::is_numeric) {
-        return has_long_parts(piece);
+        return reads_like_a_name(piece);
     }
     let unit = piece.trim_start_matches(is_digit);
     let is_amount = UNITS.contains(&unit) && piece.len() - unit.len() <= 5;
@@ -211,21 +211,44 @@ fn is_plain_piece(piece: &str) -> bool {
     piece.len() <= 3 || is_amount || is_name && piece.len() <= 6 || is_version(piece)
 }
 
-/// True for `scheduler` and `maxReplicaCount`. A key in base64 changes between small and large letters all the time.
-fn has_long_parts(word: &str) -> bool {
+/// True for `scheduler`, `maxReplicaCount` and `OpenSSL`. Random letters change between small and large ones all the time, or many without a
+/// vowel stand in a row.
+fn reads_like_a_name(word: &str) -> bool {
     const LONGEST: usize = 24;
-    let (mut parts, mut longest, mut length) = (1, 0, 0);
-    let mut was_small = false;
-    for letter in word.chars() {
-        if was_small && letter.is_uppercase() {
-            parts += 1;
-            length = 0;
-        }
-        length += 1;
-        longest = longest.max(length);
-        was_small = letter.is_lowercase();
+    let length = |part: &str| part.chars().count();
+    let parts = parts_of_name(word);
+    if parts.iter().any(|part| length(part) > LONGEST) {
+        return false;
     }
-    longest <= LONGEST && (parts < 4 || word.chars().count() >= parts * 4)
+    let is_vowel = |letter: char| !letter.is_ascii_alphabetic() || "aeiouyAEIOUY".contains(letter);
+    let in_a_row = word.split(is_vowel).map(str::len).max().unwrap_or(0);
+    let is_short = |part: &&&str| length(part) < 3 || part.trim_end_matches('s').chars().all(char::is_uppercase);
+    let has_long_parts = parts.iter().filter(is_short).count() < 2 && length(word) >= parts.len() * 3;
+    length(word) < 7 || in_a_row < 6 && (parts.len() == 1 || has_long_parts)
+}
+
+/// `maxReplicaCount` as `max`, `Replica` and `Count`, and `HTTPServer` as `HTTP` and `Server`.
+fn parts_of_name(word: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = word;
+    while !rest.is_empty() {
+        let small = rest.trim_start_matches(char::is_uppercase);
+        let next = small.trim_start_matches(|letter: char| !letter.is_uppercase());
+        let (large, count) = (rest.len() - small.len(), small.len() - next.len());
+        let last = slice(rest, 0, large).chars().next_back().map_or(0, char::len_utf8);
+        let length = match count {
+            0 => large,
+            // as in `podIPs`
+            1 if large > last && small.starts_with('s') => large + 1,
+            // the last large letter starts the next part
+            _ if large > last => large - last,
+            _ => large + count,
+        };
+        let (part, behind) = rest.split_at(length);
+        parts.push(part);
+        rest = behind;
+    }
+    parts
 }
 
 /// True for `v4`, `v4.6.2`, `1.27.0` and `v1beta1`.
@@ -408,6 +431,8 @@ mod tests {
             "# nicht löschen, das braucht der Drucker",
             "# DEPRECATED",
             "# For the web server:",
+            "# OpenSSL and PostgreSQL need runAsNonRoot, clusterIPs and maxReplicaCount",
+            "# the healthcheck of the MySQL server on GitHub, iOS and macOS",
         ] {
             assert_eq!(shown(line).as_deref(), Some(line));
         }
@@ -423,6 +448,9 @@ mod tests {
             ),
             ("# the id is dGhpc2lzYXNlY3JldA there", "# the id is ... there"),
             ("# the id is aGVsbGhkIHdvcmxkIG there", "# the id is ... there"),
+            ("# the login is ltErcKSYh for all", "# the login is ... for all"),
+            ("# the id is KHLXMhfZUQTXngPVLJOf there", "# the id is ... there"),
+            ("# the id is mtbwjwrlblmo there", "# the id is ... there"),
             ("# ask ada@example.org before a change", "# ask ... before a change"),
             ("# see https://ada:swordfish@example.org for it", "# see ... for it"),
         ] {
