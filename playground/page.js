@@ -254,7 +254,8 @@ const showWhole = (answer) => {
   byId("changes").replaceChildren(...(change?.summary.split(/(?=, )/) ?? []).map((words) => create("span", {}, words)));
   byId("traps").hidden = !findings.length && !remark;
   byId("traps").textContent = findings.length ? plural(findings.length, "trap") : "template";
-  byId("command").firstChild.textContent = change ? view.back : view.apart;
+  const commands = [view.apart, ...(change ? [view.back] : [])];
+  byId("command").firstElementChild.replaceChildren(...commands.map((words) => create("button", { type: "button", title: "Copy" }, words ?? "")));
 };
 
 /** Goes to the next place after the cursor, and from the last one to the first. */
