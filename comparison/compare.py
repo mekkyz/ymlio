@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash and /usr/bin/time.
+"""Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
 
 compare.py                      a part of the files, a few minutes
 compare.py --complete           all files, up to an hour
@@ -116,7 +116,8 @@ def unpack(name):
 
 if sys.version_info[:2] != (3, 12) or (platform.system(), platform.machine()) != ("Linux", "x86_64"):
     this = f"Python {platform.python_version()} on {platform.system()} {platform.machine()}"
-    sys.exit(f"needs Python 3.12 on Linux x86_64, this is {this}. Try: python3.12 {shlex.join(sys.argv)}")
+    start = shlex.join(sys.argv)
+    sys.exit(f"needs Python 3.12 on Linux x86_64, this is {this}. Try: python3.12 {start}, or: uv run --no-project --python 3.12 {start}")
 
 sys.path.insert(0, str(unpack("PyYAML")))
 import yaml  # noqa: E402
@@ -125,6 +126,10 @@ PYTHON_PROGRAMS = {
     "python-yq": (["python-yq", "PyYAML", "tomlkit", "xmltodict", "argcomplete"], "from yq import cli; cli()"),
     "ruamel_set.py": (["ruamel.yaml"], f"import runpy; runpy.run_path({str(HERE / 'ruamel_set.py')!r}, run_name='__main__')"),
 }
+
+
+def missing_programs():
+    return [name for name in ("bash", TIME, *USUAL_PROGRAMS) if not shutil.which(name, path=USUAL_PLACES)]
 
 
 def install():
@@ -149,7 +154,7 @@ def install_counters():
     shutil.rmtree(counters, ignore_errors=True)
     counters.mkdir(parents=True)
     own = {program.name: program for program in (OUTPUT / "programs").iterdir()}
-    for name, program in {**{name: shutil.which(name, path="/usr/bin:/bin") for name in USUAL_PROGRAMS}, **own}.items():
+    for name, program in {**{name: shutil.which(name, path=USUAL_PLACES) for name in USUAL_PROGRAMS}, **own}.items():
         note = "" if name == "jq" else f'echo {name} >> "$STARTED"\n'
         (counters / name).write_text(f'#!/bin/sh\n{note}exec {shlex.quote(str(program))} "$@"\n')
         (counters / name).chmod(0o755)
@@ -696,6 +701,8 @@ ALL_RESTART = {
 }
 # all programs of Linux that the commands use
 USUAL_PROGRAMS = ("cat", "csplit", "cut", "diff", "grep", "mv", "patch", "printf", "sed", "sort", "xargs")
+TIME = "/usr/bin/time"  # bash has a time of its own that shows no memory
+USUAL_PLACES = "/usr/bin:/bin"
 
 
 # ---- running ----
@@ -724,7 +731,7 @@ def shown(command, new=""):
 
 def run(command, folder, new="", limit=60, watcher=(), counted=False):
     programs, started = OUTPUT / ("counters" if counted else "programs"), pathlib.Path(folder, "started")
-    environment = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(folder), "TMPDIR": str(folder), "LC_ALL": "C.UTF-8"}
+    environment = {"PATH": f"{programs}:{USUAL_PLACES}", "HOME": str(folder), "TMPDIR": str(folder), "LC_ALL": "C.UTF-8"}
     environment |= {CHOSEN: new, "STARTED": str(started)}
     file, written = pathlib.Path(folder, FILE), pathlib.Path(folder, "new.yml")
     piped = isinstance(command, Piped)
@@ -997,7 +1004,7 @@ def measure(case, repeats, limit):
                     and max(found["change", tool]["seconds"], default=0) > LONG
                 ):
                     continue
-                watcher = ["/usr/bin/time", "-q", "-f", "%M", "-o", str(note)] if with_memory else []
+                watcher = [TIME, "-q", "-f", "%M", "-o", str(note)] if with_memory else []
                 file.write_bytes(case.data)
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 outcome = run(commands[task, tool], folder, case.new, limit, watcher)
@@ -1378,6 +1385,8 @@ def main():
         return write_page(json.loads(options.write_page.read_text()))
     if options.choose:
         return choose(options.seed)
+    if missing := missing_programs():
+        sys.exit(f"needs programs that are not installed: {', '.join(missing)}")
 
     if used_by_others() > QUIET:
         print("This computer is busy with other work, so this run will probably give no times.", flush=True)

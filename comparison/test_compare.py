@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import compare
@@ -445,6 +446,28 @@ class Times(StandIns):
             for process in busy:
                 process.kill()
                 process.wait()
+
+
+class Start(unittest.TestCase):
+    """What the script says before it does anything."""
+
+    def test_missing_programs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in {"bash", *compare.USUAL_PROGRAMS} - {"patch", "csplit"}:
+                pathlib.Path(folder, name).symlink_to("/bin/true")
+            with mock.patch.multiple(compare, USUAL_PLACES=folder, TIME=f"{folder}/time", install=self.fail):
+                with mock.patch.object(sys, "argv", ["compare.py"]), self.assertRaises(SystemExit) as stop:
+                    compare.main()
+            self.assertEqual(stop.exception.code, f"needs programs that are not installed: {folder}/time, csplit, patch")
+        self.assertEqual(compare.missing_programs(), [])
+
+    def test_another_python(self):
+        script = str(compare.HERE / "compare.py")
+        start = "import runpy, sys; sys.version_info = (3, 11, 0); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        words = [sys.executable, "-I", "-c", start, script, "--complete"]
+        found = subprocess.run(words, capture_output=True, text=True, timeout=20)
+        self.assertEqual(found.returncode, 1)
+        self.assertIn(f"uv run --no-project --python 3.12 {script} --complete", found.stderr)
 
 
 class Ruamel(unittest.TestCase):

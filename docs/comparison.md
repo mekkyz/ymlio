@@ -354,7 +354,8 @@ This comparison is made by the project of ymlio. If a tool is not used well here
 
 ## Run it again
 
-You need Linux on x86_64 and Python 3.12. The tools and the files are downloaded into `target/comparison`.
+You need Linux on x86_64, Python 3.12, and the programs patch and time (`apt install patch time`). The tools and the files are
+downloaded into `target/comparison`.
 
 <!-- not run: downloads all tools and takes a while -->
 ```sh
@@ -365,3 +366,5 @@ python3.12 comparison/compare.py --write-page target/comparison/results.json
 
 The last line writes the numbers into this page. `--choose --seed TEXT` picks other files and values from the same repositories.
 `target/comparison/results.json` has the command and the result for every file.
+
+Without `python3.12`, [uv](https://docs.astral.sh/uv/) can get it: `uv run --no-project --python 3.12 comparison/compare.py`.
