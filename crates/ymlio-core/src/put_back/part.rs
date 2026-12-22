@@ -471,6 +471,10 @@ impl ChangedPart<'_, '_> {
     fn whole_edits(&self, places: &Places, mut value: String, way: usize) -> Result<Vec<Edit>> {
         let pieces = &self.cut.ok_or_else(no_way)?.pieces;
         let head = pieces.list.get(..pieces.head).unwrap_or_default();
+        // the comments behind an empty value go with it
+        let start = places.start(self.old);
+        let count = head.partition_point(|piece| (piece.source.start as usize) < start);
+        let head = head.get(..count).unwrap_or_default();
         let mut edits = Vec::new();
         let new_lines: Vec<_> = lines(&value).map(without_break).collect();
         let is_kept = head.len() <= new_lines.len()
