@@ -360,7 +360,9 @@ fn pair_up(
         }
     }
     let (new_left, old_left) = pairs.left();
-    if new_left.len().saturating_mul(old_left.len()) <= MOST_COMPARED {
+    // the only one left at the same place needs no comparison, which takes long for deep lists
+    let is_certain = new_left.len() == 1 && new_left == old_left;
+    if !is_certain && new_left.len().saturating_mul(old_left.len()) <= MOST_COMPARED {
         let mut scores = Vec::new();
         for number in &new_left {
             for before in &old_left {
