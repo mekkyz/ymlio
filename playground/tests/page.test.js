@@ -42,6 +42,7 @@ const untilValue = (tab, editor, expected) => until(tab, () => value(tab, editor
 const names = (tab) => all(tab, "#whole .name span");
 const listed = (tab) => all(tab, "#names option");
 const untilPart = (tab, expected) => untilText(tab, "#path > :last-child > b", expected);
+const commands = (tab) => all(tab, "#command button");
 /** The numbers of the lines with a mark, first of the file and then of the part. */
 const changed = async (tab) => [await all(tab, "#whole .number.changed"), await all(tab, "#part .number.changed")].map((lines) => lines.join(" "));
 const band = async (tab) => {
@@ -156,11 +157,28 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await tab.keyboard.press("Backspace");
     await untilText(tab, "#changes", "1 line changed, 2 added, 3 removed, 30 stay exactly as they are");
     assert.equal(await band(tab), "27-30");
-    // the old lines stand at the line that has taken their place
+    // the old lines stand beside the line that has taken their place
     for (let i = 0; i < 4; i++) await tab.click("#changes");
     assert.deepEqual(await all(tab, "#whole .number.gone"), ["29"]);
     assert.equal(await text(tab, "#whole .note"), "environment: POSTGRES_USER: shop POSTGRES_PASSWORD: shop");
+    assert.deepEqual(await covered(tab), []);
+    // a click into the other text takes them away
+    await tab.click("#part textarea");
+    assert.equal(await isHidden(tab, "#whole .note"), true);
   });
+
+  page("old lines stand above their place where nothing fits beside them", async (tab) => {
+    await mark(tab, "part", "volumes:\n  - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro\n");
+    await tab.keyboard.press("Backspace");
+    await untilText(tab, "#changes", /^1 line changed, 2 removed/);
+    for (let i = 0; i < 2; i++) await tab.click("#changes");
+    const edges = await tab.evaluate(() => {
+      const [note, line] = [".note", ".line.gone"].map((name) => document.querySelector(`#whole ${name}`).getBoundingClientRect());
+      return [Math.round(note.bottom), Math.round(line.top)];
+    });
+    assert.equal(edges[0], edges[1]);
+    assert.match(await text(tab, "#whole .note"), /^volumes: - \.\/nginx/);
+  }, { width: 390, height: 844, isPhone: true });
 
   page("each line of the file opens its part", async (tab) => {
     await clickLine(tab, 17);
@@ -378,6 +396,23 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'",
     );
     assert.ok(page.indexOf("Content-Security-Policy") < page.search(/<(script|link|style)/));
+  });
+
+  page("the page answers while a file with one long line is read", async (tab) => {
+    await tab.evaluate(() => {
+      window.longest = 0;
+      let last = performance.now();
+      setInterval(() => {
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+      }, 10);
+    });
+    await drop(tab, [["line.yml", `a: [${"no,".repeat(20_000)}1]\n`]]);
+    await until(tab, async () => (await commands(tab))[0], /line\.yml/);
+    assert.equal(await text(tab, "#traps"), "20,000 traps");
+    const longest = await tab.evaluate(() => longest);
+    assert.ok(longest < 3000, `the page did not answer for ${longest} ms`);
   });
 
   page("a large file stays quick, and only the lines on the screen are drawn", async (tab) => {
@@ -649,6 +684,14 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     }
   });
 });
+
+/** The lines of the file that the note lies on. */
+const covered = (tab) =>
+  tab.evaluate(() => {
+    const note = document.querySelector("#whole .note").getBoundingClientRect();
+    const lies = (one) => one.bottom > note.top + 1 && one.top < note.bottom - 1 && one.right > note.left && one.left < note.right;
+    return [...document.querySelectorAll("#whole .line > *, #whole .name span")].filter((one) => lies(one.getBoundingClientRect())).map((one) => one.textContent);
+  });
 
 /** What does not fit into the width of the screen, or lies on something else in its row. */
 const outside = (tab) =>
