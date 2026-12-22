@@ -1,0 +1,1175 @@
+use super::*;
+use crate::parse;
+
+fn set_with(text: &str, path: &str, value: &str, options: SetOptions) -> Result<Changed> {
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree)?;
+    editor.set(0, &path.parse()?, value, options)?;
+    editor.finish()
+}
+
+fn set(text: &str, path: &str, value: &str, read_as: ReadAs) -> String {
+    let options = SetOptions {
+        read_as,
+        creates_path: false,
+    };
+    set_with(text, path, value, options).map_or_else(|problem| problem.to_string(), |changed| changed.text)
+}
+
+#[test]
+fn values_are_changed_and_nothing_else() {
+    for (name, text, path, value, expected) in [
+        (
+            "number",
+            "a: 1\nb:   2 # two\nc: 3\n",
+            "b",
+            "22",
+            "a: 1\nb:   22 # two\nc: 3\n",
+        ),
+        (
+            "deep",
+            "a:\n  - x: 1\n    y: 2\n",
+            "a[0].y",
+            "3",
+            "a:\n  - x: 1\n    y: 3\n",
+        ),
+        ("keeps single quotes", "a: 'x' # c\n", "a", "it's", "a: 'it''s' # c\n"),
+        ("keeps double quotes", "a: \"x\"\n", "a", "y z", "a: \"y z\"\n"),
+        ("empty value", "a: # c\nb: 1\n", "a", "5", "a: 5 # c\nb: 1\n"),
+        ("lines at the end", "a: 1", "a", "|\n  x\n", "a: |\n  x\n"),
+        (
+            "a file with a byte order mark",
+            "a: &x 1\n",
+            "a",
+            "\u{FEFF}b: 2\n",
+            "a: &x\n  b: 2\n",
+        ),
+        (
+            "lines that end without a break",
+            "a: 1\nb: 2\n",
+            "a",
+            "|\n  x",
+            "a: |-\n  x\nb: 2\n",
+        ),
+        (
+            "kept lines before blank lines",
+            "a: 1\n\n\nb: 2\n",
+            "a",
+            "|+\n  x\n",
+            "a: |\n  x\n\n\nb: 2\n",
+        ),
+        (
+            "two kept lines before blank lines",
+            "a: 1\n\n\nb: 2\n",
+            "a",
+            "|+\n  x\n\n",
+            "a: \"x\\n\\n\"\n\n\nb: 2\n",
+        ),
+        (
+            "kept lines before a key",
+            "a: 1\nb: 2\n",
+            "a",
+            "|+\n  x\n\n\n",
+            "a: |+\n  x\n\n\nb: 2\n",
+        ),
+        (
+            "text with a comma inside braces",
+            "a: {b: 1}\n",
+            "a.b",
+            "x, y",
+            "a: {b: \"x, y\"}\n",
+        ),
+        (
+            "lines inside braces",
+            "a: {b: 1}\n",
+            "a.b",
+            "|\n  x\n",
+            "a: {b: \"x\\n\"}\n",
+        ),
+        (
+            "map inside braces",
+            "a: {b: 1}\n",
+            "a.b",
+            "x: 1\ny:\n- 2\n",
+            "a: {b: {x: 1, y: [2]}}\n",
+        ),
+        ("anchor stays", "a: &x 1\nb: *x\n", "a", "2", "a: &x 2\nb: *x\n"),
+        ("in place of an alias", "a: &x 1\nb: *x\n", "b", "2", "a: &x 1\nb: 2\n"),
+        ("an alias", "a: &x 1\nb: 2\n", "b", "*x", "a: &x 1\nb: *x\n"),
+        (
+            "windows line endings",
+            "a: 1\r\nb: 2\r\n",
+            "a",
+            "x: 1\ny: 2\n",
+            "a:\r\n  x: 1\r\n  y: 2\r\nb: 2\r\n",
+        ),
+        ("no line break at the end", "a: 1\nb: 2", "b", "3", "a: 1\nb: 3"),
+        ("whole document", "# c\na: 1\n# d\n", "", "[1]", "# c\n[1]\n# d\n"),
+        (
+            "big number",
+            "a: 1\n",
+            "a",
+            "12345678901234567890123",
+            "a: 12345678901234567890123\n",
+        ),
+        ("key with a dot", "a.b:\n  c: 1\n", "\"a.b\".c", "2", "a.b:\n  c: 2\n"),
+        ("json pointer", "a/b:\n  - 1\n", "/a~1b/0", "2", "a/b:\n  - 2\n"),
+        (
+            "missing key",
+            "a: 1\n",
+            "a.b",
+            "1",
+            "line 1, column 4: there is nothing at a.b: this is a single value, not a map",
+        ),
+        ("nothing", "a: 1\n", "a", " ", "the new value is empty"),
+        (
+            "only a comment",
+            "a: 1\n",
+            "a",
+            "# c",
+            "the new value is only a comment",
+        ),
+        (
+            "through an alias",
+            "a: &a\n  x: 1\nb: *a\n",
+            "b.x",
+            "2",
+            "line 3, column 4: b.x comes from the alias on line 3, change it at the anchor &a on line 1",
+        ),
+        (
+            "comment inside braces",
+            "a: {b: 1}\n",
+            "a.b",
+            "2 # c",
+            "a.b cannot be set: a comment cannot be written around a value inside { } or [ ]",
+        ),
+        (
+            "comment in a new entry of a JSON file",
+            "{\"a\": 1}\n",
+            "b",
+            "2 # c",
+            "b cannot be added: a comment cannot be written around a value inside { } or [ ]",
+        ),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{name}");
+    }
+    for (text, path, value, expected) in [
+        ("a:\n  x: &x 1\nb: *x\n", "a", "2", "line 3 uses the anchor &x"),
+        (
+            "a: &x\n  b: &x 1\nc: *x\n",
+            "a",
+            "2",
+            "the alias *x would get another value",
+        ),
+        (
+            "a:\n  b: &x 1\nc: *x\n",
+            "a",
+            "{b: &x 2}",
+            "the alias *x would get another value",
+        ),
+        (
+            "a: 1\nb: &x 2\nc:\n  d: 3\ne: *x\n",
+            "c.d",
+            "&x 4",
+            "the alias *x would get another value",
+        ),
+        ("a: 1\n", "a", "*x", "*x"),
+        ("a: 1\n", "a", "1\n---\n2", "more than one document"),
+        ("a: 1\n", "a", "x: y: z", "the new value: "),
+    ] {
+        let found = set(text, path, value, ReadAs::Yaml);
+        assert!(
+            found.contains(expected) && found != text,
+            "{text:?} {path} {value:?}: {found}"
+        );
+    }
+}
+
+#[test]
+fn a_text_stays_a_text() {
+    use ReadAs::{LikeBefore, Text, Yaml};
+    for (text, value, read_as, expected, note) in [
+        (
+            "a: \"3.9\"\n",
+            "3.10",
+            LikeBefore,
+            "a: \"3.10\"\n",
+            "the old value is a text, so 3.10 is written as a text too",
+        ),
+        (
+            "a: 1.2.0\n",
+            "1.10",
+            LikeBefore,
+            "a: \"1.10\"\n",
+            "the old value is a text, so 1.10 is written as a text too",
+        ),
+        ("a: 1.2.0 # c\n", "1.3.0", LikeBefore, "a: 1.3.0 # c\n", ""),
+        (
+            "a: text\n",
+            "no",
+            LikeBefore,
+            "a: \"no\"\n",
+            "the old value is a text, so no is written as a text too",
+        ),
+        (
+            "a: 'x'\n",
+            "on",
+            LikeBefore,
+            "a: 'on'\n",
+            "the old value is a text, so on is written as a text too",
+        ),
+        ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+        // for programs with YAML 1.1 these characters are line breaks
+        ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
+        ("a: !b x\n", "1\u{2028}2", LikeBefore, "a: !b \"1\\u20282\"\n", ""),
+        // PyYAML refuses these characters without an escape and the tab without quotes
+        ("a: 'x'\n", "1\u{7f}2", LikeBefore, "a: \"1\\x7F2\"\n", ""),
+        ("a: 'x'\n", "1\u{ffff}2", Text, "a: \"1\\uFFFF2\"\n", ""),
+        ("a: x\n", "1\t2", LikeBefore, "a: \"1\\t2\"\n", ""),
+        ("a: !b x\n", "1\t2", LikeBefore, "a: !b \"1\\t2\"\n", ""),
+        (
+            "a: text\n",
+            "null",
+            LikeBefore,
+            "a: \"null\"\n",
+            "the old value is a text, so null is written as a text too",
+        ),
+        (
+            "a: text\n",
+            "12:30",
+            LikeBefore,
+            "a: \"12:30\"\n",
+            "the old value is a text, so 12:30 is written as a text too",
+        ),
+        ("a: 80:80\n", "8080:80", LikeBefore, "a: 8080:80\n", ""),
+        ("a: text\n", "192.168.1.1", LikeBefore, "a: 192.168.1.1\n", ""),
+        (
+            "a: text\n",
+            "[a, b]",
+            LikeBefore,
+            "a: \"[a, b]\"\n",
+            "the old value is a text, so [a, b] is written as a text too",
+        ),
+        ("a: text\n", "\"8080\"", LikeBefore, "a: \"8080\"\n", ""),
+        ("a: x\r\n", "'b\n\n  c'", LikeBefore, "a: 'b\r\n\r\n    c'\r\n", ""),
+        ("a: text\n", "a, b #c", LikeBefore, "a: \"a, b #c\"\n", ""),
+        ("a: text\nb: 1\n", "x\ny", LikeBefore, "a: |-\n  x\n  y\nb: 1\n", ""),
+        (
+            "a: \"text\"\nb: 1\n",
+            "x\ny\n",
+            LikeBefore,
+            "a: \"x\\ny\\n\"\nb: 1\n",
+            "",
+        ),
+        (
+            "a: |\n  x\n  y\nb: 1\n",
+            "5",
+            LikeBefore,
+            "a: \"5\"\nb: 1\n",
+            "the old value is a text, so 5 is written as a text too",
+        ),
+        (
+            "a: &x !!str 5\n",
+            "7",
+            LikeBefore,
+            "a: &x !!str 7\n",
+            "the old value is a text, so 7 is written as a text too",
+        ),
+        ("a: !Sub \"${x}\"\n", "${y}", LikeBefore, "a: !Sub \"${y}\"\n", ""),
+        ("a: !Ref One\n", "Two", LikeBefore, "a: !Ref Two\n", ""),
+        ("a: !Ref One\n", "!Ref Two", LikeBefore, "a: !Ref Two\n", ""),
+        ("a: &x !Ref One\n", "!Ref Two", LikeBefore, "a: &x !Ref Two\n", ""),
+        (
+            "a: !Sub \"${x}\"\n",
+            "!GetAtt x.Arn",
+            LikeBefore,
+            "a: !GetAtt x.Arn\n",
+            "the value was of the type !Sub and is now of the type !GetAtt",
+        ),
+        ("a: !Ref One\n", "!Join [a, [b]]", LikeBefore, "a: !Join [a, [b]]\n", ""),
+        ("a: !Ref One\n", "!Ref Two", Text, "a: !Ref \"!Ref Two\"\n", ""),
+        (
+            "a: !expr x\n",
+            "!y",
+            LikeBefore,
+            "a: !expr \"!y\"\n",
+            "the old value is a text, so !y is written as a text too",
+        ),
+        (
+            "a: One\n",
+            "!Ref Two",
+            LikeBefore,
+            "a: \"!Ref Two\"\n",
+            "the old value is a text, so !Ref Two is written as a text too",
+        ),
+        ("a: 8080\n", "9090", LikeBefore, "a: 9090\n", ""),
+        (
+            "a: 3.9\n",
+            "3.10",
+            LikeBefore,
+            "a: 3.10\n",
+            "3.10 is read as the number 3.1",
+        ),
+        (
+            "a: 1\n",
+            "x",
+            LikeBefore,
+            "a: x\n",
+            "the value was a number and is now a text",
+        ),
+        ("a: true\n", "false", LikeBefore, "a: false\n", ""),
+        (
+            "a: yes\n",
+            "no",
+            LikeBefore,
+            "a: no\n",
+            "programs with YAML 1.1 read no as true or false, others as a text",
+        ),
+        (
+            "a: 'yes'\n",
+            "no",
+            LikeBefore,
+            "a: 'no'\n",
+            "the old value is a text, so no is written as a text too",
+        ),
+        (
+            "a: 12:30\n",
+            "13:45",
+            LikeBefore,
+            "a: 13:45\n",
+            "programs with YAML 1.1 read 13:45 as a number, others as a text",
+        ),
+        (
+            "a: 5\n",
+            "010",
+            LikeBefore,
+            "a: 010\n",
+            "programs with YAML 1.1 read 010 as an octal number",
+        ),
+        ("a:\n", "5", LikeBefore, "a: 5\n", ""),
+        ("a: [1]\n", "[2, 3]", LikeBefore, "a: [2, 3]\n", ""),
+        ("a: 5\n", "6", Text, "a: \"6\"\n", ""),
+        (
+            "a: 1\n",
+            "abc #123",
+            LikeBefore,
+            "a: abc #123\n",
+            "#123 is read as a comment",
+        ),
+        ("a: x\n", "abc #123", Yaml, "a: abc #123\n", "#123 is read as a comment"),
+        (
+            "a: 1\n",
+            "'abc' # why",
+            LikeBefore,
+            "a: 'abc' # why\n",
+            "the value was a number and is now a text",
+        ),
+        ("a: [1]\n", "[2, 3] # why", LikeBefore, "a: [2, 3] # why\n", ""),
+        (
+            "a: 1\n",
+            "2 # why\n# and more",
+            LikeBefore,
+            "a: 2 # why\n  # and more\n",
+            "",
+        ),
+        ("a: 1\n", "abc #123", Text, "a: \"abc #123\"\n", ""),
+        ("a: x\n", "\"y\"", Text, "a: \"\\\"y\\\"\"\n", ""),
+        ("a: x\n", "", Text, "a: \"\"\n", ""),
+        ("a: \"x\"\n", "[a, b]", Yaml, "a: [a, b]\n", ""),
+        (
+            "a: \"3.9\"\n",
+            "5",
+            Yaml,
+            "a: 5\n",
+            "the value was a text and is now a number",
+        ),
+    ] {
+        let options = SetOptions {
+            read_as,
+            creates_path: false,
+        };
+        let changed = set_with(text, "a", value, options).unwrap_or_else(|problem| panic!("{value}: {problem}"));
+        let notes: Vec<_> = changed.notes.iter().map(|note| note.message.as_str()).collect();
+        assert_eq!(
+            (changed.text.as_str(), notes.join("|").as_str()),
+            (expected, note),
+            "{text:?} gets {value:?}"
+        );
+    }
+    let changed = set_with("a: &x 1\nb: *x\n", "a", "2", SetOptions::default()).unwrap();
+    assert_eq!(
+        changed.notes[0].to_string(),
+        "line 2, column 4: the alias *x gets the new value too"
+    );
+    assert_eq!(
+        set("a: &x '1'\nb: *x\n", "b", "2", ReadAs::LikeBefore),
+        "a: &x '1'\nb: \"2\"\n"
+    );
+    assert_eq!(
+        set("a: {b: text}\n", "a.b", "x\ny", ReadAs::LikeBefore),
+        "a: {b: \"x\\ny\"}\n"
+    );
+}
+
+#[test]
+fn new_entries_stand_like_the_others() {
+    for (name, text, path, value, creates_path, expected) in [
+        ("key at the end", "a: 1\nb: 2\n", "c", "3", false, "a: 1\nb: 2\nc: 3\n"),
+        (
+            "same indentation",
+            "a:\n    b: 1\nc: 2\n",
+            "a.d",
+            "3",
+            false,
+            "a:\n    b: 1\n    d: 3\nc: 2\n",
+        ),
+        (
+            "key after a deep value",
+            "a:\n  b:\n    - c: 1\n      d: 2\ne: 3\n",
+            "a.f",
+            "4",
+            false,
+            "a:\n  b:\n    - c: 1\n      d: 2\n  f: 4\ne: 3\n",
+        ),
+        (
+            "key on the line of a dash",
+            "- a: 1\n- b: 2\n",
+            "[0].c",
+            "3",
+            false,
+            "- a: 1\n  c: 3\n- b: 2\n",
+        ),
+        ("quoted key", "a: 1\n", "\"on\"", "x", false, "a: 1\n\"on\": x\n"),
+        (
+            "key with a dot",
+            "a.yml: 1\n",
+            "\"b.yml\"",
+            "2",
+            false,
+            "a.yml: 1\nb.yml: 2\n",
+        ),
+        (
+            "map",
+            "a: 1\nb: 2\n",
+            "c",
+            "d: 3\ne:\n- 4\n",
+            false,
+            "a: 1\nb: 2\nc:\n  d: 3\n  e:\n  - 4\n",
+        ),
+        (
+            "lines",
+            "a: 1\nb: 2\n",
+            "c",
+            "|\n x\n y\n",
+            false,
+            "a: 1\nb: 2\nc: |\n x\n y\n",
+        ),
+        (
+            "comment beside the last value",
+            "a: 1 # one\n",
+            "b",
+            "2",
+            false,
+            "a: 1 # one\nb: 2\n",
+        ),
+        (
+            "comments directly below",
+            "a:\n  b: 1\n  # - below\n\n  # apart\nc: 2\n",
+            "a.d",
+            "3",
+            false,
+            "a:\n  b: 1\n  # - below\n  d: 3\n\n  # apart\nc: 2\n",
+        ),
+        (
+            "comment of the last entry after an empty line",
+            "a:\n  b:\n    c: 1\n\n    # - d\n\n  # apart\n\n# far\n",
+            "a.e",
+            "3",
+            false,
+            "a:\n  b:\n    c: 1\n\n    # - d\n  e: 3\n\n  # apart\n\n# far\n",
+        ),
+        (
+            "comment of the last item after an empty line",
+            "a:\n  - b: 1\n\n    # c: 2\nd: 1\n",
+            "a[+]",
+            "3",
+            false,
+            "a:\n  - b: 1\n\n    # c: 2\n  - 3\nd: 1\n",
+        ),
+        (
+            "comments of the last entry at two columns",
+            "a:\n  b: 1\n\n  # c:\n    # d: 1\n",
+            "a.e",
+            "3",
+            false,
+            "a:\n  b: 1\n\n  # c:\n    # d: 1\n  e: 3\n",
+        ),
+        (
+            "comments behind one that is further left",
+            "a:\n  b: 1\n\n# c\n    # d\n",
+            "a.e",
+            "3",
+            false,
+            "a:\n  b: 1\n  e: 3\n\n# c\n    # d\n",
+        ),
+        (
+            "last line of a file",
+            "a: 1\n\n# vim: ts=2\n",
+            "b",
+            "2",
+            false,
+            "a: 1\nb: 2\n\n# vim: ts=2\n",
+        ),
+        ("no line break at the end", "a: 1", "b", "2", false, "a: 1\nb: 2"),
+        (
+            "lines without a break at the end",
+            "a: |\n  x",
+            "b",
+            "2",
+            false,
+            "a: |-\n  x\nb: 2",
+        ),
+        (
+            "kept blank lines",
+            "a: |+\n  x\n\n",
+            "b",
+            "2",
+            false,
+            "a: |+\n  x\n\nb: 2\n",
+        ),
+        (
+            "blank lines between all",
+            "a: 1\n\nb: 2\n\n# c\nc: 3\n",
+            "d",
+            "4",
+            false,
+            "a: 1\n\nb: 2\n\n# c\nc: 3\n\nd: 4\n",
+        ),
+        (
+            "windows line endings",
+            "a:\r\n  b: 1\r\n",
+            "a.c",
+            "2",
+            false,
+            "a:\r\n  b: 1\r\n  c: 2\r\n",
+        ),
+        ("end of a document", "a: 1\n...\n", "b", "2", false, "a: 1\nb: 2\n...\n"),
+        (
+            "first of two documents",
+            "a: 1\n---\nb: 2\n",
+            "c",
+            "3",
+            false,
+            "a: 1\nc: 3\n---\nb: 2\n",
+        ),
+        ("question mark", "? a\n: 1\n", "b", "2", false, "? a\n: 1\nb: 2\n"),
+        (
+            "item",
+            "a:\n  - 1\nb: 2\n",
+            "a[+]",
+            "3",
+            false,
+            "a:\n  - 1\n  - 3\nb: 2\n",
+        ),
+        (
+            "item without indentation",
+            "a:\n- 1\nb: 2\n",
+            "a[+]",
+            "3",
+            false,
+            "a:\n- 1\n- 3\nb: 2\n",
+        ),
+        (
+            "item after an item that is a comment",
+            "a:\n  - 80\n  # - 443\nb: 1\n",
+            "a[+]",
+            "8080",
+            false,
+            "a:\n  - 80\n  # - 443\n  - 8080\nb: 1\n",
+        ),
+        (
+            "map over lines as an item",
+            "a:\n  - b: 1\n",
+            "a[+]",
+            "b: 2\nc: 3\n",
+            false,
+            "a:\n  - b: 1\n  - b: 2\n    c: 3\n",
+        ),
+        (
+            "list in a list",
+            "- - 1\n  - 2\n",
+            "[0][+]",
+            "3",
+            false,
+            "- - 1\n  - 2\n  - 3\n",
+        ),
+        (
+            "key inside braces",
+            "a: {b: 1} # c\n",
+            "a.c",
+            "2",
+            false,
+            "a: {b: 1, c: 2} # c\n",
+        ),
+        (
+            "item inside brackets",
+            "a: [1, 2]\n",
+            "a[+]",
+            "x, y",
+            false,
+            "a: [1, 2, \"x, y\"]\n",
+        ),
+        (
+            "comma at the end",
+            "a: [1, 2,]\n",
+            "a[+]",
+            "3",
+            false,
+            "a: [1, 2, 3,]\n",
+        ),
+        (
+            "after an empty value",
+            "{a: 1, b:}\n",
+            "c",
+            "3",
+            false,
+            "{a: 1, b: , c: 3}\n",
+        ),
+        (
+            "after an empty value in a list",
+            "[a:]\n",
+            "[+]",
+            "3",
+            false,
+            "[a: , 3]\n",
+        ),
+        (
+            "after a tag",
+            "{a: !!null }\n",
+            "c",
+            "3",
+            false,
+            "{a: !!null , c: 3 }\n",
+        ),
+        ("a tag in brackets", "{a: 1}\n", "c", "!x", false, "{a: 1, c: !x }\n"),
+        (
+            "a tag and an anchor in brackets",
+            "[1]\n",
+            "[+]",
+            "&y !x",
+            false,
+            "[1, &y !x ]\n",
+        ),
+        (
+            "brackets over lines",
+            "a: [\n  1, # one\n  2 # two, 2\n]\n",
+            "a[+]",
+            "3",
+            false,
+            "a: [\n  1, # one\n  2, # two, 2\n  3\n]\n",
+        ),
+        (
+            "brackets over lines with a comma",
+            "a: [\n  1,\n  2, # two\n]\n",
+            "a[+]",
+            "3",
+            false,
+            "a: [\n  1,\n  2, # two\n  3,\n]\n",
+        ),
+        (
+            "json",
+            "{\n  \"a\": 1,\n  \"b\": {\"c\": \"d\"}\n}\n",
+            "b.e",
+            "f",
+            false,
+            "{\n  \"a\": 1,\n  \"b\": {\"c\": \"d\", \"e\": \"f\"}\n}\n",
+        ),
+        (
+            "json over lines",
+            "{\n  \"a\": 1\n}\n",
+            "b",
+            "[1, \"x\"]",
+            false,
+            "{\n  \"a\": 1,\n  \"b\": [1, \"x\"]\n}\n",
+        ),
+        (
+            "map inside braces",
+            "a: {b: 1}\n",
+            "a.c",
+            "d: 1\ne: 2\n",
+            false,
+            "a: {b: 1, c: {d: 1, e: 2}}\n",
+        ),
+        ("empty value", "a:\nb: 1\n", "a.c", "2", false, "a:\n  c: 2\nb: 1\n"),
+        (
+            "empty value with a comment",
+            "a: # why\nb: 1\n",
+            "a[+]",
+            "2",
+            false,
+            "a: # why\n  - 2\nb: 1\n",
+        ),
+        (
+            "empty map",
+            "a: {} # why\nb: 1\n",
+            "a.c",
+            "2",
+            false,
+            "a: # why\n  c: 2\nb: 1\n",
+        ),
+        ("empty list", "a: []\n", "a[+]", "2", false, "a:\n  - 2\n"),
+        (
+            "empty list inside braces",
+            "a: {b: []}\n",
+            "a.b[+]",
+            "2",
+            false,
+            "a: {b: [2]}\n",
+        ),
+        (
+            "empty map with an anchor",
+            "a: &x {}\nb: *x\n",
+            "a.c",
+            "2",
+            false,
+            "a: &x\n  c: 2\nb: *x\n",
+        ),
+        ("empty file", "", "a", "1", false, "a: 1\n"),
+        (
+            "empty file, and blanks after a comment",
+            "",
+            "a",
+            "5 # c \t",
+            false,
+            "a: 5 # c \t\n",
+        ),
+        (
+            "only a comment, and blanks after both",
+            "# b  \n",
+            "a",
+            "5 # c  ",
+            false,
+            "# b  \na: 5 # c  \n",
+        ),
+        (
+            "new key, and blanks after a comment",
+            "b: 1\n",
+            "a",
+            "5 # c  ",
+            false,
+            "b: 1\na: 5 # c  \n",
+        ),
+        ("only a byte order mark", "\u{FEFF}", "a", "1", false, "\u{FEFF}a: 1\n"),
+        (
+            "below a text that keeps its empty lines",
+            "a: 1\n\nb: |+\n  x\n",
+            "c",
+            "2",
+            false,
+            "a: 1\n\nb: |+\n  x\nc: 2\n",
+        ),
+        (
+            "below a comment after such a text",
+            "a: 1\n\nb: |+\n  x\n# c\n",
+            "d",
+            "2",
+            false,
+            "a: 1\n\nb: |+\n  x\n# c\n\nd: 2\n",
+        ),
+        ("only a comment", "# c\n", "a", "1", false, "# c\na: 1\n"),
+        ("only the mark of a document", "---", "a", "1", false, "---\na: 1\n"),
+        ("whole path", "a: 1\n", "b.c.d", "2", true, "a: 1\nb:\n  c:\n    d: 2\n"),
+        (
+            "whole path with a list",
+            "a: 1\n",
+            "b.c[+].d",
+            "x",
+            true,
+            "a: 1\nb:\n  c:\n    - d: x\n",
+        ),
+        ("whole path in an empty file", "", "a.b", "1", true, "a:\n  b: 1\n"),
+        (
+            "rest of a path",
+            "a:\n    b: 1\n",
+            "a.c.d",
+            "2",
+            true,
+            "a:\n    b: 1\n    c:\n        d: 2\n",
+        ),
+        (
+            "rest of a path inside braces",
+            "a: {b: 1}\n",
+            "a.c.d",
+            "2",
+            true,
+            "a: {b: 1, c: {d: 2}}\n",
+        ),
+        (
+            "lines at the end of a whole path",
+            "a: 1\n",
+            "b.c",
+            "|\n  x\n\n   y\n",
+            true,
+            "a: 1\nb:\n  c: |\n    x\n\n     y\n",
+        ),
+        (
+            "text before an action",
+            "{{ if x }}\na:\n  b: 1\n{{ end }}\nc: 1\n",
+            "a.d",
+            "2",
+            false,
+            "{{ if x }}\na:\n  b: 1\n  d: 2\n{{ end }}\nc: 1\n",
+        ),
+    ] {
+        let options = SetOptions {
+            read_as: ReadAs::LikeBefore,
+            creates_path,
+        };
+        let found = set_with(text, path, value, options);
+        let found = found.map_or_else(|problem| problem.to_string(), |changed| changed.text);
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
+#[test]
+fn missing_steps_are_named() {
+    let problem = set_with("a: 1\n", "b.c.d", "1", SetOptions::default()).unwrap_err();
+    assert_eq!(problem.code, "missing-steps");
+    assert!(
+        problem
+            .message
+            .ends_with("the keys are a. The rest of the path is missing too"),
+        "{problem}"
+    );
+    for (text, path, expected) in [
+        ("a: 1\n", "b[0].c", "a new list starts with [+] and not with [0]"),
+        ("a: [1]\n", "a[3]", "the list has 1 item"),
+        ("a: &x {b: 1}\nc: *x\n", "c.d", "comes from the alias on line 2"),
+        ("a: !my:null # c\n", "a.b", "an empty value, not a map"),
+        ("{{ if x }}\na: 1\n{{ end }}\n", "b", "belongs to this value"),
+        ("a:\n  b: {{ x }}-z\n{{ y }}\n", "a.c", "only the template decides"),
+    ] {
+        let options = SetOptions {
+            creates_path: true,
+            ..SetOptions::default()
+        };
+        let problem = set_with(text, path, "1", options).unwrap_err().to_string();
+        assert!(problem.contains(expected), "{text:?} {path}: {problem}");
+    }
+}
+
+#[test]
+fn a_refused_step_changes_nothing() {
+    let tree = parse("a: 1\nb: 2\n").valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor
+        .set(0, &"a".parse().unwrap(), "5", SetOptions::default())
+        .unwrap();
+    assert!(
+        editor
+            .set(0, &"x.y".parse().unwrap(), "5", SetOptions::default())
+            .is_err()
+    );
+    assert_eq!(editor.text(), "a: 5\nb: 2\n");
+    let changed = editor.finish().unwrap();
+    assert_eq!((changed.changes.len(), changed.proof.nodes()), (1, 5));
+}
+
+#[test]
+fn a_new_alias_needs_its_anchor_above_it() {
+    let options = SetOptions {
+        creates_path: true,
+        ..SetOptions::default()
+    };
+    let no_anchor = "the alias \"*x\" has no anchor before it";
+    for (text, path, value, expected) in [
+        ("a: 1\n", "b", "*x", no_anchor),
+        ("a: 1\n", "a", "*x", no_anchor),
+        ("a: 1\n", "b", "{c: [*x]}", no_anchor),
+        ("a: 1\n", "b.c.d", "*x", no_anchor),
+        ("a: [1]\n", "a[+]", "*x", no_anchor),
+        ("a: []\n", "a[+]", "*x", no_anchor),
+        ("a: {b: 1}\n", "a.c", "*x", no_anchor),
+        ("{\"a\": 1}\n", "b", "*x", no_anchor),
+        ("", "a", "*x", no_anchor),
+        ("", "a.b", "[*x]", no_anchor),
+        ("# c\n", "a", "{b: *x}", no_anchor),
+        ("---\n", "a", "*x", no_anchor),
+        ("a: 1\nb: &x 2\n", "a", "*x", "the anchor comes only further down"),
+        ("", "a", "{b: *x, c: &x 1}", "the anchor comes only further down"),
+        ("a: 1\n---\nb: &x 2\n", "a", "*x", no_anchor),
+        ("a: *x\nb: 1\n", "b", "*x", no_anchor),
+        ("a: *x\nb: 1\n", "b", "*y", "the alias \"*y\" has no anchor before it"),
+        ("a: &x 1\n", "a", "[*x]", no_anchor),
+    ] {
+        let problem = set_with(text, path, value, options).unwrap_err();
+        assert_eq!(problem.code, "unknown-alias", "{text:?} {value}: {problem}");
+        assert!(problem.message.contains(expected), "{text:?} {value}: {problem}");
+        assert_eq!(
+            problem.place, None,
+            "the new text is not written, so nobody can look there"
+        );
+    }
+    for (text, path, value, expected) in [
+        ("a: &x 1\n", "b", "*x", "a: &x 1\nb: *x\n"),
+        ("a: &x 1\nb: 2\n", "b", "[*x]", "a: &x 1\nb: [*x]\n"),
+        ("", "a", "{b: &x 1, c: *x}", "a: {b: &x 1, c: *x}\n"),
+        ("a: 1\n", "b", "{b: &x 1, c: *x}", "a: 1\nb: {b: &x 1, c: *x}\n"),
+        ("a: x\n", "a", "*x", "a: \"*x\"\n"),
+    ] {
+        let changed = set_with(text, path, value, options).unwrap();
+        assert_eq!(changed.text, expected, "{text:?} {value}");
+    }
+}
+
+#[test]
+fn what_no_other_program_reads_is_not_written() {
+    let long = "k".repeat(1025);
+    let long_entry = format!("{long}: 1");
+    for (text, path, value, code) in [
+        ("a: 1\n", "a", "!größe 1", "letter-in-tag"),
+        ("a: 1\n", "b", "[!<größe> 1]", "letter-in-tag"),
+        ("a: !größe 1\n", "b", "!größe 1", "letter-in-tag"),
+        ("", "a", "!größe 1", "letter-in-tag"),
+        ("a: 1\n", &long, "1", "long-key"),
+    ] {
+        let problem = set_with(text, path, value, SetOptions::default()).unwrap_err();
+        assert_eq!(problem.code, code, "{text:?}: {problem}");
+    }
+    assert_eq!(
+        set("a: 1\n", "a", &long_entry, ReadAs::Yaml),
+        format!("a: {{? {long_entry}}}\n")
+    );
+    let text = format!("a: !größe 1\n{long}: 1\nb: 1\n");
+    assert_eq!(set(&text, "b", "2", ReadAs::Yaml), text.replace("b: 1", "b: 2"));
+}
+
+#[test]
+fn a_new_anchor_must_not_take_over_an_old_alias() {
+    for (path, value) in [("b", "&x 2"), ("b", "[&x 2]"), ("a[+]", "&x 2")] {
+        let problem = set_with("a: [&x 1]\nb: 1\nc: *x\n", path, value, SetOptions::default()).unwrap_err();
+        assert!(
+            problem.message.contains("the alias *x would get another value"),
+            "{problem}"
+        );
+        assert_eq!(
+            problem.hint,
+            "another anchor &x would come before it, use a different name for one of them"
+        );
+    }
+}
+
+#[test]
+fn an_old_alias_without_an_anchor_is_in_nobodys_way() {
+    for (path, value, expected) in [
+        ("b", "2", "a: *x\nb: 2\n"),
+        ("c", "3", "a: *x\nb: 1\nc: 3\n"),
+        ("a", "2", "a: 2\nb: 1\n"),
+        ("a", "*x", "a: *x\nb: 1\n"),
+        ("b", "&x 1", "a: *x\nb: &x 1\n"),
+    ] {
+        assert_eq!(set("a: *x\nb: 1\n", path, value, ReadAs::Yaml), expected);
+    }
+    assert_eq!(set("a: 1\nb: *x\n", "a", "&x 2", ReadAs::Yaml), "a: &x 2\nb: *x\n");
+    let text = "a:\n  b: *x\n  c: 1\n";
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.replace(0, &"a".parse().unwrap(), "b: *x\nc: 2\n").unwrap();
+    assert_eq!(editor.finish().unwrap().text, "a:\n  b: *x\n  c: 2\n");
+}
+
+#[test]
+fn the_first_text_of_a_file_keeps_its_blank_lines() {
+    for before in [
+        "",
+        "# c\n",
+        "# c",
+        "\n",
+        "\u{feff}",
+        "---\n",
+        "---\n# c\n",
+        "---\n# c",
+        "# c\r\n",
+    ] {
+        for value in ["a\n", "a\n\n", "|+\n  a\n\n", "\n", "\n\n", " \n", "a\n\n\n b\n\n"] {
+            let text = set(before, "new", value, ReadAs::Text);
+            let tree = parse(&text).valid().unwrap();
+            let found = tree.find(0, &"new".parse().unwrap()).unwrap();
+            assert_eq!(tree.value(found.value), value, "{before:?} became {text:?}");
+        }
+    }
+}
+
+#[test]
+fn empty_brackets_keep_their_comments_and_their_tag() {
+    for (text, path, value, expected) in [
+        // comments
+        (
+            "a: [\n  # names\n]\nb: 1\n",
+            "a[+]",
+            "x",
+            "a: [\n  # names\n  x\n]\nb: 1\n",
+        ),
+        ("a: { # names\n}\n", "a.b", "1", "a: { # names\n  b: 1\n}\n"),
+        ("{\n  # names\n}\n", "b", "x: 1\n", "{\n  # names\n  b: {x: 1}\n}\n"),
+        ("a: &x # why\n  []\n", "a[+]", "1", "a: &x # why\n  [1]\n"),
+        ("a: []  # why\n", "a[+]", "1", "a:  # why\n  - 1\n"),
+        (
+            "a: [\r\n  # names\r\n]\r\n",
+            "a[+]",
+            "x",
+            "a: [\r\n  # names\r\n  x\r\n]\r\n",
+        ),
+        (
+            "a: [\n  # names\n]\n",
+            "a[+]",
+            "1 # one",
+            "a[+] cannot be added: a comment cannot be written around a value inside { } or [ ]",
+        ),
+        // tags
+        ("a: !reset []\n", "a[+]", "1", "a: !reset\n  - 1\n"),
+        ("a: !!set {}\nb: 1\n", "a.c", "null", "a: !!set\n  c: null\nb: 1\n"),
+        ("a: &x !y {}\nb: *x\n", "a.c", "1", "a: !y &x\n  c: 1\nb: *x\n"),
+        ("a: {b: !x []}\n", "a.b[+]", "1", "a: {b: !x [1]}\n"),
+        ("--- ! {}\n", "a", "1", "--- !\na: 1\n"),
+        (
+            "%TAG !e! tag:example.com,2000:\n---\na: !e!x []\n",
+            "a[+]",
+            "1",
+            "%TAG !e! tag:example.com,2000:\n---\na: !<tag:example.com,2000:x>\n  - 1\n",
+        ),
+        // its own anchor
+        (
+            "a: &x []\n",
+            "a[+]",
+            "*x",
+            "a[+] cannot be added: the alias \"*x\" has no anchor before it",
+        ),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn marks_of_a_document_do_not_go_behind_an_anchor() {
+    for (value, expected) in [
+        ("---\n5\n", "a: &x 5\nb: *x\n"),
+        ("--- 5\n", "a: &x 5\nb: *x\n"),
+        ("...\n5\n", "a: &x 5\nb: *x\n"),
+        ("5\n...\n", "a: &x 5\nb: *x\n"),
+        ("\u{FEFF}5\n", "a: &x 5\nb: *x\n"),
+        ("\u{FEFF}---\n  c: 5\n  d: 6\n", "a: &x\n  c: 5\n  d: 6\nb: *x\n"),
+        ("# c\n---\n5\n", "a: &x # c\n  5\nb: *x\n"),
+        ("--- # c\n5\n", "a: &x # c\n  5\nb: *x\n"),
+        ("--- |\n  c\n", "a: &x |\n  c\nb: *x\n"),
+        ("--- !t\nc: 5\n", "a: &x !t\n  c: 5\nb: *x\n"),
+    ] {
+        assert_eq!(set("a: &x 1\nb: *x\n", "a", value, ReadAs::Yaml), expected, "{value:?}");
+    }
+}
+
+#[test]
+fn comments_behind_an_anchor_stay() {
+    for (text, value, expected) in [
+        ("a: &x # why\n  5\nb: 1\n", "6", "a: &x # why\n  6\nb: 1\n"),
+        (
+            "a: &x # why\n  # more\n  5 # five\n",
+            "6",
+            "a: &x # why\n  # more\n  6 # five\n",
+        ),
+        ("a: !!str # why\n  [5]\n", "6", "a: 6 # why\n"),
+        ("a: &x # why\n  [5] # five\n", "[7]", "a: &x # why\n  [7] # five\n"),
+        ("a: &x # why\n  5 # five\n", "c: 6", "a: &x # why\n  # five\n  c: 6\n"),
+        (
+            "a: &x # why\n  5 # five\n",
+            "|\n  c\n",
+            "a: # why\n  # five\n  &x |\n  c\n",
+        ),
+        ("a: &x # why\n  b: 5\n", "6", "a: &x 6 # why\n"),
+        ("a: &x # why\n  b: 5 # five\n", "6", "a: # why\n  &x 6 # five\n"),
+        ("- &x # why\n  5\n- 1\n", "c: 6", "- &x # why\n  c: 6\n- 1\n"),
+    ] {
+        let path = if text.starts_with('-') { "[0]" } else { "a" };
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?}");
+    }
+    for (text, value, expected) in [
+        ("&x # why\n5\n", "6", "&x # why\n6\n"),
+        ("--- &x # why\nb: 5\n", "6", "--- &x 6 # why\n"),
+        ("&x # why\n[5] # five\n", "c: 6", "# why\n&x\nc: 6\n# five\n"),
+    ] {
+        assert_eq!(set(text, "", value, ReadAs::Yaml), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_new_comment_replaces_the_one_on_the_same_line() {
+    for (text, path, value, expected) in [
+        ("a: 80 # old\nb: 1\n", "a", "81 # new", "a: 81 # new\nb: 1\n"),
+        ("a: 80 # c\nb: 1\n", "a", "80 # c", "a: 80 # c\nb: 1\n"),
+        ("a: 80\nb: 1\n", "a", "80 # c", "a: 80 # c\nb: 1\n"),
+        (
+            "# x\na:   80   # old\n# y\n",
+            "a",
+            "9 # new",
+            "# x\na:   9   # new\n# y\n",
+        ),
+        ("- 1 # one\n- 2 # two\n", "[1]", "3 # three", "- 1 # one\n- 3 # three\n"),
+        ("a: # x\n  # y\n  1 # z\n", "a", "2 # c", "a: # x\n  # y\n  2 # c\n"),
+        ("a: &x 1 # one\nb: *x\n", "a", "2 # two", "a: &x 2 # two\nb: *x\n"),
+        ("a: [1, # in\n  2] # old\n", "a", "3 # new", "a: 3 # new\n"),
+        ("5 # old\n", "", "6 # new", "6 # new\n"),
+        // nothing to replace
+        ("a: # todo\nb: 1\n", "a", "5 # c", "a: # todo\n  5 # c\nb: 1\n"),
+        ("a:\n  b: 1 # one\n", "a", "5 # c", "a: # one\n  5 # c\n"),
+        ("a: 1 # one\n", "a", "# two\n5 # c", "a: # one\n  # two\n  5 # c\n"),
+    ] {
+        assert_eq!(
+            set(text, path, value, ReadAs::Yaml),
+            expected,
+            "{text:?} with {value:?}"
+        );
+    }
+}
+
+/// libyaml and PyYAML take such a tab as indentation, also in brackets.
+#[test]
+fn a_word_never_stands_before_a_tab_that_programs_refuse() {
+    let nested = "a: {\n\t\"b\": 1,\n\t\"c\": \"x\"\n\t}\n";
+    for (text, path, value, expected) in [
+        (nested, "a.c", "7", "a: {\n\t\"b\": 1,\n\t\"c\": 7,\n\t}\n"),
+        (nested, "a.c", "\"7\"", "a: {\n\t\"b\": 1,\n\t\"c\": \"7\"\n\t}\n"),
+        (nested, "a.d", "7", "a: {\n\t\"b\": 1,\n\t\"c\": \"x\",\n\td: 7,\n\t}\n"),
+        ("a: [\n\t# c\n\t]\n", "a[+]", "7", "a: [\n\t# c\n\t7,\n\t]\n"),
+        ("- {a: b}\n", "[0].a", "x\n\ty", "- {a: x\n  y}\n"),
+        ("- {a: b}\n", "[0].c", "[x\n\t]", "- {a: b, c: [x\n  ]}\n"),
+        // outside of a block the tab is no indentation
+        ("{\n\t\"b\": \"x\"\n\t}\n", "b", "7", "{\n\t\"b\": 7\n\t}\n"),
+        (
+            "a: {\n\t\"b\": \"x\"\n\t, c: 1}\n",
+            "a.b",
+            "7",
+            "a.b cannot be set: after \"7\" many programs refuse the tab on the next line",
+        ),
+        ("- a\t# c\n- b\n", "[0]", "x: 1", "- # c\n  x: 1\n- b\n"),
+        ("? a\n: b\t# c\n", "a", "x: 1", "? a\n: # c\n  x: 1\n"),
+        ("a: b\t# c\n", "a", "x: 1", "a:\t# c\n  x: 1\n"),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?} {value:?}");
+    }
+}
+
+#[test]
+fn other_programs_read_the_same_text() {
+    for (text, path, value, expected) in [
+        // a last line of blanks counts only for some programs
+        ("- a", "[+]", "b\n ", "- a\n- |-\n  b\n   \n"),
+        ("- a", "[+]", "b\nc", "- a\n- |-\n  b\n  c"),
+        ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),
+        ("a: 'x'\n", "a", "y\u{9F}", "a: \"y\\x9F\"\n"),
+        ("{\"a\": \"x\"}\n", "a", "y\u{FFFE}", "{\"a\": \"y\\ufffe\"}\n"),
+        // the question mark belongs to the comment
+        ("{#?\na\nb}", "\"a b\"", "1", "{#?\n? a\nb : \"1\"}"),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
+    }
+}

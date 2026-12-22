@@ -1,0 +1,46 @@
+name: ymlio
+description: Finds values in YAML files that programs read differently than people
+branding: { icon: scissors, color: blue }
+
+inputs:
+  files:
+    description: Files and folders to check, also patterns such as k8s/**/*.yml, separated by spaces. Patterns leave out hidden folders. A dot means all .yml and .yaml files. Empty means that ymlio is only installed.
+    default: ""
+  exclude:
+    description: Names of files and folders to leave out, separated by commas, such as vendor,node_modules.
+    default: ""
+  ignore:
+    description: Rules to leave out, separated by commas, such as boolean-word.
+    default: ""
+  version:
+    description: Version of ymlio, such as 1.2.3. Empty means the version of this action.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install ymlio
+      shell: bash
+      env:
+        ASKED: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        version=${ASKED:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$GITHUB_ACTION_PATH/Cargo.toml" | head -n 1)}
+        export YMLIO_VERSION=$version YMLIO_FOLDER=$RUNNER_TEMP/ymlio
+        sh "$GITHUB_ACTION_PATH/install.sh"
+        if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$YMLIO_FOLDER"; else echo "$YMLIO_FOLDER"; fi >> "$GITHUB_PATH"
+    - name: Check the files
+      if: inputs.files != ''
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        EXCLUDE: ${{ inputs.exclude }}
+        IGNORE: ${{ inputs.ignore }}
+      run: |
+        set -f # ymlio reads the patterns itself, the bash of macOS does not know **
+        # shellcheck disable=SC2206 # separated by spaces
+        files=($FILES)
+        options=()
+        if [ -n "$EXCLUDE" ]; then options+=(--exclude "$EXCLUDE"); fi
+        if [ -n "$IGNORE" ]; then options+=(--ignore "$IGNORE"); fi
+        ymlio lint --format github ${options[@]+"${options[@]}"} -- "${files[@]}"

@@ -1,0 +1,686 @@
+//! Deletes entries.
+
+use crate::change::{Action, Change, Edit};
+use crate::editor::{Done, alias_notes, comma_after};
+use crate::entries::{Entry, Places};
+use crate::expected::{Checked, Expected};
+use crate::lines::{
+    blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
+    skip_blanks, slice, text_start,
+};
+use crate::path::Path;
+use crate::problem::{Note, Problem, Result};
+use crate::put::{edit, no_way};
+use crate::template;
+use crate::text::{Span, break_length, line_start};
+use crate::tree::{Comment, Kind, NodeId};
+
+/// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
+pub fn delete_order(paths: &[Path]) -> Vec<Path> {
+    let mut sorted = paths.to_vec();
+    sorted.sort_by(|one, two| two.cmp(one));
+    sorted.dedup();
+    sorted
+}
+
+pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Done> {
+    if path.is_empty() {
+        let message = "a whole document cannot be deleted";
+        return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
+    }
+    let found = template::target(places, document, path)?;
+    let Some(entry) = places.entry_of(found.value) else {
+        return Err(Problem::new("wrong-path", "this is not in a map or a list", ""));
+    };
+    let is_only = places.tree.children(entry.owner).count() <= 1 + usize::from(entry.key.is_some());
+    if is_only && let Some((around, _)) = path.split_last() {
+        template::check(places, entry.owner, &around)?;
+    }
+    let (text, checked) =
+        remove(places, &entry, false).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
+    let changes = vec![Change {
+        document,
+        path: path.clone(),
+        action: Action::Delete,
+    }];
+    let mut notes = alias_notes(places, entry.owner);
+    if end_of_top_comment(places, &entry).is_some() {
+        notes.push(Note::new(
+            "the comment at the top stays, because it can be about the whole file",
+        ));
+    }
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmptyLines {
+    OneGapStays,
+    AllStay,
+    AllGo,
+}
+
+/// `takes_all` also removes the comments that only a split would count as part of the entry.
+pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<(String, Checked)> {
+    check_anchors(places, entry)?;
+    let entries = places.entries(entry.owner);
+    let comments = comments_of(places, &entries, entry.index, takes_all);
+    let mut expected = Expected::like(places);
+    expected.delete(entry.key, entry.value);
+    expected.drop_comments(places, comments.iter().map(|comment| comment.span));
+    if places.is_flow(entry.owner)
+        && let Some(previous) = entry.index.checked_sub(1).and_then(|index| entries.get(index))
+        && let Some(comma) = comma_after(
+            places,
+            places.end(previous.value).max(previous.mark.unwrap_or(0)),
+            entry.start,
+        )
+    {
+        expected.areas.push(Span::new(comma, comma + 1));
+    }
+    let mut first_problem = None;
+    for way in [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo] {
+        let removal = Removal {
+            places,
+            entries: &entries,
+            entry,
+            comments,
+        };
+        let edits = if places.is_flow(entry.owner) {
+            removal.in_brackets()
+        } else if entries.len() == 1 {
+            removal.only_one()
+        } else {
+            let mut edits = removal.beside();
+            edits.push(removal.lines(way));
+            edits
+        };
+        match expected.prove(places, &edits) {
+            Ok(proven) => return Ok(proven),
+            Err(problem) => first_problem = first_problem.or(Some(problem)),
+        }
+    }
+    Err(first_problem.unwrap_or_else(no_way))
+}
+
+fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
+    let tree = places.tree;
+    if tree.anchors().are_unused() {
+        return Ok(());
+    }
+    let inside = |id: NodeId| {
+        let outer = tree.node(id).outer();
+        outer.start as usize >= entry.start && outer.end as usize <= places.end(entry.value)
+    };
+    let root = places.root(tree.node(entry.value).document as usize);
+    for alias in root.into_iter().flat_map(|root| tree.below(root)) {
+        let Some(target) = tree.anchors().target(alias) else {
+            continue;
+        };
+        if inside(target) && !inside(alias) {
+            let place = tree.place_of(alias);
+            let message = format!("line {} uses the anchor &{} in it", place.line, tree.alias(alias));
+            return Err(Problem::new("lost-anchor", message, "change that line first").at(place));
+        }
+    }
+    Ok(())
+}
+
+/// The end of the comment at the top of the file if it touches this entry. It may describe the whole file.
+pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize> {
+    let text = places.text;
+    let is_first = entry.index == 0 && places.root(0) == Some(entry.owner) && !places.is_flow(entry.owner);
+    let first = places.comments.first().filter(|first| is_first && first.has_own_line)?;
+    if line_start_of_text(text, first.span.start as usize) != text_start(text) {
+        return None;
+    }
+    let above = places.comments_between(0, entry.start);
+    let starts = above
+        .iter()
+        .skip(1)
+        .map(|comment| comment.span.start as usize)
+        .chain([entry.start]);
+    let mut pairs = above.iter().map(|comment| comment.span.end as usize).zip(starts);
+    let is_whole = pairs.all(|(end, next)| !places.has_blank_line(end, next));
+    above.last().filter(|_| is_whole).map(|last| last.span.end as usize)
+}
+
+fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
+    let range = places.comment_range(entries, index);
+    let found = places.comments_between(range.start as usize, range.end as usize);
+    let Some(entry) = entries.get(index).filter(|_| !takes_all) else {
+        return found;
+    };
+    let is_flow = places.is_flow(entry.owner);
+    let found = if is_flow {
+        // comments outside the brackets are about the whole collection
+        places.comments_between(
+            (range.start as usize).max(places.node(entry.owner).span.start as usize),
+            (range.end as usize).min(places.end(entry.owner)),
+        )
+    } else {
+        found
+    };
+    let start = |comment: &Comment| comment.span.start as usize;
+    let top = end_of_top_comment(places, entry);
+    let above = found.partition_point(|comment| start(comment) < entry.start);
+    let (mut first, mut next) = (above, entry.start);
+    while let Some(comment) = first.checked_sub(1).and_then(|index| found.get(index)) {
+        let is_at_top = top.is_some_and(|top| start(comment) < top);
+        if !comment.has_own_line || is_at_top || places.has_blank_line(comment.span.end as usize, next) {
+            break;
+        }
+        (first, next) = (first - 1, start(comment));
+    }
+    let (mut last, mut end) = (above, places.end(entry.value));
+    while let Some(comment) = found.get(last) {
+        let is_apart = places.has_blank_line(end, start(comment)) || is_flow;
+        let is_lower = places.column(start(comment)) < places.column(entry.start);
+        if start(comment) > end && comment.has_own_line && (is_apart || is_lower) {
+            break;
+        }
+        (last, end) = (last + 1, end.max(comment.span.end as usize));
+    }
+    found.get(first..last).unwrap_or_default()
+}
+
+struct Removal<'a, 't> {
+    places: &'a Places<'t>,
+    entries: &'a [Entry],
+    entry: &'a Entry,
+    comments: &'a [Comment],
+}
+
+impl Removal<'_, '_> {
+    /// Comments on the line of the key above or before the `---`, which can belong to the first entry.
+    fn beside(&self) -> Vec<Edit> {
+        let is_beside = |comment: &&Comment| {
+            !comment.has_own_line && (comment.span.start as usize) < self.entry.start || self.is_above_mark(comment)
+        };
+        let beside = self.comments.iter().filter(is_beside);
+        beside.map(|comment| self.places.removal(comment.span, 0)).collect()
+    }
+
+    fn is_above_mark(&self, comment: &Comment) -> bool {
+        let document = self.places.node(self.entry.owner).document as usize;
+        (comment.span.start as usize) < self.places.region(document).content_start
+    }
+
+    fn lines(&self, way: EmptyLines) -> Edit {
+        let (places, entry, text) = (self.places, self.entry, self.places.text);
+        let (mut start, mut end) = self.range();
+        let previous = entry.index.checked_sub(1).and_then(|index| self.entries.get(index));
+        let next = self.entries.get(entry.index + 1);
+        if let Some(next) = next.filter(|_| !is_first_on_line(text, entry.start)) {
+            // the next entry moves up to the line of the dash
+            let between = places.comments_between(places.end(entry.value), next.start);
+            let kept = between.iter().find(|comment| !self.comments.contains(comment));
+            return edit(
+                entry.start,
+                kept.map_or(next.start, |comment| comment.span.start as usize),
+                "",
+            );
+        }
+        let (mut before, mut after) = (start, end);
+        while after < text.len() && is_blank_line(text, after) {
+            after = next_line(text, after);
+        }
+        let floor = previous.map_or(0, |previous| places.end(previous.value));
+        while before > 0 {
+            let line = line_start(text, before - break_before(text, before));
+            if line < floor || !is_blank_line(text, line) || before == line {
+                break;
+            }
+            before = line;
+        }
+        let has_others_above = || {
+            let range = places.comment_range(self.entries, entry.index);
+            let above = places.comments_between(range.start as usize, entry.start).iter();
+            above
+                .filter(|comment| comment.has_own_line)
+                .any(|comment| !self.comments.contains(comment))
+        };
+        if way == EmptyLines::AllGo || way == EmptyLines::OneGapStays && previous.is_none() && !has_others_above() {
+            end = after;
+        } else if way == EmptyLines::OneGapStays && (after > end || next.is_none()) {
+            start = before;
+        }
+        edit(start, end, "")
+    }
+
+    fn range(&self) -> (usize, usize) {
+        let (places, text) = (self.places, self.places.text);
+        let mut start = line_start_of_text(text, self.entry.start);
+        let mut end = places.end(self.entry.value).max(self.entry.mark.unwrap_or(0));
+        for comment in self.comments {
+            if comment.has_own_line && (comment.span.start as usize) < start && !self.is_above_mark(comment) {
+                start = line_start_of_text(text, comment.span.start as usize);
+            }
+            end = end.max(comment.span.end as usize);
+        }
+        let is_complete = is_line_start(text, end) && end > self.entry.start;
+        (start, if is_complete { end } else { next_line(text, end) })
+    }
+
+    /// An emptied collection is written as `{}` or `[]` on the line of its key.
+    fn only_one(&self) -> Vec<Edit> {
+        let (places, entry, text) = (self.places, self.entry, self.places.text);
+        let owner = places.node(entry.owner);
+        let empty = if owner.kind == Kind::List { "[]" } else { "{}" };
+        let properties_end = owner
+            .anchor
+            .into_iter()
+            .chain(owner.tag)
+            .map(|span| span.end as usize)
+            .max();
+        let around = places
+            .entry_of(entry.owner)
+            .filter(|around| around.value == entry.owner);
+        let mark = properties_end.or(around.and_then(|around| around.mark));
+        let (mut start, mut end) = self.range();
+        let has_own_line = is_first_on_line(text, entry.start);
+        let Some(mark) = mark.filter(|_| has_own_line) else {
+            end = (end - break_before(text, end)).max(entry.start);
+            if !has_own_line {
+                start = entry.start;
+            }
+            let indentation = if start == entry.start {
+                ""
+            } else {
+                slice(text, line_start_of_text(text, entry.start), entry.start)
+            };
+            let mut edits = self.beside();
+            edits.push(edit(start, end, format!("{indentation}{empty}")));
+            return edits;
+        };
+        let mut edits = vec![edit(mark, mark, format!(" {empty}"))];
+        edits.extend(self.beside());
+        edits.push(edit(start, end, ""));
+        edits
+    }
+
+    fn in_brackets(&self) -> Vec<Edit> {
+        let (places, entry, text) = (self.places, self.entry, self.places.text);
+        let owner_end = places.end(entry.owner);
+        if places.node(entry.owner).is_bare {
+            return vec![edit(places.start(entry.owner), owner_end, "{}")];
+        }
+        let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
+        let is_last = entry.index + 1 == self.entries.len();
+        let comma = comma_after(places, end, owner_end);
+        let mut after = comma.map_or(end, |comma| comma + 1);
+        let mut edits = Vec::new();
+        for comment in self.comments {
+            let start = comment.span.start as usize;
+            if comma.is_some_and(|comma| start > comma && start < line_end(text, comma)) {
+                after = comment.span.end as usize;
+            } else if start < entry.start || start >= end {
+                edits.push(places.removal(comment.span, 0));
+            }
+        }
+        if comma.is_some() {
+            let next = skip_blanks(text, after);
+            let length = break_length(text.as_bytes(), next);
+            edits.push(if length > 0 && is_first_on_line(text, entry.start) {
+                edit(line_start_of_text(text, entry.start), next + length, "")
+            } else if is_last {
+                edit(blanks_before(text, entry.start), after, "")
+            } else {
+                // two braces would start a template action
+                let would_join = slice(text, 0, entry.start).ends_with('{') && text.as_bytes().get(next) == Some(&b'{');
+                edit(entry.start, next, if would_join { " " } else { "" })
+            });
+            return edits;
+        }
+        let previous = entry.index.checked_sub(1).and_then(|index| self.entries.get(index));
+        let previous_end = previous.map(|previous| places.end(previous.value).max(previous.mark.unwrap_or(0)));
+        let Some((previous_end, comma)) =
+            previous_end.and_then(|end| Some((end, comma_after(places, end, entry.start)?)))
+        else {
+            edits.push(edit(entry.start, end, ""));
+            return edits;
+        };
+        if places.comments_between(previous_end, entry.start).is_empty() {
+            let is_before_bracket = matches!(text.as_bytes().get(end), Some(b'}' | b']'));
+            let previous = slice(text, 0, previous_end);
+            let kept = if is_before_bracket && places.ends_with_tag(previous_end) {
+                " "
+            } else {
+                places.comma_before_tab(entry.owner, previous, end)
+            };
+            edits.push(edit(comma, end, kept));
+        } else {
+            edits.push(edit(comma, comma + 1, ""));
+            edits.push(places.removal(Span::new(entry.start, end), 0));
+        }
+        edits
+    }
+}
+
+fn break_before(text: &str, at: usize) -> usize {
+    let before = slice(text, 0, at);
+    if before.ends_with("\r\n") {
+        2
+    } else {
+        usize::from(before.ends_with(['\n', '\r']))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Editor, parse};
+
+    fn delete(text: &str, path: &str) -> Result<String> {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree)?;
+        editor.delete(0, &path.parse()?)?;
+        Ok(editor.finish()?.text)
+    }
+
+    #[test]
+    fn entries_go_with_their_comments() {
+        for (name, text, path, expected) in [
+            ("first", "a: 1\nb: 2\nc: 3\n", "a", "b: 2\nc: 3\n"),
+            ("middle", "a: 1\nb: 2\nc: 3\n", "b", "a: 1\nc: 3\n"),
+            ("last", "a: 1\nb: 2\nc: 3\n", "c", "a: 1\nb: 2\n"),
+            (
+                "deep value",
+                "a:\n  b:\n    c: 1\n    d: 2\n  e: 3\nf: 4\n",
+                "a.b",
+                "a:\n  e: 3\nf: 4\n",
+            ),
+            (
+                "comments next to it",
+                "a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n",
+                "b",
+                "a: 1\nc: 3\n",
+            ),
+            (
+                "comments of others",
+                "a: 1 # a\n# b\nb: 2\n# c\nc: 3\n",
+                "b",
+                "a: 1 # a\n# c\nc: 3\n",
+            ),
+            (
+                "first lines of a file",
+                "# Copyright\n\n# a\na: 1\nb: 2\n",
+                "a",
+                "# Copyright\n\nb: 2\n",
+            ),
+            (
+                "last lines of a file",
+                "a: 1\nb: 2\n\n# vim: ts=2\n",
+                "b",
+                "a: 1\n\n# vim: ts=2\n",
+            ),
+            ("blank lines around", "a: 1\n\nb: 2\n\nc: 3\n", "b", "a: 1\n\nc: 3\n"),
+            ("blank line before", "a: 1\n\nb: 2\nc: 3\n", "b", "a: 1\n\nc: 3\n"),
+            ("blank line after", "a: 1\nb: 2\n\nc: 3\n", "b", "a: 1\n\nc: 3\n"),
+            (
+                "blank line after the first",
+                "a:\n  b: 1\n\n  c: 2\n",
+                "a.b",
+                "a:\n  c: 2\n",
+            ),
+            ("blank line before the last", "a: 1\n\nb: 2\n", "b", "a: 1\n"),
+            (
+                "before the last of a map",
+                "a:\n  b: 1\n\n  c: 2\n\nd: 3\n",
+                "a.c",
+                "a:\n  b: 1\n\nd: 3\n",
+            ),
+            (
+                "after kept blank lines",
+                "a: |+\n  x\n\nb: 2\nc: 3\n",
+                "b",
+                "a: |+\n  x\n\nc: 3\n",
+            ),
+            (
+                "between blank lines that count",
+                "a: |+\n  x\nb: 2\n\nc: 3\n",
+                "b",
+                "a: |+\n  x\nc: 3\n",
+            ),
+            ("no line break at the end", "a: 1\nb: 2", "b", "a: 1\n"),
+            (
+                "above brackets",
+                "# top\n{a: 1, b: 2} # side\n# end\n",
+                "a",
+                "# top\n{b: 2} # side\n# end\n",
+            ),
+            (
+                "beside brackets",
+                "a:\n  # above\n  [1, 2] # side\n  # below\nb: 1\n",
+                "a[1]",
+                "a:\n  # above\n  [1] # side\n  # below\nb: 1\n",
+            ),
+            ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
+            ("after a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
+            ("after a tag in a list", "[!x, 1 ]\n", "[1]", "[!x ]\n"),
+            ("after a tag that is a key", "{a, !x, b}\n", "b", "{a, !x }\n"),
+            ("after a tag in a pair", "[a: !x, b]\n", "[1]", "[a: !x ]\n"),
+            (
+                "behind an anchor with a comment",
+                "a: &x # why\n  {b: 1, c: 2}\n",
+                "a.b",
+                "a: &x # why\n  {c: 2}\n",
+            ),
+            (
+                "a word before a tab that many programs refuse",
+                "a: {\n\tb: 1,\n\tc: \"x\"\n\t}\n",
+                "a.c",
+                "a: {\n\tb: 1,\n\t}\n",
+            ),
+            (
+                "a word before a tab that is no indentation",
+                "{\n\tb: 1,\n\tc: \"x\"\n\t}\n",
+                "c",
+                "{\n\tb: 1\n\t}\n",
+            ),
+            (
+                "windows line endings",
+                "a: 1\r\n\r\nb: 2\r\n\r\nc: 3\r\n",
+                "b",
+                "a: 1\r\n\r\nc: 3\r\n",
+            ),
+            (
+                "first after a byte order mark",
+                "\u{FEFF}a: 1\nb: 2\n",
+                "a",
+                "\u{FEFF}b: 2\n",
+            ),
+            (
+                "comment after a byte order mark",
+                "\u{FEFF}# a\na: 1\nb: 2\n",
+                "a",
+                "\u{FEFF}# a\nb: 2\n",
+            ),
+            (
+                "comment at the top",
+                "# one\n# two\na: 1 # a\nb: 2\n",
+                "a",
+                "# one\n# two\nb: 2\n",
+            ),
+            (
+                "comment below the top",
+                "# top\n\n# a\na: 1\nb: 2\n",
+                "a",
+                "# top\n\nb: 2\n",
+            ),
+            (
+                "comment in a second document",
+                "x: 1\n---\n# a\na: 1\nb: 2\n",
+                "x",
+                "{}\n---\n# a\na: 1\nb: 2\n",
+            ),
+            (
+                "only key after a byte order mark",
+                "\u{FEFF}# a\na: 1\n",
+                "a",
+                "\u{FEFF}# a\n{}\n",
+            ),
+            ("item", "a:\n  - 1\n  - 2 # two\n  - 3\n", "a[1]", "a:\n  - 1\n  - 3\n"),
+            ("item with a map", "- a: 1\n  b: 2\n- c: 3\n", "[0]", "- c: 3\n"),
+            (
+                "key on the line of a dash",
+                "- a: 1 # a\n  b: 2\n- c: 3\n",
+                "[0].a",
+                "- b: 2\n- c: 3\n",
+            ),
+            (
+                "dash before a comment",
+                "- a: 1\n  # b\n  b: 2\n",
+                "[0].a",
+                "- # b\n  b: 2\n",
+            ),
+            ("item on the line of a dash", "- - 1\n  - 2\n", "[0][0]", "- - 2\n"),
+            ("question mark", "? a\n: 1\n? b\n: 2\n", "a", "? b\n: 2\n"),
+            (
+                "comment beside the key above",
+                "a: # why\n  b: 1\n  c: 2\n",
+                "a.b",
+                "a: # why\n  c: 2\n",
+            ),
+            (
+                "anchor only used inside",
+                "a:\n  b: &x 1\n  c: *x\nd: 2\n",
+                "a",
+                "d: 2\n",
+            ),
+            ("block text", "a: |\n  x\n\nb: 1\n", "a", "b: 1\n"),
+            ("only key", "a:\n  b: 1\nc: 2\n", "a.b", "a: {}\nc: 2\n"),
+            (
+                "only item",
+                "a: # why\n  - 1 # one\nc: 2\n",
+                "a[0]",
+                "a: [] # why\nc: 2\n",
+            ),
+            (
+                "only item without indentation",
+                "a:\n- 1\nc: 2\n",
+                "a[0]",
+                "a: []\nc: 2\n",
+            ),
+            (
+                "only key of an anchor",
+                "a: &x\n  b: 1\nc: *x\n",
+                "a.b",
+                "a: &x {}\nc: *x\n",
+            ),
+            (
+                "only key of a file",
+                "# file\n\n# a\na:\n  b: 1\n",
+                "a",
+                "# file\n\n{}\n",
+            ),
+            (
+                "only key on the line of a dash",
+                "- a: 1 # c\n- 2\n",
+                "[0].a",
+                "- {}\n- 2\n",
+            ),
+            (
+                "comments after a blank line",
+                "a:\n  b: 1\n\n  # c: 2\nd: 3\n",
+                "a.b",
+                "a: {}\n\n  # c: 2\nd: 3\n",
+            ),
+            (
+                "only key below a line with ---",
+                "---\na: 1\n---\nb: 1\n",
+                "a",
+                "---\n{}\n---\nb: 1\n",
+            ),
+            (
+                "first inside braces",
+                "a: {b: 1, c: 2, d: 3}\n",
+                "a.b",
+                "a: {c: 2, d: 3}\n",
+            ),
+            (
+                "middle inside braces",
+                "a: {b: 1, c: 2, d: 3}\n",
+                "a.c",
+                "a: {b: 1, d: 3}\n",
+            ),
+            (
+                "last inside braces",
+                "a: {b: 1, c: 2, d: 3}\n",
+                "a.d",
+                "a: {b: 1, c: 2}\n",
+            ),
+            ("only one inside braces", "a: {b: 1}\n", "a.b", "a: {}\n"),
+            ("only one with a comma", "a: [1,]\n", "a[0]", "a: []\n"),
+            ("last with a comma", "a: [1, 2, ]\n", "a[1]", "a: [1, ]\n"),
+            ("pair without braces", "a: [b: 1, c]\n", "a[0].b", "a: [{}, c]\n"),
+            (
+                "brackets over lines",
+                "a: [\n  1, # one\n  2, # two\n  3\n]\n",
+                "a[1]",
+                "a: [\n  1, # one\n  3\n]\n",
+            ),
+            (
+                "last in brackets over lines",
+                "a: [\n  1, # one\n  2\n]\n",
+                "a[1]",
+                "a: [\n  1 # one\n]\n",
+            ),
+            ("json", "{\n  \"a\": 1,\n  \"b\": 2\n}\n", "b", "{\n  \"a\": 1\n}\n"),
+            (
+                "json first",
+                "{\n  \"a\": 1,\n  \"b\": 2\n}\n",
+                "a",
+                "{\n  \"b\": 2\n}\n",
+            ),
+        ] {
+            assert_eq!(
+                delete(text, path).unwrap_or_else(|problem| problem.to_string()),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_still_needed_stays() {
+        for (text, path, expected) in [
+            (
+                "a: &x 1\nb: *x\n",
+                "a",
+                "a cannot be deleted: line 2 uses the anchor &x in it",
+            ),
+            ("a: {b: &x 1}\nb: *x\n", "a.b", "line 2 uses the anchor &x"),
+            (
+                "a: &x {b: 1}\nc: *x\n",
+                "c.b",
+                "c.b comes from the alias on line 2, change it at the anchor &x on line 1",
+            ),
+            ("a: 1\n", "", "a whole document cannot be deleted"),
+            ("a: 1\n", "b", "there is nothing at b"),
+            ("{{ if x }}\na: 1\n{{ end }}\n", "a", "belongs to this value"),
+            (
+                "{{ if y }}\na: 1\nb:\n  {{ x }}\n{{ end }}\n",
+                "b",
+                "only the template decides",
+            ),
+        ] {
+            let problem = delete(text, path).unwrap_err().to_string();
+            assert!(problem.contains(expected), "{text:?} without {path}: {problem}");
+        }
+    }
+
+    #[test]
+    fn items_are_deleted_from_the_end() {
+        let paths: Vec<Path> = ["a[0]", "b", "a[10]", "a[2]", "b"]
+            .iter()
+            .map(|path| path.parse().unwrap())
+            .collect();
+        let sorted: Vec<_> = delete_order(&paths).iter().map(ToString::to_string).collect();
+        assert_eq!(sorted, ["b", "a[10]", "a[2]", "a[0]"]);
+    }
+}

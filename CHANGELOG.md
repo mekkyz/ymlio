@@ -1,0 +1,41 @@
+# Changelog
+
+## 1.0.0, 2026-12-22
+
+ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming from 0.1](docs/coming-from-0.1.md).
+
+### Changed
+
+- Values, comments, the order of the keys and large numbers stay as they are.
+- All documents of a file are used, not only the first one.
+- `split` and `combine` no longer overwrite a file that ymlio did not write, and `combine` stops if an entry of an older result would be
+  lost. `--force` overwrites.
+- `-o` is the folder or the file to write. Before, it was short for `--only`.
+- A name or a key can no longer lead out of the target folder. `__IMPORT` only reads below the folder of the file, unless you use
+  `--allow-outside`.
+- Messages go to standard error and data to standard output. The exit code is 0 if everything is fine, 1 for a difference or a
+  finding and 2 for an error.
+
+### Added
+
+- `split --at services` takes a map or a list inside a file apart.
+- `combine DIR --into FILE` puts changed parts back, and `check` tells whether a file and its parts still match.
+- `--dry-run` shows the changed lines and writes nothing.
+- `ymlio FILE` opens an interactive view to look around, search and change values. `--plain` does the same line by line.
+- `get`, `set`, `delete`, `edit` and `patch` read and change single values. `set` and `delete` also work on many files at once.
+- `get`, `set` and `edit` also work in Helm and Jinja templates.
+- `paths` lists every value with its path, and `why` explains how programs read a value.
+- `log` shows who changed a value, when and why, from git.
+- `diff` compares two files by meaning, also for `git diff`.
+- `lint` finds traps such as `no` and `3.10`.
+- `FILE:LINE` works wherever a path works.
+- If a file cannot be read, every command names the cause and shows a possible repair.
+- `--format json` for `split --dry-run`, `check`, `diff`, `lint` and `log`, and `lint --format sarif` for GitHub code scanning.
+- Tab completion for commands, flags, files and the keys of a file.
+- Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
+- `lint` as a GitHub Action and as a hook for pre-commit, which uses the installed ymlio.
+- A [page to try ymlio in the browser](https://mekkyz.github.io/ymlio/).
+
+### Removed
+
+- `go install` does not work for the new version, because ymlio is no longer a Go program.

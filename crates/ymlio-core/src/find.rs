@@ -1,0 +1,328 @@
+//! Resolves paths.
+
+use crate::path::{Path, Position, Step};
+use crate::problem::{Problem, Result};
+use crate::reader::Meaning;
+use crate::text::{MOST_SHOWN, excerpt, listed};
+use crate::tree::{Kind, NodeId, Style, Tree};
+use std::collections::HashSet;
+
+const THE_KEY: &str = "the key";
+
+/// The target of a path.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Found {
+    /// `None` for a list item and for a whole document.
+    pub key: Option<NodeId>,
+    /// Can be an alias.
+    pub value: NodeId,
+    /// The last alias or merge key on the way. Changing the value then affects every other use of the anchor.
+    pub alias: Option<NodeId>,
+}
+
+impl Tree<'_> {
+    /// Resolves a path in a document, counted from 0. Aliases and merge keys are followed.
+    pub fn find(&self, document: usize, path: &Path) -> Result<Found> {
+        let Some(root) = self.documents().get(document).and_then(|document| document.root) else {
+            let message = format!(
+                "there is no document {}, the text has {}",
+                document + 1,
+                self.documents().len()
+            );
+            return Err(Problem::new(
+                "no-such-document",
+                message,
+                "the first document has the number 1",
+            ));
+        };
+        let mut found = Found {
+            key: None,
+            value: root,
+            alias: None,
+        };
+        for (depth, step) in path.steps().iter().enumerate() {
+            let next = self.resolve(found.value).and_then(|collection| {
+                let next = self.child(collection, step)?;
+                let alias = next
+                    .alias
+                    .or((collection != found.value).then_some(found.value))
+                    .or(found.alias);
+                Ok(Found { alias, ..next })
+            });
+            found = next.map_err(|problem| {
+                let here: Path = path.steps().iter().take(depth + 1).cloned().collect();
+                let message = match problem.message.strip_prefix(THE_KEY) {
+                    Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
+                    _ => format!("there is nothing at {here}: {}", problem.message),
+                };
+                Problem { message, ..problem }
+            })?;
+        }
+        Ok(found)
+    }
+
+    /// Follows an alias to its value. Returns any other node unchanged.
+    pub fn resolve(&self, id: NodeId) -> Result<NodeId> {
+        if self.node(id).kind != Kind::Alias {
+            return Ok(id);
+        }
+        self.anchors().target(id).ok_or_else(|| {
+            let message = format!(
+                "the alias {} has no anchor before it",
+                excerpt(self.raw(self.node(id).span))
+            );
+            Problem::new("unknown-alias", message, "check the name").at(self.place_of(id))
+        })
+    }
+
+    /// True for an unquoted `<<` and for a key tagged `!!merge`.
+    pub fn is_merge_key(&self, key: NodeId) -> bool {
+        self.reading(key).yaml11 == Meaning::Merge || self.tag(key) == Meaning::Merge.tag()
+    }
+
+    /// `collection` must not be an alias.
+    pub(crate) fn child(&self, collection: NodeId, step: &Step) -> Result<Found> {
+        let node = self.node(collection);
+        let problem =
+            |code, message: String, hint: &str| Err(Problem::new(code, message, hint).at(self.place(node.span.start)));
+        let (is_for_map, position) = (step.as_key().is_some(), step.as_position());
+        match (node.kind, step.as_key(), position) {
+            (Kind::Map, Some(key), _) => self.child_of_map(collection, key),
+            (Kind::List, _, Some(Position::At(index))) => match self.children(collection).nth(index) {
+                Some(value) => Ok(Found {
+                    key: None,
+                    value,
+                    alias: None,
+                }),
+                None => {
+                    let message = format!("the list has {}", plural(self.children(collection).count(), "item"));
+                    problem("no-such-item", message, "the first one is [0] and a new one is [+]")
+                }
+            },
+            (Kind::List, _, Some(Position::End)) => problem(
+                "no-such-item",
+                "[+] is a new item, so it has no value yet".into(),
+                "use a number such as [0]",
+            ),
+            (_, _, Some(_)) if !is_for_map => problem(
+                "not-a-list",
+                format!("this is {}, not a list", self.describe(collection)),
+                "",
+            ),
+            _ => problem(
+                "not-a-map",
+                format!("this is {}, not a map", self.describe(collection)),
+                "",
+            ),
+        }
+    }
+
+    /// Looks in the map itself first, then in its merge keys in the order of YAML 1.1.
+    fn child_of_map(&self, map: NodeId, wanted: &str) -> Result<Found> {
+        let mut visited = HashSet::new();
+        // a stack of maps to search
+        let mut open = vec![(map, None)];
+        while let Some((map, alias)) = open.pop() {
+            if !visited.insert(map) {
+                continue;
+            }
+            if let Some((key, value)) = self.entry(map, wanted)? {
+                return Ok(Found {
+                    key: Some(key),
+                    value,
+                    alias,
+                });
+            }
+            let merged = self
+                .entries(map)
+                .filter(|(key, _)| self.is_merge_key(*key))
+                .map(|(_, value)| value);
+            let mut sources: Vec<_> = merged
+                .flat_map(|value| {
+                    let alias = alias.or(Some(value));
+                    self.merged_maps(value).into_iter().map(move |map| (map, alias))
+                })
+                .collect();
+            sources.reverse();
+            open.append(&mut sources);
+        }
+        Err(self.unknown_key(map, wanted))
+    }
+
+    /// A duplicate key is an error, because programs disagree on which one counts.
+    fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
+        let mut entries = self
+            .entries(map)
+            .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
+        let first = entries.next();
+        if let (Some((first, _)), Some((second, _))) = (first, entries.next()) {
+            return Err(self.double_key_problem(THE_KEY, first, second));
+        }
+        Ok(first)
+    }
+
+    /// A merge key has a map or a list of maps.
+    fn merged_maps(&self, value: NodeId) -> Vec<NodeId> {
+        let resolve = |id| self.resolve(id).ok();
+        let is_map = |id: &NodeId| self.node(*id).kind == Kind::Map;
+        match resolve(value) {
+            Some(list) if self.node(list).kind == Kind::List => {
+                self.children(list).filter_map(resolve).filter(is_map).collect()
+            }
+            map => map.into_iter().filter(is_map).collect(),
+        }
+    }
+
+    fn unknown_key(&self, map: NodeId, wanted: &str) -> Problem {
+        let single = self
+            .entries(map)
+            .filter(|(key, _)| self.node(*key).kind == Kind::Scalar);
+        let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
+        let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
+        let place = self.place_of(map);
+        if let Some(key) = keys
+            .iter()
+            .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))
+        {
+            let message = format!(
+                "there is a key {}, write it in double quotes because of the dot",
+                show(key)
+            );
+            return Problem::new("no-such-key", message, "").at(place);
+        }
+        let shown: Vec<_> = keys.iter().map(|key| show(key)).collect();
+        let message = if keys.is_empty() {
+            "the map is empty".to_string()
+        } else {
+            format!("the keys are {}", listed(&shown, MOST_SHOWN))
+        };
+        Problem::new("no-such-key", message, "").at(place)
+    }
+
+    /// The kind of a node, in words for a message.
+    pub fn describe(&self, id: NodeId) -> &'static str {
+        let node = self.node(id);
+        match node.kind {
+            Kind::Map => "a map",
+            Kind::List => "a list",
+            Kind::Alias => "an alias",
+            Kind::Scalar if node.style == Style::Empty => "an empty value",
+            Kind::Scalar => "a single value",
+        }
+    }
+}
+
+/// `1 item`, `2 items`
+pub(crate) fn plural(count: usize, word: &str) -> String {
+    if count == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{count} {word}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parse;
+
+    fn find(text: &str, path: &str) -> Result<(String, bool), String> {
+        let tree = parse(text).valid().unwrap();
+        let found = tree
+            .find(0, &path.parse().unwrap())
+            .map_err(|problem| format!("{}: {problem}", problem.code))?;
+        Ok((tree.raw(tree.node(found.value).span).to_string(), found.alias.is_some()))
+    }
+
+    #[test]
+    fn paths_lead_to_values() {
+        let text = "a:\n  b.c: [1, {d: 2}]\n  '0': zero\n\"-\": dash\n";
+        for (path, expected) in [
+            (r#"a."b.c"[1].d"#, "2"),
+            ("/a/b.c/1/d", "2"),
+            ("/a/0", "zero"),
+            ("a.0", "zero"),
+            ("-", "dash"),
+            ("", text.trim_end()),
+        ] {
+            assert_eq!(find(text, path), Ok((expected.into(), false)), "{path}");
+        }
+    }
+
+    #[test]
+    fn aliases_and_merge_keys_are_followed() {
+        let text = "x: &x {a: 1, b: 2}\ny: &y {b: 3, c: 4}\nz: {<<: [*x, *y], a: 5}\nw: {<<: *x, '<<': no}\nv: *x\n\
+                    u: {<<: {<<: *y, d: 6}}\n";
+        for (path, expected, is_from_alias) in [
+            ("z.a", "5", false),
+            ("z.b", "2", true),
+            ("z.c", "4", true),
+            ("w.a", "1", true),
+            ("v.b", "2", true),
+            ("v", "*x", false),
+            ("u.d", "6", true),
+            ("u.c", "4", true),
+        ] {
+            assert_eq!(find(text, path), Ok((expected.into(), is_from_alias)), "{path}");
+        }
+    }
+
+    #[test]
+    fn maps_may_merge_themselves_and_each_other_very_often() {
+        assert!(find("a: &a {<<: *a}", "a.b").unwrap_err().starts_with("no-such-key"));
+        let mut text = String::from("m0: &m0 {end: 1}\n");
+        for number in 1..20_000 {
+            text.push_str(&format!("m{number}: &m{number} {{<<: *m{}}}\n", number - 1));
+        }
+        assert_eq!(find(&text, "m19999.end"), Ok(("1".into(), true)));
+    }
+
+    #[test]
+    fn what_is_missing_is_explained() {
+        let text =
+            "database.yml:\n  port: 1\nlist: [1, 2]\nname: x\n? [a]\n: 1\nempty:\ntwice: 1\ntwice: 2\nlost: *lost\n";
+        for (path, code, expected) in [
+            (
+                "database.port",
+                "no-such-key",
+                r#"there is nothing at database: there is a key "database.yml", write it in double"#,
+            ),
+            (
+                "list[2]",
+                "no-such-item",
+                "line 3, column 7: there is nothing at list[2]: the list has 2 items",
+            ),
+            ("list[+]", "no-such-item", "a new item"),
+            ("/list/-", "no-such-item", "a new item"),
+            ("list.a", "not-a-map", "this is a list, not a map"),
+            ("name[0]", "not-a-list", "this is a single value, not a list"),
+            ("name.x", "not-a-map", "not a map"),
+            ("/name/0", "not-a-map", "not a map"),
+            ("empty.x", "not-a-map", "this is an empty value"),
+            ("nothing", "no-such-key", r#"the keys are "database.yml", list, name"#),
+            (
+                "twice",
+                "double-key",
+                "line 9, column 1: the key twice appears twice, on line 8 and on line 9",
+            ),
+            (
+                "lost.x",
+                "unknown-alias",
+                r#"the alias "*lost" has no anchor before it"#,
+            ),
+        ] {
+            let problem = find(text, path).unwrap_err();
+            assert!(
+                problem.starts_with(code) && problem.contains(expected),
+                "{path}: {problem}"
+            );
+        }
+        let many: String = (0..10).map(|number| format!("k{number}: 1\n")).collect();
+        assert!(find(&many, "x").unwrap_err().ends_with("k6, k7 and 2 more"));
+        assert!(find("{}", "x").unwrap_err().ends_with("the map is empty"));
+        let tree = parse("a: 1\n");
+        assert_eq!(
+            tree.find(1, &"a".parse().unwrap()).unwrap_err().code,
+            "no-such-document"
+        );
+    }
+}

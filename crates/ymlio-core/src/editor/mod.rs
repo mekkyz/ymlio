@@ -1,0 +1,446 @@
+//! Sets values and adds entries.
+
+mod new_entry;
+mod new_value;
+#[cfg(test)]
+mod tests;
+mod together;
+
+pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
+pub(crate) use new_value::{adapted_breaks, as_json, check_value};
+
+use crate::change::{Action, Change, Changed, Edit};
+use crate::delete;
+use crate::edit_text;
+use crate::entries::Places;
+use crate::expected::{Checked, Expected, Item};
+use crate::find::Found;
+use crate::lines::{line_end, slice};
+use crate::parser::{Options, Templates, parse_with};
+use crate::path::{Path, Position, Step};
+use crate::problem::{Note, Problem, Result};
+use crate::proof::Proof;
+use crate::put::{Put, Way, first_possible, with_value};
+use crate::template;
+use crate::text::Span;
+use crate::tree::{Comment, Kind, NodeId, Tree};
+use crate::write::parse_plain;
+use new_entry::{first_in_document, wrapped};
+use new_value::new_value;
+
+/// How the text of a new value is read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ReadAs {
+    /// As text if the old value is text, otherwise as YAML. `!Ref b` in place of `!Ref a` is YAML too.
+    #[default]
+    LikeBefore,
+    /// As text, every character counts.
+    Text,
+    /// As YAML, such as `8080`, `"8080"` or `[a, b]`.
+    Yaml,
+}
+
+/// Options for [`Editor::set`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct SetOptions {
+    /// How the new value is read.
+    pub read_as: ReadAs,
+    /// Also creates missing parents, not only the last key.
+    pub creates_path: bool,
+}
+
+/// Changes a text in steps and proves the result. A step that fails changes nothing.
+#[derive(Clone, Debug)]
+pub struct Editor<'t> {
+    original: &'t str,
+    is_template: bool,
+    text: String,
+    changes: Vec<Change>,
+    notes: Vec<Note>,
+    checked: Checked,
+}
+
+pub(crate) struct Done {
+    pub(crate) text: String,
+    pub(crate) checked: Checked,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) notes: Vec<Note>,
+}
+
+impl<'t> Editor<'t> {
+    /// Fails if the text has mistakes.
+    pub fn new(tree: &Tree<'t>) -> Result<Editor<'t>> {
+        tree.check()?;
+        Ok(Editor {
+            original: tree.text(),
+            is_template: tree.is_template(),
+            text: tree.text().to_string(),
+            changes: Vec::new(),
+            notes: Vec::new(),
+            checked: Checked::default(),
+        })
+    }
+
+    /// The text after all steps so far.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
+    pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
+        self.step(|places| set(places, document, path, value, options))
+    }
+
+    /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
+    pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
+        self.step(|places| delete::delete(places, document, path))
+    }
+
+    /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
+    pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
+        self.step(|places| edit_text::replace(places, document, path, edited))
+    }
+
+    pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
+        let tree = read_again(&self.text, self.is_template);
+        let done = change(&Places::new(&tree))?;
+        self.take(done);
+        Ok(self)
+    }
+
+    fn take(&mut self, done: Done) {
+        self.text = done.text;
+        self.checked += done.checked;
+        self.changes.extend(done.changes);
+        self.notes.extend(done.notes);
+    }
+
+    /// Checks the result with the second parser.
+    pub fn finish(self) -> Result<Changed> {
+        let (before, after) = (
+            read_again(self.original, self.is_template),
+            read_again(&self.text, self.is_template),
+        );
+        let proof = Proof::of(self.checked, &[&before], &after)?;
+        let mut notes = self.notes;
+        notes.extend(proof.note());
+        Ok(Changed {
+            text: self.text,
+            changes: self.changes,
+            notes,
+            proof,
+        })
+    }
+}
+
+pub(crate) fn read_again(text: &str, is_template: bool) -> Tree<'_> {
+    let templates = if is_template {
+        Templates::Always
+    } else {
+        Templates::Never
+    };
+    parse_with(
+        text,
+        Options {
+            templates,
+            ..Options::default()
+        },
+    )
+}
+
+/// Returns the first way that changes nothing else.
+pub(crate) fn first_proven(
+    places: &Places,
+    expected: &Expected,
+    edits: impl Fn(Way) -> Result<Vec<Edit>>,
+) -> Result<(String, Checked)> {
+    first_possible(|way| expected.prove(places, &edits(way)?))
+}
+
+/// Adds the line break that block text needs at the end of a file.
+pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
+    let tree = parse_plain(value);
+    let value_places = Places::new(&tree);
+    let ends_with_text = value_places
+        .root(0)
+        .is_some_and(|root| value_places.is_block_text(value_places.last_leaf(root)));
+    if let Some(last) = edits.last_mut()
+        && last.span.end as usize == places.text.len()
+        && ends_with_text
+        && value.ends_with(['\n', '\r'])
+    {
+        last.text.push_str(places.newline);
+    }
+    edits
+}
+
+pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(String, Checked)> {
+    let tree = parse_plain(value);
+    let new = Places::new(&tree);
+    let expected = |replaced: Option<Span>| {
+        let mut expected = Expected::like(places);
+        expected.replace(old, Item::whole(&tree));
+        let inside = places.comments_between(places.start(old), places.end(old));
+        let header = places.header_comments(old).len();
+        let inside = inside.iter().skip(header).map(|comment| comment.span);
+        expected.drop_comments(places, inside.chain(replaced));
+        expected.comments.extend(tree.comment_texts());
+        expected
+    };
+    // a comment behind the new value takes the place of the one behind the old value
+    let root = new.root(0).filter(|_| new.comments.len() == 1);
+    let both = comment_behind(places, old).zip(root.and_then(|root| Some((root, comment_behind(&new, root)?))));
+    if let Some((old_comment, (root, new_comment))) = both {
+        let span = old_comment.span;
+        let bare = slice(value, new.start(root), new.end(root));
+        let done = first_proven(places, &expected(Some(span)), |way| {
+            let mut edits = Put::new(places, old).edits(bare, way)?;
+            let text = tree.raw(new_comment.span).to_string();
+            edits.push(Edit { span, text });
+            Ok(edits)
+        });
+        if done.is_ok() {
+            return done;
+        }
+    }
+    first_proven(places, &expected(None), |way| put_edits(places, old, value, way))
+}
+
+/// The comment on the last line of a value outside of brackets.
+fn comment_behind<'p>(places: &'p Places, id: NodeId) -> Option<&'p Comment> {
+    let has_own_lines = places.is_block_collection(id) || places.is_block_text(id);
+    if has_own_lines || places.is_absent(id) || places.is_in_brackets(id) {
+        return None;
+    }
+    let end = places.end(id);
+    places.comments_between(end, line_end(places.text, end)).first()
+}
+
+fn put_edits(places: &Places, old: NodeId, value: &str, way: Way) -> Result<Vec<Edit>> {
+    let edits = Put::new(places, old).edits(value, way)?;
+    with_value(value, way, false, |value| {
+        Ok(with_last_break(places, value.places.text, edits.clone()))
+    })
+    .or(Ok(edits))
+}
+
+pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
+    template::check_new_text(places, value)?;
+    let gap = match places.tree.find(document, path) {
+        Ok(_) => None,
+        Err(problem) => Some(find_gap(places, document, path, problem)?),
+    };
+    let Some(gap) = gap else {
+        let found = template::target(places, document, path)?;
+        return set_existing(places, document, path, &found, value, options.read_as);
+    };
+    let missing = path.steps().get(gap.depth..).unwrap_or_default();
+    let here: Path = path.steps().iter().take(gap.depth + 1).cloned().collect();
+    if missing.len() > 1 && !options.creates_path {
+        let message = format!("{}. The rest of the path is missing too", gap.problem.message);
+        return Err(Problem {
+            code: "missing-steps",
+            message,
+            ..gap.problem
+        });
+    }
+    let (mut content, mut notes) = new_value(places, None, value, options.read_as)?;
+    for step in missing.iter().skip(1).rev() {
+        content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
+    }
+    let Some(step) = missing.first() else {
+        return Err(gap.problem);
+    };
+    let key = step_key(step, gap.collection.map(|id| places.node(id).kind))?;
+    let is_new_key = key.is_some();
+    let entry = NewEntry { key, value: content };
+    let written_value = entry.value.clone();
+    let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
+    let (text, checked) = match gap.collection {
+        Some(collection) => {
+            template::check(
+                places,
+                collection,
+                &path.steps().iter().take(gap.depth).cloned().collect(),
+            )?;
+            insert(places, collection, &[entry], false)
+        }
+        None => first_in_document(places, &entry),
+    }
+    .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
+    if is_new_key {
+        notes.insert(0, Note::new(format!("{here} is a new key")));
+    }
+    let path = if is_new_key {
+        here
+    } else {
+        path.steps()
+            .iter()
+            .take(gap.depth)
+            .cloned()
+            .chain([Step::Index(number)])
+            .collect()
+    };
+    let changes = vec![Change {
+        document,
+        path,
+        action: Action::Add(written_value),
+    }];
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes,
+    })
+}
+
+/// The first step of a path that does not exist.
+struct Gap {
+    /// Where the entry can be added, `None` for a text without a document.
+    collection: Option<NodeId>,
+    depth: usize,
+    problem: Problem,
+}
+
+fn find_gap(places: &Places, document: usize, path: &Path, problem: Problem) -> Result<Gap> {
+    if problem.code == "no-such-document" {
+        let is_empty = places.tree.documents().is_empty() && document == 0 && !path.is_empty();
+        return if is_empty {
+            Ok(Gap {
+                collection: None,
+                depth: 0,
+                problem,
+            })
+        } else {
+            Err(problem)
+        };
+    }
+    let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
+    for (depth, step) in path.steps().iter().enumerate() {
+        let Err(problem) = places.tree.find(document, &part(depth + 1)) else {
+            continue;
+        };
+        let around = places.tree.find(document, &part(depth))?;
+        let collection = places.tree.resolve(around.value)?;
+        let is_empty = places.tree.is_tagged(collection, "null") && !places.node(collection).has_action;
+        let can_be_added = match problem.code {
+            "no-such-key" => true,
+            "no-such-item" => step.as_position() == Some(Position::End),
+            "not-a-map" => is_empty && (step.as_key().is_some() || step.as_position() == Some(Position::End)),
+            "not-a-list" => is_empty && step.as_position() == Some(Position::End),
+            _ => false,
+        };
+        if !can_be_added {
+            return Err(problem);
+        }
+        if let Some(alias) = around.alias.or((collection != around.value).then_some(around.value)) {
+            return Err(template::comes_from_alias(places, alias, &part(depth)));
+        }
+        return Ok(Gap {
+            collection: Some(collection),
+            depth,
+            problem,
+        });
+    }
+    Err(problem)
+}
+
+/// `None` for a list item.
+fn step_key(step: &Step, around: Option<Kind>) -> Result<Option<String>> {
+    if around != Some(Kind::Map) && step.as_position() == Some(Position::End) {
+        return Ok(None);
+    }
+    match (step, step.as_key()) {
+        (_, Some(key)) => Ok(Some(key.to_string())),
+        (Step::Index(index), _) => {
+            let message = format!("a new list starts with [+] and not with [{index}]");
+            Err(Problem::new("wrong-step", message, "write [+] for a new item"))
+        }
+        _ => Err(Problem::new(
+            "wrong-step",
+            "a map needs a key and not [+]",
+            "name the new key",
+        )),
+    }
+}
+
+fn set_existing(
+    places: &Places,
+    document: usize,
+    path: &Path,
+    found: &Found,
+    value: &str,
+    read_as: ReadAs,
+) -> Result<Done> {
+    let old = found.value;
+    let (value, notes) = new_value(places, Some(old), value, read_as)?;
+    template::check_new_value(places, old, path, &value)?;
+    let (text, checked) = put_value(places, old, &value)
+        .map_err(|problem| explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name())))?;
+    let place = places.tree.place_of(old);
+    let mut all_notes = alias_notes(places, old);
+    all_notes.extend(notes.into_iter().map(|note| note.at(place)));
+    let changes = vec![Change {
+        document,
+        path: path.clone(),
+        action: Action::Replace(value),
+    }];
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes: all_notes,
+    })
+}
+
+/// Names the line that still needs the anchor.
+pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> Problem {
+    let span = places.node(old).outer();
+    let is_about = |id: NodeId| {
+        problem
+            .message
+            .contains(&format!("*{} would get another value", places.tree.alias(id)))
+    };
+    let users = places.tree.roots().flat_map(|root| places.tree.below(root));
+    let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);
+    let used = users.filter(is_alias).find_map(|id| {
+        let target = places.tree.anchors().target(id)?;
+        let is_inside = span.contains(places.node(target).outer()) && !span.contains(places.node(id).outer());
+        is_inside.then_some(id)
+    });
+    let Some(alias) = used else { return problem };
+    let line = places.tree.place_of(alias).line;
+    let name = places.tree.alias(alias);
+    Problem {
+        code: "lost-anchor",
+        message: format!(
+            "{} (line {line} uses the anchor &{name}, keep it in the new value)",
+            problem.message
+        ),
+        hint: "write the anchor into the new value, or change the line that uses it first".into(),
+        ..problem
+    }
+}
+
+/// A change inside an anchored value also affects its aliases.
+pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
+    let tree = places.tree;
+    if tree.anchors().are_unused() {
+        return Vec::new();
+    }
+    let around = std::iter::successors(Some(changed), |id| tree.parent(*id));
+    let anchored: Vec<_> = around.filter(|id| tree.node(*id).anchor.is_some()).collect();
+    let root = places.root(tree.node(changed).document as usize);
+    let aliases = root.into_iter().flat_map(|root| tree.below(root));
+    aliases
+        .filter(|id| {
+            tree.anchors()
+                .target(*id)
+                .is_some_and(|target| anchored.contains(&target))
+        })
+        .map(|id| {
+            let message = format!("the alias *{} gets the new value too", tree.alias(id));
+            Note::new(message).at(tree.place_of(id))
+        })
+        .collect()
+}

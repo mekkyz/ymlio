@@ -1,0 +1,487 @@
+//! `ymlio combine`: put files together into one.
+
+use super::parts::{PartOptions, open_folder};
+use super::{Entry, Group, dry_run, force, option, put_back, switch};
+use crate::command_line::Call;
+use crate::failure::{Answer, Failure, Result};
+use crate::files::{Options, read_content};
+use crate::input::{
+    STANDARD_INPUT, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
+};
+use crate::output::{print_text, say, say_note, say_notes, some_of};
+use crate::places::document_name;
+use crate::preview::Changes;
+use crate::search::{FoundFile, find_files, stored_name};
+use crate::writing::{private_mode, say_saved, write_named};
+use clap::{Arg, Command, ValueHint};
+use std::collections::HashSet;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+use ymlio_core::text::excerpt;
+use ymlio_core::{
+    Changed, Comment, File, Kind, NodeId, Path as YamlPath, Problem, RAW_MARK, Step, Tree, combine_documents, extend,
+    is_yaml_name, short_key,
+};
+
+pub(super) const ENTRY: Entry = Entry {
+    name: "combine",
+    group: Some(Group::TakeApart),
+    line: "the parts back into one file",
+    summary: "Put files together into one YAML file",
+    text: "
+The new file has one key for each file, and the key is its name. Comments stay.
+
+Files that do not end with .yml or .yaml are kept as a text below __RAW, and
+'ymlio split' gives them back byte for byte. A folder means all files in
+it, sorted by name, and its own name is not part of the keys. Patterns such as
+'conf/*.yml' work too, also in quotes.
+
+--into puts the parts of 'ymlio split' back into the file they come from, with
+the same --at, --by and --name. The order, the keys and every line that is the
+same in a part stay as they are. New files in DIR are added at the end. What is
+in DIR counts, also if FILE was changed since the split. Every replaced part is
+named, and --dry-run shows the lines.
+
+Without -o, --stdout and --into the last of three or more names is the file to
+write. An older result is overwritten. If something in it would be lost, such as
+an entry without a file, or if it is not from ymlio, this needs --force.
+--dry-run shows the changed lines, also with -o.",
+    usage: "DIR --into FILE [OPTIONS]\nFILE... -o OUTPUT [OPTIONS]",
+    examples: "
+  ymlio combine parts --into all.yml               the way back after a split
+  ymlio combine services --into compose.yml --at services --dry-run
+  ymlio combine app.yml database.yml notes.txt -o all.yml
+  ymlio combine app.yml database.yml all.yml       the last name is the output
+  ymlio combine conf -o all.yml                    everything in the folder conf
+  ymlio combine conf -o all.yml --short-keys       the keys are app and database
+  ymlio combine new.yml -o all.yml --extend        add one more file at the end
+  ymlio combine k8s --documents -o stream.yml      one stream with --- in it
+  ymlio combine k8s --documents --stdout | kubectl apply -f -",
+    define,
+    run,
+};
+
+/// Flags that need `--into`.
+const ONLY_INTO: &[&str] = &["delete", "at", "by", "name", "allow-outside"];
+const NEVER_INTO: &[&str] = &["output", "stdout", "extend", "documents", "short-keys", "force"];
+
+fn define(command: Command) -> Command {
+    let command = command
+        .arg(
+            Arg::new("files")
+                .value_name("FILE")
+                .num_args(0..)
+                .value_hint(ValueHint::AnyPath)
+                .help("Files, folders or patterns"),
+        )
+        .arg(option("into", "FILE", "Put the parts in DIR back into this file").value_hint(ValueHint::FilePath))
+        .arg(
+            option("output", "FILE", "The file to write, - is standard output")
+                .short('o')
+                .value_hint(ValueHint::FilePath),
+        )
+        .arg(switch("stdout", "Print the result, write nothing"))
+        .arg(switch("extend", "Add the files at the end of the output").short('e'))
+        .arg(switch(
+            "documents",
+            "Write a stream with --- between the files,\nwithout their names",
+        ))
+        .arg(switch("short-keys", "Leave .yml out of the keys"))
+        .arg(force("Overwrite the file, whatever is in it"))
+        .arg(switch("delete", "With --into: remove the entries whose file is gone"))
+        .arg(dry_run("Show the changed lines, write nothing"));
+    PartOptions::flags(command)
+}
+
+struct Target {
+    inputs: Vec<String>,
+    output: String,
+    /// There was no flag for the output, so it is the last name.
+    is_last_name: bool,
+}
+
+fn run(call: &Call) -> Result<Answer> {
+    let words = call.values("files");
+    if words.is_empty() {
+        return Err(Failure::wrong_use("FILE is missing"));
+    }
+    if call.is_given("into") {
+        for other in NEVER_INTO {
+            call.only_one("into", other)?;
+        }
+        return put_back::run(call, &words);
+    }
+    if let Some(flag) = ONLY_INTO.iter().find(|flag| call.is_given(flag)) {
+        return Err(Failure::wrong_use(format!("--{flag} needs --into")));
+    }
+    let target = target(call, words)?;
+    let has_output = target.output != STANDARD_INPUT;
+    let is_trial = call.has("dry-run");
+    check_target(call, &target)?;
+    let mut found = find_inputs(call, &target, is_trial)?;
+    let count = found.len();
+    if has_output {
+        found.retain(|file| !is_same_file(&file.place, &target.output));
+    }
+    let is_also_input = found.len() < count;
+    if found.is_empty() && !is_also_input {
+        return Err(Failure::new("there are no files to combine"));
+    }
+    let output = Path::new(&target.output);
+    let before = (has_output && output.is_file())
+        .then(|| read_content(output).map_err(|error| explain(call, &target.output, &error)))
+        .transpose()?;
+    if is_also_input && (call.has("extend") || call.has("documents") || found.is_empty()) {
+        return Err(also_input(&target.output));
+    }
+    let changed = combined(call, &found, &target.output, before.as_deref())?;
+    if let Some(before) = before.as_deref().filter(|_| !call.has("extend")) {
+        let has_force = call.has("force");
+        match lost_with(
+            &String::from_utf8_lossy(before),
+            &changed.text,
+            &found,
+            call.has("documents"),
+        ) {
+            None if is_also_input => return Err(also_input(&target.output)),
+            None if !has_force => return Err(not_from_ymlio(call, &target)),
+            Some(lost) if lost != Lost::default() && !has_force => {
+                return Err(would_lose(call, &target, &lost));
+            }
+            _ => {}
+        }
+    }
+    if is_also_input {
+        say_note(format!(
+            "{} is the output, so its old content is not added",
+            target.output
+        ));
+    }
+    say_notes("combine", &changed.notes);
+    if is_trial {
+        let before = before.as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+        Changes::new(&before, &changed.text).print(&target.output)?;
+        return Ok(Answer::Fine);
+    }
+    if !has_output {
+        print_text(&changed.text)?;
+        return Ok(Answer::Fine);
+    }
+    let options = Options {
+        force: true,
+        new_mode: private_mode(found.iter().map(|file| file.place.as_str())),
+        ..Options::default()
+    };
+    write_named(&target.output, &changed.text, before.as_deref(), &options)?;
+    match before.as_deref().map(String::from_utf8_lossy) {
+        Some(before) => say_saved(&target.output, &before, &changed.text),
+        None => say(format!("created {}", target.output)),
+    }
+    Ok(Answer::Fine)
+}
+
+fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
+    call.only_one("stdout", "output")?;
+    call.only_one("extend", "documents")?;
+    call.only_one("short-keys", "documents")?;
+    let given = |inputs, output| Target {
+        inputs,
+        output,
+        is_last_name: false,
+    };
+    if call.has("stdout") {
+        return Ok(given(words, STANDARD_INPUT.into()));
+    }
+    if let Some(output) = call.value("output") {
+        if output.is_empty() {
+            return Err(Failure::wrong_use("the name after -o is empty"));
+        }
+        if output.ends_with('/') {
+            return Err(Failure::new(format!("{output} is a folder, add a file name")));
+        }
+        return Ok(given(words, output));
+    }
+    match words.pop() {
+        Some(output) if words.len() >= 2 => Ok(Target {
+            inputs: words,
+            output,
+            is_last_name: true,
+        }),
+        Some(output) if words.len() == 1 => {
+            let failure = Failure::wrong_use("say where to write, with -o FILE or --stdout");
+            Err(failure.tip(call.did_you_mean_with("-o", &output)))
+        }
+        _ => Err(Failure::wrong_use("say where to write, with -o FILE or --stdout")),
+    }
+}
+
+fn check_target(call: &Call, target: &Target) -> Result<()> {
+    let has_output = target.output != STANDARD_INPUT;
+    if !has_output && call.has("extend") {
+        return Err(Failure::wrong_use("--extend needs a file to add to, name it with -o"));
+    }
+    if !has_output && call.has("dry-run") {
+        let message = "--dry-run shows what would change in a file, and here none is written";
+        return Err(Failure::wrong_use(message).tip("leave it out"));
+    }
+    if target.inputs.iter().any(|input| input == STANDARD_INPUT) {
+        return Err(Failure::wrong_use(
+            "standard input has no name that could become a key, save it as a file first",
+        ));
+    }
+    Ok(())
+}
+
+/// Finds the files after everything from stopped runs is taken back.
+fn find_inputs(call: &Call, target: &Target, is_trial: bool) -> Result<Vec<FoundFile>> {
+    for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
+        open_folder(call, folder, is_trial)?;
+    }
+    let found = find_files(call, &target.inputs)?;
+    if is_trial {
+        found.iter().for_each(|file| note_stopped(&file.place));
+        return Ok(found);
+    }
+    let mut is_settled = settle(&target.output)?;
+    for file in &found {
+        is_settled |= settle(&file.place)?;
+    }
+    if is_settled {
+        find_files(call, &target.inputs)
+    } else {
+        Ok(found)
+    }
+}
+
+fn also_input(output: &str) -> Failure {
+    let message = format!("{output} is the output and also one of the inputs");
+    Failure::new(message).tip("leave it out or choose another output")
+}
+
+fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
+    let output = &target.output;
+    if target.is_last_name {
+        return Failure::new(format!(
+            "{output} exists and is not from ymlio, so it stays as it is. \
+             If it is an input, name the output with -o, if it is the output, add --force"
+        ));
+    }
+    Failure::new(format!("{output} exists and is not from ymlio, so it stays as it is"))
+        .tip(format!("{} overwrites it", call.with("--force")))
+}
+
+/// What only the old output has.
+#[derive(Default, PartialEq)]
+struct Lost {
+    entries: Vec<String>,
+    /// Between the entries, so they are in no file.
+    comments: Vec<String>,
+}
+
+fn would_lose(call: &Call, target: &Target, lost: &Lost) -> Failure {
+    const MOST_SHOWN: usize = 5;
+    let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
+    let for_entries = if lost.entries.is_empty() || call.has("documents") {
+        ""
+    } else {
+        "--extend only adds new files and keeps the rest"
+    };
+    let for_comments = if lost.comments.is_empty() {
+        ""
+    } else {
+        "write the comment into one of the files, then it stays"
+    };
+    let output = &target.output;
+    let for_input = if target.is_last_name {
+        format!("if {output} is an input, name the output with -o")
+    } else {
+        String::new()
+    };
+    Failure::new(format!("{output} stays as it is, because this would be lost: {names}"))
+        .tip(for_input)
+        .tip(for_entries)
+        .tip(for_comments)
+        .tip(format!("{} overwrites it", call.with("--force")))
+}
+
+/// `None` if the old content is not from `combine`.
+fn lost_with(before: &str, after: &str, inputs: &[FoundFile], has_documents: bool) -> Option<Lost> {
+    if before.trim().is_empty() || before == after {
+        return Some(Lost::default());
+    }
+    let has_old_header = without_old_header(before).len() < before.len();
+    let (before, after) = (ymlio_core::parse(before), ymlio_core::parse(after));
+    if !before.problems().is_empty() || before.is_template() {
+        return has_old_header.then(Lost::default);
+    }
+    let (entries, comments) = if has_documents {
+        (lost_documents(&before, &after, has_old_header)?, Vec::new())
+    } else {
+        let entries = lost_entries(&before, &after, inputs, has_old_header)?;
+        (entries, lost_comments(&before, &after))
+    };
+    Some(Lost { entries, comments })
+}
+
+fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile], is_result: bool) -> Option<Vec<String>> {
+    let keys = keys_at_top(before);
+    // short keys look like the keys of any other file, so at least one entry has to be the same
+    if !is_result && !has_file_names(before) && !has_same_entry(before, after, &keys) {
+        return None;
+    }
+    let names_of = |file: &FoundFile| [file.name.clone(), short_key(&file.name, !is_yaml_name(&file.name))];
+    let names: HashSet<String> = inputs.iter().flat_map(names_of).collect();
+    let is_lost = |key: &String| !names.contains(key) && !names.contains(&stored_name(key));
+    Some(keys.into_iter().filter(is_lost).collect())
+}
+
+fn map_at_top(tree: &Tree) -> Option<NodeId> {
+    let [document] = tree.documents() else { return None };
+    document.root.filter(|root| tree.node(*root).kind == Kind::Map)
+}
+
+fn keys_at_top(tree: &Tree) -> Vec<String> {
+    let entries = map_at_top(tree).into_iter().flat_map(|root| tree.entries(root));
+    entries.map(|(key, _)| tree.value(key).into_owned()).collect()
+}
+
+fn has_file_names(tree: &Tree) -> bool {
+    let is_file = |(key, value): (NodeId, NodeId)| {
+        is_yaml_name(&tree.value(key)) || tree.entries(value).any(|(mark, _)| tree.value(mark) == RAW_MARK)
+    };
+    map_at_top(tree).is_some_and(|root| tree.entries(root).count() > 0 && tree.entries(root).all(is_file))
+}
+
+fn has_same_entry(before: &Tree, after: &Tree, keys: &[String]) -> bool {
+    keys.iter().any(|key| {
+        let path = YamlPath::from_iter([Step::Key(key.clone())]);
+        before
+            .edit_text(0, &path)
+            .is_ok_and(|old| after.edit_text(0, &path) == Ok(old))
+    })
+}
+
+fn lost_documents(before: &Tree, after: &Tree, is_result: bool) -> Option<Vec<String>> {
+    if before.documents().len() < 2 && after.documents().len() < 2 {
+        let (old, new) = (keys_at_top(before), keys_at_top(after));
+        let is_result = is_result || has_same_entry(before, after, &old);
+        return is_result.then(|| old.into_iter().filter(|key| !new.contains(key)).collect());
+    }
+    let (old, new) = (documents_of(before), documents_of(after));
+    // the numbers of documents without a name change if one is gone
+    let is_name_known = |name: &str| name.contains('/') || new.len() >= old.len();
+    let is_the_same = |(name, text): &(String, String)| {
+        let mut others = new.iter().filter(|(_, content)| content == text);
+        others.any(|(other, _)| other == name || !is_name_known(name))
+    };
+    if !is_result && !old.iter().any(is_the_same) {
+        return None;
+    }
+    let has_twin = |(name, text): &(String, String)| {
+        let is_twin = |(other, content): &(String, String)| content == text || other == name && is_name_known(name);
+        new.iter().any(is_twin)
+    };
+    let without_twin = old.iter().filter(|document| !has_twin(document));
+    Some(without_twin.map(|(name, _)| format!("document {name}")).collect())
+}
+
+/// Every document with its name.
+fn documents_of(tree: &Tree) -> Vec<(String, String)> {
+    let documents = (0..tree.documents().len()).map(|number| {
+        let name = document_name(&tree.document_title(number), number);
+        let text = tree.edit_text(number, &YamlPath::default()).unwrap_or_default();
+        (name, text.trim().to_string())
+    });
+    documents.collect()
+}
+
+/// `combine` writes the comments of a file further right than its key.
+fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
+    let entries: Vec<_> = map_at_top(before)
+        .into_iter()
+        .flat_map(|root| before.entries(root))
+        .collect();
+    let start = |id: NodeId| before.node(id).outer_start;
+    let column = |at: u32| before.place(at).column;
+    let is_between = |comment: &Comment| {
+        let at = comment.span.start;
+        let above = entries.partition_point(|(key, _)| start(*key) < at);
+        let Some((key, value)) = above.checked_sub(1).and_then(|above| entries.get(above)) else {
+            return true;
+        };
+        if comment.has_own_line {
+            column(at) <= column(start(*key))
+        } else {
+            at < start(*value)
+        }
+    };
+    let kept: HashSet<&str> = after.comments().map(|comment| after.raw(comment.span)).collect();
+    let between = before.comments().filter(is_between);
+    let texts = between.map(|comment| before.raw(comment.span));
+    texts
+        .filter(|text| !kept.contains(text) && !without_old_header(text).is_empty())
+        .map(|text| format!("the comment {}", excerpt(text)))
+        .collect()
+}
+
+fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]>) -> Result<Changed> {
+    let has_documents = call.has("documents");
+    let mut files = Vec::new();
+    for file in found {
+        let is_text = !is_yaml_name(&file.name);
+        if has_documents && is_text && !file.is_named {
+            say_note(format!("{} is not YAML and is left out", file.place));
+            continue;
+        }
+        let content = read_content(Path::new(&file.place)).map_err(|error| explain(call, &file.place, &error))?;
+        let plain = file.place.strip_prefix("./").unwrap_or(&file.place);
+        if !has_documents && file.is_named && file.name != plain.replace('\\', "/") {
+            say_note(format!(
+                "{} gets the key {}, because a key cannot lead out of the folder",
+                file.place, file.name
+            ));
+        }
+        files.push(File {
+            is_text,
+            key: call.has("short-keys").then(|| short_key(&file.name, is_text)),
+            ..File::yaml(&file.name, decode(&file.place, &content)?)
+        });
+    }
+    // Dockerfile.yml cannot have the short key Dockerfile beside a text with this name
+    let texts: Vec<String> = files
+        .iter()
+        .filter(|file| file.is_text)
+        .map(|file| file.name.clone())
+        .collect();
+    for file in &mut files {
+        if !file.is_text && file.key.as_ref().is_some_and(|key| texts.contains(key)) {
+            file.key = None;
+        }
+    }
+    let explain_part = |problem: Problem| {
+        let parts = found.iter().zip(&files).filter(|(_, file)| !file.is_text);
+        let broken = broken_one(parts.map(|(found, file)| (found.place.as_str(), file.text.as_str())));
+        broken.unwrap_or_else(|| Failure::from(problem))
+    };
+    if has_documents {
+        return combine_documents(&files).map_err(explain_part);
+    }
+    if !call.has("extend") {
+        return ymlio_core::combine(&files).map_err(explain_part);
+    }
+    let existing = match before {
+        Some(before) => decode(output, before)?,
+        None => match fs::metadata(output) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(explain(call, output, &error)),
+            _ => "",
+        },
+    };
+    extend(existing, &files).map_err(|problem| {
+        let mut failure = explain_part(problem);
+        for message in &mut failure.messages {
+            message.text = format!("nothing was added to {output}: {}", message.text);
+        }
+        failure
+    })
+}

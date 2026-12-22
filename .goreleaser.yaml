@@ -1,45 +1,107 @@
-# This is an example .goreleaser.yml file with some sensible defaults.
-# Make sure to check the documentation at https://goreleaser.com
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: ymlio
+
 before:
   hooks:
-    # You may remove this if you don't use go modules.
-    - go mod tidy
-    # you may remove this if you don't need go generate
-    - go generate ./...
+    - cargo fetch --locked
+    # The program itself writes the manual pages and the completion scripts.
+    - cargo build --locked --package ymlio
+    - python3 packaging/shell-files.py target/debug/ymlio out
+
 builds:
-  - env:
-      - CGO_ENABLED=0
-    goos:
-      - linux
-      - windows
-      - darwin
+  - builder: rust
+    tool: ./packaging/cargo.sh
+    flags: [--release, --locked, --package=ymlio]
+    env:
+      # Without this line zig asks for the newest macOS.
+      - MACOSX_DEPLOYMENT_TARGET=11.0
+      # The linker writes this time into the Windows program.
+      - SOURCE_DATE_EPOCH={{ .CommitTimestamp }}
+    targets:
+      - x86_64-unknown-linux-musl
+      - aarch64-unknown-linux-musl
+      - x86_64-apple-darwin
+      - aarch64-apple-darwin
+      - x86_64-pc-windows-gnu
+      - aarch64-pc-windows-gnullvm
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - format: tar.gz
-    # this name template makes the OS and Arch compatible with the results of uname.
-    name_template: >-
-      {{ .ProjectName }}_
-      {{- title .Os }}_
-      {{- if eq .Arch "amd64" }}x86_64
-      {{- else if eq .Arch "386" }}i386
-      {{- else }}{{ .Arch }}{{ end }}
-      {{- if .Arm }}v{{ .Arm }}{{ end }}
-    # use zip for windows archives
+  - formats: [tar.gz]
     format_overrides:
-    - goos: windows
-      format: zip
-checksum:
-  name_template: 'checksums.txt'
-snapshot:
-  name_template: "{{ incpatch .Version }}-next"
-changelog:
-  sort: asc
-  filters:
-    exclude:
-      - '^docs:'
-      - '^test:'
+      - goos: windows
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-
+      {{- if eq .Arch "amd64" }}x86_64{{ else }}aarch64{{ end }}
+    wrap_in_directory: true
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: README.md
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: CHANGELOG.md
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: out/completion/*
+        dst: completion
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: out/man/*
+        dst: man
+        info: { mtime: "{{ .CommitDate }}" }
 
-# The lines beneath this are called `modelines`. See `:help modeline`
-# Feel free to remove those if you don't want/use them.
-# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
-# vim: set ts=2 sw=2 tw=0 fo=cnqoj
+nfpms:
+  - formats: [deb, rpm, apk]
+    file_name_template: "{{ .ConventionalFileName }}"
+    maintainer: mekkyz <59936007+mekkyz@users.noreply.github.com>
+    vendor: mekkyz
+    description: |-
+      Takes big YAML files apart and puts them together again
+      ymlio splits, combines, changes and checks YAML files. Every line that was
+      not touched stays the same, comments too.
+    homepage: https://github.com/mekkyz/ymlio
+    license: MIT
+    section: utils
+    priority: optional
+    mtime: "{{ .CommitDate }}"
+    # the name of the building machine would make every package different
+    rpm: { buildhost: ymlio }
+    # for "ymlio log" and the older values in the view
+    suggests: [git]
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/ymlio/copyright
+        file_info: { mode: 0644 }
+      - src: out/completion/ymlio.bash
+        dst: /usr/share/bash-completion/completions/ymlio
+        file_info: { mode: 0644 }
+      - src: out/completion/ymlio.fish
+        dst: /usr/share/fish/vendor_completions.d/ymlio.fish
+        file_info: { mode: 0644 }
+      - src: out/completion/_ymlio
+        dst: /usr/share/zsh/vendor-completions/_ymlio
+        file_info: { mode: 0644 }
+        packager: deb
+      - src: out/completion/_ymlio
+        dst: /usr/share/zsh/site-functions/_ymlio
+        file_info: { mode: 0644 }
+        packager: rpm
+      - src: out/completion/_ymlio
+        dst: /usr/share/zsh/site-functions/_ymlio
+        file_info: { mode: 0644 }
+        packager: apk
+      - src: out/man/*.gz
+        dst: /usr/share/man/man1/
+        file_info: { mode: 0644 }
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+release:
+  draft: true
+  use_existing_draft: true

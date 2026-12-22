@@ -1,0 +1,47 @@
+# Everything the shop needs in the cluster.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-settings
+data:
+  currency: EUR
+  country: NO                  # Norway
+  opening-hours: "09:00-18:00"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  labels: {app: shop}
+spec:
+  replicas: 2                  # three before Christmas
+  selector:
+    matchLabels: {app: shop}
+  template:
+    metadata:
+      labels: {app: shop}
+    spec:
+      containers:
+        - name: shop
+          image: ghcr.io/example/shop:4.2
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef: {name: shop-settings}
+          volumeMounts:
+            - {name: keys, mountPath: /etc/keys, readOnly: true}
+      volumes:
+        - name: keys
+          secret:
+            secretName: shop-keys
+            defaultMode: 0400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+spec:
+  selector: {app: shop}
+  ports:
+    - port: 80
+      targetPort: 8080

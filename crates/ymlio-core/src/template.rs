@@ -1,0 +1,297 @@
+//! Limits what can be changed in a template. If the effect of an action is unclear, the answer is no.
+
+use crate::entries::{Places, is_gap};
+use crate::find::Found;
+use crate::lines::{count_breaks, is_line_start, line_end, lines};
+use crate::parser::template::find_actions;
+use crate::path::Path;
+use crate::problem::{Problem, Result};
+use crate::text::Span;
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::write::parse_plain;
+
+impl Tree<'_> {
+    /// An unquoted `{{ name }}`, which YAML reads as a map in a map. `None` in a template, where it is an action.
+    pub fn bare_action(&self, value: NodeId) -> Option<&str> {
+        let is_flow_map = |id: NodeId| {
+            let node = self.node(id);
+            node.kind == Kind::Map && node.style == Style::Flow
+        };
+        if !is_flow_map(value) {
+            return None;
+        }
+        let mut entries = self.entries(value);
+        let (key, inner) = entries.next()?;
+        let is_bare = entries.next().is_none() && is_flow_map(key) && self.node(inner).style == Style::Empty;
+        let text = self.raw(self.node(value).span);
+        (is_bare && text.starts_with("{{") && text.ends_with("}}")).then_some(text)
+    }
+}
+
+/// True for an action that only Go templates have, as in Helm.
+pub fn is_go_action(action: &str) -> bool {
+    const FUNCTIONS: [&str; 12] = [
+        "and", "default", "eq", "include", "index", "not", "or", "printf", "quote", "required", "template", "tpl",
+    ];
+    let content = action.trim_start_matches(['{', '-']).trim_start();
+    let first = content.split([' ', '\t', '}']).next().unwrap_or_default();
+    content.starts_with(['.', '$', '(']) || FUNCTIONS.contains(&first)
+}
+
+/// True if actions have lines of their own. Then only the rendered text has to be YAML.
+pub(crate) fn has_lines_with_actions(text: &str) -> bool {
+    let is_action = |line: &str| line.starts_with("{{") || line.starts_with("{%");
+    lines(text).any(|line| is_action(line.trim_start()))
+}
+
+/// The line of the first `<% %>`, as in Ruby on Rails. It can go over several lines.
+pub fn first_ruby_action(text: &str) -> Option<usize> {
+    let (before, _) = text.split_once("<%").filter(|(_, rest)| rest.contains("%>"))?;
+    Some(1 + count_breaks(before))
+}
+
+/// Refuses values behind an alias and values with an action.
+pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Found> {
+    let found = places.tree.find(document, path)?;
+    if let Some(alias) = found.alias {
+        return Err(comes_from_alias(places, alias, path));
+    }
+    check(places, found.value, path)?;
+    Ok(found)
+}
+
+pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
+    let tree = places.tree;
+    let line = |id: NodeId| tree.place_of(id).line;
+    let name = if tree.node(alias).kind == Kind::Alias {
+        tree.alias(alias)
+    } else {
+        ""
+    };
+    let message = match tree.anchors().target(alias) {
+        Some(anchor) => format!(
+            "{path} comes from the alias on line {}, change it at the anchor &{name} on line {}",
+            line(alias),
+            tree.place(tree.node(anchor).outer_start).line
+        ),
+        None => format!(
+            "{path} comes from the merge key on line {}, change it there",
+            line(alias)
+        ),
+    };
+    let hint = "a change there counts for every place with this alias";
+    Problem::new("through-alias", message, hint).at(tree.place_of(alias))
+}
+
+/// Refuses a value with an action in it, or with one after it that could add to it.
+pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
+    let is_open = is_open(places, Some(value).filter(|value| !places.is_absent(*value)));
+    check_actions(places, value, path, is_open)
+}
+
+/// Refuses a value that would absorb the output of an action after it.
+pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
+    let tree = parse_plain(new);
+    let value = Places::new(&tree);
+    let root = value.root(0).filter(|root| !value.is_absent(*root));
+    check_actions(places, old, path, is_open(&value, root))
+}
+
+/// True if the next lines could add to the value.
+fn is_open(places: &Places, value: Option<NodeId>) -> bool {
+    // an anchor or a tag alone can belong to what an action writes below it
+    let is_open = |style| matches!(style, Style::Block | Style::Literal | Style::Folded | Style::Empty);
+    value.is_none_or(|value| is_open(places.node(value).style))
+}
+
+fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> Result<()> {
+    if !places.tree.is_template() {
+        return Ok(());
+    }
+    let actions = find_actions(places.text.as_bytes());
+    let wrong = |action: &Span, effect: &str| {
+        let name = path.name();
+        let place = places.tree.place(action.start);
+        let shown = shortened_action(places.tree.raw(*action));
+        let line = place.line;
+        let message = format!(
+            "{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is"
+        );
+        Err(Problem::new("template-action", message, "change the template itself").at(place))
+    };
+    let (start, end) = own_range(places, value);
+    let overlaps = |action: &&Span| (action.start as usize) < end && action.end as usize > start;
+    if let Some(action) = actions.iter().find(overlaps) {
+        return wrong(action, "belongs to this value");
+    }
+    let next = next_content(places, end);
+    let behind = |action: &&Span| action.start as usize >= end && (action.start as usize) < next;
+    let can_add = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);
+    match actions.iter().filter(behind).find(can_add).filter(|_| is_open) {
+        Some(action) => wrong(action, "can add something to this value"),
+        None => Ok(()),
+    }
+}
+
+/// From the colon or the dash to the end of the last line, without a comment there.
+fn own_range(places: &Places, value: NodeId) -> (usize, usize) {
+    let Some(entry) = places.entry_of(value) else {
+        let region = places.region(places.node(value).document as usize).span;
+        return (region.start as usize, region.end as usize);
+    };
+    let (start, end) = (entry.mark.unwrap_or(places.start(value)), places.end(value));
+    if places.is_flow(entry.owner) {
+        return (start, end);
+    }
+    let last = if is_line_start(places.text, end) {
+        end
+    } else {
+        line_end(places.text, end)
+    };
+    let comment = places.comments_between(end, last).first();
+    (start, comment.map_or(last, |comment| comment.span.start as usize))
+}
+
+/// Skips blanks, comments and actions.
+fn next_content(places: &Places, at: usize) -> usize {
+    let tokens = places.tree.tokens();
+    let first = tokens.partition_point(|token| (token.span.start as usize) < at);
+    let mut rest = tokens.get(first..).unwrap_or_default().iter();
+    rest.find(|token| !is_gap(token.kind))
+        .map_or(places.text.len(), |token| token.span.start as usize)
+}
+
+fn is_in_comment(places: &Places, action: Span) -> bool {
+    let tokens = places.tree.tokens();
+    let token = tokens.get(tokens.partition_point(|token| token.span.end <= action.start));
+    token.is_some_and(|token| token.kind == TokenKind::Comment)
+}
+
+/// Conditions, loops, variables and comments print nothing.
+fn is_silent(action: &str) -> bool {
+    const GO: [&str; 8] = ["if", "else", "end", "range", "with", "define", "break", "continue"];
+    const JINJA: [&str; 16] = [
+        "if", "elif", "else", "endif", "for", "endfor", "set", "endset", "macro", "endmacro", "with", "endwith",
+        "import", "from", "raw", "endraw",
+    ];
+    let first_word = |text: &str, words: &[&str]| {
+        let end = text
+            .find(|letter: char| !letter.is_alphanumeric() && letter != '_')
+            .unwrap_or(text.len());
+        words.contains(&text.get(..end).unwrap_or_default())
+    };
+    if let Some(rest) = action.strip_prefix("{%") {
+        return first_word(rest.trim_start_matches(['-', '+']).trim_start(), &JINJA);
+    }
+    let Some(rest) = action.strip_prefix("{{") else {
+        return action.starts_with("{#");
+    };
+    let rest = rest.trim_start_matches('-').trim_start();
+    let sets_variable = || {
+        let (before, after) = rest.split_once('=').unwrap_or_default();
+        let names = before.trim_end_matches(':').trim_end();
+        let is_name = |name: &str| {
+            let name = name.trim().strip_prefix('$');
+            name.is_some_and(|name| name.chars().all(|letter| letter.is_alphanumeric() || letter == '_'))
+        };
+        !names.is_empty() && names.split(',').all(is_name) && !after.starts_with('=')
+    };
+    rest.starts_with("/*") || first_word(rest, &GO) || sets_variable()
+}
+
+fn shortened_action(action: &str) -> String {
+    let words = action.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() > 60 {
+        words.chars().take(60).chain("...".chars()).collect()
+    } else {
+        words
+    }
+}
+
+/// New actions could change what the ones around them do.
+pub(crate) fn check_new_text(places: &Places, text: &str) -> Result<()> {
+    if !places.tree.is_template() {
+        return Ok(());
+    }
+    let is_jinja = places.text.contains("{%");
+    let Some(mark) = ["{{", "{%", "{#"]
+        .into_iter()
+        .find(|mark| text.contains(mark) && (*mark != "{#" || is_jinja))
+    else {
+        return Ok(());
+    };
+    let message = format!("the new value has {mark} in it, which would start a new template action");
+    Err(Problem::new(
+        "template-action",
+        message,
+        "write it into the template yourself",
+    ))
+}
+
+pub(crate) fn check_whole(places: &Places) -> Result<()> {
+    if !places.tree.is_template() {
+        return Ok(());
+    }
+    let message =
+        "this is a template and stays in one piece, because a cut could leave an if or a range without its end";
+    Err(Problem::new("template", message, "split what the template produces"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn braces_without_quotes_are_noticed() {
+        let text = "a: {{ name }}\nb: {{name}} \nc: [{{ x | y }}]\nd: {{ a: 1 }: 2}\ne: {a: {b: 1}}\nf: {{ a }, b}\n\
+                    g: \"{{ x }}\"\nh: { { x } }\n";
+        let tree = crate::parse(text);
+        let root = tree.documents()[0].root.unwrap();
+        let found: Vec<_> = tree.below(root).filter_map(|id| tree.bare_action(id)).collect();
+        assert_eq!(found, ["{{ name }}", "{{name}}", "{{ x | y }}"]);
+        for action in [
+            "{{ .Values.x }}",
+            "{{- .x }}",
+            "{{ include \"a\" . }}",
+            "{{ $x }}",
+            "{{ not .x }}",
+        ] {
+            assert!(is_go_action(action), "{action}");
+        }
+        for action in ["{{ name }}", "{{ x | default(1) }}", "{{ included }}", "{{ a.b }}"] {
+            assert!(!is_go_action(action), "{action}");
+        }
+    }
+
+    #[test]
+    fn only_some_actions_write_something() {
+        for silent in [
+            "{{ if .x }}",
+            "{{- else -}}",
+            "{{end}}",
+            "{{/* x */}}",
+            "{{- /* x */ -}}",
+            "{{ $x := 1 }}",
+            "{{ $a, $b = f }}",
+            "{{ range .x }}",
+            "{% if x %}",
+            "{%- endfor %}",
+            "{# x #}",
+            "{%+ set x = 1 %}",
+        ] {
+            assert!(is_silent(silent), "{silent}");
+        }
+        for loud in [
+            "{{ .x }}",
+            "{{ include \"x\" . }}",
+            "{{ iffy }}",
+            "{{ $x }}",
+            "{{ $x == 1 }}",
+            "{{ eq $x 1 }}",
+            "{% include x %}",
+            "{{ end_x }}",
+        ] {
+            assert!(!is_silent(loud), "{loud}");
+        }
+    }
+}
