@@ -1,7 +1,8 @@
 # Install ymlio
 
-ymlio is a single program without other files. It runs on x86_64 and aarch64, on Linux, macOS 11 or newer and Windows 10 or newer.
-`ymlio log` and the older values in the view need `git`.
+One line installs ymlio on Linux, macOS or Windows, and `ymlio version` shows whether it worked.
+
+It is a single program for Linux, macOS 11 or newer and Windows 10 or newer, on x86_64 and ARM processors. `ymlio log` also needs `git`.
 
 ## Linux and macOS
 
@@ -10,23 +11,42 @@ ymlio is a single program without other files. It runs on x86_64 and aarch64, on
 curl -fsSL https://ymlio.com/install.sh | sh
 ```
 
-[The script](../install.sh) downloads the newest release, compares its checksum and puts the program into `~/.local/bin`, without `sudo`.
-To choose a version or another folder:
+[The script](../install.sh) compares the checksum and puts the newest release into `~/.local/bin`, without `sudo`. Run it again to update,
+and delete the program to remove it. You can also choose the version and the folder:
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
 curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
 ```
 
-Run it again to update. To remove ymlio, delete the program.
+If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by Apple.
 
-The programs are not notarised by Apple, so macOS probably blocks one that you downloaded with a browser. The script does not
-have this problem.
+## Homebrew
+
+<!-- not run: loads from the internet -->
+```sh
+brew install mekkyz/tap/ymlio
+```
+
+`brew upgrade ymlio` updates it, and `brew uninstall ymlio` removes it.
 
 ## Windows
 
-Unpack the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) and put `ymlio.exe` into a folder of your `PATH`.
-If you have Node.js, [npm](#npm) does that for you.
+With [Scoop](https://scoop.sh):
+
+<!-- not run: loads from the internet -->
+```powershell
+scoop bucket add mekkyz https://github.com/mekkyz/homebrew-tap
+scoop install mekkyz/ymlio
+```
+
+`scoop update ymlio` updates it, and `scoop uninstall ymlio` removes it. If you have Node.js, [npm](#npm) works too.
+
+Without both, download the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest): `windows-x86_64` for
+almost all computers, `windows-aarch64` for those with an ARM processor. Unpack it, open "Edit environment variables for your account"
+from the start menu, and add the folder with `ymlio.exe` to `Path`.
+
+These pages put some paths in single quotes. In `cmd.exe`, use double quotes there. The script above also works in Git Bash.
 
 ## npm
 
@@ -37,7 +57,8 @@ On Linux, macOS and Windows, with Node.js 18 or newer:
 npm install --global @ymlio/cli
 ```
 
-The npm package is called `@ymlio/cli`, the command is `ymlio`. `npx` starts it without installing it:
+The command is still called `ymlio`. The same line updates it, and `npm uninstall --global @ymlio/cli` removes it. `npx` starts it without
+installing it:
 
 <!-- not run: loads from the internet -->
 ```sh
@@ -46,31 +67,21 @@ npx @ymlio/cli compose.yml
 
 ## Cargo
 
-This compiles the program, with Rust 1.95 or newer:
+This compiles the program, with Rust 1.95 or newer. The same line updates it, and `cargo uninstall ymlio` removes it.
 
 <!-- not run: loads from the internet -->
 ```sh
 cargo install --locked ymlio
 ```
 
-## Debian and Ubuntu
+## Packages for Linux
 
-With the `.deb` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest):
+The [latest release](https://github.com/mekkyz/ymlio/releases/latest) has a `.deb` for Debian 12, Ubuntu 22.04 and newer, an `.rpm` and an
+`.apk`. [Check the download](#check-a-download) first, your package manager cannot do it. Update with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
 sudo apt install ./ymlio_1.0.0_amd64.deb
-```
-
-It works from Debian 12 and Ubuntu 22.04 on, and does not update itself.
-
-## Fedora, openSUSE and Alpine
-
-The files of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) are not signed, so [check the download](#check-a-download)
-first.
-
-<!-- not run: changes the system -->
-```sh
 sudo dnf install ./ymlio-1.0.0-1.x86_64.rpm
 sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.0-1.x86_64.rpm
 sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
@@ -78,7 +89,7 @@ sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 
 ## mise
 
-[mise](https://mise.jdx.dev) takes the program from the newest release:
+`mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 <!-- not run: loads from the internet -->
 ```sh
@@ -87,14 +98,14 @@ mise use --global github:mekkyz/ymlio
 
 ## Tab completion
 
-The `.deb`, `.rpm` and `.apk` packages set it up, together with the manual pages. Otherwise add a line to the settings of your
-shell:
+The packages for Linux set it up. Otherwise add a line to the settings of your shell:
 
 | Shell | Line |
 |---|---|
 | bash, in `~/.bashrc` | `eval "$(ymlio completion bash)"` |
 | zsh, in `~/.zshrc`, below `compinit` | `source <(ymlio completion zsh)` |
 | fish, in `~/.config/fish/config.fish` | `ymlio completion fish \| source` |
+| elvish, in `~/.config/elvish/rc.elv` | `eval (ymlio completion elvish \| slurp)` |
 | PowerShell, in `$PROFILE` | `ymlio completion powershell \| Out-String \| Invoke-Expression` |
 
 It also completes the keys of a file: press tab after `ymlio get compose.yml services.` to see the services.
