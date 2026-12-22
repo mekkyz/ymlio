@@ -163,7 +163,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     const { violations } = await tab.evaluate((values) => axe.run("dialog[open]", { runOnly: { type: "tag", values } }), wcag);
     assert.deepEqual(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), []);
     await Promise.all([tab.waitForNavigation(), result.click()]);
-    assert.match(tab.url(), /\/docs\/documents\/|\/docs\/commands\/split\//);
+    assert.match(tab.url(), /\/docs\/(documents|image-versions|commands\/split)\//);
     assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("data:")), []);
     assert.deepEqual(await tab.browserContext().cookies(), []);
     assert.deepEqual(tab.mistakes, []);
