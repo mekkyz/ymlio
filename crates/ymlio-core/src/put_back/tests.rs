@@ -907,7 +907,7 @@ fn what_cannot_go_back_is_explained() {
             "{a: 1}\n",
             whole,
             vec![("a.yml", "# c\n1\n")],
-            "a comment cannot stand around a value inside",
+            "a comment cannot be written around a value inside",
         ),
     ] {
         let problem = back(

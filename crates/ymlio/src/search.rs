@@ -67,7 +67,7 @@ fn find(call: &Call, words: &[String], left_out: &mut LeftOut) -> Result<Vec<Fou
             Err(_) if is_pattern(word) => {
                 let matches = matches(word);
                 if matches.is_empty() {
-                    return Err(Failure::new(format!("no file fits the pattern {word}")));
+                    return Err(Failure::new(format!("no file matches the pattern {word}")));
                 }
                 for place in matches {
                     add_place(call, &mut found, left_out, &place, false)?;

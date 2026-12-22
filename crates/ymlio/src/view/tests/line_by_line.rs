@@ -171,7 +171,7 @@ fn a_broken_and_an_empty_file_say_what_to_do() {
     let (said, _) = talk("a: 1\nb: \"x\n", &["1", "set 2"]);
     assert!(said.contains("The file cannot be read from line 2: "), "{said}");
     assert!(
-        said.contains("Not possible: first the file has to be readable"),
+        said.contains("Not possible: the file has to be readable first"),
         "{said}"
     );
     assert!(

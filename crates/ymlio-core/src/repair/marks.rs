@@ -72,16 +72,10 @@ fn space_before_colon(line: &Line) -> Option<Attempt> {
     }
     let at = line.start + column + key.len() + 1;
     let message = format!(
-        "the space has to stand after the colon in {} and not before it",
+        "the space has to be after the colon in {} and not before it",
         excerpt(body)
     );
-    let attempt = Attempt::new(
-        at,
-        "no-space-after-colon",
-        90,
-        message,
-        "move the space behind the colon",
-    );
+    let attempt = Attempt::new(at, "no-space-after-colon", 90, message, "move it after the colon");
     Some(attempt.replace(at - 1, at + 1, ": "))
 }
 
@@ -114,7 +108,7 @@ fn foreign_dash(line: &Line) -> Option<Attempt> {
     if !matches!(first, '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{2022}' | '\u{B7}') {
         return None;
     }
-    let message = format!("the dash of {} is not the one of the keyboard", excerpt(line.content()));
+    let message = format!("the dash of {} is not the one on the keyboard", excerpt(line.content()));
     let text = if behind.starts_with([' ', '\t']) { "-" } else { "- " };
     let attempt = Attempt::new(line.at(), "foreign-dash", 40, message, "write - and a space after it");
     Some(attempt.replace(line.at(), line.at() + first.len_utf8(), text))
@@ -126,7 +120,7 @@ fn foreign_colon(line: &Line) -> Option<Attempt> {
     let length = body.get(colon..)?.chars().next()?.len_utf8();
     let is_followed = body.get(colon + length..)?.starts_with(' ') || body.len() == colon + length;
     let at = line.start + column + colon;
-    let message = format!("the colon in {} is not the one of the keyboard", excerpt(body));
+    let message = format!("the colon in {} is not the one on the keyboard", excerpt(body));
     let attempt = Attempt::new(at, "foreign-colon", 40, message, "write : and a space after it");
     Some(attempt.replace(at, at + length, if is_followed { ":" } else { ": " }))
 }
@@ -290,7 +284,7 @@ fn pairs_on_one_line(line: &Line) -> Option<Attempt> {
         "missing-braces",
         85,
         message,
-        "write { before them and } behind them",
+        "write { before them and } after them",
     );
     let (open, close) = if line.is_item() { ("{ ", " }") } else { ("- { ", " }") };
     Some(attempt.replace(start, line.end(), format!("{open}{body}{close}")))
@@ -347,7 +341,7 @@ fn key_above_list(attempts: &mut Attempts, number: usize, line: &Line) {
         return;
     }
     let newline = first_break(attempts.page.text);
-    let message = "a list cannot stand beside keys, so the line with its own key is missing";
+    let message = "a list cannot be beside keys, so the line with its own key is missing";
     let hint = format!("write {} above it, if that is its key", excerpt(&format!("{name}:")));
     let attempt = Attempt::new(line.at(), "missing-key", 105, message, hint);
     attempts.add(attempt.insert(line.start, format!("{}{name}:{newline}", spaces(line.column))));
@@ -398,7 +392,7 @@ fn map_on_key_line(attempts: &mut Attempts, line: &Line) {
     if !is_inner_key || !is_pair {
         return;
     }
-    let message = "two keys cannot stand on the same line";
+    let message = "two keys cannot be on the same line";
     let hint = "start the second key on the next line";
     let attempt = Attempt::new(pair.value_at, "second-colon", 135, message, hint);
     let newline = first_break(attempts.page.text);
@@ -419,7 +413,7 @@ fn alias_as_key(attempts: &mut Attempts, number: usize, line: &Line) {
         return;
     }
     let message = format!(
-        "{} stands alone beside keys, so it is not the value of any key",
+        "{} is alone on its line beside keys, so it is not the value of any key",
         excerpt(name)
     );
     let hint = format!("write {}", excerpt(&format!("<<: {name}")));
@@ -520,7 +514,7 @@ fn braces_around_lines(attempts: &mut Attempts, number: usize, line: &Line) {
         .filter_map(|below| page.line(below))
         .find(|below| below.content() == close);
     let Some(last) = last else { return };
-    let message = format!("a list with dashes cannot stand inside of {mark} {close}");
+    let message = format!("a list with dashes cannot be inside {mark} {close}");
     let attempt = Attempt::new(
         at,
         "mark-in-brackets",
@@ -600,7 +594,7 @@ pub(super) fn at_mark(attempts: &mut Attempts, code: &str, at: usize) {
         }
         "wrong-bracket" if matches!(mark, ']' | '}') => {
             let right = if mark == ']' { '}' } else { ']' };
-            let message = format!("this {mark} does not fit to the bracket that is open");
+            let message = format!("this {mark} does not match the open bracket");
             let attempt = Attempt::new(at, "wrong-bracket", 70, message, format!("write {right} here"));
             attempts.add(attempt.replace(at, at + 1, right));
             let message = format!("a {right} is missing before this {mark}");

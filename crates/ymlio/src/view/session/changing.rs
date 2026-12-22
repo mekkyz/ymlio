@@ -13,11 +13,11 @@ impl Session {
     pub(crate) fn check_can_change(&self, entry: EntryId) -> Result<(usize, Path)> {
         if self.outline.problem.is_some() {
             let hint = "i or e opens the line with the mistake";
-            return Err(Problem::new("unreadable", "first the file has to be readable", hint));
+            return Err(Problem::new("unreadable", "the file has to be readable first", hint));
         }
         let found = self.outline.entry(entry);
         if found.is_double {
-            let message = format!("{} is there twice", self.outline.path_for_people(entry));
+            let message = format!("{} appears twice", self.outline.path_for_people(entry));
             let hint = "d removes this one, then the other one can be changed";
             return Err(Problem::new("double-key", message, hint));
         }

@@ -88,7 +88,7 @@ impl Tree<'_> {
         for file in files {
             let name = clean(&file.name);
             if given.insert(name.clone(), file).is_some() {
-                return Err(Problem::new("same-file", format!("the file {name} is there twice"), ""));
+                return Err(Problem::new("same-file", format!("the file {name} appears twice"), ""));
             }
         }
         let mut work = Work {

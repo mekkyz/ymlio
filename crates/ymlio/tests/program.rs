@@ -247,7 +247,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
         (
             vec!["split", "compose.yml", "services"],
             vec![
-                "names of parts go behind --only",
+                "names of parts go after --only",
                 "--at services takes apart what is below it",
             ],
         ),

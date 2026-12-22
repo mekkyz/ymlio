@@ -351,7 +351,7 @@ impl Parser<'_> {
         }
         let mut hint = format!("use {wanted}, like the {what} before it");
         if self.is_after_action() {
-            hint.push_str(", because the text of every branch has to fit to the text around it");
+            hint.push_str(", because the text of every branch has to fit the text around it");
         }
         let message = match plain.filter(|_| spaces > frame.column) {
             Some(plain) => {
@@ -382,7 +382,7 @@ impl Parser<'_> {
         let message = "this line is among the items of a list, but it has no dash";
         let mut hint = String::from("write \"- \" before it, or use more spaces if it belongs to the item above");
         if self.is_after_action() {
-            hint.push_str(", because the text of every branch has to fit to the text around it");
+            hint.push_str(", because the text of every branch has to fit the text around it");
         }
         Finding::new(at, "missing-dash", message, hint)
     }
@@ -486,12 +486,12 @@ impl Parser<'_> {
             ),
             (Some(TokenKind::Single | TokenKind::Double), _) => (
                 "text-after-value",
-                format!("{rest} stands behind the closing quote"),
+                format!("{rest} comes after the closing quote"),
                 "put the whole value in quotes",
             ),
             (Some(TokenKind::CloseList | TokenKind::CloseMap), _) => (
                 "text-after-value",
-                format!("{rest} stands behind the closing bracket"),
+                format!("{rest} comes after the closing bracket"),
                 "put the whole value in quotes, or start a new line",
             ),
             _ => (

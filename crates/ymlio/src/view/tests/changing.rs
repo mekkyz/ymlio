@@ -20,7 +20,7 @@ fn a_value_is_shown_in_its_line_while_it_is_typed() {
     player
         .press("<enter><ctrl-u>no")
         .has("image: \"no\"")
-        .has("a text, it stands in quotes");
+        .has("a text in quotes");
     player
         .press("<tab>")
         .has("image: no ")
@@ -253,11 +253,11 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
         .has("i edit here");
     player
         .press("d")
-        .has("first the file has to be readable")
+        .has("the file has to be readable first")
         .press("a")
-        .has("first the file")
+        .has("the file has to be")
         .press("p");
-    player.has("first the file").press("t").has("first the file");
+    player.has("the file has to be").press("t").has("the file has to be");
     player
         .press("i")
         .has("line 5:")
@@ -356,10 +356,10 @@ fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
         .press("w")
         .has("trap 2 of 2: image is on line 2 too")
         .press("<enter>")
-        .has("web.image is there twice");
+        .has("web.image appears twice");
     player
         .press("t")
-        .has("is there twice")
+        .has("appears twice")
         .press("d")
         .has("web.image is gone")
         .has_not("twice");

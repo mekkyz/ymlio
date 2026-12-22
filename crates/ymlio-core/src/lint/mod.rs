@@ -99,7 +99,7 @@ impl Rule {
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
             Rule::TemplateBraces => "{{ }} without quotes",
-            Rule::InvisibleCharacter => "A character that nobody sees",
+            Rule::InvisibleCharacter => "An invisible character",
             Rule::Syntax => "This is not valid YAML",
         }
     }

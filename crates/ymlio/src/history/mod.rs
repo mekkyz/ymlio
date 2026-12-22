@@ -387,7 +387,7 @@ fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Optio
     let keys: BTreeSet<_> = asked.map(|path| names.show(path).1).collect();
     let shown = list_some(keys.iter().cloned(), "keys")?;
     Some(format!(
-        "of a key that is there twice the last one counts, as for most programs: {shown}"
+        "of a key that appears twice, the last one counts, as for most programs: {shown}"
     ))
 }
 

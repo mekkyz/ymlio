@@ -10,7 +10,7 @@ ymlio get FILE:LINE[:COLUMN] [OPTIONS]
 ## Description
 
 ```text
-A single value is printed without its quotes, a map or a list as it stands in the
+A single value is printed without its quotes, a map or a list as it is in the
 file. Values behind aliases and merge keys (<<) are found too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0] or

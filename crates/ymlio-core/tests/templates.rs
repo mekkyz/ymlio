@@ -146,7 +146,7 @@ fn what_only_the_template_knows_is_refused() {
             HELM,
             0,
             "spec.replicas",
-            "is there twice, on line 18 and on line 20, and only the template decides",
+            "appears twice, on line 18 and on line 20, and only the template decides",
         ),
         (HELM, 0, "spec.selector", "on line 26"),
         (
@@ -334,7 +334,7 @@ fn a_template_can_be_edited_but_not_taken_apart() {
     assert_eq!(changed, Ok(expected));
     // the comment next to this value has an action, the value has none
     let problem = tree.edit_text(0, &"spec.paused".parse().unwrap_or_default()).err();
-    assert!(problem.is_some_and(|problem| problem.message.contains("on line 22 stands in a comment of this value")));
+    assert!(problem.is_some_and(|problem| problem.message.contains("on line 22 is in a comment of this value")));
     let problem = tree.plan_split(&SplitOptions::default()).err();
     assert!(problem.is_some_and(|problem| problem.message.contains("stays in one piece")));
 }

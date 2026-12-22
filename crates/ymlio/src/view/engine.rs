@@ -421,7 +421,7 @@ fn describe(new: &str, change: &Change) -> Description {
     let outline = Outline::new(&tree);
     let entry = outline.entry(1);
     let words = match entry.holds {
-        _ if entry.is_quoted && !entry.text.contains('\n') => "a text, it stands in quotes",
+        _ if entry.is_quoted && !entry.text.contains('\n') => "a text in quotes",
         Holds::Text => "a text",
         Holds::Number => "a number",
         Holds::Date => "a date",
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn a_draft_says_what_the_value_is() {
         for (path, value, words, is_trap) in [
-            ("text", "no", "a text, it stands in quotes", false),
+            ("text", "no", "a text in quotes", false),
             ("number", "8", "a number", false),
             ("number", "true", "true or false", false),
             (

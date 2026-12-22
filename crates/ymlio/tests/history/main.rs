@@ -132,7 +132,7 @@ fn expect_list_like_paths(repository: &Repository, file: &str) {
     let mut paths = HashSet::new();
     for change in &listed {
         let path = &change.place.path;
-        assert!(paths.insert(path), "{path} is there twice");
+        assert!(paths.insert(path), "{path} appears twice");
         let asked = ask(repository, file, path).changes;
         let newest = asked.iter().find(|change| change.from.is_none()).unwrap();
         let [listed, asked] = [change, newest].map(|change| (change.commit.clone(), change.kind));

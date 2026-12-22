@@ -61,7 +61,7 @@ fn read_rules(names: &[&str]) -> Result<Vec<Rule>> {
     if names.is_empty() {
         let rules = Rule::ALL.map(Rule::name).join(", ");
         let message = format!("the name of a rule is missing after ignore, the rules are {rules}");
-        return Err(Problem::new("no-such-rule", message, "write the rule behind ignore"));
+        return Err(Problem::new("no-such-rule", message, "write the rule after ignore"));
     }
     names.iter().map(|name| name.parse()).collect()
 }

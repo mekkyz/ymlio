@@ -238,10 +238,7 @@ impl Combiner<'_> {
             .map(|token| tree.raw(token.span))
             .any(|line| line.starts_with("%YAML"))
         {
-            let message = format!(
-                "the line %YAML of {} is left out, it cannot stand inside a map",
-                file.name
-            );
+            let message = format!("the line %YAML of {} is left out, it cannot be inside a map", file.name);
             self.notes.push(Note::new(message));
         }
         let Some(number) = filled.first() else {

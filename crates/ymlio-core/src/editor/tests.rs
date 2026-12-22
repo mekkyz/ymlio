@@ -128,7 +128,7 @@ fn values_are_changed_and_nothing_else() {
             "a: {b: 1}\n",
             "a.b",
             "2 # c",
-            "a.b cannot be set: a comment cannot stand around a value inside { } or [ ]",
+            "a.b cannot be set: a comment cannot be written around a value inside { } or [ ]",
         ),
     ] {
         assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{name}");

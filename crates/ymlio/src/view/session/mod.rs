@@ -113,7 +113,7 @@ pub(super) struct Session {
     written: Option<usize>,
 
     pub(super) traps: Vec<Trap>,
-    /// The entries with a trap or with a key that is there twice.
+    /// The entries with a trap or with a key that appears twice.
     pub(super) trapped: Vec<EntryId>,
     /// The best one first.
     pub(super) repairs: Vec<Repair>,

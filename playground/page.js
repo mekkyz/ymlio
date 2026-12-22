@@ -247,7 +247,7 @@ const showParts = (answer) => {
   if (!files) {
     parts = [];
     const isEmpty = whole.text.trim() === "";
-    showText(message, isEmpty ? "As soon as there is a file, its parts stand here." : `${withHint(refused)}.`);
+    showText(message, isEmpty ? "As soon as there is a file, its parts are shown here." : `${withHint(refused)}.`);
     return;
   }
   showText(message, "");
@@ -329,7 +329,7 @@ const changePart = (text) => {
 const showNothingChanged = () => {
   const summary = byId("summary");
   summary.className = "none";
-  summary.textContent = "Nothing yet. Change something in a part, and the changed lines stand here.";
+  summary.textContent = "Nothing yet. Change something in a part, and the changed lines are shown here.";
   byId("changes").replaceChildren();
   byId("part-broken").hidden = true;
   part.isBroken = false;

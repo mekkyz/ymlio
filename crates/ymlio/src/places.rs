@@ -123,7 +123,7 @@ pub(crate) fn wrong_path(problem: Problem) -> Failure {
     Failure::wrong_use(problem.message).tip(problem.hint)
 }
 
-/// An error if it is not clear, such as for a key that is there twice.
+/// An error if it is not clear, such as for a key that appears twice.
 pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymlio_core::Result<bool> {
     match tree
         .locate(document, address)
