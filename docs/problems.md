@@ -1,11 +1,343 @@
 # YAML error messages and what to do
 
-Look for the message you got, and you find the usual mistake behind it and the repair.
+Look for the message you got. Below it is the usual mistake and how to repair it, with a small file as an example.
 
 ## Find the mistake
 
-This part is being written.
+Many programs name a line, but often the mistake is further up. `ymlio lint` looks for the real place, says what is wrong and shows a
+possible repair:
+
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: "nginx:1.29
+    ports: ["80:80"]
+```
+
+```console
+$ ymlio lint compose.yml
+compose.yml:3:12: This is not valid YAML: the quote opened here ends only 1 line below, and what follows makes no sense. Add the missing quote at the end of this line. (syntax)
+compose.yml:3: possible repair: write " at the end of the value
+  - 3 |     image: "nginx:1.29
+  + 3 |     image: "nginx:1.29"
+
+  With this change the file can be read. Nothing was written.
+
+1 finding in 1 file
+```
+
+Docker Compose names line 4 here. You can also type `ymlio compose.yml`, which opens the file at the mistake. There `r` makes the repair,
+and `s` and enter save it. The repair is a guess, so read it first. With broken files from questions on the web, it was exactly what the
+person had meant in about 6 of 10 cases.
+
+## What Docker Compose, kubectl and PyYAML say
+
+kubectl and Helm often write `error converting YAML to JSON` in front of these messages.
+
+### mapping values are not allowed in this context
+
+PyYAML and Ansible say "mapping values are not allowed here". There is a colon where no key can start. Often it belongs to a text, which
+then needs quotes:
+
+<!-- file: colon.yml -->
+```yaml
+web:
+  image: nginx
+  title: Shop: the start page
+```
+
+```console
+$ ymlio lint colon.yml
+colon.yml:3:14: This is not valid YAML: "Shop: the start page" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Shop: the start page". (syntax)
+colon.yml:3: possible repair: write "Shop: the start page"
+  - 3 |   title: Shop: the start page
+  + 3 |   title: "Shop: the start page"
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line
+
+1 finding in 1 file
+```
+
+Or the line has one space too many, so it looks like a part of the value above:
+
+<!-- file: too-far.yml -->
+```yaml
+web:
+  image: nginx
+   ports: ["80:80"]
+```
+
+```console
+$ ymlio lint too-far.yml
+too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value "nginx" above. Use 2 spaces, like the keys before it. (syntax)
+too-far.yml:3: possible repair: write 2 spaces before it
+  - 3 |    ports: ["80:80"]
+  + 3 |   ports: ["80:80"]
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it
+
+1 finding in 1 file
+```
+
+If the line looks fine, look at the one above it, because a missing colon there gives the same message:
+
+<!-- file: missing.yml -->
+```yaml
+web:
+  environment
+    DEBUG: "1"
+```
+
+```console
+$ ymlio lint missing.yml
+missing.yml:2:3: This is not valid YAML: "environment" has no colon, so it and the next line are read as one key. Add a colon after it, or put the whole text in quotes. (syntax)
+missing.yml:2: possible repair: write a colon at the end of this line
+  - 2 |   environment
+  + 2 |   environment:
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it
+
+1 finding in 1 file
+```
+
+### did not find expected key
+
+PyYAML says `expected <block end>, but found '<block mapping start>'` or something like it. Usually a line has one space too few, so it
+matches no line above it:
+
+<!-- file: too-short.yml -->
+```yaml
+services:
+  web:
+    image: nginx
+   ports: ["80:80"]
+```
+
+```console
+$ ymlio lint too-short.yml
+too-short.yml:4:4: This is not valid YAML: this line has 3 spaces, but the keys before it have 4. Use 4 spaces, like the keys before it. (syntax)
+too-short.yml:4: possible repair: write 4 spaces before it
+  - 4 |    ports: ["80:80"]
+  + 4 |     ports: ["80:80"]
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it
+  Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it
+
+1 finding in 1 file
+```
+
+The other cause is a quote. Either it is never closed, as in the first example on this page, and then the mistake is above the line that is
+named. Or something follows after the closing quote, as in `command: "nginx" -g`, and then the whole value needs quotes.
+
+### found character that cannot start any token
+
+The line starts with a tab. YAML only allows spaces there, and an editor may show both in the same way:
+
+<!-- file: tab.yml -->
+```yaml
+web:
+	image: nginx
+```
+
+```console
+$ ymlio lint tab.yml
+tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)
+tab.yml:2: possible repair: write 2 spaces and no tab
+  - 2 | 	image: nginx
+  + 2 |   image: nginx
+
+  With this change the file can be read. Nothing was written.
+
+1 finding in 1 file
+```
+
+If it is not a tab, the value starts with `%`, `@` or a backtick. Put it in quotes, such as `image: "@shop/web"`.
+
+### could not find expected ':'
+
+A space is missing behind a dash, one line above the line that is named:
+
+<!-- file: dash.yml -->
+```yaml
+ports:
+  - "80:80"
+  -"443:443"
+```
+
+```console
+$ ymlio lint dash.yml
+dash.yml:3:4: This is not valid YAML: a space is missing after the dash of "-"443:443"". Write a dash, a space and then the value. (syntax)
+dash.yml:3: possible repair: write a space after the dash
+  - 3 |   -"443:443"
+  + 3 |   - "443:443"
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 3, "-"443:443"" is not YAML, it does not belong to the file: remove this line
+
+1 finding in 1 file
+```
+
+### did not find expected ',' or ']'
+
+A bracket is not closed. The line that is named is the one after it:
+
+<!-- file: bracket.yml -->
+```yaml
+web:
+  ports: ["80:80"
+  image: nginx
+```
+
+```console
+$ ymlio lint bracket.yml
+bracket.yml:2:10: This is not valid YAML: the [ is not closed before the next line that starts with a key. Add a ], or put the text in quotes if the [ belongs to it. (syntax)
+bracket.yml:2: possible repair: write ] at the end of this line
+  - 2 |   ports: ["80:80"
+  + 2 |   ports: ["80:80"]
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value
+
+1 finding in 1 file
+```
+
+### did not find expected hexadecimal number
+
+This is a Windows path in double quotes. A backslash has a special meaning there, and `\U` stands for a character by its number:
+
+<!-- file: backslash.yml -->
+```yaml
+volumes: ["C:\Users\anna:/data"]
+```
+
+```console
+$ ymlio lint backslash.yml
+backslash.yml:1:14: This is not valid YAML: "\U" is not an escape that YAML knows. Write \\ for a backslash, or use single quotes. (syntax)
+backslash.yml:1: possible repair: write two backslashes
+  - 1 | volumes: ["C:\Users\anna:/data"]
+  + 1 | volumes: ["C:\\Users\anna:/data"]
+
+  With this change the file can be read. Nothing was written.
+
+1 finding in 1 file
+```
+
+Take single quotes here, as in `'C:\Users\anna:/data'`, because a backslash is only a backslash in them. With the possible repair the file
+loads, but `\a` has a special meaning too, so the path would be wrong.
+
+### unknown anchor 'defaults' referenced
+
+PyYAML says "found undefined alias". `*defaults` stands for a block that has `&defaults` in front of it, and there is none above it in this
+file. That happens if you copy a service into another file. If a text starts with a star, Docker Compose says the same, and the text needs
+quotes:
+
+<!-- file: star.yml -->
+```yaml
+hosts: [*.example.org]
+```
+
+```console
+$ ymlio lint star.yml
+star.yml:1:9: There is no anchor &.example.org above *.example.org in this document, so the file cannot be read. Put &.example.org in front of the value to repeat, or write '*.example.org' in quotes if it is a text. (unknown-alias)
+1 finding in 1 file
+```
+
+### mapping key "image" already defined at line 3
+
+The same key is there twice. PyYAML says nothing and takes the last one, so the first value is lost without a message:
+
+<!-- file: twice.yml -->
+```yaml
+web:
+  image: nginx
+  image: caddy
+```
+
+```console
+$ ymlio lint twice.yml
+twice.yml:3:3: The key image is already on line 2, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
+1 finding in 1 file
+```
+
+### invalid leading UTF-8 octet
+
+The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. In VS Code, click on the encoding at the bottom right
+and choose "Save with Encoding" and then "UTF-8". In Notepad it is a field in the window of "Save as". ymlio also names the place:
+
+<!-- run
+printf 'name: B\374cher\n' > shop.yml
+-->
+```console
+$ ymlio lint shop.yml
+shop.yml:1:8: The file is not UTF-8 text, so it cannot be read. Save the file as UTF-8. (syntax)
+1 finding in 1 file
+```
 
 ## What ymlio does not check
 
-This part is being written.
+If `ymlio lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
+of `ports:`. ymlio does not know which keys a program wants. These tools do:
+
+- Docker Compose: `docker compose config --quiet`
+- GitHub workflows: [actionlint](https://github.com/rhysd/actionlint)
+- Kubernetes: [kubeconform](https://github.com/yannh/kubeconform)
+
+For the style of a file, such as long lines, there is [yamllint](https://yamllint.readthedocs.io). ymlio has no extension for VS Code. The
+[YAML extension by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) shows broken lines and unknown keys
+while you type.
+
+## What ymlio says
+
+### exists already with other content
+
+`split` found a part that differs from `compose.yml` and does not overwrite it, because it could be your last change. Look with
+`ymlio check` at what differs. `combine` keeps the text of the parts and `split --force` the one of `compose.yml`, see
+[the parts win](way-back.md#the-parts-win).
+
+### the part db.yml is missing, or the file has no entry in compose.yml
+
+Somebody deleted, renamed or added a file. `combine` adds a new file by itself, and `--delete` removes the entry of a missing one, see
+[new, renamed and deleted parts](way-back.md#new-renamed-and-deleted-parts).
+
+### there is nothing at services.wbe
+
+The path has a mistake. ymlio lists the keys that are there:
+
+<!-- run
+printf 'services:\n  web:\n    image: nginx:1.29\n' > compose.yml
+-->
+```console
+$ ymlio get compose.yml services.wbe.image
+error: compose.yml: there is nothing at services.wbe: the keys are web (line 2)
+
+  tip: did you mean ymlio get compose.yml services.web.image
+```
+
+A key with a dot in it, such as `database.yml`, needs [double quotes in the path](path-syntax.md#keys-with-dots-and-slashes). If you are
+used to yq, leave out the dot at the start. `ymlio set` says "it looks like a typo of image" for the same reason. If you do want a new key
+with that name, add `--create`.
+
+### 2 documents have this path
+
+The file holds several objects with `---` between them. Say which one you mean with [`--document` or
+`--where`](documents.md#change-one-document).
+
+### exists and is not from ymlio
+
+`combine -o compose.yml` wants to write a new file over one that ymlio did not make. If you want to put parts back, you need `--into` in
+place of `-o`.
+
+### services.yml: the file is missing
+
+You probably typed `ymlio check docker-compose.yml` to look for mistakes. That is `ymlio lint docker-compose.yml`, because `check` compares
+a file with its parts.
+
+### a run of ymlio was stopped in the middle of writing
+
+ymlio was killed, or the computer went off, while it wrote several files. The next change with ymlio in this folder
+[puts everything back first](how-it-works.md#what-happens-before-a-file-is-written).
