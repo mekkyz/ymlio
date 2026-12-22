@@ -13,7 +13,7 @@ A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the n
 
 If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, and `[name=web]` is the item with this name.
 
-`FILE` can be a folder or a pattern in quotes. Then all values at `PATH` are changed in all files, or none, and the list of them is shown. `--create` needs `--where` for several files.
+`FILE` can be a folder or a pattern in quotes. Then all values at `PATH` are changed in all files, or none, and the list of them is shown. Templates with lines such as `{{- if }}` are left out and named. `--create` needs `--where` for several files.
 
 `--where` chooses the documents that have a value. It compares texts, so `port=80` finds 80 and "80", but not 0x50.
 

@@ -26,8 +26,8 @@ new key that looks like a typo needs --create. [+] adds an item at the end of a
 list, and [name=web] is the item with this name.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and the list of them is shown. --create needs --where for
-several files.
+in all files, or none, and the list of them is shown. Templates with lines such
+as '{{- if }}' are left out and named. --create needs --where for several files.
 
 --where chooses the documents that have a value. It compares texts, so port=80
 finds 80 and \"80\", but not 0x50.
