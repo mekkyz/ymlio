@@ -149,6 +149,8 @@ repos:
 
 Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
 
+The hook `ymlio-lint` of this repository does the same. It installs nothing, so its `rev` does not choose the version of ymlio.
+
 In GitHub Actions, the findings appear next to the lines of the pull request:
 
 ```yaml

@@ -469,6 +469,9 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
     // pre-commit puts the arguments and then the names after the entry
     let hook = std::fs::read_to_string(project.join(".pre-commit-hooks.yaml")).unwrap();
     assert!(hook.contains("\n  entry: ymlio lint\n  args: [--]\n"), "{hook}");
+    // a hook that installs a package could bring the program of a stranger
+    assert!(hook.contains("\n  language: system\n"), "{hook}");
+    assert!(!project.join("setup.py").exists());
     place.run(&["lint", "--", "-h.yml", "a.yml"]).expect(1, "a.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write \"no\" in quotes if it is a text, or false if it is a switch. (boolean-word)\n", &[]);
 }
 
