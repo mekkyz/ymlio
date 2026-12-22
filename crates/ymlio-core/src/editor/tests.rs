@@ -767,3 +767,25 @@ fn a_refused_step_changes_nothing() {
     let changed = editor.finish().unwrap();
     assert_eq!((changed.changes.len(), changed.proof.nodes()), (1, 5));
 }
+
+#[test]
+fn the_first_text_of_a_file_keeps_its_blank_lines() {
+    for before in [
+        "",
+        "# c\n",
+        "# c",
+        "\n",
+        "\u{feff}",
+        "---\n",
+        "---\n# c\n",
+        "---\n# c",
+        "# c\r\n",
+    ] {
+        for value in ["a\n", "a\n\n", "|+\n  a\n\n", "\n", "\n\n", " \n", "a\n\n\n b\n\n"] {
+            let text = set(before, "new", value, ReadAs::Text);
+            let tree = parse(&text).valid().unwrap();
+            let found = tree.find(0, &"new".parse().unwrap()).unwrap();
+            assert_eq!(tree.value(found.value), value, "{before:?} became {text:?}");
+        }
+    }
+}

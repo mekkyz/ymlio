@@ -302,6 +302,11 @@ impl<'a> Expected<'a> {
             let beside = places.comments_between(outer.end as usize, line_end).last();
             let end = beside.map_or(outer.end, |comment| comment.span.end);
             areas.push(Span::new(start, end as usize));
+            if entry.is_none() && places.is_absent(*id) {
+                // the first value of a document goes below its comments
+                let end = places.region(places.node(*id).document as usize).content_end;
+                areas.push(Span::new(end, end));
+            }
             let around = entry
                 .map(|entry| entry.owner)
                 .filter(|owner| self.is_emptied(places, *owner));
