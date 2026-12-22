@@ -71,7 +71,7 @@ compose.yml: 1 of 2 parts is missing or different
 exit code 1
 ```
 
-## pre-commit
+## Before a commit
 
 With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:
 

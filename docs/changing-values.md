@@ -114,6 +114,14 @@ note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
 
+## In many files at once
+
+This part is being written.
+
+## Edit one part in your editor
+
+This part is being written.
+
 ## Delete
 
 Comments directly above, beside and below an entry go with it. Comments after a blank line stay.
