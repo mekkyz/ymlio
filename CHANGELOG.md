@@ -7,7 +7,9 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 ### Changed
 
 - Values, comments, the order of the keys and large numbers stay as they are.
+- All documents of a file are used, not only the first one.
 - `split` and `combine` no longer overwrite a file that ymlio did not write. `--force` does.
+- `-o` is the folder or the file to write. Before, it was short for `--only`.
 - A name or a key can no longer lead out of the target folder. `__IMPORT` only reads below the folder of the file, unless you use
   `--allow-outside`.
 - Messages go to standard error and data to standard output. The exit code is 0 if everything is fine, 1 for a difference or a
@@ -15,10 +17,12 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 
 ### Added
 
+- `split --at services` takes a map or a list inside a file apart.
 - `combine DIR --into FILE` puts changed parts back, and `check` tells whether a file and its parts still match.
 - `--dry-run` shows the changed lines and writes nothing.
 - `ymlio FILE` opens an interactive view to look around, search and change values. `--plain` does the same line by line.
 - `get`, `set`, `delete`, `edit` and `patch` read and change single values. `set` and `delete` also work on many files at once.
+- `get`, `set` and `edit` also work in Helm and Jinja templates.
 - `paths` lists every value with its path, and `why` explains how programs read a value.
 - `log` shows who changed a value, when and why, from git.
 - `diff` compares two files by meaning, also for `git diff`.
