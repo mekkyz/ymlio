@@ -15,7 +15,7 @@ struct Line {
     ending: &'static str,
 }
 
-/// What goes back with one ctrl-z.
+/// What one ctrl-z undoes.
 struct Step {
     first: usize,
     old: Vec<Line>,
@@ -29,9 +29,9 @@ pub(super) struct Place {
     pub(super) first: usize,
     /// How many lines of the file it covers.
     pub(super) covers: usize,
-    /// What stands before its first line, such as a key or a dash.
+    /// What is before its first line, such as a key or a dash.
     pub(super) before: String,
-    /// What stands behind its last line, such as the rest of a list in brackets.
+    /// What is after its last line, such as the rest of a list in brackets.
     pub(super) behind: String,
     /// How far all other lines are moved in.
     pub(super) indentation: usize,
@@ -203,7 +203,7 @@ impl Area {
         line.len() - line.trim_start_matches(' ').len()
     }
 
-    /// A new line starts where the one above starts, or one step further behind a key.
+    /// A new line starts where the one above starts, or one step further after a key.
     fn break_line(&mut self) {
         let before = self.before_cursor().trim_end();
         let goes_in = before.ends_with(':') && !before.trim_start().starts_with('#');

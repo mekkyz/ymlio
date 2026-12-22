@@ -114,7 +114,7 @@ pub enum Action {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Written {
-    /// The name below the target folder, the one of a folder ends with `/`.
+    /// The name below the target folder. A folder ends with `/`.
     pub name: String,
     pub action: Action,
 }

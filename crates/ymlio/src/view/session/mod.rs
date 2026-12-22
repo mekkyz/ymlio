@@ -109,7 +109,7 @@ pub(super) struct Session {
 
     done: Vec<Done>,
     undone: Vec<Done>,
-    /// How many changes are in the file already. `None` if they were taken back after that.
+    /// How many changes are in the file already. `None` if they were undone after that.
     written: Option<usize>,
 
     pub(super) traps: Vec<Trap>,

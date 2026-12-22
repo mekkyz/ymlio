@@ -536,7 +536,7 @@ fn show_place(guess: &Guess, change: &Change) -> String {
     }
 }
 
-/// A place as somebody types it behind `ymlio log`.
+/// A place as somebody types it after `ymlio log`.
 fn file_and_path(place: &Place) -> String {
     let file = clean(&place.file);
     if place.path.is_empty() && place.document.is_none() {

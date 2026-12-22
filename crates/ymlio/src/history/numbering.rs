@@ -308,7 +308,7 @@ fn add_contents(
         .filter(|entry| entry.content.shape != Shape::Comment)
         .collect();
     let mut inner: HashMap<PathId, u64> = HashMap::new();
-    // what is inside always comes behind what is around it
+    // what is inside always comes after what is around it
     for entry in entries.into_iter().rev() {
         let inside = inner.get(&entry.path).copied().unwrap_or_default();
         let own = hasher.hash_one((entry.meaning(), inside));
@@ -420,7 +420,7 @@ impl Pairs {
         (new.collect(), old.collect())
     }
 
-    /// Pairs what stands behind the same entry, or before the same one.
+    /// Pairs what comes after the same entry, or before it.
     fn add_neighbours(&mut self, is_before: bool) {
         let in_order = |count: usize| -> Vec<usize> {
             if is_before {

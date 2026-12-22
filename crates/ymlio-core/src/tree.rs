@@ -165,7 +165,7 @@ impl Node {
 pub struct TagPrefix {
     /// The short form, such as `!e!`.
     pub handle: String,
-    /// The prefix behind it.
+    /// The prefix that it is short for.
     pub prefix: String,
 }
 

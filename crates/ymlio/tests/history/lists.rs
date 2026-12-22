@@ -175,7 +175,7 @@ fn an_entry_without_a_name_that_changes_is_known_by_its_place() {
     let make = "    - run: make\n      shell: bash\n";
     let test = "    - run: make test\n      shell: bash\n      if: always\n";
     repository.commit("Alice", "first", &[("a.yml", &steps(&[checkout, make, test]))]);
-    // one more at the start, and the one behind it changes at the same time
+    // one more at the start, and the one after it changes at the same time
     let cache = "    - uses: cache@v1\n";
     let newer = checkout.replace("v3", "v4");
     repository.commit("Bob", "cache", &[("a.yml", &steps(&[cache, &newer, make, test]))]);

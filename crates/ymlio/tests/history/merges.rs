@@ -455,7 +455,7 @@ fn a_file_renamed_and_changed_on_a_branch_had_the_value_on_the_main_line() {
     assert_eq!(report.notes, [note]);
 }
 
-/// The same file name was there before, so git lists commits behind the one that gave the file this name again.
+/// The same file name was there before, so git lists commits after the one that gave the file this name again.
 #[test]
 fn a_value_on_a_branch_before_the_file_was_renamed_there_and_back() {
     let repository = Repository::new("there-and-back");

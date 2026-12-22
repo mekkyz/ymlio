@@ -386,7 +386,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
     }
 
-    /// The merge key itself is one entry with what is written behind it.
+    /// The merge key itself is one entry with what is written after it.
     fn add_merge_key(&mut self, merge: Open) {
         let tree = self.tree;
         let raw = self.names.add_text(tree.raw(tree.node(merge.node).span));
@@ -532,7 +532,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
     }
 
-    /// Where `PORT=80` can stand, a lonely `HOST` is a name too: its value comes from outside.
+    /// Where `PORT=80` can be, `HOST` alone is a name too: its value comes from outside.
     fn lonely_name(&self, item: NodeId) -> Option<Cow<'run, str>> {
         if self.tree.node(item).kind != Kind::Scalar {
             return None;
@@ -558,7 +558,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         (!name.is_empty() && name.len() <= LONGEST && !name.contains(is_special)).then(|| name.to_string().into())
     }
 
-    /// A comment behind a value belongs to it, a comment on its own line belongs to what comes next.
+    /// A comment after a value belongs to it, a comment on its own line belongs to what comes next.
     pub(super) fn add_comments(&mut self) {
         let written = |entry: &&Entry| entry.origin.is_none();
         let mut places: Vec<_> = self.entries.iter().filter(written).copied().collect();

@@ -184,7 +184,7 @@ pub(crate) fn has_same_owner(_first: &File, _second: &File) -> bool {
     true
 }
 
-/// True if a link or a file stands where a folder should be.
+/// True if a link or a file is where a folder should be.
 pub(crate) fn is_in_the_way(error: &Error) -> bool {
     error.kind() == ErrorKind::NotADirectory
 }

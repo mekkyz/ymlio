@@ -179,7 +179,7 @@ pub(super) fn tone_style(theme: &Theme, tone: Tone) -> Style {
     }
 }
 
-/// The last line is at `y`, the others cover what stands above it. Returns the next column.
+/// The last line is at `y`, the others cover what is above it. Returns the next column.
 pub(super) fn cover(pen: &mut Pen, theme: &Theme, y: u16, width: u16, text: &str, style: Style) -> u16 {
     const MOST_LINES: usize = 4;
     let lines = wrap(text, usize::from(width) - 2);

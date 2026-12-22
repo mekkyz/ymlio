@@ -274,7 +274,7 @@ pub(crate) fn has_same_owner(first: &File, second: &File) -> bool {
     matches!((fstat(first), fstat(second)), (Ok(first), Ok(second)) if first.st_uid == second.st_uid)
 }
 
-/// True if a link or a file stands where a folder should be.
+/// True if a link or a file is where a folder should be.
 pub(crate) fn is_in_the_way(error: &Error) -> bool {
     error.kind() == ErrorKind::NotADirectory || error.raw_os_error() == Some(Errno::LOOP.raw_os_error())
 }

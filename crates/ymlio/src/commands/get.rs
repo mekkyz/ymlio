@@ -15,7 +15,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Print one value",
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
-file. Values behind aliases and merge keys (<<) are found too.
+file. Values that come from aliases and merge keys (<<) are found too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0] or
 ports.0, or containers[name=web] for the item with this name. Keys with dots need

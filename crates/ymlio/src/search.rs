@@ -25,7 +25,7 @@ pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
 }
 
-/// The files of all words in their order, the ones of a folder or a pattern sorted by name.
+/// The files of all words in their order. Those of a folder or a pattern are sorted by name.
 pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>> {
     let mut left_out = LeftOut::default();
     let found = find(call, words, &mut left_out)?;

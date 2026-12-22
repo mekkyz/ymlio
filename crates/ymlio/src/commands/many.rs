@@ -13,7 +13,7 @@ use std::path::Path as Folder;
 use ymlio_core::text::visible;
 use ymlio_core::{Address, Editor, NodeId, Note, Path, Step, Tree, parse};
 
-/// True if the word stands for several files.
+/// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
     let place = Folder::new(word);
     place.is_dir() || is_pattern(word) && !place.exists()
@@ -157,7 +157,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         let Wanted::Path { typed, address } = work.wanted() else {
             continue;
         };
-        // an earlier step may have added the place of this one, but paths to delete are the ones of the old text
+        // an earlier step may have added the place of this one, but paths to delete belong to the old text
         let text = editor.text().to_string();
         let again = (number > 0 && matches!(work, Work::Set { .. })).then(|| parse(&text));
         let now = again.as_ref().unwrap_or(&tree);

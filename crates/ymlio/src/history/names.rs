@@ -57,7 +57,7 @@ pub(super) struct Names {
     text_list: Vec<Rc<str>>,
     links: Vec<Link>,
     children: HashMap<(PathId, Step), PathId>,
-    /// Keys such as `environment`. An entry of their lists is known by its name, even a lonely `HOST`.
+    /// Keys such as `environment`. An entry of their lists is known by its name, even `HOST` alone.
     variable_keys: HashSet<TextId>,
     /// Keys whose lists were read with numbers.
     numbered_keys: HashSet<TextId>,
@@ -252,7 +252,7 @@ fn quote_if_needed(name: &str) -> String {
     }
 }
 
-/// Stands behind a key that is there again.
+/// Comes after a key that is there again.
 const AGAIN: &str = " (key number ";
 
 /// Only the history knows such a path.
@@ -386,7 +386,7 @@ fn is_name(word: &str) -> bool {
     word.chars().all(is_usual) && word.contains(char::is_alphabetic)
 }
 
-/// Reads the text behind a bracket up to the closing one.
+/// Reads the text after a bracket up to the closing one.
 fn read_entry(text: &str) -> Option<(Wanted, usize)> {
     let (first, after_first) = read_word(text, '=')?;
     let (second, rest) = read_word(after_first, ']')?;
@@ -401,7 +401,7 @@ fn read_entry(text: &str) -> Option<(Wanted, usize)> {
     Some((wanted, length))
 }
 
-/// Reads a word, which may stand in double quotes, and the mark behind it.
+/// Reads a word, which may be in double quotes, and the mark after it.
 fn read_word(text: &str, end: char) -> Option<(String, &str)> {
     let Some(quoted) = text.strip_prefix('"') else {
         let (word, rest) = text.split_once(end)?;
