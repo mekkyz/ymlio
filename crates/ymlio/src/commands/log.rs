@@ -3,12 +3,13 @@
 use super::{Entry, Group, json_format, option, path_word, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::history::{Change, ChangeKind, Layout, Request, history, to_json, to_text};
+use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note};
 use crate::places::{Choice, Named, Wanted};
 use clap::Command;
 use std::io::{Error, ErrorKind};
+use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::Problem;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -18,12 +19,13 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Show the history of one value through git",
     text: "
 Lists the commits that changed the value at PATH, or the values below it, the
-newest one first. Commits that only sorted, indented or quoted in another way are
-left out. It goes on if a key or the file had another name before, and if the
-value came from another YAML file. These steps are guesses, and each one says so.
+newest one first. Commits that only sorted or formatted the file are left out. It
+goes on if a key or the file had another name before, and if the value came from
+another YAML file. These steps are guesses, and each one says so.
 
-Without PATH, each value of the file is listed with its last change. With '' as
-PATH, all changes of the whole file are listed, also what was removed.
+Without PATH, each value of the file is listed with its last change. A value that
+was removed is not in this list. With '' as PATH, every change of the whole file
+is listed.
 
 The history is read with the program git. Nothing is changed.",
     usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
@@ -31,7 +33,8 @@ The history is read with the program git. Nothing is changed.",
   ymlio log compose.yml services.web.image
   ymlio log compose.yml:4
   ymlio log compose.yml
-  ymlio log compose.yml services --since '2 weeks ago' --patch",
+  ymlio log compose.yml services --since '2 weeks ago' --patch
+  ymlio log compose.yml '' --since yesterday",
     define,
     run,
 };
@@ -63,6 +66,7 @@ fn run(call: &Call) -> Result<Answer> {
     let path = call.value("path");
     let wanted = match (named.line, &path) {
         (None, None) => None,
+        (None, Some(path)) if has_key_number(path) => None,
         _ => Some(Wanted::of(call, &word, &named)?),
     };
     let mut request = Request {
@@ -74,13 +78,13 @@ fn run(call: &Call) -> Result<Answer> {
         has_comments: call.has("comments"),
         has_lines: call.has("patch"),
     };
-    // a line and a JSON Pointer mean the same value here as in every other command
+    // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
         let tree = source.tree()?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
-            // a key is there twice, so only the line says which one is meant
+            // the key is there twice, so only the line is exact
             request.file = word.clone();
         } else {
             request.path = Some(path.to_string());
@@ -88,9 +92,8 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     let mut report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
-    if report.is_overview && request.since.is_some() {
-        report.notes.extend(removed_values(call, &word, &request));
-    }
+    let removed = explain_removed(call, &report);
+    report.notes.extend(removed);
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);
@@ -99,6 +102,7 @@ fn run(call: &Call) -> Result<Answer> {
         width: is_person_reading().then(width),
         has_colour: Ink::for_data().is_on(),
         has_lines: request.has_lines,
+        now: now(),
     };
     print_bytes(to_text(&report, &layout).as_bytes())?;
     if report.changes.is_empty() {
@@ -108,21 +112,15 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// The list without a path has only the values of today, and the one that somebody removed can be the reason for the question.
-fn removed_values(call: &Call, word: &str, request: &Request) -> Option<String> {
-    let everything = Request {
-        path: Some(String::new()),
-        most: None,
-        has_lines: false,
-        ..request.clone()
+fn explain_removed(call: &Call, report: &Report) -> Option<String> {
+    let (verb, them) = if report.removed == 1 {
+        ("was", "it")
+    } else {
+        ("were", "them")
     };
-    let report = history(&everything).ok()?;
-    let is_gone = |change: &&Change| change.kind == ChangeKind::Removed && change.to.is_none();
-    let count = report.changes.iter().filter(is_gone).count();
-    let (verb, them) = if count == 1 { ("was", "it") } else { ("were", "them") };
-    let command = call.with_word_behind(word, "");
-    let count = (count > 0).then(|| plural(count, "value"))?;
-    Some(format!("{count} {verb} removed in this time, {command} shows {them}"))
+    let values = plural(report.removed, "value");
+    let everything = call.with("''");
+    (report.removed > 0).then(|| format!("{values} {verb} removed in this time, {everything} shows {them}"))
 }
 
 fn read_number(number: &str) -> Result<usize> {
@@ -137,7 +135,12 @@ fn is_resolved_today(wanted: &Wanted) -> bool {
     }
 }
 
-/// The columns of the terminal.
+/// Seconds since 1970.
+fn now() -> Option<i64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(now.as_secs()).ok()
+}
+
 fn width() -> usize {
     const LEAST: usize = 40;
     const USUAL: usize = 80;
@@ -145,7 +148,7 @@ fn width() -> usize {
     asked.map_or(USUAL, |(columns, _)| usize::from(columns)).max(LEAST)
 }
 
-/// The same words as in all other commands, if they fit.
+/// Explains a problem in the same words as the other commands, if possible.
 fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, problem: Problem) -> Failure {
     let typed = call.value("path").unwrap_or_default();
     let has_similar = |failure: &Failure| {

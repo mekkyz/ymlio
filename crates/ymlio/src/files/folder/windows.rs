@@ -1,4 +1,4 @@
-//! An open folder. All folders on the way to a name stay open, so nobody can put a link in their place meanwhile.
+//! An open folder. All folders on the way to a name stay open, so nobody can replace them with a link.
 
 use super::{Found, Kind, Owner};
 use crate::files::name::{halves, parents};
@@ -22,7 +22,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Opens the folder that the person named, links are followed here.
+    /// Follows links, because the person named this folder.
     pub(crate) fn open(path: &Path) -> Result<Folder> {
         let path = fs::canonicalize(path)?;
         let handle = Some(hold(&path)?);
@@ -49,7 +49,7 @@ impl Folder {
         self.handle = None;
     }
 
-    /// What has this name, `None` if it or its folder is missing.
+    /// `None` if the name or its folder is missing.
     pub(crate) fn look(&self, name: &str) -> Result<Option<Found>> {
         match self.at(name).and_then(fs::symlink_metadata) {
             Ok(found) => Ok(Some(describe(&found))),
@@ -71,7 +71,7 @@ impl Folder {
         Ok(content)
     }
 
-    /// Creates a file that nobody has. It gets its rights from the folder.
+    /// Fails if the file exists. A new file gets its rights from the folder.
     pub(crate) fn create(&self, name: &str, _mode: u32) -> Result<File> {
         OpenOptions::new()
             .read(true)
@@ -97,7 +97,7 @@ impl Folder {
         Ok(true)
     }
 
-    /// The standard library cannot say it here, and both have the same content.
+    /// The standard library cannot tell, and both have the same content.
     pub(crate) fn is_same_file(&self, _first: &str, _second: &str) -> Result<bool> {
         Ok(true)
     }
@@ -121,12 +121,12 @@ impl Folder {
         fs::rename(self.at(from)?, self.at(to)?)
     }
 
-    /// Gives a file a second name in the same folder, if this name is free.
+    /// Makes a hard link in the same folder, fails if the name is taken.
     pub(crate) fn link(&self, from: &str, to: &str) -> Result<()> {
         fs::hard_link(self.at(from)?, self.at(to)?)
     }
 
-    /// Windows cannot say it without trying, the first new file will show it.
+    /// Windows cannot tell, the first new file will show it.
     pub(crate) fn check_writable(&self, _name: &str) -> Result<()> {
         Ok(())
     }
@@ -169,7 +169,7 @@ fn hold(path: &Path) -> Result<File> {
     }
 }
 
-/// Windows cannot say it without trying, the first new file will show it.
+/// Windows cannot tell, the first new file will show it.
 pub(crate) fn check_writable(_path: &Path) -> Result<()> {
     Ok(())
 }

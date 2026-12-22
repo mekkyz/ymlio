@@ -123,10 +123,7 @@ impl<S: Surface> View<S> {
             .is_some_and(|(time, last)| last == id && time.elapsed() < DOUBLE_CLICK);
         self.layout.clicked = Some((Instant::now(), id));
         let entry = self.session.outline.entry(id);
-        let level = entry
-            .depth
-            .saturating_sub(usize::from(!self.session.outline.has_several_documents()));
-        let arrow = 1 + 2 * level;
+        let arrow = 1 + 2 * self.session.outline.level(id);
         if entry.is_collection() && (arrow..arrow + 2).contains(&usize::from(x)) {
             let is_open = self.session.is_open(id);
             self.session.set_open(id, !is_open);
@@ -142,8 +139,7 @@ impl<S: Surface> View<S> {
         if line >= outline.line_count() {
             return;
         }
-        let digits = outline.line_count().to_string().len().max(3);
-        let start = usize::from(self.layout.text.start) + 1 + digits + 3;
+        let start = usize::from(self.layout.text.start) + 1 + outline.digits() + 3;
         let mut wanted = (usize::from(x) + self.layout.text_left).saturating_sub(start);
         let mut at = outline.line_start(line);
         for letter in outline.line(line).chars() {

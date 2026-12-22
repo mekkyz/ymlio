@@ -1,4 +1,4 @@
-//! Keys that are in a map twice.
+//! Duplicate keys.
 
 use crate::problem::Problem;
 use crate::reader::{Meaning, read};
@@ -7,16 +7,16 @@ use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-/// Two keys of one map that mean the same.
+/// Two equal keys of one map.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DoubleKey {
     /// The first key.
     pub first: NodeId,
-    /// The same key again. If a key is there three times, the third one is in a pair with the first one too.
+    /// The repeated key. A third one is paired with the first one too.
     pub second: NodeId,
 }
 
-/// What makes two keys equal: `1` and `0x1` are the same, `1` and `"1"` are not.
+/// `1` and `0x1` are the same key, `1` and `"1"` are not.
 #[derive(PartialEq, Eq, Hash, Debug)]
 enum Identity<'tree> {
     Null,
@@ -28,23 +28,11 @@ enum Identity<'tree> {
 }
 
 impl Tree<'_> {
-    /// All keys that are in their map twice, in the order of the text. YAML does not allow it: some programs refuse the
-    /// text, others take one of the two values without a word.
-    ///
-    /// Aliases are followed. Merge keys may be there more than once, and maps and lists as keys are not compared. In a
-    /// template two keys can be right, if only one of them is written.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("port: 80\nname: web\n\"port\": 81\n").valid()?;
-    /// let double = tree.double_keys();
-    /// assert_eq!(tree.place(tree.node(double[0].first).span.start).line, 1);
-    /// assert_eq!(tree.place(tree.node(double[0].second).span.start).line, 3);
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// All duplicate keys in source order. Merge keys and collections as keys do not count.
     pub fn double_keys(&self) -> Vec<DoubleKey> {
         let mut found = Vec::new();
         let mut known = HashMap::new();
-        let roots = self.documents().iter().filter_map(|document| document.root);
+        let roots = self.roots();
         for map in roots.flat_map(|root| self.below(root)) {
             if self.node(map).kind != Kind::Map {
                 continue;
@@ -62,7 +50,7 @@ impl Tree<'_> {
         found
     }
 
-    /// A problem for each of the [`double_keys`](Tree::double_keys), at the second key and with the line of the first.
+    /// A problem for each of the [`double_keys`](Tree::double_keys).
     pub fn double_key_problems(&self) -> Vec<Problem> {
         let problem = |double: DoubleKey| {
             let name = match self.resolve(double.second) {
@@ -75,7 +63,7 @@ impl Tree<'_> {
     }
 
     pub(crate) fn double_key_problem(&self, what: &str, first: NodeId, second: NodeId) -> Problem {
-        let [first, second] = [first, second].map(|key| self.place(self.node(key).span.start));
+        let [first, second] = [first, second].map(|key| self.place_of(key));
         let message = format!(
             "{what} is there twice, on line {} and on line {}",
             first.line, second.line

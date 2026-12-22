@@ -1,4 +1,2 @@
 # the tests compare every byte
 * -text
-# these texts are tests down to the last byte
-crates/*/tests/found/** -text

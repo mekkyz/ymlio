@@ -1,4 +1,3 @@
-# Builds the apt source anew from the releases of the tools in the folder "tools" and puts it on GitHub Pages.
 # The release of a tool writes its version into tools/NAME, and this push starts the workflow.
 name: publish
 

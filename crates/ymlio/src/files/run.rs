@@ -1,10 +1,11 @@
-//! One run in a folder: take the lock, repair what a killed run has left, write everything or nothing.
+//! One run in a folder: takes the lock, repairs what a killed run left, and writes everything or nothing.
 
 use super::check::{self, Entry, What, changed, in_folder, not_writable};
-use super::control::{Control, Refused, is_passing};
-use super::folder::{Folder, Kind as FileKind, Owner, is_in_the_way, set_owner_and_mode};
+use super::control::{Control, Refused};
+use super::folder::{Folder, Found, Kind as FileKind, is_in_the_way, set_owner_and_mode};
 use super::journal::{Change, Fingerprint, Journal, Left, State};
 use super::name::{CONTROL_FILE, halves, new_copy, old_copy, parents, random};
+use super::refusal::{Advice, Patience, Refusal, Step};
 use super::{Action, Options, Outcome, Problems, explain, stopped};
 use crate::output::some_of;
 use std::collections::BTreeSet;
@@ -14,20 +15,19 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use ymlio_core::{Note, Problem};
 
-/// So many files may be open and not yet on the disk. macOS allows 256 open files in all.
+/// Open files that are not safely on the disk yet. macOS allows 256 open files in all.
 const MOST_UNSYNCED: usize = 64;
 
-/// Lets a test do something after so many files have their new content.
+/// What a test does after so many files have their new content.
 pub(super) type Interruption<'a> = (usize, &'a mut dyn FnMut());
 
-/// A folder that belongs to this run until the end.
+/// A folder that belongs to this run until it is dropped.
 pub(super) struct Session<'a> {
     path: PathBuf,
     folder: Folder,
     control: Result<Control, Error>,
-    /// Levels of the target folder that go at the end if they are empty, the outer ones first.
+    /// New levels of the target folder, they are removed if nothing was written. The outer ones first.
     temporary: Vec<PathBuf>,
-    /// True if the next run has to repair something.
     is_unfinished: bool,
     notes: Vec<Note>,
     options: &'a Options<'a>,
@@ -37,21 +37,21 @@ impl<'a> Session<'a> {
     /// Waits for the other runs and creates the folder if it is missing.
     pub(super) fn open(path: &Path, options: &'a Options<'a>) -> Result<Session<'a>, Problem> {
         let start = Instant::now();
-        let mut refused_since = None;
+        let mut patience = Patience::new(options.wait);
         loop {
-            // a run that fails at the same moment may remove the folder that it has created
+            // another run that fails may remove the folder that it has created
             let may_be_gone = start.elapsed() < options.wait;
             let temporary = match create_missing(path)? {
                 Ok(created) => created,
-                Err(error) if may_be_gone && is_vanishing(&error, &mut refused_since) => continue,
+                Err(error) if may_be_gone && is_vanishing(path, Step::Create, &error, &mut patience) => continue,
                 Err(error) => return Err(explain(&path.to_string_lossy(), error)),
             };
             let folder = match Folder::open(path) {
                 Ok(folder) => folder,
-                Err(error) if may_be_gone && is_vanishing(&error, &mut refused_since) => continue,
+                Err(error) if may_be_gone && is_vanishing(path, Step::Open, &error, &mut patience) => continue,
                 Err(error) => return Err(explain(&path.to_string_lossy(), error)),
             };
-            refused_since = None;
+            patience.renew();
             let taken = Control::take(&folder, path, options);
             let mut session = Session {
                 path: path.into(),
@@ -67,7 +67,7 @@ impl<'a> Session<'a> {
                 // Windows removes a folder only when everybody has closed it, this run too
                 Err(Refused::NotWritable(_)) if cfg!(windows) && may_be_gone && fs::metadata(path).is_err() => continue,
                 Err(Refused::NotWritable(error)) => {
-                    // enough to find out that nothing has to be written
+                    // perhaps nothing has to be written
                     session.control = Err(error);
                     return Ok(session);
                 }
@@ -85,15 +85,10 @@ impl<'a> Session<'a> {
         }
     }
 
-    pub(super) fn read(&self, name: &str) -> IoResult<Vec<u8>> {
-        self.folder.read(name)
-    }
-
     pub(super) fn into_notes(mut self) -> Vec<Note> {
         std::mem::take(&mut self.notes)
     }
 
-    /// Checks everything, then writes all files or none.
     pub(super) fn write(
         mut self,
         mut entries: Vec<Entry>,
@@ -140,7 +135,7 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Looks at what a killed run has left. False if its file had to go and the lock has to be taken again.
+    /// Repairs what a killed run left. False if the lock has to be taken again.
     fn repair(&mut self) -> Result<bool, Problem> {
         let Ok(control) = &mut self.control else {
             return Ok(true);
@@ -213,7 +208,7 @@ impl<'a> Session<'a> {
 
 #[cfg(test)]
 impl Session<'_> {
-    /// Ends in this state after so many steps, as a killed run would.
+    /// Stops in this state after so many steps, like a killed run.
     pub(super) fn die(mut self, mut entries: Vec<Entry>, state: State, steps: usize) {
         check::entries(&self.folder, &self.path, &mut entries, true).unwrap();
         self.is_unfinished = true;
@@ -276,19 +271,49 @@ impl Drop for Session<'_> {
     }
 }
 
-/// Creates the target folder and gives all levels that are new, the outer ones first.
-/// The folder is gone, or the system is still removing it.
-fn is_vanishing(error: &Error, refused_since: &mut Option<Instant>) -> bool {
+/// True if the folder is gone or the system is still removing it.
+pub(super) fn is_vanishing(path: &Path, step: Step, error: &Error, patience: &mut Patience) -> bool {
     if error.kind() == ErrorKind::NotFound {
+        patience.renew();
         return true;
     }
-    let is_passing = is_passing(error, refused_since.get_or_insert_with(Instant::now).elapsed());
-    if is_passing {
+    let is_vanishing = match (patience.after(step, Refusal::of(error), Instant::now()), step) {
+        (Advice::TryAgain, _) => true,
+        (Advice::LookForReason, Step::Create) => match check::folder(path) {
+            Ok(Some(missing)) => is_other_name_allowed(missing),
+            // the next try finds the folder or says the problem
+            _ => true,
+        },
+        (Advice::LookForReason, Step::Open) => !is_there_to_stay(path),
+        (Advice::Believe, _) => false,
+    };
+    if is_vanishing {
         std::thread::sleep(Duration::from_millis(1));
     }
-    is_passing
+    is_vanishing
 }
 
+/// False if the system refuses every new folder there and not only this one.
+pub(super) fn is_other_name_allowed(folder: &Path) -> bool {
+    let other = folder.with_file_name(new_copy("", &random(), 0));
+    match fs::create_dir(&other).and_then(|()| fs::remove_dir(&other)) {
+        Ok(()) => true,
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
+}
+
+/// Nobody can create a folder that is there, but the system has another answer while it removes one.
+fn is_there_to_stay(folder: &Path) -> bool {
+    match fs::create_dir(folder) {
+        Ok(()) => {
+            let _ = fs::remove_dir(folder);
+            false
+        }
+        Err(error) => error.kind() == ErrorKind::AlreadyExists,
+    }
+}
+
+/// Creates the target folder. The result has all new levels, the outer ones first.
 fn create_missing(path: &Path) -> Result<IoResult<Vec<PathBuf>>, Problem> {
     let Some(highest) = check::folder(path)? else {
         return Ok(Ok(Vec::new()));
@@ -354,7 +379,7 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Writes new and old copies beside the files. The files themselves stay as they are.
+    /// Writes copies of the new and the old contents beside the files.
     fn prepare(&mut self, entries: &[Entry]) -> Result<(), Problem> {
         self.begin()?;
         let mut written = Vec::new();
@@ -373,7 +398,7 @@ impl Run<'_> {
         self.control.sync().map_err(|error| self.explain(CONTROL_FILE, error))
     }
 
-    /// The notes come before everything that they name.
+    /// Writes the notes first, then creates the folders that they name.
     fn begin(&mut self) -> Result<(), Problem> {
         self.control
             .write(&self.journal.text())
@@ -388,20 +413,19 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The copies come back open, because they are not safely on the disk yet.
+    /// Leaves the copies open in `written`, because they are not safely on the disk yet.
     fn copy(&mut self, (number, entry): (usize, &Entry), written: &mut Vec<File>) -> IoResult<()> {
         let run = self.journal.run.clone();
         if let Some(content) = entry.content() {
             let copy = new_copy(&entry.name, &run, number);
             written.push(match &entry.before {
                 None => {
-                    let mut file = self.folder.create(&copy, entry.mode.unwrap_or(entry.new_mode))?;
+                    let mut file = self.folder.create(&copy, self.options.new_mode)?;
                     file.write_all(content)?;
                     file
                 }
                 Some(before) => {
-                    let mode = entry.mode.unwrap_or(before.found.mode);
-                    let file = self.replacement(&copy, content, before.found.owner, mode)?;
+                    let file = self.replacement(&copy, content, before.found)?;
                     let lost = self.folder.copy_attributes(&entry.name, &file);
                     if !lost.is_empty() {
                         let (place, lost) = (in_folder(self.path, &entry.name), lost.join(", "));
@@ -416,20 +440,19 @@ impl Run<'_> {
         let copy = old_copy(&entry.name, &run, number);
         // not every disk knows hard links
         if self.folder.link(&entry.name, &copy).is_err() {
-            let file = self.replacement(&copy, &before.content, before.found.owner, before.found.mode)?;
+            let file = self.replacement(&copy, &before.content, before.found)?;
             self.folder.copy_attributes(&entry.name, &file);
             written.push(file);
         }
         Ok(())
     }
 
-    fn replacement(&self, name: &str, content: &[u8], owner: Owner, mode: u32) -> IoResult<File> {
+    fn replacement(&self, name: &str, content: &[u8], old: Found) -> IoResult<File> {
         let file = write_private(self.folder, name, content)?;
-        set_owner_and_mode(&file, owner, mode)?;
+        set_owner_and_mode(&file, old.owner, old.mode)?;
         Ok(file)
     }
 
-    /// Gives all files their new content. Each single step leaves a whole file.
     fn commit(&mut self, entries: &[Entry], mut interruption: Option<Interruption>) -> Result<(), Problem> {
         for (step, entry) in changed_files(entries).enumerate() {
             if let Some((_, action)) = interruption.as_mut().filter(|(steps, _)| *steps == step) {
@@ -487,11 +510,11 @@ impl Run<'_> {
         Problem::new("changed", message, "check the names and run the command again")
     }
 
-    /// Brings everything back after a problem. What stays wrong comes back.
+    /// Takes everything back after a problem. The result is what could not be restored.
     fn take_back(&mut self) -> Vec<Problem> {
         if self.journal.state == State::Ready {
             self.journal.state = State::Back;
-            // without this note it can still be taken back now, only a kill at this moment would be a problem
+            // if this fails, only a kill at this very moment would be a problem
             let _ = self.control.set_state(State::Back).and_then(|()| self.control.sync());
         }
         take_back(self.folder, self.path, &self.journal, false).problems
@@ -514,14 +537,14 @@ fn changed_files(entries: &[Entry]) -> impl Iterator<Item = (usize, &Entry)> {
     entries.iter().enumerate().filter(|(_, entry)| entry.is_changed_file())
 }
 
-/// A replacement stays private until it has the owner and the mode of the old file.
+/// Nobody else can read the file before it has the owner and the mode of the old one.
 pub(super) fn write_private(folder: &Folder, name: &str, content: &[u8]) -> IoResult<File> {
     let mut file = folder.create(name, 0o600)?;
     file.write_all(content)?;
     Ok(file)
 }
 
-/// Waits until all files are on the disk. Several at once are much faster, the disk writes them together.
+/// Waits until all files are on the disk, which is much faster for several at once.
 fn sync(written: &mut Vec<File>) -> IoResult<()> {
     const THREADS: usize = 16;
     let share = written.len().div_ceil(THREADS).max(1);
@@ -541,7 +564,7 @@ fn sync(written: &mut Vec<File>) -> IoResult<()> {
     result
 }
 
-/// True if the run had only its rests left to remove. Old copies go only after the last file was written.
+/// True if all files were written, because old copies are only removed after that.
 pub(super) fn is_done(folder: &Folder, journal: &Journal) -> IoResult<bool> {
     if journal.state != State::Ready {
         return Ok(journal.state == State::Done);
@@ -588,7 +611,7 @@ impl Now {
 fn now(folder: &Folder, name: &str) -> IoResult<Now> {
     let found = match folder.look(name) {
         Ok(found) => found,
-        // somebody put something else in the place of its folder
+        // something else is in the place of its folder now
         Err(error) if is_in_the_way(&error) => {
             return Ok(Now::Other);
         }
@@ -609,7 +632,7 @@ struct Taken {
     names: Vec<String>,
 }
 
-/// Brings back the old content of all files, as long as nobody else has changed them, and removes the copies.
+/// Restores all files that nobody else has changed since, and removes the copies.
 fn take_back(folder: &Folder, path: &Path, journal: &Journal, is_dead: bool) -> Taken {
     let mut taken = Taken::default();
     for change in journal.changes.iter().rev() {
@@ -647,10 +670,10 @@ fn take_back_one(
     let place = in_folder(path, &change.name);
     let now_there = now(folder, &change.name)?;
     let old_there = now(folder, &old)?;
-    // replacing a file uses up its new copy, so the file was never touched as long as that is there
+    // a new copy that is still there was never moved into its place
     let has_new_copy = now(folder, &new)? != Now::Missing;
     let is_untouched = journal.state != State::Back || has_new_copy;
-    // somebody else may have written the same content, that is not for us to remove
+    // somebody else may have written the same content, and that has to stay
     let is_from_this_run = journal.state == State::Back
         && now_there == Now::File(change.after)
         && (!has_new_copy || folder.is_same_file(&new, &change.name)?);
@@ -662,7 +685,7 @@ fn take_back_one(
             Some(_) => folder.rename(&old, &change.name)?,
         }
     } else if change.before.is_some() && now_there == Now::Missing && (is_dead || !is_untouched) {
-        // the copy may be the only one left, but half a copy is worth nothing
+        // the copy may be the last one left, but only a complete one is of use
         if old_there == Now::of(change.before) {
             folder.rename(&old, &change.name)?;
             note = Some(Note::new(format!(
@@ -689,7 +712,7 @@ fn take_back_one(
 
 fn remove_if_there(folder: &Folder, name: &str) -> IoResult<()> {
     match folder.remove_file(name) {
-        // the folder may be gone, or somebody put something else in its place
+        // its folder may be gone, or something else is in its place
         Err(error) if error.kind() == ErrorKind::NotFound || is_in_the_way(&error) => Ok(()),
         result => result,
     }
@@ -701,7 +724,6 @@ pub(super) fn of_another_user(control: &str) -> Problem {
     Problem::new("unfinished", message, hint)
 }
 
-/// Adds to a problem whether the folder is as it was before.
 fn with_rest(mut problem: Problem, rest: Vec<Problem>) -> Problems {
     if rest.is_empty() {
         problem.message.push_str(" (nothing was changed)");

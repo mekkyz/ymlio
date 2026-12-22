@@ -1,5 +1,4 @@
-# A tag such as v1.2.3 starts everything. Nothing is public before two builds gave the same bytes
-# and the programs were started on Linux, macOS and Windows.
+# Nothing is public before both builds are the same and the programs have started on every system.
 name: release
 
 on:
@@ -17,7 +16,7 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.1
 
 jobs:
-  # Built twice on two machines. The job "sign" goes on only if both gave the same bytes.
+  # Two machines build the same files, and the job "sign" compares them.
   build:
     strategy:
       matrix:
@@ -55,7 +54,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "${{ matrix.name }}", path: files, if-no-files-found: error }
 
-  # The programs were made on Linux, so start each one where it belongs.
+  # All programs are built on Linux, so try each one on its own system.
   start:
     needs: build
     strategy:
@@ -72,7 +71,7 @@ jobs:
         with: { name: files, path: files }
       - run: bash packaging/start-test.sh files "${VERSION_TAG#v}"
 
-  # One job for each place. If one fails, "Re-run failed jobs" is enough: what is there already is skipped.
+  # If one of the next jobs fails, "Re-run failed jobs" is enough. They skip what is already public.
   sign:
     needs: start
     runs-on: ubuntu-24.04
@@ -88,13 +87,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: again, path: again }
       - name: Both builds must be the same
-        # The lists of crates (sbom) hold the time of their making.
+        # The crate lists (sbom) contain the build time.
         run: diff <(grep -v sbom files/checksums.txt) <(grep -v sbom again/checksums.txt)
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with: { subject-checksums: files/checksums.txt }
 
   crates:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -118,6 +118,7 @@ jobs:
 
   pypi:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -132,6 +133,7 @@ jobs:
 
   npm:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -143,7 +145,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, package-manager-cache: false }
       - run: tar -xf files/registries.tar
-      # The main package comes last, so that its parts are there when somebody installs it.
+      # The main package comes last, because it needs the others.
       - run: |
           for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 ymlio; do
             name=$(node -p "require('./registries/npm/$folder/package.json').name")
@@ -154,6 +156,7 @@ jobs:
 
   image:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -183,7 +186,9 @@ jobs:
           tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}\nghcr.io/mekkyz/ymlio:latest"
 
   github:
-    needs: [crates, pypi, npm, image]
+    needs: [sign, crates, pypi, npm, image]
+    # skipped jobs are fine, failed ones are not
+    if: ${{ !cancelled() && !failure() && needs.sign.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -194,9 +199,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # Two more repositories. Each one accepts pushes only with its own deploy key, which never expires.
   other-repositories:
     needs: github
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release

@@ -1,8 +1,8 @@
-//! A tree in the form of the official test suite.
+//! Prints a tree in the notation of the official test suite.
 
 use ymlio_core::{Kind, Style, Tree, Visit};
 
-/// One line for each event, with the mistakes below them.
+/// One line per event, followed by the mistakes.
 pub(crate) fn events(tree: &Tree) -> String {
     let mut lines = vec!["+STR".to_string()];
     for document in tree.documents() {

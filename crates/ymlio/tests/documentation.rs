@@ -1,5 +1,4 @@
-//! Runs every command of the README and of the pages in `docs`, and compares the output with the one that they show.
-//! `YMLIO_RENEW=1 cargo test --test documentation` writes the real output into the pages, so look at the difference then.
+//! Runs every command of the pages and compares the output. With `YMLIO_RENEW=1` the real output is written into the pages.
 #![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
@@ -28,7 +27,7 @@ fn is_renewing() -> bool {
     std::env::var_os("YMLIO_RENEW").is_some()
 }
 
-/// All pages that people write by hand, the name counts from the folder of the project.
+/// All pages that are written by hand, by their path in the project.
 fn pages() -> BTreeMap<String, String> {
     let mut names: Vec<String> = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
         .map(String::from)
@@ -47,7 +46,7 @@ fn pages() -> BTreeMap<String, String> {
 /// A piece of a page: text, or a block between two lines with three backticks.
 struct Piece {
     language: Option<String>,
-    /// The line above the block, if it is a comment that nobody sees.
+    /// The line above the block, if it is a comment.
     mark: String,
     text: String,
 }
@@ -92,7 +91,7 @@ fn marked<'mark>(mark: &'mark str, key: &str) -> Option<&'mark str> {
         .strip_prefix(": ")
 }
 
-/// A folder for one page, with a history of git that is the same on every computer.
+/// A folder for the commands of one page.
 struct Shell {
     place: Workplace,
     tools: Workplace,
@@ -172,7 +171,7 @@ fn played(name: &str, page: &str) -> String {
     result
 }
 
-/// git shows 7 or 8 letters of a commit, depending on its version.
+/// Some versions of git show 8 letters of a commit, others 7.
 fn with_short_ids(text: &str) -> String {
     let short = |word: &str| -> String {
         let is_id = (7..=40).contains(&word.len()) && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
@@ -214,7 +213,6 @@ fn every_command_gives_the_output_of_the_page() {
     assert!(count > 80, "only {count} commands were found");
 }
 
-/// A block with commands that cannot run in a test has to say why.
 #[test]
 fn every_other_command_says_why_it_is_not_run() {
     for (name, page) in pages() {
@@ -236,13 +234,12 @@ fn every_other_command_says_why_it_is_not_run() {
     }
 }
 
-/// The words in `code` that stand in a line of text.
+/// Everything between two backticks on a line.
 fn code_spans(text: &str) -> Vec<String> {
     let in_line = |line: &str| -> Vec<String> { line.split('`').skip(1).step_by(2).map(String::from).collect() };
     text.lines().flat_map(in_line).collect()
 }
 
-/// Commands and flags that a page only mentions exist too.
 #[test]
 fn mentioned_commands_and_flags_exist() {
     let place = Workplace::new(&[]);
@@ -256,9 +253,7 @@ fn mentioned_commands_and_flags_exist() {
     assert!(commands.len() > 15, "{commands:?}");
     let mut count = 0;
     for (name, page) in pages() {
-        // the tests of the old version are told with old messages
-        let page = page.split("### Tests of the Go version").next().unwrap();
-        for piece in pieces(page) {
+        for piece in pieces(&page) {
             let mentioned = if piece.language.is_none() {
                 code_spans(&piece.text)
             } else if marked(&piece.mark, "not run").is_some() {
@@ -285,7 +280,7 @@ fn mentioned_commands_and_flags_exist() {
                 };
                 let flags_of = |text: &str| -> BTreeSet<String> {
                     let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '-');
-                    // a -- alone only ends the flags
+                    // -- alone only ends the flags
                     let is_flag = |word: &&str| word.starts_with("--") && word.len() > 2;
                     words.filter(is_flag).map(String::from).collect()
                 };
@@ -355,11 +350,10 @@ fn every_link_leads_to_a_place_that_is_there() {
     assert!(count > 20, "only {count} links were found");
 }
 
-/// The pages in `docs/commands` are exactly what `ymlio docs` writes.
 #[test]
 fn the_pages_of_the_commands_are_the_help() {
     let folder = project().join("docs/commands");
-    let place = Workplace::new(&[]);
+    let place = Workplace::new(&[("pages/ymlio-get.md", "an old page")]);
     place.run(&["docs", "pages"]).expect(0, "", &[]);
     let written: BTreeMap<String, String> = place
         .all()
@@ -392,7 +386,6 @@ fn the_pages_of_the_commands_are_the_help() {
     );
 }
 
-/// The pages name every rule of `ymlio lint`.
 #[test]
 fn the_page_about_lint_has_every_rule() {
     let place = Workplace::new(&[("a.yml", "a: no\n")]);

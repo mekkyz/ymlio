@@ -1,5 +1,4 @@
-//! The interactive view in a real terminal, which is a pseudo terminal here. Every key and every page is tested without one
-//! in `src/view/tests.rs`, so these tests are about what only a terminal can show.
+//! The view in a pseudo terminal, for what only a terminal can show. Keys and pages are tested in `src/view/tests`.
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
@@ -160,6 +159,8 @@ struct Terminal {
     side: Option<File>,
     /// Tells the thread that reads the screen to let the terminal go.
     is_closed: Arc<AtomicBool>,
+    /// True as soon as the terminal has said its colours.
+    has_answered: Arc<AtomicBool>,
     screen: Arc<Mutex<Screen>>,
     child: Child,
     folder: PathBuf,
@@ -209,8 +210,9 @@ impl Terminal {
         resize(&side, 80, 24);
         let other = File::options().read(true).write(true).open(name).unwrap();
         let itself = std::env::current_exe().unwrap();
+        // with one thread the name of the test stands in front of the first line
         let itself = format!(
-            "{} --exact opens_the_file_of_another_test --nocapture",
+            "{} --exact opens_the_file_of_another_test --nocapture --test-threads=2",
             itself.display()
         );
         let command = wish.shell.unwrap_or("exec VIEW").replace("VIEW", &itself);
@@ -239,6 +241,8 @@ impl Terminal {
         let is_closed = Arc::new(AtomicBool::new(false));
         let (shown, mut reader, answer) = (Arc::clone(&screen), side.try_clone().unwrap(), wish.answer);
         let is_over = Arc::clone(&is_closed);
+        let has_answered = Arc::new(AtomicBool::new(false));
+        let answered = Arc::clone(&has_answered);
         std::thread::spawn(move || {
             let mut bytes = [0; 4096];
             let moment = Timespec::try_from(Duration::from_millis(20)).unwrap();
@@ -254,12 +258,14 @@ impl Terminal {
                 if let Some((text, pause)) = answer.filter(|_| is_asked) {
                     std::thread::sleep(pause);
                     reader.write_all(text.as_bytes()).unwrap();
+                    answered.store(true, Ordering::SeqCst);
                 }
             }
         });
         Terminal {
             side: Some(side),
             is_closed,
+            has_answered,
             screen,
             child,
             folder,
@@ -291,6 +297,13 @@ impl Terminal {
 
     fn raw(&self) -> String {
         String::from_utf8_lossy(&self.screen.lock().unwrap().raw).into_owned()
+    }
+
+    /// Replaces the file at once, or the program could read half of it.
+    fn write_outside(&self, text: &str) {
+        let new = self.folder.join("new");
+        std::fs::write(&new, text).unwrap();
+        std::fs::rename(new, self.folder.join("shop.yml")).unwrap();
     }
 
     fn file(&self) -> String {
@@ -490,7 +503,7 @@ fn an_answer_that_comes_late_is_no_key() {
     };
     let mut terminal = Terminal::with(&wish);
     terminal.wait_for("› name");
-    std::thread::sleep(Duration::from_secs(1));
+    terminal.wait_until("an answer", |_| terminal.has_answered.load(Ordering::SeqCst));
     terminal.type_keys("j").wait_for("› services").type_keys("q");
     assert!(terminal.wait_for_end().success());
 }
@@ -528,12 +541,12 @@ fn the_editor_of_the_person_gets_the_part_and_the_terminal() {
 fn a_change_by_another_program_is_noticed() {
     let mut terminal = Terminal::new();
     terminal.wait_for("› name");
-    std::fs::write(terminal.folder.join("shop.yml"), SHOP.replace("shop\n", "store\n")).unwrap();
+    terminal.write_outside(&SHOP.replace("shop\n", "store\n"));
     terminal
         .wait_for("another program has changed the file, here is the new one")
         .wait_for("name  store");
     terminal.type_keys("\r2\r").wait_for("1 line changed");
-    std::fs::write(terminal.folder.join("shop.yml"), SHOP).unwrap();
+    terminal.write_outside(SHOP);
     terminal
         .wait_for("changed outside")
         .type_keys("s")

@@ -27,7 +27,7 @@ Find
   why         how programs read a value, and where it comes from
   log         who changed a value, when and why, from git
   diff        what is different in meaning
-  lint        values that programs read in another way than people
+  lint        values that programs read differently than people
 
 More
   completion  the tab key for your shell, also for the keys in a file
@@ -71,6 +71,6 @@ ymlio split compose.yml --at services -o services
 - [why](ymlio-why.md): how programs read a value, and where it comes from
 - [log](ymlio-log.md): who changed a value, when and why, from git
 - [diff](ymlio-diff.md): what is different in meaning
-- [lint](ymlio-lint.md): values that programs read in another way than people
+- [lint](ymlio-lint.md): values that programs read differently than people
 - [completion](ymlio-completion.md): the tab key for your shell, also for the keys in a file
 - [version](ymlio-version.md): the version of this program

@@ -1,7 +1,7 @@
 //! Where a value was before, if it is new at its place. Every answer is a guess with a rule and its numbers.
 
 use super::names::{DocumentName, Names, PathId, Step, WHOLE_FILE};
-use super::numbering::Numbering;
+use super::numbering::{Numbering, count_shared};
 use super::repository::FileId;
 use super::snapshot::{Content, Entry, Shape, Snapshot};
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,7 @@ use std::rc::Rc;
 /// The rule behind a guess.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rule {
-    /// At least half of the values below a key are the same as below the old one, or of those in a file.
+    /// At least half of the values are the same at both places.
     HalfOfTheValues,
     /// Only one value like this went away and only one like this is new.
     OnlyValue,
@@ -30,17 +30,45 @@ pub struct Match {
     pub rule: Rule,
 }
 
+const ONLY_VALUE: Match = Match {
+    same: 1,
+    of: 1,
+    rule: Rule::OnlyValue,
+};
+
 /// The old place of something that is new at `path`.
 #[derive(Clone, Debug)]
 pub(super) struct Origin {
     pub(super) path: PathId,
     pub(super) old_file: FileId,
     pub(super) old_path: PathId,
-    /// The entries of its lists below the old place have the numbers of the new one.
+    /// With the numbers of the new place.
     pub(super) old: Rc<Snapshot>,
     pub(super) numbering: Rc<Numbering>,
     pub(super) matching: Match,
     pub(super) is_copy: bool,
+}
+
+impl Origin {
+    /// The same for a smaller part of it.
+    pub(super) fn inner(&self, part: PathId, new: &Snapshot, hasher: &RandomState, names: &mut Names) -> Origin {
+        let old_path = names.transfer(part, self.path, self.old_path);
+        let overlap = overlap((new, part), (&self.old, old_path), hasher, names);
+        Origin {
+            path: part,
+            old_path,
+            matching: if part == self.path {
+                self.matching
+            } else {
+                Match {
+                    same: overlap.same,
+                    of: overlap.new.max(overlap.old),
+                    rule: Rule::HalfOfTheValues,
+                }
+            },
+            ..self.clone()
+        }
+    }
 }
 
 /// A file that a commit changed, on the side where something went away.
@@ -61,10 +89,9 @@ impl Source {
 
 type Clue = (Option<Step>, Content);
 
-/// How many values are the same at a place, the number is the one of the source.
+/// The number of equal values for each source and place.
 type Votes = HashMap<(usize, PathId), usize>;
 
-/// The places of some values, by their last step and their content.
 #[derive(Debug)]
 struct Places {
     places: HashMap<Clue, Vec<PathId>>,
@@ -84,7 +111,7 @@ impl Places {
         Places { places }
     }
 
-    /// The places with some of the values that are at a path, and how many they share. `None` if there are too many.
+    /// The places that share values with `path`, and how many. `None` if a value is in too many places.
     fn like(&self, snapshot: &Snapshot, path: PathId, names: &Names) -> Option<HashMap<PathId, usize>> {
         let mut found: HashMap<_, usize> = HashMap::new();
         for value in snapshot.values(path, names) {
@@ -115,7 +142,7 @@ struct Pair {
     matching: Match,
 }
 
-/// Inside of another part that is new, fewer equal values are too little.
+/// Inside another new part, fewer equal values say nothing.
 const FEWEST_INSIDE_NEW: usize = 5;
 
 impl Pair {
@@ -156,7 +183,6 @@ fn only_best(pairs: &[Pair]) -> Option<Pair> {
     (count == 1).then_some(*best)
 }
 
-/// The steps from one path to another one.
 fn distance(one: PathId, two: PathId, names: &Names) -> usize {
     let above: Vec<_> = names.upwards(two).collect();
     let ways = names.upwards(one).enumerate();
@@ -164,19 +190,18 @@ fn distance(one: PathId, two: PathId, names: &Names) -> usize {
     ways.next().unwrap_or(usize::MAX)
 }
 
-/// Finds the old places for what is new in one file.
 #[derive(Debug)]
 pub(super) struct Search<'run> {
     new: Rc<Snapshot>,
     hasher: &'run RandomState,
-    /// The sources, the own file is the first one if it was there before.
+    /// The own file comes first, if it was there before.
     sources: Vec<Source>,
     own_file: FileId,
-    /// The values that went away, by their last step and their content.
+    /// The values that went away, each with its source and its place.
     clues: HashMap<Clue, Vec<(usize, PathId)>>,
-    /// Values that are still somewhere too, so they say nothing about where a new one came from.
+    /// Values that are still somewhere, so they say nothing about where a new one came from.
     common: HashSet<Clue>,
-    /// For parts with usual values only: where the values of the own file stay, and where new ones are.
+    /// Only for parts with usual values: where the values of the own file stay, and where new ones are.
     usual: Option<[Places; 2]>,
     /// How often each value is new.
     fresh: Option<HashMap<Clue, usize>>,
@@ -184,7 +209,6 @@ pub(super) struct Search<'run> {
     answers: HashMap<PathId, Option<Origin>>,
 }
 
-/// So many places with the same value are looked at.
 const MOST_PLACES: usize = 200;
 
 impl<'run> Search<'run> {
@@ -228,7 +252,7 @@ impl<'run> Search<'run> {
         self.sources.first().filter(|source| source.file == self.own_file)
     }
 
-    /// The old place of something that is new, or `None`. `may_be_alone` allows a guess from one single value.
+    /// `may_be_alone` allows a guess from one single value.
     pub(super) fn find(&mut self, path: PathId, may_be_alone: bool, names: &mut Names) -> Option<Origin> {
         if let Some(known) = self.answers.get(&path) {
             return known.clone();
@@ -360,8 +384,7 @@ impl<'run> Search<'run> {
         self.origin(path, number, old_path, matching, names)
     }
 
-    /// A part of the same file with values such as `false` that are everywhere. It has to be the only one that went away and
-    /// the only one that is new, and it must not stay somewhere else.
+    /// Values such as `false` are everywhere, so the part must be the only one that went and the only new one.
     fn find_usual(&mut self, path: PathId, votes: &Votes, names: &mut Names) -> Option<Origin> {
         let own = self.own()?.clone();
         if !matches!(names.last_step(path), Some(Step::Key(_) | Step::Entry(..))) {
@@ -387,7 +410,7 @@ impl<'run> Search<'run> {
             let added = Places::new(&new, |path| !own.before.has(path), names);
             [stays, added]
         });
-        // inside of the same part it does not matter what is somewhere else
+        // inside the same part other places do not matter
         if best.distance > 1 {
             let others = stays.like(&new, path, names)?;
             if others.values().any(|same| *same >= best.matching.same) {
@@ -405,8 +428,7 @@ impl<'run> Search<'run> {
         is_mutual.then(|| self.origin(path, 0, best.old_path, best.matching, names))?
     }
 
-    /// A small part such as `permissions` looks the same in many places. Inside of another part that is new it has to come
-    /// from the same surroundings: from a whole file, from where the new part is now, or from a part with the same name.
+    /// A small part such as `permissions` looks the same in many places, so inside a new part its surroundings count.
     fn fits_in(&self, source: &Source, path: PathId, old_path: PathId, names: &Names) -> bool {
         let was_there = |above: PathId| self.own().is_some_and(|own| own.before.has(above));
         let fresh = names.upwards(path).skip(1);
@@ -425,7 +447,7 @@ impl<'run> Search<'run> {
         old_outermost.is_some_and(|old| names.last_step(old) == names.last_step(outermost))
     }
 
-    /// One equal value is too little for another file, if it is not everything that one of the two files has.
+    /// For another file one equal value is enough only if one of the two files has nothing else.
     fn may_be_alone(&self, source: &Source, path: PathId, names: &Names) -> bool {
         let is_own = || self.own().is_some_and(|own| own.file == source.file);
         let is_whole_file = || self.own().is_none() && names.is_document(path);
@@ -434,7 +456,6 @@ impl<'run> Search<'run> {
         is_own() || is_whole_file() || has_nothing_else()
     }
 
-    /// True if a value is new at one place only.
     fn is_new_once(&mut self, clue: &Clue, names: &Names) -> bool {
         let before = self.own().map(|own| Rc::clone(&own.before));
         let fresh = self.fresh.get_or_insert_with(|| {
@@ -448,8 +469,7 @@ impl<'run> Search<'run> {
         fresh.get(clue) == Some(&1)
     }
 
-    /// One value with the same key that went away at one place only. It must be new at one place only too, otherwise nobody
-    /// knows which of them it is.
+    /// The value must have gone from one place only and be new at one place only.
     fn find_single(&mut self, entry: &Entry, names: &mut Names) -> Option<Origin> {
         let clue = (names.last_step(entry.path), entry.content);
         let [(number, old_path)] = *self.clues.get(&clue)?.as_slice() else {
@@ -466,12 +486,29 @@ impl<'run> Search<'run> {
         {
             return None;
         }
+        self.origin(entry.path, number, old_path, ONLY_VALUE, names)
+    }
+
+    /// Every place that went away with the same value below the same key.
+    pub(super) fn places_with(&self, path: PathId, names: &mut Names) -> Vec<Origin> {
+        const MOST_LOOKED_AT: usize = 10;
+        let entry = self.new.get(path);
+        let is_telling = |entry: &&Entry| entry.is_value && entry.is_telling(names) && !names.is_numbered(path);
+        let Some(entry) = entry.filter(is_telling) else {
+            return Vec::new();
+        };
+        let clue = (names.last_step(path), entry.content);
+        let places = self.clues.get(&clue).filter(|places| places.len() <= MOST_LOOKED_AT);
         let matching = Match {
             same: 1,
             of: 1,
             rule: Rule::OnlyValue,
         };
-        self.origin(entry.path, number, old_path, matching, names)
+        let places = places.into_iter().flatten();
+        places
+            .filter_map(|(source, old_path)| self.origin(path, *source, *old_path, matching, names))
+            .filter(|origin| !origin.is_copy)
+            .collect()
     }
 
     fn origin(
@@ -518,7 +555,7 @@ fn children_missing_in(has: &Snapshot, lacks: &Snapshot, parent: PathId, names: 
     children.filter(|entry| !lacks.has(entry.path)).copied().collect()
 }
 
-/// A renamed key with a single value: the value must tell something and be there once on both sides.
+/// The value must tell something and be there once on both sides.
 fn only_value(new: &Entry, old: &Entry, added: &[Entry], gone: &[Entry], names: &Names) -> Option<Match> {
     let count = |entries: &[Entry]| entries.iter().filter(|entry| entry.is_same(new)).count();
     let is_numbered = |entry: &Entry| names.is_numbered(entry.path);
@@ -530,18 +567,13 @@ fn only_value(new: &Entry, old: &Entry, added: &[Entry], gone: &[Entry], names: 
         && !is_numbered(old)
         && count(added) == 1
         && count(gone) == 1;
-    is_only.then_some(Match {
-        same: 1,
-        of: 1,
-        rule: Rule::OnlyValue,
-    })
+    is_only.then_some(ONLY_VALUE)
 }
 
-/// What two places have in common.
 #[derive(Clone, Copy, Debug)]
 struct Overlap {
     same: usize,
-    /// Those of them that are hardly the same by chance.
+    /// The equal values that are hardly equal by chance.
     telling: usize,
     old: usize,
     new: usize,
@@ -572,7 +604,6 @@ impl Overlap {
     }
 }
 
-/// The single values of some parts, wherever they stand in them.
 struct Values {
     /// All aliases count as the same value, because two names can mean the same.
     counts: HashMap<PathId, HashMap<Option<Content>, usize>>,
@@ -591,20 +622,17 @@ impl Values {
         Values { counts }
     }
 
-    /// False if two parts cannot share half of their values. This is far quicker than a look at each place.
+    /// A quick check that rules out most pairs.
     fn may_be_half(&self, part: PathId, others: &Values, other: PathId) -> bool {
         let (Some(one), Some(two)) = (self.counts.get(&part), others.counts.get(&other)) else {
             return true;
         };
-        let shared = one
-            .iter()
-            .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
-        let most = one.values().sum::<usize>().max(two.values().sum());
-        shared.sum::<usize>() * 2 >= most
+        let (shared, most) = count_shared(one, two);
+        shared * 2 >= most
     }
 }
 
-/// Counts the equal values. Entries of lists without a name are the same ones if they have the same contents.
+/// Unnamed list entries are the same ones if they have the same contents.
 fn overlap(
     (new, new_path): (&Snapshot, PathId),
     (old, old_path): (&Snapshot, PathId),
@@ -630,13 +658,12 @@ fn overlap(
     found
 }
 
-/// Compares two whole files, for a file that got another name.
 pub(super) fn compare_files(new: &Snapshot, old: &Snapshot, hasher: &RandomState, names: &mut Names) -> Option<Match> {
     let found = overlap((new, WHOLE_FILE), (old, WHOLE_FILE), hasher, names);
     found.as_half(found.old.max(found.new), false)
 }
 
-/// True if only the number of a document is different, or whether it has company. Nobody calls that renamed.
+/// A document that only got another number, or a first neighbour, is not renamed.
 pub(super) fn is_silent(new: PathId, old: PathId, names: &Names) -> bool {
     let is_technical = |path| {
         matches!(
@@ -647,7 +674,7 @@ pub(super) fn is_silent(new: PathId, old: PathId, names: &Names) -> bool {
     names.is_document(new) && names.is_document(old) && (is_technical(new) || is_technical(old))
 }
 
-/// Only such files can hold a part of a YAML file.
+/// `like` is the file that is followed. Files with the same ending count too.
 pub(super) fn may_be_yaml(name: &str, like: &str) -> bool {
     let file_name = |path: &str| path.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
     let (name, like) = (file_name(name), file_name(like));
@@ -656,7 +683,7 @@ pub(super) fn may_be_yaml(name: &str, like: &str) -> bool {
     parts.any(|part| part == "yml" || part == "yaml") || name == like || ending(&name) == ending(&like)
 }
 
-/// Comments and values of the same shape are compared, so a place that becomes a map is told once.
+/// A single value became a map or a list, a map became a list, or the other way round.
 pub(super) fn changes_shape(old: Option<&Entry>, new: Option<&Entry>) -> bool {
     let is_collection = |entry: &Entry| matches!(entry.content.shape, Shape::Map | Shape::List);
     old.zip(new).is_some_and(|(old, new)| {

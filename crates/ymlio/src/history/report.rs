@@ -5,6 +5,7 @@ use super::origin::{Match, Rule};
 use super::repository::short_id;
 use super::walk::{ChangeKind, Piece};
 use super::{Change, Commit, Guess, Place, Report};
+use crate::output::plural;
 use std::fmt::Write as _;
 use ymlio_core::text::visible;
 
@@ -17,6 +18,8 @@ pub struct Layout {
     pub has_colour: bool,
     /// Show the lines of each change below it.
     pub has_lines: bool,
+    /// In seconds since 1970. With it, recent changes are shown with their time of day.
+    pub now: Option<i64>,
 }
 
 const RED: &str = "31";
@@ -25,15 +28,16 @@ const YELLOW: &str = "33";
 const FAINT: &str = "2";
 const BOLD: &str = "1";
 
-/// The columns of the date, the commit and the author.
-const DATE: usize = 10;
+/// The columns of the day, of the day with a time, and of the commit.
+const DAY: usize = 10;
+const TIME: usize = 16;
 const ID: usize = 8;
 /// Longer names are shown too, but the other lines do not wait for them.
 const WIDEST_AUTHOR: usize = 20;
 const GAP: &str = "  ";
 
-/// What does not fit on the line of a commit starts below its id.
-const BELOW: usize = DATE + GAP.len();
+/// In seconds.
+const RECENT: i64 = 7 * 24 * 60 * 60;
 
 /// Wider texts do not push everything else to the right.
 const WIDEST_COLUMN: usize = 60;
@@ -46,9 +50,15 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
         .filter_map(|change| change.commit.as_ref())
         .map(|commit| width(&author_of(commit)))
         .max();
+    let mut commits = report.changes.iter().filter_map(|change| change.commit.as_deref());
     let table = Table {
         report,
         layout,
+        date: if commits.any(|commit| is_recent(commit, layout)) {
+            TIME
+        } else {
+            DAY
+        },
         author: author.unwrap_or(0).min(WIDEST_AUTHOR),
     };
     let changes = if report.is_overview && layout.width.is_none() {
@@ -66,9 +76,15 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
     format!("{}\n{changes}", table.paint(BOLD, &file_and_path(&report.place)))
 }
 
+fn is_recent(commit: &Commit, layout: &Layout) -> bool {
+    layout.now.is_some_and(|now| commit.time > now.saturating_sub(RECENT))
+}
+
 struct Table<'all> {
     report: &'all Report,
     layout: &'all Layout,
+    /// The columns of the date.
+    date: usize,
     author: usize,
 }
 
@@ -83,15 +99,17 @@ impl Table<'_> {
 
     /// Date, commit and author, and how many columns they need.
     fn start(&self, change: &Change) -> (String, usize) {
-        let columns = DATE + GAP.len() + ID + GAP.len() + self.author;
+        let columns = self.below() + ID + GAP.len() + self.author;
         let Some(commit) = &change.commit else {
             // whether it is committed is only known if there is something to compare it with
             let is_known = change.kind != ChangeKind::Present;
             let text = if is_known { "not committed yet" } else { "on the disk" };
             return (self.paint(YELLOW, &fill(text, columns)), columns);
         };
-        let date = commit.date.as_deref().unwrap_or(UNKNOWN);
-        let date = fill(date.get(..DATE).unwrap_or(date), DATE);
+        let date = commit.local.as_deref().unwrap_or(UNKNOWN);
+        let is_recent = self.date == TIME && is_recent(commit, self.layout);
+        let date = date.get(..if is_recent { TIME } else { DAY }).unwrap_or(date);
+        let date = fill(date, self.date);
         let author = fill(&author_of(commit), self.author);
         let columns = columns + width(&author) - self.author;
         let id = self.paint(YELLOW, short_id(&commit.id));
@@ -114,7 +132,6 @@ impl Table<'_> {
         words.max().unwrap_or(0)
     }
 
-    /// The columns that are left.
     fn room(&self, used: usize) -> usize {
         const LEAST: usize = 10;
         match self.layout.width {
@@ -123,7 +140,6 @@ impl Table<'_> {
         }
     }
 
-    /// Date, commit, author and the subject.
     fn add_commit(&self, text: &mut String, change: &Change) {
         let ((start, columns), subject) = (self.start(change), subject_of(change));
         if width(&subject) <= self.room(columns + GAP.len()) {
@@ -134,10 +150,15 @@ impl Table<'_> {
         }
     }
 
-    /// The subject on lines of its own.
+    /// What does not fit on the line of a commit starts below its id.
+    fn below(&self) -> usize {
+        self.date + GAP.len()
+    }
+
     fn add_subject(&self, text: &mut String, subject: &str) {
-        for line in wrap(subject, self.room(BELOW)) {
-            push_line(text, &format!("{}{}", " ".repeat(BELOW), self.paint(FAINT, &line)));
+        let below = self.below();
+        for line in wrap(subject, self.room(below)) {
+            push_line(text, &format!("{}{}", " ".repeat(below), self.paint(FAINT, &line)));
         }
     }
 
@@ -173,7 +194,7 @@ impl Table<'_> {
         text
     }
 
-    /// One line for each value with everything about its last change, so that other programs can search in it.
+    /// One line for each value, so that other programs can search in it.
     fn overview_for_pipes(&self) -> String {
         let paths = self.report.changes.iter();
         let paths = paths.map(|change| width(&full_path(&change.place)));
@@ -233,16 +254,15 @@ impl Table<'_> {
                 self.add_subject(&mut text, &row.subject);
             } else {
                 push_line(&mut text, start);
-                self.add_below(&mut text, &row.what, BELOW);
+                self.add_below(&mut text, &row.what, self.below());
                 self.add_subject(&mut text, &row.subject);
             }
-            self.add_reasons(&mut text, row.change, BELOW);
+            self.add_reasons(&mut text, row.change, self.below());
             self.add_lines(&mut text, row.change);
         }
         text
     }
 
-    /// Each commit with the changes below it.
     fn grouped(&self) -> String {
         const INDENT: &str = "  ";
         const SHORTEST_VALUE: usize = 20;
@@ -282,7 +302,6 @@ impl Table<'_> {
         text
     }
 
-    /// Old and new on lines of their own.
     fn add_below(&self, text: &mut String, what: &What, indent: usize) {
         let (first, second) = what.shortened(self.room(indent));
         let space = " ".repeat(indent);
@@ -296,7 +315,6 @@ impl Table<'_> {
         }
     }
 
-    /// The rule and the numbers behind a guess.
     fn add_reasons(&self, text: &mut String, change: &Change, indent: usize) {
         let indent = " ".repeat(indent);
         let mut add = |line: &str| push_line(text, &format!("{indent}{}", self.paint(FAINT, line)));
@@ -309,7 +327,6 @@ impl Table<'_> {
         }
     }
 
-    /// The lines of the file, old ones with `-` and new ones with `+`.
     fn add_lines(&self, text: &mut String, change: &Change) {
         if !self.layout.has_lines {
             return;
@@ -335,10 +352,7 @@ impl Table<'_> {
                 Line::Old(line) => self.paint(RED, &format!("-{}", visible(line))),
                 Line::New(line) => self.paint(GREEN, &format!("+{}", visible(line))),
                 Line::Same(line) => format!(" {}", visible(line)),
-                Line::Skipped(count) => {
-                    let lines = if count == 1 { "line" } else { "lines" };
-                    self.paint(FAINT, &format!(" ... {count} {lines} the same"))
-                }
+                Line::Skipped(count) => self.paint(FAINT, &format!(" ... {} the same", plural(count, "line"))),
             };
             push_line(text, &format!("{INDENT}{line}"));
         }
@@ -349,7 +363,6 @@ impl Table<'_> {
 struct Row<'all> {
     change: &'all Change,
     start: String,
-    /// The columns behind the start.
     room: usize,
     what: What,
     /// What happened on one line.
@@ -358,7 +371,6 @@ struct Row<'all> {
 }
 
 impl Row<'_> {
-    /// True if what happened and the subject fit behind the start.
     fn fits(&self, column: usize) -> bool {
         let columns = width(&self.whole).max(column) + GAP.len() + width(&self.subject);
         columns <= self.room
@@ -470,7 +482,7 @@ impl What {
         )
     }
 
-    /// Cut to a number of columns. Two long texts lose the start that they share, so that the difference is seen.
+    /// Two long texts lose the start that they share, so that the difference is seen.
     fn shortened(&self, room: usize) -> (String, Option<String>) {
         const KEPT: usize = 10;
         if self.has_places {
@@ -494,7 +506,6 @@ impl What {
     }
 }
 
-/// What happened, without the path.
 fn describe(change: &Change) -> What {
     let old = change.old.as_ref().map(show).unwrap_or_default();
     let new = change.new.as_ref().map(show).unwrap_or_default();
@@ -504,6 +515,9 @@ fn describe(change: &Change) -> What {
         }
         (Some(from), ChangeKind::Renamed) => What::pair(full_path(&from.place), full_path(&change.place)).of_places(),
         (Some(from), _) => What::one(format!("from {}", show_place(from, change))).of_places(),
+        (None, ChangeKind::Changed) if old == new && change.new.as_ref().is_some_and(is_alias) => {
+            What::one(format!("what {new} stands for"))
+        }
         (None, ChangeKind::Changed | ChangeKind::Comment) if change.old.is_some() && change.new.is_some() => {
             What::pair(old, new)
         }
@@ -531,7 +545,6 @@ fn file_and_path(place: &Place) -> String {
     }
 }
 
-/// The path with its document in front.
 fn full_path(place: &Place) -> String {
     let path = if place.path.is_empty() {
         "the whole file"
@@ -545,7 +558,10 @@ fn full_path(place: &Place) -> String {
     }
 }
 
-/// A value on one line.
+fn is_alias(piece: &Piece) -> bool {
+    piece.type_name == "alias"
+}
+
 fn show(piece: &Piece) -> String {
     let count = |word: &str| format!("a {word} with {}", plural(piece.values, "value"));
     match (&piece.value, piece.type_name.as_str()) {
@@ -563,20 +579,11 @@ fn show(piece: &Piece) -> String {
     }
 }
 
-fn plural(count: usize, word: &str) -> String {
-    if count == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{count} {word}s")
-    }
-}
-
 /// Text that cannot change the terminal, on one line.
 fn clean(text: &str) -> String {
     visible(text).replace(['\n', '\t'], " ")
 }
 
-/// The number of columns that a text needs in a terminal.
 fn width(text: &str) -> usize {
     text.chars().map(columns).sum()
 }
@@ -598,12 +605,10 @@ fn columns(character: char) -> usize {
     }
 }
 
-/// Fills a text with spaces up to a number of columns.
 fn fill(text: &str, columns: usize) -> String {
     format!("{text}{}", " ".repeat(columns.saturating_sub(width(text))))
 }
 
-/// Cuts the end of a text that is too long.
 fn shorten(text: &str, room: usize) -> String {
     const DOTS: &str = "...";
     if width(text) <= room {
@@ -612,7 +617,6 @@ fn shorten(text: &str, room: usize) -> String {
     format!("{}{}", keep(text, room.saturating_sub(DOTS.len())), keep(DOTS, room))
 }
 
-/// The first columns of a text.
 fn keep(text: &str, room: usize) -> String {
     let mut left = room;
     let fits = |character: &char| {
@@ -746,6 +750,7 @@ impl Json {
         self.optional("author", commit.and_then(|commit| commit.author.as_deref()));
         self.optional("email", commit.and_then(|commit| commit.email.as_deref()));
         self.optional("date", commit.and_then(|commit| commit.date.as_deref()));
+        self.optional("committed", commit.and_then(|commit| commit.committed.as_deref()));
         self.optional("subject", commit.map(|commit| commit.subject.as_str()));
         self.text("change", &change.kind.word().replace(' ', "-"));
         self.place(&change.place);

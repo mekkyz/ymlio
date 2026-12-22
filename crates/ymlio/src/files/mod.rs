@@ -1,10 +1,4 @@
-//! Safe file access. A plan of writes is checked as a whole, then all of it is written or nothing.
-//!
-//! - Names below the target folder never lead out of it, not by `..`, not by a link, and not if somebody puts a link
-//!   there meanwhile. A file that the person named is different: there a link is followed.
-//! - One run after the other works in a folder. The lock ends with its process, also if that is killed.
-//! - A killed run leaves notes and copies. The next run in this folder takes its changes back and removes the rests.
-//!   Notes of somebody else change nothing, they could come from a repository.
+//! Writes several files or none of them, also if the run is killed, if others write there too, or if links lead out.
 
 mod check;
 mod control;
@@ -12,6 +6,7 @@ mod folder;
 mod journal;
 mod key;
 mod name;
+mod refusal;
 mod run;
 mod stopped;
 #[cfg(test)]
@@ -33,27 +28,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use ymlio_core::{Note, Problem};
 
-/// One file or folder that is planned below the target folder.
+/// A file or a folder to write below the target folder.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Planned {
     name: String,
     what: What,
-    mode: Option<u32>,
     expected: Expected,
-    /// The person gave this name, so it may be an unusual one.
+    /// The person typed this name, so it may be an unusual one.
     is_named: bool,
 }
 
-/// What has to be there before.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Expected {
-    /// Something else is only overwritten by force.
+    /// Other content is only overwritten with `force`.
     Anything,
     Content(Vec<u8>),
 }
 
 impl Planned {
-    /// A file with its whole content. The name is relative to the target folder, with `/` between folders.
+    /// A file with its content. The name has `/` between folders.
     pub fn file(name: impl Into<String>, content: impl Into<Vec<u8>>) -> Planned {
         Planned::new(name.into(), What::File(content.into()))
     }
@@ -67,19 +60,12 @@ impl Planned {
         Planned {
             name,
             what,
-            mode: None,
             expected: Expected::Anything,
             is_named: false,
         }
     }
 
-    /// Gives the file these rights. Without them an old file keeps its own and a new one gets [`Options::new_mode`].
-    pub fn with_mode(mut self, mode: u32) -> Planned {
-        self.mode = Some(mode);
-        self
-    }
-
-    /// The new content was made from this old one. The file is only replaced if it still holds it, and then without force.
+    /// The file is only replaced if it still has this old content, and then without `force`.
     pub fn made_from(mut self, content: impl Into<Vec<u8>>) -> Planned {
         self.expected = Expected::Content(content.into());
         self
@@ -89,26 +75,25 @@ impl Planned {
 /// How a plan is written.
 #[derive(Clone, Copy, Debug)]
 pub struct Options<'a> {
-    /// Overwrite files that hold something else.
+    /// Overwrite files with other content.
     pub force: bool,
     /// Check everything and write nothing.
     pub dry_run: bool,
-    /// The rights of new files, less what the umask takes away.
+    /// The mode of new files before the umask.
     pub new_mode: u32,
     /// How long to wait for another run in the same folder.
     pub wait: Duration,
-    /// Becomes true if the person wants to stop, then everything is as it was before.
+    /// Becomes true if the person wants to stop. Then nothing is changed.
     pub stop: Option<&'a AtomicBool>,
 }
 
 impl Default for Options<'_> {
     fn default() -> Self {
-        let wait = Duration::from_secs(30);
         Options {
             force: false,
             dry_run: false,
             new_mode: 0o644,
-            wait,
+            wait: Duration::from_secs(30),
             stop: None,
         }
     }
@@ -125,25 +110,25 @@ impl Options<'_> {
 pub enum Action {
     /// It is new.
     Create,
-    /// It gets another content.
+    /// Its content changes.
     Overwrite,
-    /// It is already as it should be and is not touched.
+    /// It is already right and is not touched.
     Unchanged,
 }
 
-/// What happened to one planned file or folder. The name of a folder ends with `/`.
+/// What happened to one planned file or folder.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Written {
-    /// The cleaned name below the target folder.
+    /// The name below the target folder, the one of a folder ends with `/`.
     pub name: String,
     /// What happened.
     pub action: Action,
 }
 
-/// The result of a plan, in the order of the plan.
+/// What was written.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Outcome {
-    /// Every planned file and folder.
+    /// Everything in the order of the plan.
     pub files: Vec<Written>,
     /// What is worth knowing.
     pub notes: Vec<Note>,
@@ -156,7 +141,7 @@ impl Outcome {
     }
 }
 
-/// Everything that is wrong with a plan. Nothing was written then.
+/// Why nothing was written.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Problems(pub Vec<Problem>);
 
@@ -182,7 +167,7 @@ impl fmt::Display for Problems {
 
 impl std::error::Error for Problems {}
 
-/// Checks all planned files and then writes them below the folder. After a problem the folder is as it was before.
+/// Writes everything below the folder. After a problem the folder is as it was before.
 pub fn write(folder: &Path, planned: Vec<Planned>, options: &Options) -> Result<Outcome, Problems> {
     write_or_interrupt(folder, planned, options, None)
 }
@@ -198,7 +183,7 @@ fn write_or_interrupt(
     } else {
         folder
     };
-    let mut entries = check::names(planned, options.new_mode, cfg!(windows))?;
+    let mut entries = check::names(planned, cfg!(windows))?;
     if entries.is_empty() {
         return Ok(Outcome::default());
     }
@@ -211,7 +196,7 @@ fn write_or_interrupt(
     Session::open(folder, options)?.write(entries, interruption)
 }
 
-/// Finds out without any trace in the folder if there is nothing to write.
+/// Without a trace in the folder. `None` if there is something to write.
 fn unchanged(path: &Path, entries: &mut [Entry], options: &Options) -> Option<Outcome> {
     let folder = Folder::open(path).ok()?;
     if folder.look(name::CONTROL_FILE).ok()?.is_some() {
@@ -233,8 +218,7 @@ fn dry_run(path: &Path, mut entries: Vec<Entry>, options: &Options) -> Result<Ou
     Ok(check::outcome(&entries, notes))
 }
 
-/// Writes one file that the person named. A link is followed, so the real file changes and the link stays.
-/// `made_from` is the old content that the new one was made from, if the caller has read it.
+/// Writes a named file and follows a link. `made_from` is the old content, if the caller has read it.
 pub fn write_file(
     file: &Path,
     content: Vec<u8>,
@@ -242,49 +226,20 @@ pub fn write_file(
     options: &Options,
 ) -> Result<Outcome, Problems> {
     let (folder, name) = resolve(file)?;
-    write(&folder, vec![named(name, content, made_from)], options)
-}
-
-/// Changes one file that the person named. Nobody else can write between reading and writing,
-/// so several runs can change the same file at the same time and no change is lost.
-pub fn change_file(
-    file: &Path,
-    options: &Options,
-    change: impl FnOnce(&[u8]) -> Result<Vec<u8>, Problem>,
-) -> Result<Outcome, Problems> {
-    let (folder, name) = resolve(file)?;
-    if options.dry_run {
-        let old = read_file(file)?;
-        return write(&folder, vec![named(name, change(&old)?, Some(old))], options);
-    }
-    read_file(file)?;
-    let session = Session::open(&folder, options)?;
-    let old = session
-        .read(&name)
-        .map_err(|error| explain(&file.to_string_lossy(), error))?;
-    let entries = check::names(
-        vec![named(name, change(&old)?, Some(old))],
-        options.new_mode,
-        cfg!(windows),
-    )?;
-    session.write(entries, None)
-}
-
-fn named(name: String, content: Vec<u8>, made_from: Option<Vec<u8>>) -> Planned {
-    let expected = made_from.map_or(Expected::Anything, Expected::Content);
-    Planned {
-        expected,
+    let planned = Planned {
+        expected: made_from.map_or(Expected::Anything, Expected::Content),
         is_named: true,
         ..Planned::file(name, content)
-    }
+    };
+    write(&folder, vec![planned], options)
 }
 
-/// Reads a file or a pipe such as `<(command)`, but no device, because many of them never end.
+/// Reads a file or a pipe, but no device, because many of them never end.
 pub fn read_content(place: &Path) -> std::io::Result<Vec<u8>> {
     let mut file = fs::File::open(place)?;
     let mut content = Vec::new();
     if is_device(&file.metadata()?) {
-        // git names /dev/null for a file that is not there
+        // git passes /dev/null for a file that is not there
         return match file.read(&mut [0])? {
             0 => Ok(content),
             _ => Err(Error::other("this is a device and no file")),
@@ -305,7 +260,7 @@ fn is_device(_found: &fs::Metadata) -> bool {
     false
 }
 
-/// Reads a file that the person named.
+/// Like [`read_content`], with a problem in plain words.
 pub fn read_file(file: &Path) -> Result<Vec<u8>, Problem> {
     let shown = file.display();
     read_content(file).map_err(|error| match error.kind() {
@@ -318,8 +273,7 @@ pub fn read_file(file: &Path) -> Result<Vec<u8>, Problem> {
     })
 }
 
-/// Says if a run works in this folder right now, or if one was killed there and its changes are not taken back yet.
-/// Whoever reads all files of a folder should ask this first.
+/// Says if a run is writing in this folder, or was killed there and is not repaired yet.
 pub fn unfinished(folder: &Path) -> Option<Note> {
     unfinished_in(&Folder::open(folder).ok()?, folder)
 }
@@ -336,7 +290,7 @@ fn unfinished_in(folder: &Folder, path: &Path) -> Option<Note> {
     Some(Note::new(message))
 }
 
-/// Finishes or takes back what a killed run has begun in this folder, and removes its rests. Every write does this first.
+/// Takes back or finishes what a killed run began in this folder. Every write does this first.
 pub fn repair(folder: &Path, options: &Options) -> Result<Vec<Note>, Problems> {
     if !folder.is_dir() {
         return Ok(Vec::new());
@@ -344,7 +298,7 @@ pub fn repair(folder: &Path, options: &Options) -> Result<Vec<Note>, Problems> {
     Ok(Session::open(folder, options)?.into_notes())
 }
 
-/// The folder and the name of a file that the person named. The last link is followed.
+/// The real folder and name of a named file, so that a link stays a link.
 fn resolve(file: &Path) -> Result<(PathBuf, String), Problem> {
     let shown = file.display();
     let is_folder = || Problem::new("folder", format!("{shown} is a folder"), "add a file name");
@@ -377,7 +331,6 @@ fn stopped() -> Problem {
     Problem::new("stopped", "stopped", "run the command again to write the files")
 }
 
-/// What a message of the system means for a person.
 fn explain(name: &str, error: Error) -> Problem {
     let name = name::shown(name);
     let (message, hint) = match error.kind() {

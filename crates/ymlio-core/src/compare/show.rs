@@ -1,4 +1,4 @@
-//! Values as one short line for people.
+//! Shows values on one short line.
 
 use super::data::{COMMON_TAG, Data, Value, ValueId};
 use crate::find::plural;
@@ -11,7 +11,6 @@ const LONGEST: usize = 60;
 const SHOWN_BEFORE: usize = 15;
 const DEEPEST: usize = 3;
 
-/// Text in double quotes, with escapes for everything that nobody sees.
 pub(super) fn quoted(text: &str) -> String {
     let mut shown = String::from("\"");
     for character in text.chars() {
@@ -26,7 +25,7 @@ pub(super) fn quoted(text: &str) -> String {
     shown
 }
 
-/// True if the text would mean something else without quotes, or could be taken for a part of the line around it.
+/// True if the text would be read differently without quotes or could be confused with the rest of the line.
 fn needs_quotes(text: &str) -> bool {
     read(text).needs_quotes()
         || text.trim() != text
@@ -45,7 +44,7 @@ fn cut(text: &[char], start: usize) -> String {
 }
 
 impl Value<'_> {
-    /// The tag in front of the value, if the value does not say the same without it.
+    /// The tag, if the value alone does not imply it.
     fn shown_tag(&self) -> String {
         let Some(tag) = &self.tag else {
             return String::new();
@@ -63,7 +62,7 @@ impl Value<'_> {
         }
     }
 
-    /// It is nothing at all for every program.
+    /// Null for every program.
     fn is_null(&self) -> bool {
         self.tag
             .as_ref()
@@ -71,7 +70,7 @@ impl Value<'_> {
             || self.is_plain && read(&self.text).yaml12.tag() == "tag:yaml.org,2002:null"
     }
 
-    /// It is text for every program.
+    /// Text for every program.
     fn is_text(&self) -> bool {
         match &self.tag {
             Some(tag) => tag.strip_prefix(COMMON_TAG) == Some("str"),
@@ -81,12 +80,11 @@ impl Value<'_> {
 }
 
 impl Data<'_> {
-    /// The value as one short line.
     pub(super) fn show(&self, id: ValueId) -> String {
         cut(&self.full(id, 0).chars().collect::<Vec<_>>(), 0)
     }
 
-    /// A key as it stands in a path. A text that looks like a number or a switch gets quotes.
+    /// Text that looks like a number or a switch is quoted.
     pub(super) fn show_key(&self, id: ValueId) -> String {
         let key = self.value(id);
         if key.kind != Kind::Scalar {
@@ -109,7 +107,7 @@ impl Data<'_> {
             Kind::Map => tag + &self.full_map(id, depth),
             Kind::List => tag + &self.full_list(id, depth),
             _ if value.is_null() => "null".into(),
-            // line breaks that only some programs know make a plain text ambiguous, but it has to stay on one line too
+            // old line breaks make unquoted text ambiguous, but it still has to fit on one line
             _ if value.is_text() && needs_quotes(&value.text) || !tag.is_empty() || value.text.contains(is_unseen) => {
                 tag + &quoted(&value.text)
             }
@@ -151,7 +149,7 @@ impl Data<'_> {
     }
 }
 
-/// Cuts two long values so that their first difference is visible.
+/// Shortens two long values so that their first difference stays visible.
 pub(super) fn show_both(old: (&Data, ValueId), new: (&Data, ValueId)) -> (String, String) {
     let full = |(data, id): (&Data, ValueId)| data.full(id, 0).chars().collect::<Vec<_>>();
     let in_quotes = |(data, id): (&Data, ValueId)| quoted(&data.value(id).text).chars().collect::<Vec<_>>();

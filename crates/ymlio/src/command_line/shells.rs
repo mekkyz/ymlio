@@ -1,6 +1,4 @@
-//! Hands the answers for the tab key over to a shell, so that a name from a file is never read as a command.
-//!
-//! zsh, fish and elvish put quotes around a word themselves. bash and PowerShell take it as it is.
+//! Puts completed words in quotes for bash and PowerShell, which would run a name such as `$(x)`. Other shells do it themselves.
 
 use super::call::is_simple;
 use clap_complete::engine::{CompletionCandidate, complete};
@@ -73,7 +71,7 @@ fi"#
     }
 }
 
-/// The words of the line that bash asks about. bash itself also divides them at `:`, `=` and quotes.
+/// The typed words. The ones from bash are no use, it also divides them at `:`, `=` and quotes.
 pub(super) fn words_of_bash() -> Option<Vec<String>> {
     let line = std::env::var(LINE).ok()?;
     Some(split(&line).into_iter().map(|word| word.value).collect())
@@ -125,7 +123,7 @@ impl EnvCompleter for QuotedPowershell {
     }
 }
 
-/// `None` for a name with a line break or another control character, which nobody can type.
+/// `None` for a name with a control character, which nobody can type.
 fn value_of(candidate: &CompletionCandidate) -> Option<String> {
     let value = candidate.get_value().to_str()?;
     (!value.contains(char::is_control)).then(|| value.to_string())
@@ -136,7 +134,7 @@ fn for_powershell(value: &str) -> String {
     if value.chars().all(is_simple) {
         return value.into();
     }
-    // PowerShell takes the printed forms for a quote too
+    // PowerShell also reads the typographic quotes as quotes
     let double = |letter: char| {
         let is_quote = "'\u{2018}\u{2019}\u{201a}\u{201b}".contains(letter);
         std::iter::repeat_n(letter, if is_quote { 2 } else { 1 })
@@ -144,7 +142,7 @@ fn for_powershell(value: &str) -> String {
     format!("'{}'", value.chars().flat_map(double).collect::<String>())
 }
 
-/// Which quote is open at the end of a piece of a command line.
+/// The quote that is still open at the end of a word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 enum Quote {
     #[default]
@@ -160,7 +158,7 @@ struct Word {
     quote: Quote,
 }
 
-/// Divides a line into words as a shell does. The last word is the one at the cursor, perhaps an empty one.
+/// Divides a line into words as a shell does. The last one is at the cursor and can be empty.
 fn split(line: &str) -> Vec<Word> {
     let mut words = vec![Word::default()];
     let mut is_escaped = false;
@@ -215,7 +213,7 @@ impl Typed {
         }
     }
 
-    /// The rest of a word in the form that bash reads as exactly this value.
+    /// The text that bash has to insert so that the word becomes this value.
     fn piece_for(&self, value: &str) -> Option<String> {
         let rest = value.strip_prefix(self.before.value.as_str())?;
         let mut piece = String::new();
@@ -224,13 +222,13 @@ impl Typed {
                 Quote::None if is_simple(letter) => piece.push(letter),
                 Quote::None => piece.extend(['\\', letter]),
                 Quote::Single if letter == '\'' => piece.push_str(r"'\''"),
-                // a history command would count in double quotes
+                // ! calls the history, also in double quotes
                 Quote::Double if letter == '!' => piece.push_str(r#""\!""#),
                 Quote::Double if "\"\\$`".contains(letter) => piece.extend(['\\', letter]),
                 Quote::Single | Quote::Double => piece.push(letter),
             }
         }
-        // bash closes an open quote, but not behind the same sign
+        // bash closes an open quote, but not if the text ends with one
         let quote = match self.before.quote {
             Quote::None => None,
             Quote::Single => Some('\''),

@@ -1,13 +1,13 @@
-//! `ymlio FILE` and only `ymlio`.
+//! `ymlio FILE` and `ymlio` alone.
 
 use super::ALL;
 use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, check_input, explain};
-use crate::output::say;
+use crate::output::{is_person_reading, say};
 use crate::places::Named;
-use crate::view::{Colours, Options, choose, has_person, open};
+use crate::view::{Colours, Options, choose, open};
 use clap::ArgMatches;
 use std::path::Path;
 use ymlio_core::suggest::closest;
@@ -15,9 +15,9 @@ use ymlio_core::suggest::closest;
 /// The flags of `ymlio FILE`.
 const FLAGS: [&str; 3] = ["--plain", "--no-mouse", "--theme"];
 
-/// Only `ymlio`, perhaps with flags: a person chooses a file, a script gets the help and the exit code 2.
+/// `ymlio` alone: a person chooses a file, a script gets the help and the exit code 2.
 pub(crate) fn without_file(options: &Options) -> Result<Answer> {
-    if !has_person() {
+    if !is_person_reading() {
         help::say_front_page();
         if has_pipe() {
             say("\n'ymlio -' reads the file that comes through the pipe.");
@@ -30,9 +30,9 @@ pub(crate) fn without_file(options: &Options) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// `ymlio FILE`: the interactive view for a person, and every value with its path for a script.
+/// `ymlio FILE`: the view for a person, every value with its path for a script.
 pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
-    // a wrong command is named before its flags, which nobody knows then
+    // without this, a wrong command would be blamed on its flags
     if let Some(first) = arguments
         .first()
         .filter(|word| !word.starts_with('-') && !is_file(word))
@@ -64,7 +64,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     }
     let named = Named::read(name);
     let call = Call::new("", arguments.clone(), ArgMatches::default());
-    if has_person() {
+    if is_person_reading() {
         if named.file == STANDARD_INPUT {
             check_input(&call)?;
         } else if let Err(error) = std::fs::metadata(&named.file) {
@@ -75,15 +75,13 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
         return Ok(Answer::Fine);
     }
     if named.line.is_some() {
-        let paths = ALL.iter().find(|entry| entry.name == "paths");
-        let words = vec!["paths".to_string(), name.clone()];
-        return paths.map_or(Ok(Answer::Fine), |entry| run_entry(entry, words));
+        return run_entry(&super::paths::ENTRY, vec!["paths".to_string(), name.clone()]);
     }
     print_all(&Source::read(&call, name)?)?;
     Ok(Answer::Fine)
 }
 
-/// Divides the words into the flags of the view and everything else.
+/// Takes the flags of the view out of the words.
 fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>)> {
     let (mut options, mut names) = (Options::with_history(), Vec::new());
     let mut words = arguments.iter();
@@ -138,13 +136,13 @@ fn has_pipe() -> bool {
     false
 }
 
-/// A word that looks like a file gets the message about a missing file, and not the one about commands.
+/// Also true for a name that looks like a file, so that the message is about a missing file and not about a command.
 fn is_file(name: &str) -> bool {
     let file = Named::read(name).file;
     file == "-" || Path::new(&file).exists() || file.contains(['.', '/', '\\'])
 }
 
-/// What other programs call it.
+/// Names that other programs have for a command.
 const OTHER_NAMES: [(&str, &[&str]); 7] = [
     ("delete", &["rm", "remove", "del", "unset"]),
     ("set", &["add", "put", "change", "update", "replace"]),

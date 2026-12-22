@@ -1,5 +1,4 @@
-//! The promises on difficult texts: every part holds its data, the circle closes, and a change touches only its place.
-//! The expected data comes from a comparison of its own, not from the one that the library uses.
+//! Split, combine and change difficult texts. The expected data is computed here, not by the library.
 
 #![expect(
     clippy::indexing_slicing,
@@ -11,9 +10,9 @@
 use std::collections::HashMap;
 use ymlio_core::{Editor, File, Kind, NodeId, Path, PutBackOptions, SplitBy, SplitOptions, Step, Tree, combine, parse};
 
-/// Texts where a value means something else as soon as it stands in another place.
+/// Texts whose values change their meaning easily when they are moved.
 const TEXTS: &[&str] = &[
-    // marks of a document as values
+    // document markers as values
     "a: ...\nb: ---\n",
     "- ...\n- --- # c\n- \"--- x\"\n",
     " ...\n",
@@ -24,7 +23,7 @@ const TEXTS: &[&str] = &[
     "a: x\n  %YAML 1.2\nb: '%x'\n",
     "a: |\n  %TAG\n  ---\nb: 1\n",
     "a: x#y\nb: x:y\nc: -x\nd: ?x\ne: :x\n",
-    // lines with | and > in all positions
+    // block text in all positions
     "a: |\n\n\n  x\nb: >+\n\nc: |-\n\n\nd: |+\n",
     "- |\n  x\n# c\n- >\n\n  y\n   z\n # d\n",
     "a:\n- |1\n  x\n- |2-\n   y\n",
@@ -40,7 +39,7 @@ const TEXTS: &[&str] = &[
     "# c\n|+\n x\n\n",
     "text: |+\n  first\n  second\n\n\n",
     "a: 1\ntext: |\n  first\n\n\n",
-    // strings over several lines
+    // quoted text over several lines
     "a: 'x\n\n\n  y'\nb: \"x\\\n  \\ y\\\n\n  z\"\n",
     "a:\n  x\n  y\n\n  z # c\nb:\n    - x\n     y\n",
     "? \"a\n b\"\n: 1\n",
@@ -89,7 +88,6 @@ const TEXTS: &[&str] = &[
     "a: 1\nb: 2",
 ];
 
-/// Values that are difficult in some places.
 const VALUES: &[&str] = &[
     "5",
     "...",
@@ -104,7 +102,7 @@ const VALUES: &[&str] = &[
     "# c\n'x'",
 ];
 
-/// A value with all its aliases followed, as a text that is the same only for the same data.
+/// Follows all aliases. The result is only the same for the same data.
 fn data(tree: &Tree, id: NodeId, depth: usize) -> String {
     let id = tree.resolve(id).unwrap();
     assert!(depth < 60, "an anchor contains itself");
@@ -113,7 +111,7 @@ fn data(tree: &Tree, id: NodeId, depth: usize) -> String {
     match tree.node(id).kind {
         Kind::Map => format!("{tag}{{{}}}", children.join(",")),
         Kind::List => format!("{tag}[{}]", children.join(",")),
-        _ if tag.ends_with(":null") => "null".into(),
+        _ if tag == "tag:yaml.org,2002:null" => "null".into(),
         _ => format!("{tag} {:?} {:?}", tree.value(id), tree.reading(id).form),
     }
 }
@@ -141,7 +139,6 @@ fn comments(text: &str) -> Vec<String> {
     found
 }
 
-/// The paths of all nodes that a path can name, with the data below them.
 fn paths(tree: &Tree, number: usize) -> Vec<(Path, NodeId)> {
     let Some(root) = tree.documents().get(number).and_then(|document| document.root) else {
         return Vec::new();
@@ -230,7 +227,7 @@ fn combined_texts_come_back() {
     }
 }
 
-/// Puts the data of a change into the old data and compares it with the new text.
+/// Applies the change to the old data and compares that with the new text.
 fn check_change(text: &str, number: usize, path: &Path, value: &str, after: &str) {
     let (before, after_tree) = (parse(text), parse(after).valid().unwrap());
     let (old, new) = (documents(&before), documents(&after_tree));
@@ -286,7 +283,7 @@ fn a_new_value_changes_only_its_place() {
                             check_change(text, number, &path, value, &result.text);
                         }
                         Err(problem) => {
-                            // ... is the end of a document, and no other value may be refused without a reason
+                            // ... ends a document, any other refusal needs a reason
                             let is_justified = match problem.code {
                                 "empty-value" => *value == "...",
                                 "comment-in-brackets" => value.contains('#'),

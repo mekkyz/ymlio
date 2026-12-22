@@ -1,6 +1,5 @@
 #!/bin/sh
-# Builds the signed apt source from a folder with .deb files.
-# Usage: build.sh FOLDER_WITH_PACKAGES OUTPUT_FOLDER ADDRESS KEY
+# Builds the signed apt source from .deb files. Usage: build.sh FOLDER_WITH_PACKAGES OUTPUT_FOLDER ADDRESS KEY
 set -eu
 
 packages=$1 output=$2 address=$3 key=$4
@@ -33,7 +32,7 @@ sign() { gpg --batch --yes --local-user "$key" --digest-algo SHA512 "$@"; }
 sign --clearsign --output dists/stable/InRelease dists/stable/Release
 sign --armor --detach-sign --output dists/stable/Release.gpg dists/stable/Release
 
-# One file with the address and the key: nothing else is needed on the computer of the user.
+# The address and the key in one file, so users need nothing else.
 gpg --batch --armor --export-options export-minimal --export "$key" > key.asc
 {
   printf 'Types: deb\nURIs: %s\nSuites: stable\nComponents: main\nArchitectures: amd64 arm64\nSigned-By:\n' "$address"

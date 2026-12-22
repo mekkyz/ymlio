@@ -2,7 +2,7 @@
 
 use super::attempt::{Attempt, Attempts};
 use super::page::{Line, before_comment, closing_quote, is_quoted, is_word};
-use crate::lines::spaces;
+use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
 use crate::value::escape;
 
@@ -22,7 +22,6 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     command_of_several_lines(attempts, number, &line);
 }
 
-/// A value in quotes that keep it as it is.
 pub(super) fn quoted(value: &str) -> String {
     if value.contains(['"', '\\']) || value.chars().any(char::is_control) {
         format!("'{}'", value.replace('\'', "''"))
@@ -31,7 +30,7 @@ pub(super) fn quoted(value: &str) -> String {
     }
 }
 
-/// Quotes from a text program or a web page.
+/// Curly quotes from a word processor or a web page.
 fn foreign_quotes(line: &Line) -> Option<Attempt> {
     let (at, value) = line.value()?;
     let plain = |character: char| match character {
@@ -54,7 +53,7 @@ fn foreign_quotes(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(at, at + value.len(), new))
 }
 
-/// `"C:\Users"`, where the backslash starts something that YAML does not know.
+/// `"C:\Users"`, where the backslash starts an unknown escape.
 fn wrong_escape(line: &Line) -> Option<Attempt> {
     let (at, value) = line.value()?;
     let inner = value.strip_prefix('"')?;
@@ -76,7 +75,7 @@ fn wrong_escape(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(at, at + end + 1, format!("'{}'", inside.replace('\'', "''"))))
 }
 
-/// The same in a list in brackets, such as `["sed", "s/\d//"]`, where only the backslashes change.
+/// The same in a flow list such as `["sed", "s/\d//"]`, where only the backslashes change.
 fn wrong_escape_inside(line: &Line) -> Option<Attempt> {
     let (at, value) = line.value().filter(|(_, value)| value.starts_with(['[', '{']))?;
     let mut places = Vec::new();
@@ -129,7 +128,7 @@ fn expression_in_brackets(line: &Line) -> Option<Attempt> {
     )
 }
 
-/// `"name: 'web'"` on a line of its own.
+/// `"name: 'web'"` on its own line.
 fn pair_in_quotes(line: &Line) -> Option<Attempt> {
     let content = line.content();
     let inner = content.get(1..content.len().checked_sub(1)?)?;
@@ -148,7 +147,7 @@ fn pair_in_quotes(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(line.at(), line.at() + content.len(), inner))
 }
 
-/// Why a value cannot stand without quotes.
+/// Why a value needs quotes, and the cost of adding them.
 fn why_quotes(value: &str) -> Option<(String, u32)> {
     let first = value.chars().next()?;
     let rest = value.get(first.len_utf8()..)?;
@@ -188,7 +187,7 @@ fn why_quotes(value: &str) -> Option<(String, u32)> {
     None
 }
 
-/// A value that starts with a mark that is often right, so only this one line is tried.
+/// A value that starts with a character that is often correct, so only this line is tried.
 fn mark_at_start(attempts: &mut Attempts, line: &Line) {
     let Some((at, whole)) = line.value() else { return };
     let value = before_comment(whole);
@@ -198,7 +197,7 @@ fn mark_at_start(attempts: &mut Attempts, line: &Line) {
     }
     let is_list = value.starts_with('[') && value.ends_with(']') || value.starts_with('{') && value.ends_with('}');
     if is_list && value.contains([',', '"', '\'']) {
-        // it was meant as a list or a map, so quotes around it would only hide the mistake
+        // probably meant as a list or a map, so quotes would hide the mistake
         return;
     }
     let message = format!("a value that starts with {first} needs quotes if it is a text");
@@ -220,7 +219,6 @@ fn value_without_quotes(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(at, at + value.len(), new))
 }
 
-/// A quote that opens and does not close on the same line.
 fn open_quote(attempts: &mut Attempts, line: &Line) {
     let Some((at, value)) = line.value() else { return };
     let Some(quote @ ('"' | '\'')) = value.chars().next() else {
@@ -239,7 +237,7 @@ fn open_quote(attempts: &mut Attempts, line: &Line) {
     }
     let message = format!("the quote {quote} that opens here is never closed");
     let hint = format!("write {quote} at the end of the value");
-    // a bracket or a comma at the end belongs to the line around the text
+    // a bracket or a comma at the end belongs to the collection around the text
     let bare = shown.trim_end_matches([',', ']', '}', ')']);
     for (length, cost) in [(shown.len(), 70), (value.len(), 74), (bare.len(), 78)] {
         let end = at + length;
@@ -308,7 +306,7 @@ fn quotes_in_quotes(attempts: &mut Attempts, line: &Line) {
     attempts.add(attempt.replace(at, at + value.len(), single));
 }
 
-/// A value without quotes that goes on in the lines below and has a colon or another mark in it.
+/// An unquoted value over several lines with a colon or another special character in it.
 fn text_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let above = page
@@ -349,7 +347,7 @@ fn text_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line) {
     }
 }
 
-/// `run: echo '` with the end of the quote some lines below. A block of text keeps such a command as it is.
+/// `run: echo '` with the closing quote some lines below. Block text keeps such a command as it is.
 fn command_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let start = |number: usize| {
@@ -383,14 +381,14 @@ fn command_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line)
     if !below.iter().any(|below| below.text.matches(quote).count() % 2 == 1) || column <= start.body().0 {
         return;
     }
-    let newline = crate::lines::first_break(page.text);
+    let newline = first_break(page.text);
     let message = "this command goes over several lines, so it has to be a block of text";
     let hint = "write | behind the colon and start the command on the next line";
     let attempt = Attempt::new(at, "needs-block-text", 62, message, hint);
     attempts.add(attempt.insert(at, format!("|{newline}{}", spaces(column))));
 }
 
-/// Text that stands behind a `|` or `>`, and text below it without enough spaces.
+/// Text after `|` or `>` on the same line, and text below with too little indentation.
 pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
     let page = attempts.page;
     let Some(line) = page.line(number) else { return };
@@ -405,7 +403,7 @@ pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
             "nothing may stand behind {} on its line",
             excerpt(value.get(..1).unwrap_or_default())
         );
-        let newline = crate::lines::first_break(page.text);
+        let newline = first_break(page.text);
         let column = line.body().0 + page.step;
         if behind.starts_with(['<', '(', '/', '-', '=']) {
             let attempt = Attempt::new(
@@ -436,7 +434,7 @@ pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
         attempts.add(attempt.replace(at, at + value.len(), quoted(value)));
         return;
     }
-    // the text has to be deeper than the line with the mark
+    // the text must be deeper than the line of its header
     let wanted = line.body().0.max(line.column) + page.step;
     let numbers: Vec<usize> = page.behind(number).take(200).collect();
     let Some(first) = numbers.first().and_then(|first| page.line(*first)) else {

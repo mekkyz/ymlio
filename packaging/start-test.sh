@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Starts the program of this system from the archive, the wheel and the npm package.
-# Usage: start-test.sh FOLDER_WITH_FILES VERSION
+# Tries the archive, the wheel and the npm package for this system. Usage: start-test.sh FOLDER_WITH_FILES VERSION
 set -euo pipefail
 
 files=$(cd "$1" && pwd) version=$2
@@ -13,7 +12,7 @@ case $(uname -s) in
   Darwin) system=darwin node=darwin ending=tar.gz program=ymlio ;;
   *) system=windows node=win32 ending=zip program=ymlio.exe ;;
 esac
-# A 64-bit program asks the system, because Git Bash on Windows for ARM says x86_64.
+# On Windows for ARM, uname in Git Bash says x86_64.
 case ${PROCESSOR_IDENTIFIER:-$(uname -m)} in
   ARM* | arm64 | aarch64) processor=aarch64 chip=arm64 ;;
   *) processor=x86_64 chip=x64 ;;

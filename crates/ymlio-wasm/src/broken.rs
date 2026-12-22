@@ -1,11 +1,11 @@
-//! The cause of a broken text and its possible repairs.
+//! Mistakes and their possible repairs.
 
 use crate::json::{list, object, optional, raw, shown};
 use crate::units::Units;
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::{Problem, Repair, Tree, parse};
 
-/// Says why a text cannot be read, `None` if it is valid.
+/// `None` if the text is valid.
 pub(crate) fn explain(tree: &Tree, units: &Units) -> Option<String> {
     let problem = tree.problems().first()?;
     let (message, hint) = match tree.looks_like() {
@@ -25,10 +25,10 @@ pub(crate) fn explain(tree: &Tree, units: &Units) -> Option<String> {
     ]))
 }
 
-/// The possible repairs of a text, the best one first. Looking for them can take some seconds in a large text.
+/// The possible repairs of a text, the best one first. Can take seconds for a large text.
 pub fn repairs(text: &str) -> String {
     let repairs = parse(text).repairs();
-    // a repair with the same words says nothing new
+    // skip a repair that reads the same as an earlier one
     let mut known: Vec<Vec<(usize, &str, &str)>> = Vec::new();
     let mut different = Vec::new();
     for repair in &repairs {
@@ -63,10 +63,9 @@ fn show(text: &str, repair: &Repair) -> String {
     ])
 }
 
-/// So many lines of a change are shown.
 const MOST_ROWS: usize = 60;
 
-/// The lines of a change, with `null` between two places, and at the end the number of hidden lines if there are any.
+/// The lines of a change, `null` between two hunks, and at the end the number of hidden lines if any.
 pub(crate) fn rows(preview: &Preview) -> String {
     let mut rows = Vec::new();
     for hunk in &preview.hunks {

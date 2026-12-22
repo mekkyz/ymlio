@@ -23,12 +23,10 @@ pub(super) fn visible(character: char) -> char {
     }
 }
 
-/// A text that is safe to show.
 pub(super) fn clean(text: &str) -> String {
     text.chars().map(visible).collect()
 }
 
-/// How many columns a letter needs.
 pub(super) fn columns(character: char) -> u16 {
     if character == '\t' {
         return TAB;
@@ -39,12 +37,10 @@ pub(super) fn columns(character: char) -> u16 {
         .unwrap_or(0)
 }
 
-/// How many columns a text needs.
 pub(super) fn width(text: &str) -> usize {
     text.chars().map(|character| usize::from(columns(character))).sum()
 }
 
-/// The same as a place on the screen.
 pub(super) fn width16(text: &str) -> u16 {
     u16::try_from(width(text)).unwrap_or(u16::MAX)
 }
@@ -95,7 +91,7 @@ impl Pen<'_> {
         at
     }
 
-    /// Writes a text so that it ends before the column `right`.
+    /// Returns the column where the text starts.
     pub(super) fn put_right(&mut self, left: u16, y: u16, right: u16, text: &str, style: Style) -> u16 {
         let x = right.saturating_sub(width16(text)).max(left);
         self.put(x, y, right, text, style);
@@ -170,7 +166,6 @@ impl Pen<'_> {
         }
     }
 
-    /// Draws a frame with a title. The inside is empty then.
     pub(super) fn frame(&mut self, x: Range<u16>, y: Range<u16>, title: &str, style: Style) {
         self.clear(x.clone(), y.clone());
         let (left, right) = (x.start, x.end.saturating_sub(1));

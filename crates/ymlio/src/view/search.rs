@@ -4,7 +4,7 @@ use super::outline::{EntryId, Outline};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-/// Where the words of a search stand in a text. Upper and lower case only count if a word has an upper one.
+/// Upper and lower case only count if a word has an upper one.
 pub(super) fn hits(text: &str, words: &[String]) -> Vec<Range<usize>> {
     let mut found: Vec<_> = words.iter().flat_map(|word| places_of(text, word)).collect();
     found.sort_by_key(|place| place.start);
@@ -33,7 +33,7 @@ fn places_of<'text>(text: &'text str, word: &'text str) -> impl Iterator<Item = 
     })
 }
 
-/// How long the word is at the start of a text. Some letters need more bytes in upper case.
+/// Some letters need more bytes in upper case.
 fn length_of_start(text: &str, word: &str) -> Option<usize> {
     let mut letters = text.char_indices();
     for wanted in word.chars() {
@@ -46,7 +46,7 @@ fn length_of_start(text: &str, word: &str) -> Option<usize> {
     Some(letters.next().map_or(text.len(), |(at, _)| at))
 }
 
-/// True if a word is somewhere in a text. Faster than looking for all places, because most texts do not have it.
+/// Faster than looking for all places, because most texts do not have the word.
 pub(super) fn has(text: &str, word: &str) -> bool {
     if word.chars().any(char::is_uppercase) {
         return text.contains(word);
@@ -66,7 +66,6 @@ pub(super) fn words_of(typed: &str) -> Vec<String> {
     typed.split_whitespace().map(String::from).collect()
 }
 
-/// What a search has found, in the order of the file.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Found {
     pub(super) entries: Vec<EntryId>,
@@ -74,8 +73,7 @@ pub(super) struct Found {
     pub(super) first: Option<EntryId>,
 }
 
-/// All entries that have the words on their path or in their value, at least one of them at the entry itself. A comment
-/// with all words leads to the entry that it belongs to.
+/// The words can be on the path, at least one is at the entry itself. A comment leads to its entry.
 pub(super) fn find(outline: &Outline, words: &[String]) -> Found {
     const MOST_WORDS: usize = 32;
     let words = words.get(..MOST_WORDS).unwrap_or(words);
@@ -115,7 +113,7 @@ pub(super) fn find(outline: &Outline, words: &[String]) -> Found {
     }
 }
 
-/// The comment with the words of a search, if they are only there and not in the name or the value of the entry.
+/// `None` if the name or the value of the entry has one of the words.
 pub(super) fn comment_of(outline: &Outline, id: EntryId, words: &[String]) -> Option<String> {
     let entry = outline.entry(id);
     if words.is_empty()

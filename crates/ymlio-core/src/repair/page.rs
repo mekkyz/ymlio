@@ -1,19 +1,18 @@
-//! The lines of a broken text as a person sees them, without asking what they mean for YAML.
+//! The lines of a broken text, described without parsing it.
 
-use crate::lines::{line_end, next_line};
+use crate::lines::{count_spaces, line_end, next_line, text_start};
 use crate::text::line_start;
 use crate::tree::{TokenKind, Tree};
 
-/// One line of a text.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Line<'text> {
-    /// Its first byte.
+    /// The offset of the line.
     pub start: usize,
     /// The line without its line break.
     pub text: &'text str,
-    /// The number of spaces before its first other character.
+    /// The number of leading spaces.
     pub column: usize,
-    /// It belongs to a block of text below `|` or `>`.
+    /// Part of block text after `|` or `>`.
     pub is_block_text: bool,
 }
 
@@ -21,26 +20,26 @@ pub(super) struct Line<'text> {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pair<'text> {
     pub key: &'text str,
-    /// The place of the colon.
+    /// The offset of the colon.
     pub colon: usize,
-    /// The place of the value, or the end of the line.
+    /// The offset of the value, or the end of the line.
     pub value_at: usize,
-    /// The value without blanks at its end, but with a comment behind it.
+    /// The value without trailing blanks, but with its comment.
     pub value: &'text str,
 }
 
 impl<'text> Line<'text> {
-    /// The line without the spaces around it.
+    /// The line without surrounding spaces.
     pub(super) fn content(&self) -> &'text str {
         self.text.trim_matches([' ', '\t'])
     }
 
-    /// The place of the first character that is no space.
+    /// The offset of the first character that is not a space.
     pub(super) fn at(&self) -> usize {
         self.start + self.column
     }
 
-    /// The place behind the last character that is no blank.
+    /// The offset after the last character that is not a blank.
     pub(super) fn end(&self) -> usize {
         self.start + self.text.trim_end_matches([' ', '\t']).len()
     }
@@ -63,7 +62,7 @@ impl<'text> Line<'text> {
         self.text.get(..margin).is_some_and(|margin| margin.contains('\t'))
     }
 
-    /// The column behind all dashes at the start, and the text from there on.
+    /// The column after all leading dashes, and the text from there.
     pub(super) fn body(&self) -> (usize, &'text str) {
         let mut column = self.column;
         let mut rest = self.content();
@@ -75,7 +74,7 @@ impl<'text> Line<'text> {
         (column, rest)
     }
 
-    /// The key and the value, also behind a dash.
+    /// The key and the value, also after a dash.
     pub(super) fn pair(&self) -> Option<Pair<'text>> {
         let (column, body) = self.body();
         let length = key_length(body)?;
@@ -91,7 +90,7 @@ impl<'text> Line<'text> {
         })
     }
 
-    /// The value behind a key or a dash, with its place. A tag or an anchor before it is left out.
+    /// The offset and text of the value after a key or a dash, without tag and anchor.
     pub(super) fn value(&self) -> Option<(usize, &'text str)> {
         let (mut at, mut value) = self.whole_value()?;
         while value.starts_with(['!', '&'])
@@ -105,7 +104,7 @@ impl<'text> Line<'text> {
         Some((at, value))
     }
 
-    /// The value with its tag and its anchor.
+    /// Like [`Line::value`], but with tag and anchor.
     pub(super) fn whole_value(&self) -> Option<(usize, &'text str)> {
         let (column, body) = self.body();
         match self.pair() {
@@ -118,13 +117,13 @@ impl<'text> Line<'text> {
         }
     }
 
-    /// A key that looks like one: in quotes, or a single word.
+    /// The key is quoted or a single word.
     pub(super) fn is_like_key(&self) -> bool {
         self.pair().is_some_and(|pair| is_word(pair.key) || is_quoted(pair.key))
     }
 }
 
-/// The length of the key at the start of a text, if a colon and a space or the end of the line follow.
+/// Needs a colon followed by a space or the end of the line.
 fn key_length(text: &str) -> Option<usize> {
     let first = text.chars().next()?;
     if matches!(first, '"' | '\'') {
@@ -142,7 +141,7 @@ fn key_length(text: &str) -> Option<usize> {
     (colon > 0 && !text.get(..colon)?.contains(" #")).then_some(colon)
 }
 
-/// The place of the quote that closes the one at the start.
+/// The offset of the quote that closes the first one.
 pub(super) fn closing_quote(text: &str) -> Option<usize> {
     let quote = text.chars().next().filter(|first| matches!(first, '"' | '\''))?;
     let mut characters = text.char_indices().skip(1).peekable();
@@ -160,7 +159,7 @@ pub(super) fn closing_quote(text: &str) -> Option<usize> {
     None
 }
 
-/// `image`, `my-key.x` and `/users/{name}`, but no text with spaces, quotes or brackets around it.
+/// `image`, `my-key.x` and `/users/{name}`, but nothing with spaces, quotes or enclosing brackets.
 pub(super) fn is_word(text: &str) -> bool {
     let is_allowed = |character: char| character.is_alphanumeric() || "_-./$<{}>@\\+:~".contains(character);
     !text.is_empty() && text.chars().all(is_allowed)
@@ -170,18 +169,17 @@ pub(super) fn is_quoted(text: &str) -> bool {
     text.len() > 1 && closing_quote(text) == Some(text.len() - 1)
 }
 
-/// The place where a comment starts, or the end. Quotes are not asked, because they may be wrong.
+/// Cuts off a comment. Ignores quotes, because they may be wrong.
 pub(super) fn before_comment(value: &str) -> &str {
     value.split(" #").next().unwrap_or(value).trim_end_matches([' ', '\t'])
 }
 
-/// All lines of a text.
 pub(super) struct Page<'text> {
     pub text: &'text str,
     pub lines: Vec<Line<'text>>,
-    /// The numbers of the lines that are neither empty nor a comment, the first line is 0.
+    /// The lines that are neither blank nor a comment, counted from 0.
     pub solid: Vec<usize>,
-    /// By how many spaces most lines are deeper than the one above them.
+    /// The most common indentation step.
     pub step: usize,
 }
 
@@ -189,13 +187,13 @@ impl<'text> Page<'text> {
     pub(super) fn new(tree: &Tree<'text>) -> Page<'text> {
         let text = tree.text();
         let mut lines = Vec::new();
-        let mut at = crate::lines::text_start(text);
+        let mut at = text_start(text);
         while at < text.len() {
             let line = text.get(at..line_end(text, at)).unwrap_or_default();
             lines.push(Line {
                 start: at,
                 text: line,
-                column: crate::lines::count_spaces(line, 0),
+                column: count_spaces(line, 0),
                 is_block_text: false,
             });
             at = next_line(text, at);
@@ -229,18 +227,18 @@ impl<'text> Page<'text> {
         self.lines.get(number).copied()
     }
 
-    /// The number of the line around a place, the first one is 0.
+    /// Lines count from 0.
     pub(super) fn line_of(&self, at: usize) -> usize {
         self.lines.partition_point(|line| line.start <= at).saturating_sub(1)
     }
 
-    /// The numbers of the solid lines before a line, the closest one first.
+    /// The solid lines before a line, the closest one first.
     pub(super) fn before(&self, number: usize) -> impl Iterator<Item = usize> + '_ {
         let end = self.solid.partition_point(|solid| *solid < number);
         self.solid.get(..end).unwrap_or_default().iter().rev().copied()
     }
 
-    /// The numbers of the solid lines behind a line, the closest one first.
+    /// The solid lines after a line, the closest one first.
     pub(super) fn behind(&self, number: usize) -> impl Iterator<Item = usize> + '_ {
         let start = self.solid.partition_point(|solid| *solid <= number);
         self.solid.get(start..).unwrap_or_default().iter().copied()
@@ -250,7 +248,7 @@ impl<'text> Page<'text> {
         self.line(number).map_or(0, |line| line.column)
     }
 
-    /// The last line of the lines below that are deeper than this one. A list may start in the column of its key.
+    /// The last line of everything nested below this one. A list may start in the column of its key.
     pub(super) fn end_of_deeper(&self, number: usize) -> usize {
         let Some(line) = self.line(number) else { return number };
         let opens = !line.is_item() && line.content().ends_with(':');
@@ -268,8 +266,7 @@ impl<'text> Page<'text> {
         last
     }
 
-    /// The last line of the lines below that are not further left than this one. If the line is no item, the next item
-    /// in its column is not taken.
+    /// The last line that is not further left than this one. For a key it stops at the next item in its column.
     pub(super) fn end_of_group(&self, number: usize) -> usize {
         let Some(line) = self.line(number) else { return number };
         let mut last = number;

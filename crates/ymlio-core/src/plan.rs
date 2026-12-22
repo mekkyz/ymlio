@@ -1,4 +1,4 @@
-//! Parts of a text, and the files that they become.
+//! What a split would write.
 
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
@@ -6,38 +6,38 @@ use crate::proof::Proof;
 use crate::text::{Place, excerpt};
 use std::collections::{BTreeMap, HashMap};
 
-/// A piece of a text that stands as a text of its own.
+/// A part that is YAML on its own.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Part {
-    /// The number of the document where it comes from, the first one is 0.
+    /// The source document, counted from 0.
     pub document: usize,
-    /// Where it comes from, empty for a whole document.
+    /// The path in the source, empty for a whole document.
     pub path: Path,
-    /// Where it starts in the whole text.
+    /// The start in the source.
     pub place: Place,
-    /// Its text with its comments, moved to the first column.
+    /// The text with its comments, moved to the first column.
     pub text: String,
-    /// What is worth knowing about it.
+    /// Remarks for the user.
     pub notes: Vec<Note>,
-    /// Shows that it holds the same data and comments as the place where it comes from.
+    /// The proof that data and comments are the same as in the source.
     pub proof: Proof,
 }
 
-/// How a part that is no YAML stands in the whole text.
+/// How the source refers to a file that is not YAML.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
-    /// Its text is below `__RAW`.
+    /// The text is below `__RAW`.
     Raw,
-    /// Its text comes from the file that `__IMPORT` names.
+    /// `__IMPORT` names the file with the text.
     Import,
 }
 
-/// One file that would be written.
+/// A file that would be written.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PlannedFile {
-    /// The name below the target folder, always with `/` between folders.
+    /// The name in the target folder, always with `/`.
     pub name: String,
-    /// What it holds.
+    /// The content.
     pub part: Part,
     /// `None` for YAML.
     pub mark: Option<Mark>,
@@ -53,45 +53,44 @@ pub(crate) struct Origin {
     pub(crate) has_routes: bool,
 }
 
-/// What the way back needs to know about a plan.
+/// What putting the files back needs to know about a plan.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Origins {
     pub(crate) is_by_document: bool,
     pub(crate) pattern: Option<String>,
-    /// Leads from a folder to the map or the list with its files, an empty name is the target folder itself.
+    /// The collection behind each folder. The empty name is the target folder itself.
     pub(crate) folders: BTreeMap<String, Origin>,
-    /// Files that are not YAML are parts here.
+    /// Files that are not YAML are parts too.
     pub(crate) has_texts: bool,
 }
 
-/// Everything that would be written. Nothing is written yet, so it can be shown, refused or done as a whole.
+/// All files of a split. Nothing has been written yet.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Plan {
     files: Vec<PlannedFile>,
     folders: Vec<String>,
     notes: Vec<Note>,
-    /// All names in small letters, to find two that are the same.
+    /// All names in lower case, to find clashes.
     names: HashMap<String, String>,
     origins: Origins,
 }
 
 impl Plan {
-    /// All files in their order.
+    /// The files in source order.
     pub fn files(&self) -> &[PlannedFile] {
         &self.files
     }
 
-    /// Folders without a file in them.
+    /// Folders without any file.
     pub fn folders(&self) -> &[String] {
         &self.folders
     }
 
-    /// The notes of all files, and the ones about comments without a place.
+    /// The notes of all files, then those about comments that belong to no file.
     pub fn notes(&self) -> impl Iterator<Item = &Note> {
         self.files.iter().flat_map(|file| &file.part.notes).chain(&self.notes)
     }
 
-    /// Where each folder comes from.
     pub(crate) fn origins(&self) -> &Origins {
         &self.origins
     }
@@ -104,20 +103,14 @@ impl Plan {
         self.notes.push(note);
     }
 
-    /// Adds a file with YAML. Two names that some systems take for the same file are refused.
-    pub fn add_file(&mut self, name: impl Into<String>, part: Part) -> Result<()> {
-        self.add_part(name.into(), part, None)
-    }
-
+    /// Refuses a name that some systems take for an existing one.
     pub(crate) fn add_part(&mut self, name: String, part: Part, mark: Option<Mark>) -> Result<()> {
         self.add_name(&name).map_err(|problem| problem.at(part.place))?;
         self.files.push(PlannedFile { name, part, mark });
         Ok(())
     }
 
-    /// Adds a folder that stays empty.
-    pub fn add_folder(&mut self, name: impl Into<String>) -> Result<()> {
-        let name = name.into();
+    pub(crate) fn add_folder(&mut self, name: String) -> Result<()> {
         self.add_name(&name)?;
         self.folders.push(name);
         Ok(())
@@ -165,21 +158,21 @@ mod tests {
     #[test]
     fn a_plan_has_every_file_only_once() {
         let mut plan = Plan::default();
-        plan.add_file("web.yml", part("a")).unwrap();
-        plan.add_file("sub/web.yml", part("b")).unwrap();
-        plan.add_folder("Größe").unwrap();
-        let problem = plan.add_file("web.yml", part("c")).unwrap_err();
+        plan.add_part("web.yml".into(), part("a"), None).unwrap();
+        plan.add_part("sub/web.yml".into(), part("b"), None).unwrap();
+        plan.add_folder("Größe".into()).unwrap();
+        let problem = plan.add_part("web.yml".into(), part("c"), None).unwrap_err();
         assert_eq!(
             problem.to_string(),
             "line 4, column 1: two parts would become the same file \"web.yml\""
         );
         assert!(
-            plan.add_file("WEB.yml", part("c"))
+            plan.add_part("WEB.yml".into(), part("c"), None)
                 .unwrap_err()
                 .message
                 .contains("on Windows and macOS")
         );
-        assert_eq!(plan.add_folder("größe").unwrap_err().code, "same-file");
+        assert_eq!(plan.add_folder("größe".into()).unwrap_err().code, "same-file");
         assert_eq!(
             plan.files().iter().map(|file| file.name.as_str()).collect::<Vec<_>>(),
             ["web.yml", "sub/web.yml"]

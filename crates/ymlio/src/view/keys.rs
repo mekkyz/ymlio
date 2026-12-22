@@ -1,8 +1,9 @@
 //! The page with all keys.
 
-use super::look::{Key, Layout, foot};
+use super::look::Layout;
 use super::pen::Pen;
 use super::theme::Theme;
+use super::widgets::{Key, foot};
 use crossterm::event::KeyCode;
 
 type Group = (&'static str, &'static [(&'static str, &'static str)]);
@@ -63,13 +64,7 @@ const RIGHT: &[Group] = &[
 
 const NAMES: u16 = 14;
 
-pub(super) fn draw(
-    pen: &mut Pen,
-    theme: &Theme,
-    layout: &mut Layout,
-    top: &mut usize,
-    (width, height): (u16, u16),
-) -> Option<(u16, u16)> {
+pub(super) fn draw(pen: &mut Pen, theme: &Theme, layout: &mut Layout, top: &mut usize, (width, height): (u16, u16)) {
     pen.fill(0..width, 0, theme.bar);
     pen.put(1, 0, width, "all keys", theme.accent.patch(theme.bar));
     if width >= 60 {
@@ -122,5 +117,4 @@ pub(super) fn draw(
         Key::new("↑↓", "scroll", KeyCode::Down),
     ];
     foot(pen, theme, layout, height - 1, width, keys, &[]);
-    None
 }

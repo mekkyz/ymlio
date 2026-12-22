@@ -1,9 +1,9 @@
-//! Writing files for the commands, with Ctrl-C and with words on what happened.
+//! Writes files for the commands, stops at Ctrl-C and says what happened.
 
 use crate::failure::{Failure, Result};
 use crate::files::{self, Action, Options, Outcome, Planned};
 use crate::input::is_inside;
-use crate::output::{say, say_note};
+use crate::output::{say, say_messages, say_note};
 use crate::preview::Changes;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,17 +18,17 @@ const STOPPING: &[i32] = &[
 #[cfg(not(unix))]
 const STOPPING: &[i32] = &[signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM];
 
-/// Becomes true with one of these signals, which do not end the program any more then.
+/// Becomes true with one of these signals, which then no longer end the program.
 pub(crate) fn listen(signals: &[i32]) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     for signal in signals {
-        // without it the signal works like a kill, and the next run repairs the folder
+        // if this fails, the signal works like a kill, and the next run repairs the folder
         let _ = signal_hook::flag::register(*signal, Arc::clone(&flag));
     }
     flag
 }
 
-/// Writes all files below a folder or none of them, also after Ctrl-C.
+/// Writes all files or none, also after Ctrl-C.
 pub(crate) fn write_all(folder: &Path, planned: Vec<Planned>, options: &Options) -> Result<Outcome> {
     let stop = listen(STOPPING);
     let options = Options {
@@ -36,16 +36,14 @@ pub(crate) fn write_all(folder: &Path, planned: Vec<Planned>, options: &Options)
         ..*options
     };
     let outcome = files::write(folder, planned, &options)?;
-    for note in &outcome.notes {
-        say_note(&note.message);
-    }
+    say_messages(&outcome.notes);
     if !outcome.is_unchanged() {
         say_where_it_is(folder, "the files are there");
     }
     Ok(outcome)
 }
 
-/// Writes one file that the person named. `made_from` is what it held when the command read it.
+/// Writes a named file. `made_from` is what it held when the command read it.
 pub(crate) fn write_named(name: &str, content: &str, made_from: Option<&[u8]>, options: &Options) -> Result<Action> {
     let stop = listen(STOPPING);
     let options = Options {
@@ -54,16 +52,14 @@ pub(crate) fn write_named(name: &str, content: &str, made_from: Option<&[u8]>, o
     };
     let made_from = made_from.map(<[u8]>::to_vec);
     let outcome = files::write_file(Path::new(name), content.as_bytes().to_vec(), made_from, &options)?;
-    for note in &outcome.notes {
-        say_note(&note.message);
-    }
+    say_messages(&outcome.notes);
     if !outcome.is_unchanged() && !options.dry_run {
         say_where_it_is(Path::new(name), "the file is there");
     }
     Ok(outcome.files.first().map_or(Action::Unchanged, |file| file.action))
 }
 
-/// A link can lead out of the current folder although its name does not look like it.
+/// Names the real place if a link leads out of the current folder.
 fn say_where_it_is(place: &Path, end: &str) {
     let real = |place: &Path| std::fs::canonicalize(place).ok();
     if !is_inside(place) {
@@ -80,7 +76,6 @@ fn say_where_it_is(place: &Path, end: &str) {
     }
 }
 
-/// Writes the new text of a file and says what is different now.
 pub(crate) fn save(name: &str, before: &str, after: &str) -> Result<()> {
     let options = Options {
         force: true,
@@ -101,7 +96,6 @@ pub(crate) fn say_saved(name: &str, before: &str, after: &str) {
     say(format!("changed {name} ({})", changes.summary()));
 }
 
-/// The word for what happened to a file.
 pub(crate) fn past(action: Action) -> &'static str {
     match action {
         Action::Create => "created",
@@ -110,7 +104,7 @@ pub(crate) fn past(action: Action) -> &'static str {
     }
 }
 
-/// New files get no more readers than the files they come from.
+/// The mode for new files: nobody can read more than in the old ones.
 pub(crate) fn private_mode<'name>(names: impl IntoIterator<Item = &'name str>) -> u32 {
     names
         .into_iter()
@@ -129,7 +123,6 @@ fn mode_of(_name: &str) -> u32 {
     0o644
 }
 
-/// Tells that the person stopped the program, as long as nothing is written.
 pub(crate) fn check_stopped(stop: &AtomicBool, name: &str) -> Result<()> {
     if stop.load(Ordering::Relaxed) {
         Err(Failure::new(format!("stopped, {name} stays as it is")))

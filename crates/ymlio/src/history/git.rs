@@ -1,8 +1,4 @@
-//! The program git, started so that nothing of a repository can run.
-//!
-//! The repository is foreign data. Only `rev-parse`, `rev-list`, `cat-file` and `hash-object` without the name of a file
-//! are used: they know no hook, pager, filter or external diff. The one way left is a copy without all contents, where git
-//! gets a missing one from a remote that the repository names. So every protocol is switched off too.
+//! Runs only those commands of git that start no hook, pager, filter or external diff of a foreign repository.
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -12,13 +8,11 @@ use ymlio_core::{Problem, Result};
 
 const PROGRAM: &str = if cfg!(windows) { "git.exe" } else { "git" };
 
-/// Larger files are skipped.
-const LARGEST: u64 = 64 << 20;
+pub(super) const LARGEST: u64 = 64 << 20;
 
-/// Most versions of a file fit into it.
 const BUFFER: usize = 64 << 10;
 
-/// Set for every call. An empty value would count as not set on Windows.
+/// An empty value would count as not set on Windows.
 const ENVIRONMENT: [(&str, &str); 6] = [
     ("GIT_ALLOW_PROTOCOL", "none"),
     ("GIT_NO_LAZY_FETCH", "1"),
@@ -36,7 +30,7 @@ const NOT_WANTED: [&str; 4] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// Settings that win over those of the repository.
+/// They win over the settings of the repository.
 const SETTINGS: [&str; 8] = [
     "-c",
     "core.fsmonitor=false",
@@ -48,7 +42,6 @@ const SETTINGS: [&str; 8] = [
     "protocol.allow=never",
 ];
 
-/// The program git in one folder.
 #[derive(Debug)]
 pub(super) struct Git {
     program: PathBuf,
@@ -79,25 +72,27 @@ impl Git {
         command
     }
 
-    /// Runs git to its end and returns what it printed.
-    pub(super) fn run(&self, arguments: &[&OsStr]) -> Result<Vec<u8>> {
+    pub(super) fn run(&self, arguments: &[&str]) -> Result<String> {
         let output = self.command().args(arguments).output().map_err(not_started)?;
         if output.status.success() {
-            return Ok(output.stdout);
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         Err(explain(&String::from_utf8_lossy(&output.stderr)))
     }
 
-    /// The id that this content has in the repository. Nothing is stored.
-    pub(super) fn id_of(&self, content: &[u8]) -> Result<String> {
-        let mut child = self
-            .command()
-            .args(["hash-object", "--stdin"])
+    fn start(&self, arguments: &[&str]) -> Result<Child> {
+        let mut command = self.command();
+        command
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(not_started)?;
+            .stderr(Stdio::null());
+        command.spawn().map_err(not_started)
+    }
+
+    /// Nothing is stored.
+    pub(super) fn id_of(&self, content: &[u8]) -> Result<String> {
+        let mut child = self.start(&["hash-object", "--stdin"])?;
         if let Some(mut input) = child.stdin.take() {
             // git reads everything before it answers, and if it stops early there is no id
             let _ = input.write_all(content);
@@ -106,28 +101,40 @@ impl Git {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
-    /// Starts one git that answers questions until the end.
+    /// The ids behind many names such as `COMMIT:folder/file`.
+    pub(super) fn ids_of(&self, names: &[String]) -> Result<Vec<Option<String>>> {
+        let mut child = self.start(&["cat-file", "--batch-check=%(objectname)"])?;
+        let input = child.stdin.take();
+        let output = std::thread::scope(|scope| {
+            // git answers while it is still asked
+            scope.spawn(move || {
+                let mut input = input.map(std::io::BufWriter::new)?;
+                let is_written = names.iter().all(|name| writeln!(input, "{name}").is_ok());
+                is_written.then(|| input.flush().ok())?
+            });
+            child.wait_with_output()
+        });
+        let output = output.map_err(not_started)?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let is_id = |line: &&str| line.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let mut ids: Vec<_> = text
+            .lines()
+            .map(|line| Some(line).filter(is_id).map(str::to_string))
+            .collect();
+        ids.resize(names.len(), None);
+        Ok(ids)
+    }
+
     pub(super) fn objects(&self) -> Result<Objects> {
-        let mut child = self
-            .command()
-            .args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(not_started)?;
-        let (input, output) = (
-            child.stdin.take(),
-            child
-                .stdout
-                .take()
-                .map(|output| BufReader::with_capacity(BUFFER, output)),
-        );
+        let mut child = self.start(&["cat-file", "--batch"])?;
+        let input = child.stdin.take();
+        let output = child.stdout.take();
+        let output = output.map(|output| BufReader::with_capacity(BUFFER, output));
         Ok(Objects { child, input, output })
     }
 }
 
-/// Looks for git in the folders of PATH. Folders such as `.` are left out, they could lead into the repository.
+/// Relative folders of PATH such as `.` are left out, they could lead into the repository.
 fn find_program(search: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(search)
         .filter(|folder| folder.is_absolute())
@@ -139,7 +146,6 @@ fn not_started(error: std::io::Error) -> Problem {
     Problem::new("no-git", format!("git cannot be started: {error}"), "")
 }
 
-/// Says in plain words why git refused to work.
 fn explain(message: &str) -> Problem {
     if message.contains("not a git repository") {
         return Problem::new(
@@ -160,7 +166,6 @@ fn explain(message: &str) -> Problem {
     Problem::new("git-failed", format!("git stopped: {first}"), "")
 }
 
-/// What git knows under a name.
 #[derive(Debug)]
 pub(super) struct Object {
     pub(super) id: String,
@@ -186,7 +191,7 @@ pub(super) struct Objects {
 }
 
 impl Objects {
-    /// Asks for an object by its id or a name such as `COMMIT:folder/file`. `None` if there is none.
+    /// The name is an id or something like `COMMIT:folder/file`.
     pub(super) fn read(&mut self, name: &str) -> Result<Option<Object>> {
         // a line break would be a second question
         if name.contains('\n') {

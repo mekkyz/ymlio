@@ -1,4 +1,4 @@
-//! The editor of the person, with a private folder for the text.
+//! Starts the editor of the person with a text in a private folder.
 
 use std::fs;
 use std::io::{Error, ErrorKind, Result, Write};
@@ -18,13 +18,12 @@ const KNOW_LINES: [&str; 9] = [
     "joe",
 ];
 
-/// What the person saved, also if the editor ended with an error.
 pub(crate) struct Edited {
+    /// What was saved, also if there was a problem.
     pub(crate) text: Vec<u8>,
     pub(crate) problem: Option<String>,
 }
 
-/// The one in `$VISUAL` or `$EDITOR`, or a usual one of the system.
 pub(crate) fn find() -> Option<String> {
     let named = ["VISUAL", "EDITOR"]
         .into_iter()
@@ -42,7 +41,7 @@ pub(crate) fn find() -> Option<String> {
     usual.iter().find(is_there).map(|editor| (*editor).to_string())
 }
 
-/// A text in a folder that only this person can open, so that backups of an editor are private too and go with it.
+/// A text in a private folder of its own, so that backups of the editor are private too and go with it.
 pub(crate) struct PrivateFile {
     folder: PathBuf,
     file: PathBuf,
@@ -65,7 +64,7 @@ impl PrivateFile {
         &self.folder
     }
 
-    /// Waits until the editor ends. The first line is 1.
+    /// Waits until the editor ends. `line` counts from 1.
     pub(crate) fn edit(&self, editor: &str, line: usize) -> Edited {
         let words = words_of(editor);
         let name = words.first().map(|program| Path::new(program).file_stem());
@@ -73,7 +72,7 @@ impl PrivateFile {
         let start = (line > 1 && KNOW_LINES.contains(&name.as_ref())).then(|| format!("+{line}"));
         let run = |mut command: Command| command.args(&start).arg(&self.file).status();
         let status = match run(command(editor)) {
-            // the shell knows more names than there are files
+            // the shell may still know it, for example as a function
             #[cfg(unix)]
             Err(error) if error.kind() == ErrorKind::NotFound => run(in_shell(editor)),
             status => status,
@@ -84,7 +83,7 @@ impl PrivateFile {
                 .as_ref()
                 .err()
                 .map(|error| format!("the edited text cannot be read: {error}")),
-            // the shell says so
+            // the shell found no such program
             Ok(status) if cfg!(unix) && status.code() == Some(127) => Some(not_found(editor)),
             Ok(status) => Some(format!(
                 "the editor \"{editor}\" ended with an error ({})",
@@ -144,7 +143,6 @@ fn in_words(status: ExitStatus) -> String {
     }
 }
 
-/// The place of a program, with the endings that Windows adds.
 fn in_path(name: &str) -> Option<PathBuf> {
     let has_folder = name.contains('/') || cfg!(windows) && name.contains('\\');
     let folders: Vec<PathBuf> = if has_folder {
@@ -174,7 +172,7 @@ fn is_program(file: &Path) -> bool {
     file.is_file()
 }
 
-/// The shell reads a setting with more than plain words, as for git. Without one ctrl-c only reaches the editor.
+/// Starts the editor without a shell if possible, because then Ctrl-C only reaches the editor.
 #[cfg(unix)]
 fn command(editor: &str) -> Command {
     let is_plain = |letter: char| letter.is_alphanumeric() || " ._-/+".contains(letter);

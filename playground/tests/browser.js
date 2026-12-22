@@ -1,4 +1,4 @@
-// A server for the built page and a browser for the tests. Both are only on this computer.
+// A server for the built page and a browser for the tests.
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -22,7 +22,7 @@ const types = {
   ".wasm": "application/wasm",
 };
 
-/** Shows the files like a usual host for static pages, with gzip. */
+/** Serves the files with gzip, like most hosts. */
 export const serve = async () => {
   const asked = [];
   const server = createServer(async (request, response) => {

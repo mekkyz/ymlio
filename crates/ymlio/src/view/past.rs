@@ -1,68 +1,55 @@
-//! The page with the older values of an entry. Where they come from is the business of somebody else: the program gives the
-//! view a [`History`], which reads them from git.
+//! The page with the older values of an entry.
 
 use super::app::{Mode, SENT, View};
-use super::look::{Key, Layout, cover, first_row, foot, tone_style};
+use super::look::Layout;
 use super::pen::{Pen, clean, width, wrap};
-use super::session::{Session, Tone};
+use super::session::{Session, Tone, with_hint};
 use super::terminal::Surface;
 use super::theme::Theme;
+use super::widgets::{Key, cover, first_row, foot, row_background, tone_style};
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui_core::style::{Modifier, Style};
+use ratatui_core::style::Modifier;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use ymlio_core::{Problem, Result};
 
-/// Finds the older values of an entry. It runs in a thread of its own and may take its time.
-pub type History = fn(&PastQuestion) -> Result<Past>;
+/// It runs in a thread of its own and may take its time.
+pub(super) type History = fn(&PastQuestion) -> Result<Past>;
 
-/// Which entry somebody asks about.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PastQuestion {
-    /// The file as it was named.
-    pub file: PathBuf,
+pub(super) struct PastQuestion {
+    pub(super) file: PathBuf,
     /// The number of the document, the first one is 0. `None` if there is only one.
-    pub document: Option<usize>,
-    /// The path of the entry.
-    pub path: String,
+    pub(super) document: Option<usize>,
+    pub(super) path: String,
 }
 
-/// The commit that made a change.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct PastCommit {
-    /// Its id.
-    pub id: String,
-    /// Who made it.
-    pub author: String,
-    /// The day, such as `2026-12-20`, also with a time behind it.
-    pub date: String,
-    /// The first line of its message.
-    pub subject: String,
+pub(super) struct PastCommit {
+    pub(super) id: String,
+    pub(super) author: String,
+    /// The day, perhaps with a time behind it.
+    pub(super) date: String,
+    pub(super) subject: String,
 }
 
-/// One change of the entry.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct PastChange {
+pub(super) struct PastChange {
     /// `None` for a change that is not committed yet.
-    pub commit: Option<PastCommit>,
+    pub(super) commit: Option<PastCommit>,
     /// One word such as "changed" or "added".
-    pub kind: String,
-    /// The value before, as it is written.
-    pub old: Option<String>,
-    /// The value after.
-    pub new: Option<String>,
-    /// Where it happened, if that is another place than the one somebody asks about: an entry below it, an older key or
-    /// another file.
-    pub place: Option<String>,
+    pub(super) kind: String,
+    pub(super) old: Option<String>,
+    pub(super) new: Option<String>,
+    /// Only if it is another place than the one in the question.
+    pub(super) place: Option<String>,
 }
 
-/// The changes of an entry, the newest one first.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Past {
-    /// The changes.
-    pub changes: Vec<PastChange>,
-    /// What else is worth knowing, in whole sentences.
-    pub notes: Vec<String>,
+pub(super) struct Past {
+    pub(super) changes: Vec<PastChange>,
+    pub(super) notes: Vec<String>,
 }
 
 pub(super) struct PastPage {
@@ -104,7 +91,7 @@ impl PastPage {
         self.open.is_some()
     }
 
-    /// Takes the answer if it is there. True if there is something new to draw.
+    /// True if there is something new to draw.
     pub(super) fn take_answer(&mut self) -> bool {
         let Some(open) = &self.open else { return false };
         match open.try_recv() {
@@ -118,14 +105,6 @@ impl PastPage {
         }
         self.open = None;
         true
-    }
-
-    #[cfg(test)]
-    pub(super) fn wait(&mut self) {
-        while self.is_waiting() {
-            self.take_answer();
-            std::thread::yield_now();
-        }
     }
 
     pub(super) fn scroll(&mut self, by: isize) {
@@ -150,25 +129,20 @@ impl PastPage {
         layout: &mut Layout,
         session: &Session,
         (width, height): (u16, u16),
-    ) -> Option<(u16, u16)> {
+    ) {
         pen.fill(0..width, 0, theme.bar);
         let x = pen.put(1, 0, width, "older values ", theme.accent.patch(theme.bar));
         let title = clean(&format!("{} › {}", session.name, self.path));
         let x = pen.put(x, 0, width, &title, theme.base.patch(theme.bar));
         let changes = self.past.changes.len();
         if changes > 0 {
-            let text = if changes == 1 {
-                "1 change".into()
-            } else {
-                format!("{changes} changes")
-            };
+            let text = plural(changes, "change");
             pen.put_right(x + 2, 0, width - 1, &text, theme.faint.patch(theme.bar));
         }
         let end = height - 2;
         let text = match (&self.open, &self.problem) {
             (Some(_), _) => Some(("reading the history …".to_string(), theme.faint)),
-            (None, Some(problem)) if problem.hint.is_empty() => Some((problem.to_string(), theme.error)),
-            (None, Some(problem)) => Some((format!("{problem}, {}", problem.hint), theme.error)),
+            (None, Some(problem)) => Some((with_hint(problem), theme.error)),
             (None, None) if changes == 0 => Some(("nothing was changed here".into(), theme.faint)),
             (None, None) => None,
         };
@@ -195,7 +169,6 @@ impl PastPage {
         }
         keys.push(Key::new("esc", "back", KeyCode::Esc));
         foot(pen, theme, layout, height - 1, width, keys, &[]);
-        None
     }
 
     fn draw_list(&mut self, pen: &mut Pen, theme: &Theme, rows: std::ops::Range<u16>, right: u16) {
@@ -211,11 +184,7 @@ impl PastPage {
         let kinds = u16::try_from(kinds).unwrap_or(0);
         for ((number, change), y) in self.past.changes.iter().enumerate().skip(self.top).zip(rows) {
             let is_chosen = number == self.row;
-            let background = if is_chosen { theme.chosen } else { Style::new() };
-            if is_chosen {
-                pen.fill(0..right, y, background);
-                pen.set(0, y, '▌', theme.on(theme.accent, background));
-            }
+            let background = row_background(pen, theme, y, right, is_chosen);
             let date = match &change.commit {
                 Some(commit) => commit.date.chars().take(DATE).collect(),
                 None => "not yet".to_string(),
@@ -249,7 +218,6 @@ impl PastPage {
         }
     }
 
-    /// Everything about the chosen change.
     fn draw_change(&self, pen: &mut Pen, theme: &Theme, rows: std::ops::Range<u16>, right: u16) {
         const NAMES: u16 = 10;
         let Some(change) = self.past.changes.get(self.row).filter(|_| !rows.is_empty()) else {

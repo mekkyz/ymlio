@@ -6,7 +6,7 @@ body:
     id: task
     attributes:
       label: What do you want to get done?
-      description: The task, not the solution. A small file before and after it says more than many words.
+      description: The task, not the solution. A small file before and after helps a lot.
     validations:
       required: true
   - type: textarea

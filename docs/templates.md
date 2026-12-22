@@ -1,7 +1,7 @@
-# Template files
+# Templates of Helm and Jinja
 
-Files of Helm, Jinja and other Go templates are often not valid YAML, because lines such as `{{- if .Values.enabled }}` stand between the
-values. `ymlio get`, `set` and `edit` work on them anyway, as long as the value itself has no template action in it.
+A Helm or Jinja template is usually not valid YAML, because of lines such as `{{- if .Values.enabled }}`. `ymlio get`, `set` and `edit`
+work anyway, as long as there is no template action in the value itself.
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -35,10 +35,9 @@ $ grep revisionHistoryLimit deployment.yaml
 
 ## What ymlio refuses
 
-ymlio does not run the template, so it does not know what an action writes. If it cannot be sure, it stops and says why. The file
-stays as it is.
+ymlio does not run the template, so it does not know what an action writes. If it is not sure, it stops and says why.
 
-A value with an action in it, or with one behind it that can add lines to it:
+A value with an action in it, or with one after it that can add lines:
 
 ```console
 $ ymlio get deployment.yaml metadata.labels
@@ -51,7 +50,7 @@ error: deployment.yaml: metadata.name: the template action {{ .Release.Name }} o
   tip: change the template itself
 ```
 
-A key that is there twice, which is usual with `if` and `else`:
+A key that is there twice, as with `if` and `else`:
 
 ```console
 $ ymlio get deployment.yaml spec.replicas
@@ -69,7 +68,7 @@ error: deployment.yaml: the new value has {{ in it, which would start a new temp
   tip: write it into the template yourself
 ```
 
-`split`, because a cut could take an `if` apart from its `end`:
+`split`, because it could separate an `if` from its `end`:
 
 ```console
 $ ymlio split deployment.yaml -o parts
@@ -80,12 +79,10 @@ error: deployment.yaml: this is a template and stays in one piece, because a cut
 
 ## Good to know
 
-- A file that is valid YAML is read as normal YAML, also if it has `{{ }}` in some values. A value that is only `{{ name }}` without
-  quotes counts as an action there too, so `set` does not replace it by accident.
-- After every change ymlio compares all actions with the ones before. They have to be the same, word by word and in the same order.
-- `[0]` counts the items of a list as they stand in the file. With an `if` or a `range` around an item, the result of the template can
-  have another number of them.
-- `ymlio combine` keeps a template as a text below `__RAW`. `ymlio split` gives it back byte for byte.
-- `ymlio lint` names templates and does not check them. `helm template . | ymlio lint -` checks what they produce.
-- An action that has no end (`}}`), a template whose indentation only fits after it has run, and templates with `<% %>` cannot be
-  read. ymlio says so and shows no possible repair, because that could break what the template produces.
+- A file that is valid YAML is read as normal YAML, even with `{{ }}` in some values. Only a value that is just `{{ name }}` without
+  quotes still counts as an action.
+- `[0]` counts the items as they are in the file. An `if` or a `range` around them can change how many the template produces.
+- `ymlio combine` keeps a template as a text below `__RAW`, and `ymlio split` writes it back byte for byte.
+- `ymlio lint` does not check templates. Check what they produce: `helm template . | ymlio lint -`.
+- ymlio cannot read templates with `<% %>`, with an action that is never closed, or with indentation that only fits after the template
+  has run. It says so and shows no repair.

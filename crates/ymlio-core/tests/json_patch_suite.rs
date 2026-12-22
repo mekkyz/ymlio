@@ -1,5 +1,4 @@
-//! The common test cases for JSON Patch, <https://github.com/json-patch/json-patch-tests>. They are not a part of this
-//! repository: `JSON_PATCH_TESTS` names their folder, and without it this test is left out.
+//! Runs <https://github.com/json-patch/json-patch-tests> if `JSON_PATCH_TESTS` names its folder.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use ymlio_core::compare::{Data, compare};
@@ -7,7 +6,6 @@ use ymlio_core::{Editor, Kind, Path, Step, Tree, parse};
 
 const COMMENT: &str = "# this comment must stay\n";
 
-/// The text of an entry of a case, `None` if it has no such entry.
 fn part(tree: &Tree, case: usize, key: &str) -> Option<String> {
     let path = Path::from_iter([Step::Index(case), Step::Key(key.into())]);
     tree.get(0, &path).ok().map(|shown| shown.text)

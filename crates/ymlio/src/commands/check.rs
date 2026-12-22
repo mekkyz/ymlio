@@ -50,7 +50,6 @@ fn define(command: Command) -> Command {
     PartOptions::flags(command).arg(json_format("How to show the answer"))
 }
 
-/// One thing that does not fit.
 enum Misfit {
     Missing {
         place: String,
@@ -67,7 +66,7 @@ enum Misfit {
     },
     New {
         place: String,
-        /// The part with the same name in other letters.
+        /// The part whose name differs only in capital letters.
         twin: Option<String>,
     },
 }
@@ -145,7 +144,7 @@ fn run(call: &Call) -> Result<Answer> {
                 options.way_there(&source.name, &folder, place.as_ref()),
             );
             say_tip(format!("{back} puts the parts into {name}"));
-            say_tip(format!("{again} writes the parts anew"));
+            say_tip(format!("{again} writes the parts again"));
         }
         return Ok(Answer::Different);
     }

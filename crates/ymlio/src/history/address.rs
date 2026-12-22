@@ -1,17 +1,14 @@
-//! Which file and which value somebody means: `FILE`, `FILE:LINE`, `FILE:LINE:COLUMN` and the path.
+//! Which file and which value is meant: `FILE`, `FILE:LINE`, `FILE:LINE:COLUMN` and the path.
 
-use super::git::existing_folder;
+use super::git::{LARGEST, existing_folder};
 use super::names::{Field, Names, PathId, Step, WHOLE_FILE, Wanted};
 use super::snapshot::{Entry, Shape, Snapshot};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use ymlio_core::suggest::closest;
 use ymlio_core::{Problem, Result};
 
-/// Larger files are not read.
-const LARGEST: u64 = 64 << 20;
-
-/// A file and perhaps a line with a column in it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Address {
     /// As it was typed, for messages.
@@ -43,7 +40,7 @@ impl Address {
         Ok(address)
     }
 
-    /// The name of the file, seen from the top of the repository.
+    /// Relative to the top of the repository.
     pub(super) fn name_in(&self, prefix: &str) -> Result<String> {
         let folder = existing_folder(&self.file);
         let rest = self.file.strip_prefix(&folder).unwrap_or(&self.file);
@@ -63,7 +60,7 @@ impl Address {
         Ok(name)
     }
 
-    /// The file on the disk, `None` if it is deleted.
+    /// `None` if it is deleted.
     pub(super) fn content(&self) -> Result<Option<Vec<u8>>> {
         let wrong = |error: std::io::Error| cannot_read(&self.typed, &error);
         let Ok(about) = std::fs::metadata(&self.file) else {
@@ -84,7 +81,7 @@ impl Address {
         Ok(Some(content))
     }
 
-    /// `similar` are files of the repository that could be meant, seen from its top, as `prefix` is for the folder of the file.
+    /// `similar` are files that could be meant, relative to the top of the repository as `prefix` is.
     pub(super) fn unknown_to_git(&self, prefix: &str, similar: &[String]) -> Problem {
         if self.file.exists() {
             let message = format!("git has no version of {} yet", self.typed);
@@ -101,7 +98,7 @@ impl Address {
     }
 }
 
-/// The path to a file as somebody types it, if a folder is known by its own path and by the one from the top.
+/// `folder` and `prefix` are the same folder, seen from here and from the top of the repository.
 fn path_from(folder: &Path, prefix: &str, file: &str) -> String {
     let steps: Vec<_> = prefix.split('/').filter(|step| !step.is_empty()).collect();
     let target: Vec<_> = file.split('/').collect();
@@ -112,7 +109,7 @@ fn path_from(folder: &Path, prefix: &str, file: &str) -> String {
         folder.to_path_buf()
     };
     for _ in shared..steps.len() {
-        // the folder above a link is another one than it looks
+        // the folder above a link is not the one that its path shows
         let has_name = matches!(path.components().next_back(), Some(Component::Normal(_)));
         if !has_name || path.is_symlink() || !path.pop() {
             path.push("..");
@@ -153,14 +150,13 @@ fn split_line(text: &str, exists: impl Fn(&str) -> bool) -> (&str, Option<Line>)
     }
 }
 
-/// The documents of a version, in the order of the file.
 fn documents(snapshot: &Snapshot, names: &Names) -> Vec<PathId> {
     let mut documents = snapshot.children(WHOLE_FILE, names);
     documents.sort_by_key(|entry| entry.span.start);
     documents.into_iter().map(|entry| entry.path).collect()
 }
 
-/// The document with this number or name, the whole file without one.
+/// Without a number or a name it is the whole file.
 pub(super) fn find_document(today: Option<&Snapshot>, document: Option<&str>, names: &Names) -> Result<PathId> {
     let Some(wanted) = document else {
         return Ok(WHOLE_FILE);
@@ -185,7 +181,6 @@ pub(super) fn find_document(today: Option<&Snapshot>, document: Option<&str>, na
     ))
 }
 
-/// Follows a typed path through a version.
 pub(super) fn find_path(
     snapshot: &Snapshot,
     wanted: &[Wanted],
@@ -239,6 +234,7 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
             there(path).or_else(|| number().map(|entry| entry.path))
         }
         Wanted::Number(number) => snapshot.child_at(at, *number, names).map(|entry| entry.path),
+        Wanted::Again(number) => there(names.add(at, Step::Again(*number))),
         Wanted::Entry(field, name) => {
             let text = names.add_text(name);
             let path = names.add(at, Step::Entry(*field, text));
@@ -251,17 +247,15 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
                 Field::Id => names.add_text("id"),
                 Field::Variable => return None,
             };
-            let entries: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
-            entries.into_iter().find(|entry| {
+            snapshot.child_paths(at, names).into_iter().find(|entry| {
                 let value = names.add(*entry, Step::Key(key));
-                snapshot.get(value).is_some_and(|value| value.content.text == text)
+                snapshot.get(value).is_some_and(|value| value.written == text)
             })
         }
     }
 }
 
-/// Says where a path stops, and which one could be meant.
-fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, names: &Names) -> Problem {
+fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, names: &mut Names) -> Problem {
     const MOST_SHOWN: usize = 8;
     let place = names.show(at).1;
     let place = if place.is_empty() {
@@ -275,13 +269,17 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
         Some(Wanted::Entry(Field::Name, name)) => format!("there is no entry with the name {name} {place}"),
         Some(Wanted::Entry(Field::Id, id)) => format!("there is no entry with the id {id} {place}"),
         Some(Wanted::Entry(Field::Variable, name)) => format!("there is no entry {name}= {place}"),
+        Some(Wanted::Again(number)) => format!("there is no other key with the number {number} {place}"),
         None => format!("there is no value {place}"),
     };
     let similar = similar_paths(snapshot, wanted, names);
     if let Some(first) = similar.first() {
         return Problem::new("no-such-key", missing, format!("did you mean {first}"));
     }
-    let children: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
+    if let Some(meant) = mistyped_path(snapshot, wanted, steps, at, names) {
+        return Problem::new("no-such-key", missing, format!("did you mean {meant}"));
+    }
+    let children = snapshot.child_paths(at, names);
     let shown: Vec<_> = children
         .iter()
         .take(MOST_SHOWN)
@@ -295,7 +293,37 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
     Problem::new("no-such-key", missing, hint)
 }
 
-/// Paths that end like the wanted one, the shortest first.
+/// The path with the closest key or name, and as much behind it as there is.
+fn mistyped_path(
+    snapshot: &Snapshot,
+    wanted: &[Wanted],
+    steps: usize,
+    at: PathId,
+    names: &mut Names,
+) -> Option<String> {
+    let (Wanted::Key(typed) | Wanted::Entry(_, typed)) = wanted.get(steps)? else {
+        return None;
+    };
+    let name = |path: PathId| match names.last_step(path) {
+        Some(Step::Key(name) | Step::Entry(_, name)) => names.text(name),
+        _ => "",
+    };
+    let children = snapshot.child_paths(at, names);
+    let meant = closest(
+        typed,
+        children.iter().map(|path| name(*path)).filter(|name| !name.is_empty()),
+    )?;
+    let mut path = *children.iter().find(|path| name(**path) == meant)?;
+    for step in wanted.iter().skip(steps + 1) {
+        match find_step(snapshot, path, step, names) {
+            Some(next) => path = next,
+            None => break,
+        }
+    }
+    Some(names.show(path).1)
+}
+
+/// They end like the wanted one, the shortest first.
 fn similar_paths(snapshot: &Snapshot, wanted: &[Wanted], names: &Names) -> Vec<String> {
     let is_same = |step: Option<Step>, wanted: &Wanted| match (step, wanted) {
         (Some(Step::Key(key)), Wanted::Key(wanted)) => names.text(key) == wanted,
@@ -320,7 +348,7 @@ fn similar_paths(snapshot: &Snapshot, wanted: &[Wanted], names: &Names) -> Vec<S
     similar
 }
 
-/// The value at a line. A line inside a block of text belongs to the whole block.
+/// A line inside a block text belongs to the whole block.
 pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>, names: &Names) -> Result<PathId> {
     let written = |entry: &&Entry| entry.origin.is_none() && entry.content.shape != Shape::Comment;
     let on_line = |entry: &&Entry| {

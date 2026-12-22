@@ -1,7 +1,7 @@
 //! `ymlio set`: change or add values.
 
-use super::changes::{Request, Work, change_file};
-use super::{Entry, Group, dry_run, many, switch, yaml_file};
+use super::changes::{Request, Work, change};
+use super::{Entry, Group, dry_run, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -53,7 +53,7 @@ fn define(command: Command) -> Command {
                 .help("Pairs of a path and a value"),
         )
         .arg(dry_run("Show the changed lines, write nothing"))
-        .arg(switch("text", "Write every VALUE as a text, letter by letter"))
+        .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch("yaml", "Read every VALUE as YAML, also in place of a text"))
         .arg(switch(
             "create",
@@ -69,12 +69,10 @@ fn run(call: &Call) -> Result<Answer> {
     let named = Named::read(&word);
     let mut rest = words.as_slice();
     let mut steps = Vec::new();
-    if let Some((line, column)) = named.line {
+    if let Some(wanted) = Wanted::line(&word, &named) {
         let [value, more @ ..] = rest else {
             return Err(Failure::wrong_use("VALUE is missing"));
         };
-        let typed = word.clone();
-        let wanted = Wanted::Line { typed, line, column };
         steps.push(Work::Set {
             wanted,
             value: value.clone(),
@@ -113,13 +111,10 @@ fn run(call: &Call) -> Result<Answer> {
         },
         is_trial: call.has("dry-run"),
     };
-    if many::is_several(&named.file) {
-        return many::change_files(call, &named.file, &request);
-    }
-    change_file(call, &named.file, &request)
+    change(call, &named.file, &request)
 }
 
-/// Other programs take `PATH=VALUE` as one word.
+/// Helps somebody who writes `PATH=VALUE` as for other programs.
 fn without_value(call: &Call, path: &str) -> Failure {
     let failure = Failure::wrong_use("VALUE is missing");
     match path

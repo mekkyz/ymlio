@@ -5,7 +5,6 @@ use super::outline::{EntryId, Outline};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ops::Range;
 
-/// The spaces of one step to the right.
 const STEP: usize = 2;
 const PAGE: usize = 15;
 
@@ -24,7 +23,6 @@ struct Step {
     cursor: (usize, usize),
 }
 
-/// Where an edited part stands in the file.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Place {
     /// The line of the file where it starts, the first one is 0.
@@ -48,7 +46,7 @@ pub(super) struct Area {
     pub(super) place: Place,
     /// The part, `None` for the whole file.
     pub(super) target: Option<Change>,
-    /// Somebody was asked already if the text may go.
+    /// The first esc only warned that the text would be lost.
     pub(super) is_warned: bool,
 }
 
@@ -89,7 +87,6 @@ impl Area {
         self.row
     }
 
-    /// The text of the line of the cursor up to the cursor.
     pub(super) fn before_cursor(&self) -> &str {
         self.line(self.row).get(..self.byte()).unwrap_or_default()
     }
@@ -148,7 +145,6 @@ impl Area {
         true
     }
 
-    /// Puts a text in, which can have several lines.
     pub(super) fn insert(&mut self, text: &str) {
         let Some(line) = self.lines.get(self.row).cloned() else {
             return;
@@ -190,7 +186,6 @@ impl Area {
         self.replace(self.row..self.row + 1, vec![Line { text, ending }], (self.row, column));
     }
 
-    /// Joins a line with the one below it.
     fn join(&mut self, row: usize) {
         let (Some(line), Some(below)) = (self.lines.get(row), self.lines.get(row + 1)) else {
             return;
@@ -223,7 +218,7 @@ impl Area {
         self.insert(&format!("\n{}", " ".repeat(spaces)));
     }
 
-    /// Does what a key means here. True if the text is another one now.
+    /// True if the text is another one now.
     pub(super) fn press(&mut self, key: &KeyEvent) -> bool {
         let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let has_alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -298,7 +293,6 @@ fn lines_of(text: &str) -> Vec<Line> {
     lines
 }
 
-/// Finds the lines of the file that an edited part came from.
 pub(super) fn find_place(outline: &Outline, id: EntryId, part: &str) -> Place {
     let entry = outline.entry(id);
     let (first, last) = outline.lines_of(id);
@@ -345,7 +339,6 @@ pub(super) fn find_place(outline: &Outline, id: EntryId, part: &str) -> Place {
     }
 }
 
-/// The place of a part that is on one line, with what stands around it there.
 fn place_in_line(outline: &Outline, start: usize, part: &str) -> Option<Place> {
     let line = outline.line_of(start);
     let (before, rest) = outline.line(line).split_at_checked(start - outline.line_start(line))?;
@@ -360,8 +353,7 @@ fn place_in_line(outline: &Outline, start: usize, part: &str) -> Option<Place> {
     })
 }
 
-/// True if a part stands at these lines of the file. Very few of its lines may be written in another way, such as the mark
-/// of a text at the end of a file without a line break.
+/// Very few lines may differ, such as the mark of a text at the end of a file without a line break.
 fn is_at(outline: &Outline, start: usize, lines: &[Line]) -> bool {
     let others = lines.iter().enumerate().filter(|(number, line)| {
         let (whole, part) = (outline.line(start + number).trim_end(), line.text.trim_end());

@@ -2,7 +2,7 @@
 
 use super::attempt::{Attempt, Attempts};
 use super::page::{Line, before_comment, is_quoted, is_word};
-use crate::lines::spaces;
+use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
 
 pub(super) fn collect(attempts: &mut Attempts, number: usize) {
@@ -96,7 +96,7 @@ fn space_after_dash(line: &Line) -> Option<Attempt> {
         .then(|| Attempt::new(at, "no-space-after-dash", 80, message, "write a space after the dash").insert(at, " "))
 }
 
-/// `-name: web`, where the lines below show that the dash also has to go one to the left.
+/// `-name: web`, where the lines below show that the dash also has to move one column to the left.
 fn dash_before_column(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let below = page.behind(number).next().and_then(|below| page.line(below));
@@ -107,7 +107,7 @@ fn dash_before_column(attempts: &mut Attempts, number: usize, line: &Line) {
     }
 }
 
-/// A long dash or a dot from a web page or a text program.
+/// A long dash or a bullet from a web page or a word processor.
 fn foreign_dash(line: &Line) -> Option<Attempt> {
     let first = line.content().chars().next()?;
     let behind = line.content().get(first.len_utf8()..)?;
@@ -131,7 +131,7 @@ fn foreign_colon(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(at, at + length, if is_followed { ":" } else { ": " }))
 }
 
-/// A sign that slipped in front of a key, as in `` `name: web ``, or a + from a list of changes.
+/// A stray character before a key, such as `` `name: web `` or the + of a diff.
 fn stray_sign(line: &Line) -> Option<Attempt> {
     let content = line.content();
     let first = content.chars().next()?;
@@ -159,7 +159,7 @@ fn equals_sign(line: &Line) -> Option<Attempt> {
     }
     let value = behind.trim_start_matches('>').trim_start();
     if value.ends_with(['(', '{', '[', '`']) || value.ends_with("\"\"\"") || value.is_empty() {
-        // the start of a text in the code of a program
+        // the start of a string in program code
         return None;
     }
     let at = line.start + column + before.len();
@@ -169,7 +169,6 @@ fn equals_sign(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(line.start + column + key.len(), end, ": "))
 }
 
-/// A comma at the end of a line, as in JSON.
 fn comma_at_end(line: &Line) -> Option<Attempt> {
     let (_, value) = line.value()?;
     let is_in_brackets = line.content().starts_with(['{', '[']);
@@ -209,7 +208,7 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
             line.is_item() && below.is_some_and(|below| below.column > column && below.is_like_key());
         let cost = match (has_value_below, is_parent_of_item) {
             (_, true) => 50,
-            // a very long word is no key, but a part of the value above
+            // a very long word is part of the value above, not a key
             (true, _) if shown.len() > 40 => 140,
             (true, _) => 90,
             _ if is_between_keys && !line.is_item() => 105,
@@ -244,7 +243,6 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
     }
 }
 
-/// A line among items that has no dash.
 fn missing_dash(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let message = "this line is among the items of a list, but it has no dash";
@@ -312,8 +310,7 @@ fn anchor_on_alias(attempts: &mut Attempts, line: &Line) {
     }
 }
 
-/// A list stands beside keys, because the line with its own key was forgotten. The first key of its items often tells
-/// which one it was.
+/// A list among keys whose own key is missing. The keys of its items often tell which one.
 fn key_above_list(attempts: &mut Attempts, number: usize, line: &Line) {
     const KNOWN: [(&str, &str); 16] = [
         ("task", "steps"),
@@ -349,7 +346,7 @@ fn key_above_list(attempts: &mut Attempts, number: usize, line: &Line) {
     if !above.is_some_and(|above| !above.is_item() && above.pair().is_some()) {
         return;
     }
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let message = "a list cannot stand beside keys, so the line with its own key is missing";
     let hint = format!("write {} above it, if that is its key", excerpt(&format!("{name}:")));
     let attempt = Attempt::new(line.at(), "missing-key", 105, message, hint);
@@ -382,7 +379,7 @@ fn list_on_key_line(attempts: &mut Attempts, line: &Line) {
         message,
         "start the list on the next line",
     );
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let indentation = spaces(line.body().0 + attempts.page.step);
     attempts.add(attempt.replace(pair.colon + 1, pair.value_at, format!("{newline}{indentation}")));
 }
@@ -404,12 +401,12 @@ fn map_on_key_line(attempts: &mut Attempts, line: &Line) {
     let message = "two keys cannot stand on the same line";
     let hint = "start the second key on the next line";
     let attempt = Attempt::new(pair.value_at, "second-colon", 135, message, hint);
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let indentation = spaces(line.body().0 + attempts.page.step);
     attempts.add(attempt.replace(pair.colon + 1, pair.value_at, format!("{newline}{indentation}")));
 }
 
-/// `*base` on a line of its own beside keys, where `<<: *base` was meant.
+/// `*base` on its own line among keys, meant as `<<: *base`.
 fn alias_as_key(attempts: &mut Attempts, number: usize, line: &Line) {
     let name = line.content();
     let is_alias = name.strip_prefix('*').is_some_and(is_word);
@@ -429,7 +426,7 @@ fn alias_as_key(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(Attempt::new(line.at(), "alias-beside-keys", 60, message, hint).insert(line.at(), "<<: "));
 }
 
-/// `web: *base` with more keys below it, where `<<: *base` was meant.
+/// `web: *base` with more keys below, meant as `<<: *base`.
 fn alias_with_keys(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let Some(pair) = line.pair().filter(|pair| pair.key != "<<") else {
@@ -451,7 +448,7 @@ fn alias_with_keys(attempts: &mut Attempts, number: usize, line: &Line) {
         "write {} on a line of its own below it",
         excerpt(&format!("<<: {alias}"))
     );
-    let newline = crate::lines::first_break(page.text);
+    let newline = first_break(page.text);
     let attempt = Attempt::new(pair.value_at, "alias-beside-keys", 60, message, hint);
     attempts.add(attempt.replace(
         pair.colon + 1,
@@ -462,7 +459,7 @@ fn alias_with_keys(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(attempt.insert(pair.value_at, "<<: "));
 }
 
-/// `!ImportValue !Join [...]` for CloudFormation, which allows only one short form on a line.
+/// `!ImportValue !Join [...]` in CloudFormation, which allows one short form per line.
 fn two_tags(attempts: &mut Attempts, line: &Line) {
     let Some((at, value)) = line.whole_value() else { return };
     let mut words = value.split(' ').filter(|word| !word.is_empty());
@@ -481,14 +478,14 @@ fn two_tags(attempts: &mut Attempts, line: &Line) {
     let message = format!("a value can have only one tag, but there are {first} and {second}");
     let long = format!("Fn::{name}:");
     let hint = format!("write {} on the next line in place of {first}", excerpt(&long));
-    let newline = crate::lines::first_break(attempts.page.text);
+    let newline = first_break(attempts.page.text);
     let indentation = spaces(line.body().0 + attempts.page.step);
     let attempt = Attempt::new(at, "two-tags", 80, message, hint);
     let end = at + value.len() - rest.trim_start().len();
     attempts.add(attempt.replace(pair.colon + 1, end, format!("{newline}{indentation}{long} ")));
 }
 
-/// `- AzureCLI@2` and `- actions/checkout@v4` with keys below, where the key before the value is missing.
+/// `- AzureCLI@2` and `- actions/checkout@v4` with keys below, where the first key is missing.
 fn item_without_key(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let (column, body) = line.body();
@@ -508,7 +505,7 @@ fn item_without_key(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(Attempt::new(at, "missing-key", 45, message, hint).insert(at, format!("{key}: ")));
 }
 
-/// `rules: {` with lines below that have dashes, and the closing brace on a line of its own.
+/// `rules: {` with items below and the closing brace on its own line.
 fn braces_around_lines(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let Some((at, mark)) = line.value() else { return };
@@ -534,7 +531,6 @@ fn braces_around_lines(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(attempt.replace(at, at + 1, "").replace(last.at(), last.at() + 1, ""));
 }
 
-/// A bracket that is opened in this line and not closed there.
 fn open_bracket(attempts: &mut Attempts, number: usize, line: &Line) {
     let Some((at, value)) = line.value() else { return };
     let Some(first @ ('[' | '{')) = value.chars().next() else {
@@ -565,7 +561,7 @@ fn open_bracket(attempts: &mut Attempts, number: usize, line: &Line) {
         format!("write {marks} at the end of this line"),
     );
     attempts.add(here.replace(end, at + value.len(), &marks));
-    // the entries can go on below
+    // the entries can continue below
     let inside = page.behind(number).take_while(|below| {
         page.line(*below)
             .is_some_and(|below| below.column > line.column || below.content().starts_with([']', '}']))
@@ -578,7 +574,7 @@ fn open_bracket(attempts: &mut Attempts, number: usize, line: &Line) {
     }
 }
 
-/// Attempts for the exact place where the parser found a wrong mark.
+/// Attempts for the exact place that the parser reported.
 pub(super) fn at_mark(attempts: &mut Attempts, code: &str, at: usize) {
     let text = attempts.page.text;
     let Some(mark) = text.get(at..).and_then(|rest| rest.chars().next()) else {

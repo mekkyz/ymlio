@@ -1,6 +1,6 @@
 # Files with several documents
 
-A YAML file can hold several documents with `---` between them. This is usual for Kubernetes.
+A YAML file can have several documents with `---` between them, which is common for Kubernetes.
 
 <!-- file: k8s.yml -->
 ```yaml
@@ -30,7 +30,7 @@ $ ymlio get k8s.yml spec.type
 ClusterIP
 ```
 
-If several have it, ymlio stops, shows them and changes nothing:
+If several have it, ymlio lists them and changes nothing:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 3
@@ -41,7 +41,7 @@ error: k8s.yml: 2 documents have this path, choose one with --document:
   tip: ymlio set k8s.yml spec.replicas 3 --document Deployment/web
 ```
 
-`--document` chooses one, by its number or by its kind and name:
+`--document` picks one by kind and name, or by number, starting with 1:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 3 --document Deployment/web
@@ -50,9 +50,7 @@ $ ymlio get k8s.yml spec.replicas --document 1
 3
 ```
 
-The numbers count from 1. The kind can be written in small letters, as with kubectl.
-
-`set --all-documents` changes every document that has the path. If one of them cannot be changed, none is.
+`--all-documents` changes every document that has the path:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 0 --all-documents
@@ -62,7 +60,7 @@ $ grep replicas k8s.yml
   replicas: 0
 ```
 
-`--where` chooses documents by a value in them, also in many files at once:
+`--where` picks documents by a value in them, also in many files at once:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.name=web --dry-run
@@ -77,13 +75,13 @@ $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.nam
  ---
  kind: Deployment
  metadata:
-this is only a trial, nothing was written (1 line changed, 16 stay exactly as they are)
+dry run, nothing was written (1 line changed, 16 stay exactly as they are)
 ```
 
 ## One file for each document
 
-`split` names Kubernetes objects `kind-name.yml` and others `document-1.yml`. `--name` takes a pattern with any path in
-it, and the names are written in small letters:
+`split` names Kubernetes objects `kind-name.yml` and others `document-1.yml`. `--name` takes a pattern with paths in it, and the names
+become lower case:
 
 ```console
 $ ymlio split k8s.yml -o k8s --name '{metadata.name}/{kind}.yml'
@@ -98,7 +96,7 @@ replaced: document 3 (line 13) with k8s/web/service.yml
 changed k8s.yml (1 line changed, 16 stay exactly as they are)
 ```
 
-Without the old file, `--documents` writes a new stream:
+Without the old file, `--documents` writes a new one with `---` between the parts:
 
 ```console
 $ ymlio combine k8s/web --documents --stdout

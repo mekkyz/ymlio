@@ -4,25 +4,25 @@ use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::decode;
 use crate::output::{one_line, plural, print_bytes};
-use crate::places::Named;
+use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, complete};
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, DocumentTitle, Kind, NodeId, Step, Tree, is_yaml_name, parse};
+use ymlio_core::{Address, Kind, NodeId, Step, Tree, is_yaml_name, parse};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
 /// The scripts of version 0.1 ask with this word.
 const OLD_QUESTION: &str = "__complete";
-/// zsh loads a script from its folder at the first tab key, and would only answer the second one without this line.
+/// zsh loads the script at the first tab key, and without this line only the second one gets an answer.
 const FIRST_TAB_OF_ZSH: &str = "[ \"$funcstack[1]\" = _ymlio ] && _clap_dynamic_completer_ymlio \"$@\"\n";
-/// Nobody wants to wait for a larger file after the tab key.
+/// Reading a larger file takes too long for the tab key.
 const LARGEST: u64 = 20 << 20;
 
-/// The words of the command line that is completed.
+/// The words that were typed behind `ymlio`.
 static WORDS: OnceLock<Vec<String>> = OnceLock::new();
 
 /// Answers the script of a shell. False if no shell asks.
@@ -53,7 +53,7 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
     shell.try_complete(words, folder.as_deref()).unwrap_or(true)
 }
 
-/// All commands, and what else can stand behind `ymlio`: a file, with the flags of the view.
+/// All commands, and `ymlio FILE` with its flags.
 fn command_with_file() -> clap::Command {
     let is_wanted = |place: &std::path::Path| place.to_str().is_some_and(is_yaml_name);
     let flag = |name: &'static str, help: &'static str| Arg::new(name).long(name).help(help);
@@ -68,7 +68,7 @@ fn command_with_file() -> clap::Command {
         .arg(flag("theme", "The colours").value_parser(["dark", "light", "terminal"]))
 }
 
-/// One line for each word, then a line that the old scripts need.
+/// One line for each candidate, and `:0` at the end.
 fn answer_old_script(words: &[String]) {
     let line: Vec<OsString> = std::iter::once("ymlio".into())
         .chain(words.iter().map(OsString::from))
@@ -77,7 +77,7 @@ fn answer_old_script(words: &[String]) {
     let folder = std::env::current_dir().ok();
     let found = complete(&mut command_with_file(), line, last, folder.as_deref()).unwrap_or_default();
     let mut text = String::new();
-    // these scripts can run a name that looks like a command
+    // the old scripts put no quotes around a name, so it could run as a command
     let is_safe = |candidate: &&CompletionCandidate| {
         let value = candidate.get_value().to_string_lossy();
         shell_word(&value) == value
@@ -90,7 +90,6 @@ fn answer_old_script(words: &[String]) {
     let _ = print_bytes(format!("{text}:0\n").as_bytes());
 }
 
-/// Prints the script for a shell.
 pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
     let shells = shells::ALL;
     let Some(found) = shells.completer(shell) else {
@@ -116,28 +115,26 @@ pub(crate) fn path_completer() -> ArgValueCompleter {
 pub(crate) fn document_completer() -> ArgValueCompleter {
     ArgValueCompleter::new(|word: &OsStr| {
         let word = word.to_string_lossy().to_lowercase();
-        let with_file = |tree: &Tree| {
-            let titles = (0..tree.documents().len()).map(|number| (number, tree.document_title(number)));
-            let is_typed = |title: &DocumentTitle| !(title.kind.clone() + &title.name).contains(char::is_control);
-            let titles = titles.filter(move |(_, title)| is_typed(title));
-            let names = titles.map(|(number, title)| {
-                let name = format!("{}/{}", title.kind, title.name);
-                let name = if title.kind.is_empty() || title.name.is_empty() {
-                    (number + 1).to_string()
-                } else {
-                    name
-                };
-                candidate(name, &format!("line {}", title.line))
-            });
-            let fits =
-                |found: &CompletionCandidate| found.get_value().to_string_lossy().to_lowercase().starts_with(&word);
-            names.filter(fits).collect()
-        };
-        on_named_file(with_file).unwrap_or_default()
+        on_named_file(|tree| documents_for(tree, &word)).unwrap_or_default()
     })
 }
 
-/// The keys of the file on the command line, one level at a time.
+fn documents_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
+    let mut found = Vec::new();
+    for number in 0..tree.documents().len() {
+        let title = tree.document_title(number);
+        let name = document_name(&title, number);
+        // nobody can type a control character
+        let has_control = [&title.kind, &title.name]
+            .iter()
+            .any(|text| text.contains(char::is_control));
+        if !has_control && name.to_lowercase().starts_with(word) {
+            found.push(candidate(name, &format!("line {}", title.line)));
+        }
+    }
+    found
+}
+
 fn complete_path(word: &OsStr) -> Vec<CompletionCandidate> {
     on_named_file(|tree| paths_for(tree, &word.to_string_lossy())).unwrap_or_default()
 }
@@ -161,13 +158,13 @@ fn candidate(value: String, help: &str) -> CompletionCandidate {
     CompletionCandidate::new(value).help(Some(visible(help).into_owned().into()))
 }
 
-/// Values below the part of the path that is complete. `ports.0` is easier to type in a shell than `ports[0]`.
+/// The paths that go on from a typed one. `ports.0` is easier to type in a shell than `ports[0]`.
 fn paths_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
     // a shell takes the quotes away, so a key with a dot looks like two
     let typed = typed_form(word).replace('"', "");
     let mut found = fitting(tree, &typed);
     if let [(path, value)] = found.as_slice()
-        && !tree.children(*value).count().eq(&0)
+        && tree.children(*value).next().is_some()
     {
         // only one fits, so go on with what is in it
         let below = children(tree, path);
@@ -184,7 +181,7 @@ fn paths_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
     shown.collect()
 }
 
-/// Goes down as far as the typed text goes, and takes everything there that starts with it.
+/// All paths that start with the typed one, on the level where it ends.
 fn fitting(tree: &Tree, typed: &str) -> Vec<(String, NodeId)> {
     let mut above = String::new();
     loop {
@@ -214,7 +211,6 @@ fn typed_form(path: &str) -> String {
     }
 }
 
-/// Everything directly below a path, in all documents.
 fn children(tree: &Tree, above: &str) -> Vec<(String, NodeId)> {
     let Ok(address) = above.trim_end_matches('.').parse::<Address>() else {
         return Vec::new();

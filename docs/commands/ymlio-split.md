@@ -42,12 +42,12 @@ kubectl get deployments -o yaml | ymlio split - --at items --name '{name}.yml'
 ## Flags
 
 ```text
-  -o, --output <DIR>        The folder for the new files, by itself this one
+  -o, --output <DIR>        The folder for the new files, default: this one
       --only <NAME...>      Take only the parts with these names
       --at <PATH>           Take apart the map or the list at this path,
                             such as services
-      --by <key|document>   What becomes a file, by itself it is documents if
-                            there are several, and keys if there is one
+      --by <key|document>   What becomes a file, default: document if there
+                            are several, key if there is one
       --name <PATTERN>      The names of the files, such as
                             '{namespace}/{kind}-{name}.yml'
       --allow-outside       Let __IMPORT read files outside the folder of FILE

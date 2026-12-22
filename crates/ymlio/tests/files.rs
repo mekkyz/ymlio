@@ -1,227 +1,9 @@
-//! Commands for several files: split, combine, check, diff, lint, and changes in many files.
+//! Commands for several files: split, combine, check, diff and lint.
 
 #[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};
-
-const SHOP: &str = "kind: Deployment\nmetadata: {name: shop}\nspec:\n  replicas: 1 # small\n  containers:\n    - {name: web, image: \"nginx:1.27\"}\n    \
-                    - {name: log, image: fluent}\n";
-const MAIL: &str = "kind: Deployment\nmetadata: {name: mail}\nspec:\n  replicas: 2\n---\nkind: Service\nmetadata: {name: mail}\nspec: {}\n";
-
-fn kubernetes() -> Workplace {
-    Workplace::new(&[
-        ("k8s/shop.yml", SHOP),
-        ("k8s/deep/mail.yaml", MAIL),
-        ("k8s/service.yml", "kind: Service\nspec: {}\n"),
-        ("k8s/README.md", "replicas: 1\n"),
-        ("k8s/.git/x.yml", "kind: Deployment\nspec: {replicas: 7}\n"),
-    ])
-}
-
-#[test]
-fn many_files_are_changed_at_once() {
-    let place = kubernetes();
-    let before = place.all();
-    let list = "k8s/deep/mail.yaml:4  spec.replicas  2 -> 3\nk8s/shop.yml:4        spec.replicas  1 -> 3\n";
-    let change = |word: &'static str| vec!["set", word, "spec.replicas", "3", "--where", "kind=Deployment"];
-    for word in ["k8s", "k8s/", "k8s//**/*.y*ml", "k8s/**/*.y*ml"] {
-        place.run(&[change(word), vec!["--dry-run"]].concat()).expect(
-            0,
-            list,
-            &["2 values in 2 files would change, 1 file has no document with kind=Deployment. Nothing was written."],
-        );
-    }
-    assert_eq!(place.all(), before);
-    place
-        .run(&change("k8s"))
-        .expect(0, "", &[list, "2 values in 2 files changed"]);
-    assert_eq!(place.read("k8s/shop.yml"), SHOP.replace("replicas: 1", "replicas: 3"));
-    assert_eq!(
-        place.read("k8s/deep/mail.yaml"),
-        MAIL.replace("replicas: 2", "replicas: 3")
-    );
-    assert_eq!(place.names(), before.into_keys().collect::<Vec<_>>());
-    place
-        .run(&change("k8s"))
-        .expect(0, "", &["0 values in 0 files changed, 2 are so already"]);
-}
-
-/// A folder and a pattern can be written in several ways, and the files below it have to be found again for writing.
-#[test]
-fn many_files_are_written_however_the_folder_is_spelled() {
-    let words = [
-        "k8s/",
-        "./k8s",
-        "k8s//*.yml",
-        "./k8s/./*.yml",
-        "k8s/../k8s/*.yml",
-        "*/*.yml",
-        ".",
-    ];
-    let for_windows: &[&str] = if cfg!(windows) {
-        &["k8s\\", ".\\k8s", "k8s\\*.yml"]
-    } else {
-        &[]
-    };
-    for word in words.iter().chain(for_windows) {
-        let place = kubernetes();
-        let result = place.run(&["set", word, "spec.replicas", "5", "--where", "metadata.name=shop"]);
-        result.expect(0, "", &["1 value in 1 file changed"]);
-        assert_eq!(
-            place.read("k8s/shop.yml"),
-            SHOP.replace("replicas: 1", "replicas: 5"),
-            "{word}"
-        );
-    }
-}
-
-#[test]
-fn items_are_found_by_their_name_in_many_files() {
-    let place = kubernetes();
-    let image = "spec.containers[name=web].image";
-    place.run(&["set", "k8s/*.yml", image, "nginx:1.29"]).expect(
-        0,
-        "",
-        &[
-            "k8s/shop.yml:6  spec.containers[0].image  \"nginx:1.27\" -> \"nginx:1.29\"",
-            "1 file has no such value",
-        ],
-    );
-    assert_eq!(place.read("k8s/shop.yml"), SHOP.replace("1.27", "1.29"));
-    place
-        .run(&["set", "k8s/*.yml", "spec.containers[+]", "{name: new}"])
-        .expect(0, "", &["spec.containers[2]  new: {name: new}"]);
-    assert!(
-        place
-            .read("k8s/shop.yml")
-            .ends_with("image: fluent}\n    - {name: new}\n")
-    );
-    place
-        .run(&["delete", "k8s", "spec.containers[name=log]"])
-        .expect(0, "", &["removed: {name: log, image: fluent}"]);
-    assert!(!place.read("k8s/shop.yml").contains("log"));
-}
-
-#[test]
-fn one_wrong_file_stops_all_changes() {
-    let place = kubernetes();
-    place.write("k8s/broken.yml", "a: b: c\n");
-    place.write(
-        "k8s/anchor.yml",
-        "kind: Deployment\nspec: {replicas: &r 1, other: *r}\n",
-    );
-    let before = place.all();
-    place
-        .run(&["set", "k8s", "spec.replicas", "3", "--where", "kind=Deployment"])
-        .expect(2, "", &["nothing was written, because of 1 file", "k8s/broken.yml:1: "]);
-    place
-        .run(&[
-            "delete",
-            "k8s/[a-d]*.yml",
-            "spec.replicas",
-            "--where",
-            "kind=Deployment",
-        ])
-        .expect(
-            2,
-            "",
-            &[
-                "nothing was written, because of 2 files",
-                "k8s/anchor.yml",
-                "k8s/broken.yml",
-            ],
-        );
-    assert_eq!(place.all(), before);
-}
-
-#[test]
-fn a_change_of_many_files_is_never_a_guess() {
-    let place = kubernetes();
-    place.write(
-        "k8s/chart.yaml",
-        "{{ if .x }}\nkind: Deployment\nspec: {replicas: 1}\n{{ end }}\n",
-    );
-    place.write("other/none.yml", "kind: Deployment\nspec: {}\n");
-    let before = place.all();
-    for (arguments, messages) in [
-        (
-            vec!["set", "k8s", "kind", "Pod"],
-            vec![
-                "k8s/deep/mail.yaml: 2 documents have kind",
-                "--where",
-                "--all-documents",
-            ],
-        ),
-        (
-            vec!["set", "k8s", "nothing.here", "1"],
-            vec!["none of the 4 files has nothing.here"],
-        ),
-        (
-            vec!["set", "k8s", "spec.replicas", "1", "--where", "kind=Pod"],
-            vec!["none of the 4 files has a document with kind=Pod"],
-        ),
-        (
-            vec!["set", "k8s", "spec.replica", "1", "--where", "kind=Deployment"],
-            vec![
-                "no document with kind=Deployment has spec.replica",
-                "did you mean ymlio set k8s spec.replicas 1 --where kind=Deployment",
-            ],
-        ),
-        (
-            vec!["set", "other", "spec.replicas", "1", "--where", "kind=Deployment"],
-            vec!["ymlio set other spec.replicas 1 --where kind=Deployment --create adds it"],
-        ),
-        (
-            vec!["set", "k8s/*.yml", "spec", "x"],
-            vec![
-                "k8s/shop.yml: spec is a map with 2 keys, and x would replace all of it",
-                "nothing was written",
-            ],
-        ),
-        (
-            vec!["set", "k8s/*.yml:3", "x"],
-            vec!["a line leads to a value of one file only"],
-        ),
-        (
-            vec!["set", "k8s/*.x", "a", "1"],
-            vec!["no file fits the pattern k8s/*.x"],
-        ),
-        (
-            vec!["set", "k8s", "kind", "Pod", "--document", "1"],
-            vec!["use --where for several"],
-        ),
-        (
-            vec!["set", "k8s/service.yml", "k8s/shop.yml", "spec.replicas", "3"],
-            vec![
-                "k8s/shop.yml is a file and not a path",
-                "put a pattern for several files in quotes",
-            ],
-        ),
-    ] {
-        place.run(&arguments).expect(2, "", &messages);
-    }
-    assert_eq!(place.all(), before);
-    place
-        .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])
-        .expect(
-            0,
-            "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
-            &["k8s/chart.yaml is a template and left out"],
-        );
-    place
-        .run(&[
-            "set",
-            "other",
-            "spec.replicas",
-            "5",
-            "--where",
-            "kind=Deployment",
-            "--create",
-        ])
-        .expect(0, "", &["other/none.yml:3  spec.replicas  new: 5"]);
-    assert_eq!(place.read("other/none.yml"), "kind: Deployment\nspec:\n  replicas: 5\n");
-}
 
 #[test]
 fn the_circle_of_split_change_and_combine() {
@@ -249,9 +31,8 @@ fn the_circle_of_split_change_and_combine() {
         "services/web.yml: ~ image: nginx:1.25 -> nginx:1.29\n",
         &["1 of 2 parts is missing or different"],
     );
-    place.run(&[&combine[..], &["-n"]].concat()).expect(
+    place.run(&[&combine[..], &["-n"]].concat()).says(
         0,
-        &place.run(&[&combine[..], &["-n"]].concat()).output,
         &[
             "replaced: services.web (line 4) with services/web.yml",
             "nothing was written",
@@ -289,7 +70,7 @@ fn check_says_how_to_go_on() {
     place.write("parts/web.yml", "{a: 2}\n");
     let said = [
         "tip: ymlio combine parts --into compose.yml --at services puts the parts into compose.yml",
-        "tip: ymlio split compose.yml -o parts --force --at services writes the parts anew",
+        "tip: ymlio split compose.yml -o parts --force --at services writes the parts again",
     ];
     place
         .run(&["check", "compose.yml", "parts", "--at", "services"])
@@ -302,7 +83,7 @@ fn check_says_how_to_go_on() {
         .expect(0, "", &["compose.yml fits, 2 parts checked"]);
 }
 
-/// Only Linux has two files whose names differ in capital letters.
+/// Windows and macOS take both names for one file.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_part_with_another_capital_letter_is_never_ignored() {
@@ -366,6 +147,8 @@ fn a_link_that_leads_away_is_named() {
         )),
         "{said}"
     );
+    let link = std::fs::symlink_metadata(place.path("project/b.yml")).unwrap();
+    assert!(link.is_symlink() && place.read("out/b.yml") == "p: 2\n");
     assert!(!run(&["set", "inside/c.yml", "p", "2"]).contains("leads through a link"));
 }
 
@@ -435,7 +218,7 @@ fn combine_with_one_input_says_how_to_name_the_output() {
     assert_eq!(place.names(), ["k8s/", "k8s/a.yml"]);
 }
 
-/// Files that version 0.1 wrote have such keys.
+/// Version 0.1 wrote such keys.
 #[test]
 fn the_key_of_a_text_is_the_name_of_its_file() {
     let all = "Dockerfile:\n  __RAW: |\n    FROM alpine\nMakefile: {__IMPORT: base.mk}\napp.yml:\n  a: 1\n";
@@ -577,7 +360,7 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
         ("chart.yaml", "{{ if x }}\na: 1\n{{ end }}\n"),
     ]);
     let finding = place.run(&["lint", "conf"]);
-    finding.expect(1, &finding.output, &["1 finding in 1 of 2 files"]);
+    finding.says(1, &["1 finding in 1 of 2 files"]);
     assert!(finding.output.starts_with("conf/traps.yml:1:4: ") && finding.output.ends_with(" (boolean-word)\n"));
     place.run(&["lint", "conf/*.yml", "conf", "nothing.yml"]).expect(
         2,
@@ -600,12 +383,13 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
         "",
         &["--format is text, json, github or sarif, not \"xml\""],
     );
-    assert!(
-        place
-            .run(&["lint", "conf", "--format", "sarif"])
-            .output
-            .contains("\"version\": \"2.1.0\"")
-    );
+    let sarif = place.run(&["lint", "conf", "--format", "sarif"]).output;
+    let schema = "\"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\"";
+    assert!(sarif.contains(schema), "{sarif}");
+    place.write("typo.yml", "a: no # ymlio: ignore boolen-word\n");
+    place
+        .run(&["lint", "typo.yml"])
+        .expect(2, "", &["typo.yml: line 1: there is no rule \"boolen-word\""]);
 }
 
 /// The finding names the cause already, and a text that was never YAML needs no advice about colons.
@@ -634,9 +418,8 @@ fn lint_says_each_cause_once() {
     // the finding names another line, so here the cause is new
     let dash = place.run(&["lint", "dash.yml"]);
     assert!(dash.output.starts_with("dash.yml:3:"), "{}", dash.output);
-    dash.expect(
+    dash.says(
         1,
-        &dash.output,
         &["dash.yml:2: a space is missing after the dash of \"-name: web\"\n  possible repair: "],
     );
     assert!(!dash.messages.contains("Reading stopped"), "{}", dash.messages);
@@ -646,7 +429,7 @@ fn lint_says_each_cause_once() {
     }
 }
 
-/// Git calls the program with seven words, and a difference must not stop it.
+/// Git calls the program with seven words, and stops if the exit code is not 0.
 #[cfg(unix)]
 #[test]
 fn git_shows_differences_in_meaning() {
@@ -693,219 +476,6 @@ fn git_shows_differences_in_meaning() {
 
 #[cfg(unix)]
 #[test]
-fn a_stopped_split_changes_nothing() {
-    use std::process::Stdio;
-    for count in [4000, 16000, 64000] {
-        let text: String = (0..count).map(|number| format!("key{number}: {number}\n")).collect();
-        let place = Workplace::new(&[("all.yml", &text)]);
-        let mut command = place.command(&["split", "all.yml", "-o", "out"]);
-        let child = command.stderr(Stdio::piped()).spawn().unwrap();
-        while !place.path("out").exists() {
-            std::thread::yield_now();
-        }
-        let stopped = std::process::Command::new("kill")
-            .args(["-INT", &child.id().to_string()])
-            .status()
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        if output.status.success() || !stopped.success() {
-            continue;
-        }
-        let messages = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            output.status.code() == Some(2) && messages.contains("stopped, nothing was changed"),
-            "{messages}"
-        );
-        assert_eq!(place.names(), ["all.yml"]);
-        return;
-    }
-    panic!("the program was always faster than the signal");
-}
-
-/// Kills a run in the middle of writing. The files hold `a: 1`, and the killed run wanted 777 there.
-#[cfg(test)]
-#[cfg(unix)]
-fn killed_in_the_middle(start: &[&str]) -> Workplace {
-    use std::process::Stdio;
-    for count in [300, 1200, 4800] {
-        let place = Workplace::new(&[]);
-        let name = |number| format!("v/{}f{number:04}.yml", if number % 2 == 1 { "sub/" } else { "" });
-        for number in 0..count {
-            place.write(&name(number), "a: 1 # keep\nb: 2\n");
-        }
-        let first = place.path(&name(0));
-        let mut command = place.command(start);
-        let mut child = command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        while std::fs::read_to_string(&first).unwrap().starts_with("a: 1") && child.try_wait().unwrap().is_none() {
-            std::thread::yield_now();
-        }
-        child.kill().unwrap();
-        child.wait().unwrap();
-        let is_left = place.path("v/.ymlio-unfinished").exists();
-        if is_left && place.all().values().any(|text| text.starts_with("a: 1")) {
-            return place;
-        }
-    }
-    panic!("the program was always faster than the kill");
-}
-
-#[cfg(unix)]
-#[test]
-fn the_same_command_after_a_kill_changes_all_files() {
-    let set = ["set", "v/**/*.yml", "a", "777"];
-    let place = killed_in_the_middle(&set);
-    let ran = place.run(&set);
-    ran.expect(0, "", &["its changes are taken back: v/f0000.yml", " values in "]);
-    assert!(!ran.messages.contains("are so already"), "{}", ran.messages);
-    let all = place.all();
-    let texts: Vec<_> = all.iter().filter(|(name, _)| !name.ends_with('/')).collect();
-    assert!(
-        texts.len() >= 300 && texts.iter().all(|(_, text)| *text == "a: 777 # keep\nb: 2\n"),
-        "{texts:?}"
-    );
-
-    let place = killed_in_the_middle(&set);
-    place.run(&["set", "v/f0000.yml", "a", "777"]).expect(
-        0,
-        "",
-        &["its changes are taken back", "changed v/f0000.yml"],
-    );
-    assert!(!place.path("v/.ymlio-unfinished").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn whoever_reads_after_a_kill_hears_of_it_once() {
-    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
-    let before = place.all();
-    let note = "note: a run of ymlio was stopped in the middle of writing into v, so some files there are new";
-    for arguments in [
-        vec!["get", "v/f0000.yml", "a"],
-        vec!["lint", "v"],
-        vec!["diff", "v/f0000.yml", "v/sub/f0001.yml"],
-        vec!["paths", "v/sub/f0001.yml"],
-        vec!["set", "v/*.yml", "b", "3", "--dry-run"],
-    ] {
-        let ran = place.run(&arguments);
-        assert_eq!(ran.messages.matches(note).count(), 1, "{arguments:?}: {}", ran.messages);
-    }
-    assert_eq!(place.all(), before);
-    // the notes are one folder higher here
-    place.run(&["set", "v/sub/f0001.yml", "b", "3"]).expect(
-        0,
-        "",
-        &["its changes are taken back", "changed v/sub/f0001.yml"],
-    );
-    assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
-}
-
-/// They promise that nothing is written.
-#[cfg(unix)]
-#[test]
-fn check_and_a_trial_never_repair_a_folder() {
-    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
-    place.write("all.yml", "f0000.yml:\n  a: 1 # keep\n  b: 2\n");
-    let before = place.all();
-    let note = "a run of ymlio was stopped in the middle of writing into v, so some files there are new";
-    for arguments in [
-        vec!["check", "all.yml", "v"],
-        vec!["combine", "v", "-o", "new.yml", "--dry-run"],
-        vec!["combine", "v", "--into", "all.yml", "--dry-run"],
-    ] {
-        let ran = place.run(&arguments);
-        assert_eq!(ran.messages.matches(note).count(), 1, "{arguments:?}: {}", ran.messages);
-        assert_eq!(place.all(), before, "{arguments:?}");
-    }
-    place
-        .run(&["combine", "v", "--into", "all.yml"])
-        .expect(0, "", &["its changes are taken back"]);
-    assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
-    assert!(place.read("all.yml").starts_with("f0000.yml:\n  a: 1 # keep\n  b: 2\n"));
-}
-
-/// A repository can hold the notes of a stopped run too.
-#[test]
-fn notes_that_come_with_a_repository_change_nothing() {
-    let header = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this \
-                  folder repairs it.\nymlio run 1\nstate back   \nrun 0123456789abcdef\n";
-    // the length and the FNV-1a of "x\n"
-    let notes = format!("{header}file\t0\t-\t2:08f0de07b58d2b17\t.env\nproof 0123456789abcdef\n");
-    let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "x\n"), (".ymlio-unfinished", &notes)]);
-    let before = place.all();
-    for arguments in [
-        vec!["set", "a.yml", "a", "2"],
-        vec!["split", "a.yml", "--name", "{key}.txt.yml"],
-    ] {
-        place.run(&arguments).expect(
-            2,
-            "",
-            &["you did not write it on this computer", "remove it and all files"],
-        );
-        assert_eq!(place.all(), before);
-    }
-    place.run(&["get", "a.yml", "a"]).expect(0, "1\n", &[]);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_wrong_file_among_many_is_never_called_empty() {
-    let twice = "kind: D\nspec:\n  replicas: 1\nspec:\n  replicas: 2\n";
-    let place = Workplace::new(&[("k/a.yml", "kind: D\nspec:\n  replicas: 1\n"), ("k/b.yml", twice)]);
-    let before = place.all();
-    let said = [
-        "nothing was written, because of 1 file",
-        "error: k/b.yml: the key spec is there twice, on line 2 and on line 4",
-    ];
-    place
-        .run(&["set", "k/*.yml", "spec.replicas", "3"])
-        .expect(2, "", &said);
-    place.run(&["delete", "k", "spec.replicas"]).expect(2, "", &said);
-    place.write("k/b.yml", &twice.replacen("spec", "kind", 1));
-    place
-        .run(&["set", "k", "spec.replicas", "3", "--where", "kind=D"])
-        .expect(
-            2,
-            "",
-            &["error: k/b.yml: the key kind is there twice, on line 1 and on line 2"],
-        );
-    place.write("k/b.yml", twice);
-    assert_eq!(place.all(), before);
-    let items = "l: [{n: w, v: 1}]\n---\nl: [{n: w, v: 1}, {n: w, v: 2}]\n";
-    place.write("k/c.yml", items);
-    place
-        .run(&["set", "k/c.yml", "l[n=w].v", "3", "--all-documents"])
-        .expect(2, "", &["2 items have this n"]);
-}
-
-/// Whoever reads a folder first takes back what a killed run has left there.
-#[cfg(unix)]
-#[test]
-fn a_killed_split_is_repaired_before_the_parts_are_read() {
-    use std::process::Stdio;
-    for count in [2000, 8000, 32000, 64000] {
-        let text: String = (0..count).map(|number| format!("key{number}: {number}\n")).collect();
-        let place = Workplace::new(&[("all.yml", &text), ("out/mine.txt", "x\n")]);
-        let mut command = place.command(&["split", "all.yml", "-o", "out"]);
-        let mut child = command.stderr(Stdio::null()).spawn().unwrap();
-        // the first part is there, and many others are not
-        while !place.path("out/key0.yml").exists() && child.try_wait().unwrap().is_none() {
-            std::thread::yield_now();
-        }
-        child.kill().unwrap();
-        child.wait().unwrap();
-        if !place.path("out/.ymlio-unfinished").exists() {
-            continue;
-        }
-        let ran = place.run(&["combine", "out", "--stdout"]);
-        ran.expect(0, "mine.txt:\n  __RAW: |\n    x\n", &["a run of ymlio was stopped"]);
-        assert_eq!(place.names(), ["all.yml", "out/", "out/mine.txt"]);
-        return;
-    }
-    panic!("the program was always faster than the kill");
-}
-
-#[cfg(unix)]
-#[test]
 fn a_pipe_in_place_of_a_part_does_not_block() {
     let place = Workplace::new(&[("all.yml", "a: 1\nb: 2\n"), ("parts/b.yml", "2\n")]);
     let made = std::process::Command::new("mkfifo")
@@ -916,4 +486,77 @@ fn a_pipe_in_place_of_a_part_does_not_block() {
     place
         .run(&["check", "all.yml", "parts"])
         .expect(2, "", &["parts/a.yml cannot be read: this is no normal file"]);
+}
+
+#[test]
+fn parts_of_an_api_go_there_and_back() {
+    let api = "openapi: 3.0.0\npaths:\n  /pets:\n    get: {x: 1}\n  /pets/{id}: # one\n    get: {x: 2}\n";
+    let place = Workplace::new(&[("api.yml", api), ("two.yml", "a: 1\na.yml: 2\n")]);
+    place
+        .run(&["split", "api.yml", "--at", "paths", "-o", "api"])
+        .expect(0, "", &[]);
+    place.write(
+        "api/pets/{id}.yml",
+        &place.read("api/pets/{id}.yml").replace("x: 2", "x: 3"),
+    );
+    place
+        .run(&["combine", "api", "--into", "api.yml", "--at", "paths"])
+        .expect(0, "", &["paths./pets/{id} (line 6)"]);
+    assert_eq!(place.read("api.yml"), api.replace("x: 2", "x: 3"));
+    place
+        .run(&["split", "two.yml", "-o", "two"])
+        .expect(2, "", &["line 1 and line 2 give the same file a.yml"]);
+}
+
+#[test]
+fn a_new_part_is_found_by_check_and_added() {
+    let place = Workplace::new(&[("compose.yml", "services:\n  web: {a: 1}\nname: x\n")]);
+    place
+        .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
+        .expect(0, "", &[]);
+    place.write("services/db.yml", "image: postgres # new\n");
+    place
+        .run(&["check", "compose.yml", "services", "--at", "services"])
+        .expect(1, "services/db.yml: the file has no entry in compose.yml\n", &[]);
+    let combine = ["combine", "services", "--into", "compose.yml", "--at", "services"];
+    let trial = place.run(&[&combine[..], &["--dry-run"]].concat());
+    assert!(
+        trial.output.contains("+  db:\n+    image: postgres # new\n"),
+        "{}",
+        trial.output
+    );
+    place.run(&combine).expect(0, "", &["services/db.yml"]);
+    assert_eq!(
+        place.read("compose.yml"),
+        "services:\n  web: {a: 1}\n  db:\n    image: postgres # new\nname: x\n"
+    );
+    place
+        .run(&["check", "compose.yml", "services", "--at", "services"])
+        .expect(0, "", &[]);
+    place
+        .run(&["combine", "services", "-o", "short.yml", "--short-keys"])
+        .expect(0, "", &[]);
+    assert!(place.read("short.yml").contains("\nweb: ") || place.read("short.yml").starts_with("db:"));
+}
+
+#[test]
+fn marks_with_a_comment_and_lists_of_objects_are_split() {
+    let list = "kind: List\nitems:\n- kind: Pod\n  metadata: {name: a}\n- kind: Service\n  metadata: {name: b}\n";
+    let place = Workplace::new(&[
+        ("marks.yml", "--- # first\na: 1\n--- # second\nb: 1\n"),
+        ("list.yml", list),
+    ]);
+    place.run(&["split", "marks.yml", "-o", "marks"]).expect(0, "", &[]);
+    assert_eq!(place.read("marks/document-2.yml"), "# second\nb: 1\n");
+    place
+        .run(&["combine", "marks", "--into", "marks.yml"])
+        .expect(0, "", &["stays as it is"]);
+    let names = ["--at", "items", "--name", "{kind}-{name}.yml"];
+    place
+        .run(&[&["split", "list.yml", "-o", "list"], &names[..]].concat())
+        .expect(0, "", &["created list/pod-a.yml\ncreated list/service-b.yml"]);
+    place
+        .run(&[&["combine", "list", "--into", "list.yml"], &names[..]].concat())
+        .expect(0, "", &["stays as it is"]);
+    assert_eq!(place.read("list.yml"), list);
 }

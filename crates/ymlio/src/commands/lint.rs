@@ -1,4 +1,4 @@
-//! `ymlio lint`: values that programs read in another way than people.
+//! `ymlio lint`: values that programs read differently than people.
 
 use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
@@ -15,8 +15,8 @@ use ymlio_core::{Problem, parse};
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
     group: Some(Group::Find),
-    line: "values that programs read in another way than people",
-    summary: "Find values that programs read in another way than people",
+    line: "values that programs read differently than people",
+    summary: "Find values that programs read differently than people",
     text: "
 Finds traps: words such as no and on without quotes, versions such as 1.10 that
 become 1.1, numbers with a zero at the start, times that become numbers, keys
@@ -29,12 +29,11 @@ code is 1 if there is a finding.
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) are no YAML before the template has run, so they are
-named and not checked.
+Templates (Helm, Jinja) only become YAML when they run, so they are named and not
+checked.
 
 If a file cannot be read, a possible repair is shown, as in every other command.
-It is never written by itself: in real questions from the web it was at the right
-place in about 8 of 10 cases, and exactly what was meant in about 6 of 10.",
+It is a guess, so it is never written.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -79,22 +78,8 @@ fn run(call: &Call) -> Result<Answer> {
     if words.is_empty() {
         return Err(Failure::wrong_use("FILE is missing").tip("'ymlio lint .' checks everything in this folder"));
     }
-    let format = match call.value("format") {
-        Some(name) => Format::ALL
-            .into_iter()
-            .find(|format| format.name() == name)
-            .ok_or_else(|| {
-                let message = format!("--format is text, json, github or sarif, not \"{name}\"");
-                call.unknown_word(message, &name, &Format::ALL.map(Format::name))
-            })?,
-        None => Format::default(),
-    };
-    let wrong_rule = |problem: Problem| Failure::wrong_use(format!("--ignore: {}", problem.message)).tip(problem.hint);
-    let ignored = call.values("ignore");
-    let ignored: Vec<Rule> = ignored
-        .iter()
-        .map(|name| name.trim().parse().map_err(wrong_rule))
-        .collect::<Result<_>>()?;
+    let format = format(call)?;
+    let ignored = ignored(call)?;
     let mut failures = Vec::new();
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
@@ -159,12 +144,29 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(say_summary(&checked, names.len() - templates.len()))
 }
 
+fn format(call: &Call) -> Result<Format> {
+    let Some(name) = call.value("format") else {
+        return Ok(Format::default());
+    };
+    let mut formats = Format::ALL.into_iter();
+    formats.find(|format| format.name() == name).ok_or_else(|| {
+        let message = format!("--format is text, json, github or sarif, not \"{name}\"");
+        call.unknown_word(message, &name, &Format::ALL.map(Format::name))
+    })
+}
+
+fn ignored(call: &Call) -> Result<Vec<Rule>> {
+    let wrong = |problem: Problem| Failure::wrong_use(format!("--ignore: {}", problem.message)).tip(problem.hint);
+    let names = call.values("ignore");
+    names.iter().map(|name| name.trim().parse().map_err(wrong)).collect()
+}
+
 fn say_templates(templates: &[(String, usize)]) {
     const MOST_SHOWN: usize = 3;
     if templates.len() <= MOST_SHOWN {
         for (name, line) in templates {
             say_note(format!(
-                "{name}: template, not checked (line {line} is no YAML before the template has run)"
+                "{name}: template, not checked (line {line} only becomes YAML when the template runs)"
             ));
         }
         return;
@@ -177,11 +179,10 @@ fn say_templates(templates: &[(String, usize)]) {
     ));
 }
 
-/// So many broken files are explained, because each one takes a moment.
+/// Looking for a repair takes a moment for each file.
 const MOST_EXPLAINED: usize = 10;
 
-/// What an explanation says more than the findings in these lines: the cause only if it stands in another line, and the
-/// possible repair. `None` if the findings say everything.
+/// The part of an explanation that the findings in these lines do not say. `None` if there is nothing more.
 fn beside_findings(mut broken: Broken, lines: &[usize]) -> Option<Broken> {
     broken.rows.retain(|row| !matches!(row, Row::Tip(_) | Row::Stop(_)));
     if lines.contains(&broken.line) {
@@ -194,7 +195,6 @@ fn beside_findings(mut broken: Broken, lines: &[usize]) -> Option<Broken> {
     Some(broken)
 }
 
-/// The cause and a possible repair of each broken file, for people.
 fn say_explanations(broken: Vec<Option<Broken>>) {
     let hidden = broken.len().saturating_sub(MOST_EXPLAINED);
     for broken in broken.into_iter().flatten() {
@@ -215,7 +215,7 @@ fn say_explanations(broken: Vec<Option<Broken>>) {
     }
 }
 
-/// Every file only once, sorted by name. What cannot be found is an error at the end, so that the rest is checked.
+/// Every file once, sorted by name. A word without a file is a failure, but the other files are still checked.
 fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
     let mut names = Vec::new();
     for word in words {
@@ -252,7 +252,7 @@ fn say_summary(checked: &[Checked], count: usize) -> Answer {
     Answer::Different
 }
 
-/// The findings with the lines they are about, for a person at a terminal.
+/// The findings with their lines, for a person at a terminal.
 fn with_excerpts(name: &str, findings: &[Finding], text: &str) -> String {
     const LONGEST: usize = 100;
     let ink = Ink::for_data();

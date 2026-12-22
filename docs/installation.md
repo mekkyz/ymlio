@@ -1,44 +1,44 @@
 # Installation
 
-Version 1.0 is not released yet, and these ways only work after that. The shortest way for each system is in the
+Version 1.0 is not released yet. These ways work after the release. The commands for each system are in the
 [README](../README.md#install).
 
-| System | Processors | Needs |
-|---|---|---|
-| Linux | x86_64, aarch64 | nothing, the program is static |
-| macOS | x86_64, aarch64 | macOS 11 or newer |
-| Windows | x86_64, aarch64 | Windows 10 or newer |
-
-It is one program without other files. `ymlio log` and the older values in the view need `git`.
+ymlio is a single program without other files. It runs on x86_64 and aarch64, on Linux, macOS 11 or newer and Windows 10 or newer.
+`ymlio log` and the older values in the view need `git`.
 
 ## The script
 
-`install.sh` loads the newest release, compares its checksum and puts the program into `~/.local/bin`, without `sudo`. It can be
-read in two minutes: [install.sh](../install.sh). To choose a version or another folder:
+[install.sh](../install.sh) downloads the newest release, compares its checksum and puts the program into `~/.local/bin`, without
+`sudo`. To choose a version or another folder:
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
 curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
 ```
 
-Run it again for a newer version. To remove ymlio, delete the program.
+Run it again to update. To remove ymlio, delete the program.
 
 ## macOS
 
-The programs are not checked by Apple (not notarised), because that needs a paid account. A file that a browser loaded is
-probably blocked at the first start. The script, Homebrew, pip and npm do not have this problem, so use one of them.
+The programs are not notarised by Apple, so macOS probably blocks one that you downloaded with a browser. The script does not
+have this problem.
 
 ## Windows
 
-`winget install mekkyz.ymlio` works from the day on which Microsoft has accepted the new package. Scoop, npm, pip and the
-`.zip` file of the release work at once.
+Unpack the `.zip` file of the release and put `ymlio.exe` into a folder of your `PATH`.
 
 ## Debian and Ubuntu
 
-The file `mekkyz.sources` holds the address and the key of the source. One source serves all versions from Debian 12 and
-Ubuntu 22.04 on. The `.deb` file of a release works without the source too, but then there are no updates.
+<!-- not run: changes the system -->
+```sh
+sudo apt install ./ymlio_1.0.0_amd64.deb
+```
+
+It works from Debian 12 and Ubuntu 22.04 on, and does not update itself.
 
 ## Fedora, openSUSE and Alpine
+
+The files are not signed, so [check the download](#check-a-download) first.
 
 <!-- not run: changes the system -->
 ```sh
@@ -47,21 +47,14 @@ sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.0-1.x86_64.rpm
 sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 ```
 
-These files are not signed, so [check the download](check-a-download.md) first.
-
-## npm and pip
-
-Both packages hold the same program as the release and load nothing during the installation. With npm every start goes through
-Node.js, which costs about 40 milliseconds.
-
 ## Cargo
 
-`cargo binstall ymlio` takes the finished program. `cargo install ymlio` compiles it, with Rust 1.95 or newer.
+`cargo install` compiles the program, with Rust 1.95 or newer.
 
-## The tab key
+## Tab completion
 
-The `.deb`, `.rpm`, `.apk` and Homebrew packages bring the completion and the manual pages along. For the other ways, add one
-line to the settings of your shell:
+The `.deb`, `.rpm` and `.apk` packages set it up, together with the manual pages. Otherwise add a line to the settings of your
+shell:
 
 | Shell | Line |
 |---|---|
@@ -70,4 +63,26 @@ line to the settings of your shell:
 | fish, in `~/.config/fish/config.fish` | `ymlio completion fish \| source` |
 | PowerShell, in `$PROFILE` | `ymlio completion powershell \| Out-String \| Invoke-Expression` |
 
-It completes commands, flags, files, and the keys of the file: `ymlio get compose.yml services.` and the tab key show the services.
+It also completes the keys of a file: press tab after `ymlio get compose.yml services.` to see the services.
+
+## Check a download
+
+`install.sh` compares the checksum for you. For a file that you downloaded yourself, put `checksums.txt` of the
+release next to it:
+
+<!-- not run: needs the files of a release -->
+```sh
+sha256sum --check --ignore-missing checksums.txt
+```
+
+On macOS use `shasum -a 256` with the same options. On Windows, `Get-FileHash FILE` prints the checksum.
+
+Each file is signed on GitHub while it is built. [gh](https://cli.github.com) tells you which workflow built it and from which commit:
+
+<!-- not run: needs a release -->
+```sh
+gh attestation verify ymlio-1.0.0-linux-x86_64.tar.gz --repo mekkyz/ymlio
+```
+
+Two builds of one commit give the same bytes, so you can also build a file yourself and compare. The list of all crates is in the
+`.sbom.json` file next to each archive and in the program itself: `cargo audit bin ymlio` looks for known vulnerabilities.

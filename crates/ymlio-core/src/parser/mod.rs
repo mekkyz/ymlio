@@ -1,4 +1,4 @@
-//! The parser. It keeps its own stack, so deep nesting cannot overflow.
+//! The parser. It has its own stack, so deep nesting cannot overflow.
 
 mod block;
 mod branches;
@@ -16,10 +16,10 @@ use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, TagPrefix, Token, 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// When `{{ }}`, `{% %}` and `{# #}` are read as actions of a template.
+/// When `{{ }}`, `{% %}` and `{# #}` are read as template actions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Templates {
-    /// Only if the text has such marks and is no valid YAML without them.
+    /// Only if the text has them and is not valid YAML otherwise.
     #[default]
     IfNeeded,
     /// Always.
@@ -28,14 +28,14 @@ pub enum Templates {
     Never,
 }
 
-/// How a text is read.
+/// Options for [`parse_with`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Options {
-    /// Refuse what YAML 1.2.2 forbids although common programs read it.
+    /// Refuse what YAML 1.2.2 forbids even if common programs read it.
     pub is_strict: bool,
-    /// When actions of a template are known.
+    /// When to read template actions.
     pub templates: Templates,
-    /// Stop after so many mistakes.
+    /// Stop after this many mistakes.
     pub most_problems: usize,
 }
 
@@ -49,21 +49,12 @@ impl Default for Options {
     }
 }
 
-/// Reads a text. It always returns a tree, the mistakes are in [`Tree::problems`].
-///
-/// ```
-/// let tree = ymlio_core::parse("ports:\n  - 80 # web\n").valid()?;
-/// let root = tree.documents()[0].root.unwrap();
-/// let (key, ports) = tree.entries(root).next().unwrap();
-/// assert_eq!(tree.value(key), "ports");
-/// assert_eq!(tree.raw(tree.node(ports).span), "- 80");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Parses a text. Always returns a tree, mistakes are in [`Tree::problems`].
 pub fn parse(text: &str) -> Tree<'_> {
     parse_with(text, Options::default())
 }
 
-/// Reads a text with options.
+/// Parses a text with options.
 pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
     if options.templates == Templates::Always {
         return parse_template(text, options);
@@ -73,7 +64,7 @@ pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
         return plain;
     }
     let template = parse_template(text, options);
-    // the same mistake has nothing to do with the actions
+    // the same mistake again, so the actions are not the cause
     if template.problems.first() == plain.problems.first() {
         plain
     } else {
@@ -90,13 +81,11 @@ fn parse_template(text: &str, options: Options) -> Tree<'_> {
     if other.problems.is_empty() { other } else { tree }
 }
 
-/// How the actions of a template are read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reading {
-    /// As normal text.
     Plain,
     Template,
-    /// Everything between `{{ define }}` and its `{{ end }}` is one action, because it is written somewhere else.
+    /// `{{ define }}` to `{{ end }}` is a single action, because its content is rendered elsewhere.
     WithoutDefinitions,
 }
 
@@ -104,7 +93,7 @@ const MOST_REMARKS: usize = 100;
 
 type Parsed<Value = ()> = Result<Value, Box<Fault>>;
 
-/// A problem whose line is not worked out yet.
+/// A problem before its line has been computed.
 #[derive(Debug)]
 struct Finding {
     at: usize,
@@ -127,14 +116,14 @@ impl Finding {
 #[derive(Debug)]
 struct Fault {
     finding: Finding,
-    /// Where an open bracket started, to go on reading after its line.
+    /// Where an open bracket started, to continue after its line.
     restart: Option<Restart>,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Restart {
     at: usize,
-    /// Number of tokens before it.
+    /// The number of tokens before it.
     tokens: usize,
 }
 
@@ -162,22 +151,22 @@ impl Properties {
     }
 }
 
-/// A place where a node of a block is expected.
+/// A position where a block node is expected.
 #[derive(Clone, Copy, Debug)]
 struct Expected {
-    /// Column of the map or list around, -1 for the document.
+    /// The column of the parent, -1 for the document.
     column: i64,
     /// A map or a list may start on this line.
     may_open: bool,
-    /// Nothing but blanks is before it on its line.
+    /// Only blanks come before it on its line.
     is_fresh: bool,
-    /// The value of a map: a list may start in the same column.
+    /// A list may start in the column of its key.
     may_be_list_below_key: bool,
-    /// The key of an open map.
+    /// A key of an open map is expected.
     is_key: bool,
 }
 
-/// Where a node goes when it is complete.
+/// What happens to a node once it is complete.
 #[derive(Clone, Copy, Debug)]
 struct Slot {
     expected: Expected,
@@ -194,7 +183,7 @@ enum Around {
     BlockMap,
     FlowList,
     FlowMap,
-    /// A pair in a list without braces.
+    /// A pair without braces in a list.
     FlowPair,
 }
 
@@ -208,21 +197,20 @@ impl Around {
 enum Next {
     /// A key, an item or the end.
     Entry,
-    /// The key after a question mark in brackets.
+    /// The key after a question mark.
     ExplicitKey,
-    /// The colon after a key.
     Colon,
     Value,
     /// A comma or the end.
     Comma,
 }
 
-/// The last item of a list in brackets, which may still become a key.
+/// The last item of a flow list, which can still become a key.
 #[derive(Clone, Copy, Debug)]
 struct Item {
     node: NodeId,
     line: usize,
-    /// It is quoted or in brackets, so a colon may follow directly.
+    /// Quoted or in brackets, so a colon may follow directly.
     is_closed: bool,
 }
 
@@ -238,7 +226,7 @@ struct Frame {
     item: Option<Item>,
     /// The last key was quoted or in brackets, so a colon may follow directly.
     is_key_closed: bool,
-    /// Number of tokens before the bracket.
+    /// The number of tokens before the bracket.
     tokens: usize,
 }
 
@@ -265,7 +253,7 @@ enum State {
     End,
 }
 
-/// The spaces before a place, and the first tab among them.
+/// The spaces before a place and the first tab among them.
 #[derive(Clone, Copy, Debug)]
 struct Margin {
     spaces: i64,
@@ -278,34 +266,34 @@ struct Parser<'text> {
     options: Options,
     reading: Reading,
     actions: Vec<Span>,
-    /// What each action has to do with the others.
+    /// How each action relates to the others.
     links: Vec<template::Link>,
-    /// Where each `if` starts, by the number of its action.
+    /// The start of each `if` by the index of its action.
     starts: HashMap<usize, branches::Start>,
-    /// The action with the `else`, if it was the last thing before this place.
+    /// The action with the `else` if it directly precedes this place.
     other_branch: Option<usize>,
-    /// This is only one branch of a larger text.
+    /// True if this is only one branch of a larger text.
     is_branch: bool,
     position: usize,
     line: usize,
     line_start: usize,
     state: State,
-    /// The open maps and lists.
+    /// The open collections.
     frames: Vec<Frame>,
     tokens: Vec<Token>,
     nodes: Nodes,
     documents: Vec<Document>,
     problems: Vec<Finding>,
     remarks: Vec<Finding>,
-    /// End of the last token that is more than a blank or a comment.
+    /// The end of the last token other than blanks and comments.
     solid_end: usize,
-    /// A new document needs `---` because the last one has no `...` at its end.
+    /// The next document needs `---` because the last one has no `...`.
     needs_start_mark: bool,
-    /// The first line with `%` before a document.
+    /// The first `%` line before a document.
     directives: Option<usize>,
     has_version: bool,
     tag_prefixes: Vec<TagPrefix>,
-    /// Column around the outermost bracket.
+    /// The column around the outermost bracket.
     flow_column: i64,
     has_seen_action: bool,
 }
@@ -410,8 +398,6 @@ impl<'text> Parser<'text> {
         }
     }
 
-    // ---- places
-
     fn byte(&self, at: usize) -> Option<u8> {
         self.bytes.get(at).copied()
     }
@@ -451,7 +437,6 @@ impl<'text> Parser<'text> {
         end + self.break_length(end)
     }
 
-    /// Number of spaces from here on.
     fn spaces(&self, at: usize) -> usize {
         self.bytes
             .get(at..)
@@ -461,22 +446,21 @@ impl<'text> Parser<'text> {
             .count()
     }
 
-    /// The `-` before an item.
     fn is_dash(&self, at: usize) -> bool {
         self.byte(at) == Some(b'-') && is_space(self.byte(at + 1))
     }
 
-    /// `---` or `...` at this place, which has to be the start of a line.
+    /// `---` or `...` here, which must be the start of a line.
     fn is_mark_at(&self, at: usize) -> bool {
         (self.has(at, b"---") || self.has(at, b"...")) && is_space(self.byte(at + 3))
     }
 
-    /// `---` or `...` at the start of the line that is read now.
+    /// `---` or `...` at the start of the current line.
     fn is_mark(&self, at: usize) -> bool {
         at == self.line_start && self.is_mark_at(at)
     }
 
-    /// The margin, if nothing but blanks is before this place on its line.
+    /// The margin if only blanks come before this place.
     fn margin(&self) -> Option<Margin> {
         let spaces = self.spaces(self.line_start);
         let after = self.line_start + spaces;
@@ -496,9 +480,6 @@ impl<'text> Parser<'text> {
         self.margin().map_or(0, |margin| margin.spaces)
     }
 
-    // ---- tokens
-
-    /// Takes the text up to the given place as one token.
     fn take(&mut self, kind: TokenKind, end: usize) {
         use TokenKind::{BlockText, Break, Comment, Double, Plain, Single, Space, Template, Unread};
         let start = self.position;
@@ -538,14 +519,14 @@ impl<'text> Parser<'text> {
         Ok(())
     }
 
-    /// A remark on something that YAML 1.2.2 allows, but that older programs read differently.
+    /// For things that YAML 1.2.2 allows but older programs read differently.
     fn note(&mut self, at: usize, code: &'static str, message: &str, hint: &str) {
         if self.remarks.len() < MOST_REMARKS {
             self.remarks.push(Finding::new(at, code, message, hint));
         }
     }
 
-    /// Skips everything without a meaning. Returns true if a new line was started.
+    /// Skips blanks, comments and actions. Returns true if a new line was started.
     fn skip_gap(&mut self) -> Parsed<bool> {
         let mut is_new_line = false;
         loop {
@@ -596,7 +577,7 @@ impl<'text> Parser<'text> {
         let mut end = self.line_end(at);
         let mut inside = at;
         while !self.actions.is_empty() && inside < end {
-            // an action of several lines does not end with the line
+            // an action can span several lines
             inside = self.action_end(inside).unwrap_or(inside + 1);
             if inside > end {
                 end = self.line_end(inside);
@@ -605,8 +586,6 @@ impl<'text> Parser<'text> {
         self.take(TokenKind::Comment, end);
         Ok(())
     }
-
-    // ---- nodes
 
     fn add_node(&mut self, kind: Kind, style: Style, properties: Properties, start: usize, end: usize) -> NodeId {
         self.nodes.add(Node {
@@ -634,7 +613,7 @@ impl<'text> Parser<'text> {
         node
     }
 
-    /// The innermost open map or list.
+    /// The innermost open collection.
     fn frame(&self) -> Frame {
         self.frames.last().copied().unwrap_or(Frame::DOCUMENT)
     }
@@ -649,7 +628,6 @@ impl<'text> Parser<'text> {
         self.change_frame(|frame| frame.next = next);
     }
 
-    /// Puts a complete node into the collection around it.
     fn attach(&mut self, child: NodeId) {
         let frame = self.frame();
         let Some(parent) = frame.node else {
@@ -691,7 +669,6 @@ impl<'text> Parser<'text> {
         });
     }
 
-    /// Lets a collection end where its last child ends.
     fn end_with_last_child(&mut self, node: NodeId) {
         if let Some(last) = self.nodes[node].last {
             let end = self.nodes[last].span.end;
@@ -699,7 +676,7 @@ impl<'text> Parser<'text> {
         }
     }
 
-    /// The anchor and the tag of a node together, each may be there only once.
+    /// Each of the two may occur only once.
     fn join_properties(&self, outer: Properties, inner: Properties) -> Parsed<Properties> {
         let join = |one: Option<Span>, two: Option<Span>, code, message| match (one, two) {
             (Some(_), Some(second)) => fault(second.start as usize, code, message, "remove one of them"),

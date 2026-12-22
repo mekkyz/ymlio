@@ -1,4 +1,4 @@
-//! The C library libyaml, translated to Rust, as a judge.
+//! libyaml, translated to Rust, as a judge.
 
 use std::ffi::CStr;
 use std::mem::MaybeUninit;
@@ -6,7 +6,7 @@ use crate::held::{Judge, LEAVE, Step, steps, yaml as read_yaml};
 use unsafe_libyaml as yaml;
 use ymlio_core::{Kind, Style, Tree};
 
-/// All documents as libyaml reads them, or `None` if it refuses the text.
+/// `None` if libyaml refuses the text.
 pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
     let mut documents: Vec<Vec<Step>> = Vec::new();
     let mark = if text.starts_with('\u{FEFF}') { 3 } else { 0 };
@@ -17,7 +17,7 @@ pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
             return None;
         }
         let parser = parser.assume_init_mut();
-        // without an encoding it skips the mark at the start, but does not count it
+        // without an encoding it skips the byte order mark but does not count it
         yaml::yaml_parser_set_input_string(parser, text.as_ptr(), text.len() as u64);
         let mut is_fine = true;
         loop {
@@ -107,13 +107,12 @@ fn collection(kind: Kind, is_flow: bool, anchor: Option<String>, tag: Option<Str
 const OTHER_IN_YAML11: [&str; 6] =
     ["old-line-break", "unusual-anchor-name", "mark-in-brackets", "empty-key-in-brackets", "late-byte-order-mark", "text-without-indentation"];
 
-/// True if the rules of libyaml are known to be others for this text.
+/// True if libyaml is known to follow other rules for this text.
 pub fn has_other_rules(tree: &Tree) -> bool {
     let has_remark = tree.remarks().iter().any(|remark| OTHER_IN_YAML11.contains(&remark.code));
-    // the official test suite wants something else than libyaml for blanks at the very end of a block of text
+    // the official test suite and libyaml disagree on blanks at the very end of block text
     let is_disputed = tree.text().ends_with([' ', '\t']);
-    // a text of C ends at a zero byte, which a tag can have as %00
-    // behind anything but a plain value it refuses a line that has only a tab or a comment behind one
+    // %00 in a tag ends a C string, and libyaml often refuses lines with only a tab or a comment after one
     let mut lines = tree.text().split(['\n', '\r']);
     let has_tab = lines.any(|line| {
         let rest = line.trim_start_matches([' ', '\t']);
@@ -122,10 +121,9 @@ pub fn has_other_rules(tree: &Tree) -> bool {
     has_remark || is_disputed || has_tab || tree.text().contains("%00")
 }
 
-/// libyaml as a judge.
 pub const JUDGE: Judge = Judge { read, has_other_rules: |text| has_other_rules(&read_yaml(text)) };
 
-/// The first thing that both read differently, `None` if libyaml refuses the text.
+/// The first difference, `None` if libyaml refuses the text.
 pub fn difference(tree: &Tree) -> Option<String> {
     let theirs = read(tree.text())?;
     let ours = steps(tree);
@@ -133,7 +131,7 @@ pub fn difference(tree: &Tree) -> Option<String> {
         return Some(format!("{} documents, libyaml has {}", ours.len(), theirs.len()));
     }
     for (ours, theirs) in ours.into_iter().flatten().zip(theirs.into_iter().flatten()) {
-        // both have their own rule for the place of a value that is not there
+        // the two place a missing value differently
         let is_empty = ours.value.is_empty() && ours.style == Some(Style::Plain);
         let start = if is_empty { theirs.start } else { ours.start };
         if (Step { start, ..ours.clone() }) != theirs {

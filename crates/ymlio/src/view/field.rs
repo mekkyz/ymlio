@@ -1,4 +1,4 @@
-//! A line in which somebody types.
+//! A line to type in.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -29,15 +29,14 @@ impl Field {
         self.text.get(self.at..).unwrap_or_default()
     }
 
-    /// Puts a text in. A line break becomes a space, because this is one line.
+    /// A line break becomes a space, because this is one line.
     pub(super) fn insert(&mut self, text: &str) {
         let text = text.replace("\r\n", " ").replace(['\n', '\r'], " ");
         self.text.insert_str(self.at, &text);
         self.at += text.len();
     }
 
-    /// Does what a key means in a field. False if it means nothing here.
-    pub(super) fn press(&mut self, key: &KeyEvent) -> bool {
+    pub(super) fn press(&mut self, key: &KeyEvent) {
         let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let has_alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
@@ -57,9 +56,8 @@ impl Field {
             KeyCode::End => self.at = self.text.len(),
             KeyCode::Backspace => self.remove(self.letter_before(), self.at),
             KeyCode::Delete => self.remove(self.at, self.letter_behind()),
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     fn remove(&mut self, start: usize, end: usize) {
@@ -115,6 +113,7 @@ mod tests {
         let (none, ctrl, alt) = (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT);
         let start = || Field::new("nginx:1.27-ä x");
         for (keys, expected) in [
+            (vec![(KeyCode::F(5), none)], "nginx:1.27-ä x|"),
             (vec![(KeyCode::Char('!'), none)], "nginx:1.27-ä x!|"),
             (vec![(KeyCode::Char('Ä'), KeyModifiers::SHIFT)], "nginx:1.27-ä xÄ|"),
             (vec![(KeyCode::Char('@'), ctrl | alt)], "nginx:1.27-ä x@|"),
@@ -156,7 +155,6 @@ mod tests {
             }
             assert_eq!(show(&field), expected);
         }
-        assert!(!start().press(&KeyEvent::new(KeyCode::F(5), none)));
     }
 
     #[test]

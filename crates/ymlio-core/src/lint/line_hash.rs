@@ -1,14 +1,13 @@
-//! The number by which GitHub code scanning knows a line again after other lines have changed. It has to be the same one
-//! that its own upload action works out (`primaryLocationLineHash`), otherwise old findings would come back as new ones.
+//! `primaryLocationLineHash` of GitHub code scanning. It has to match, or old findings show up as new.
 
 use std::collections::HashMap;
 
-/// So many characters from the start of a line count, without spaces and tabs.
+/// Characters per line that count, without blanks.
 const COUNTED: usize = 100;
 const BASE: u64 = 37;
 const END: u64 = 65_535;
 
-/// The hash of every line, the first one for line 1.
+/// The hash of every line in order.
 pub(super) fn line_hashes(text: &str) -> Vec<String> {
     let mut characters = Vec::with_capacity(text.len() + 1);
     let mut starts = Vec::new();
@@ -44,7 +43,7 @@ pub(super) fn line_hashes(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// The values come from the tests of the upload action.
+    /// The values are from the tests of GitHub's upload action.
     #[test]
     fn lines_have_the_hash_that_the_upload_action_gives_them() {
         let greeting = [

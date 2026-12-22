@@ -1,4 +1,4 @@
-//! Single values: plain, quoted and block text, and aliases.
+//! Scalars and aliases.
 
 use super::mistakes::quote_hint;
 use super::{Parsed, Parser, Properties, column, fault, is_break, is_flow_mark, is_space};
@@ -7,7 +7,7 @@ use crate::tree::{Kind, NodeId, Style, TokenKind};
 use crate::value::escape;
 
 impl Parser<'_> {
-    /// Reads a plain or quoted text or an alias. The second value tells whether a colon may follow directly.
+    /// Returns the node and whether a colon may follow directly.
     pub(super) fn scalar(&mut self, properties: Properties, is_flow: bool, column: i64) -> Parsed<(NodeId, bool)> {
         let start = self.position;
         let byte = self.byte(start);
@@ -111,7 +111,6 @@ impl Parser<'_> {
         }
     }
 
-    /// The end of the plain text that starts here.
     fn plain_end(&mut self, is_flow: bool, around: i64) -> Parsed<usize> {
         let mut at = self.position;
         let mut end = at;
@@ -151,7 +150,7 @@ impl Parser<'_> {
             || (!is_flow && at > self.position && self.has(at + 1, b"{{-") && self.action_line_end(at + 1).is_some())
     }
 
-    /// The first character of the next line that belongs to a plain text.
+    /// The first character of the next line of a plain scalar.
     fn next_plain_line(&mut self, from: usize, is_flow: bool, around: i64) -> Parsed<Option<usize>> {
         let (mut line, mut at) = (from, from);
         while is_break(self.byte(at)) {
@@ -252,7 +251,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads `|` or `>` with the text below.
     pub(super) fn block_text(&mut self, node: NodeId, around: i64) -> Parsed {
         let (given, keeps_all) = self.block_header()?;
         let start = self.position;
@@ -272,7 +270,7 @@ impl Parser<'_> {
         let target = &mut self.nodes[node];
         target.indent = u32::try_from(target_indent).unwrap_or(u32::MAX);
         target.has_action = has_action;
-        // without any text the node ends with its marks
+        // without any text the node ends with its header
         let (text_start, text_end) = if end == start {
             (solid_end, solid_end)
         } else {
@@ -284,7 +282,7 @@ impl Parser<'_> {
         self.check_tabs_below_block_text()
     }
 
-    /// Reads the line of `|` or `>`. Returns the number for the indentation and whether all line breaks are kept.
+    /// Returns the explicit indentation and whether all line breaks are kept.
     fn block_header(&mut self) -> Parsed<(Option<i64>, bool)> {
         let start = self.position;
         let (mut end, mut given, mut ending) = (start + 1, None, None);
@@ -323,7 +321,7 @@ impl Parser<'_> {
         Ok((given, ending == Some(b'+')))
     }
 
-    /// Finds the end of the lines that belong to a block of text.
+    /// Finds the end of block text.
     fn block_lines(&self, lines: &mut BlockLines) -> Parsed {
         while !self.is_at_end(lines.at) {
             let at = lines.at;
@@ -369,7 +367,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Skips lines with nothing but actions that are followed by more of the text.
+    /// Skips lines with only actions if more of the text follows.
     fn after_actions_inside(&self, mut line: usize, indent: i64) -> Option<usize> {
         if self.actions.is_empty() {
             return None;
@@ -391,7 +389,7 @@ impl Parser<'_> {
         }
     }
 
-    /// A tab on the first line after the text is not indentation and no comment either.
+    /// A tab on the first line after the text is neither indentation nor a comment.
     fn check_tabs_below_block_text(&self) -> Parsed {
         let mut line = self.position;
         loop {
@@ -417,7 +415,7 @@ impl Parser<'_> {
     }
 }
 
-/// How far the lines below `|` and `>` are read.
+/// The progress in reading block text.
 #[derive(Debug)]
 struct BlockLines {
     at: usize,
@@ -425,7 +423,7 @@ struct BlockLines {
     end: usize,
     indent: Option<i64>,
     least_indent: i64,
-    /// The empty line with the most spaces before the first text.
+    /// The blank line with the most spaces before the first text.
     deepest_blank: Option<(i64, usize)>,
     has_action: bool,
 }

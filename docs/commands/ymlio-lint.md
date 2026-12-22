@@ -1,6 +1,6 @@
 # ymlio lint
 
-Find values that programs read in another way than people.
+Find values that programs read differently than people.
 
 ```text
 ymlio lint FILE... [OPTIONS]
@@ -20,12 +20,11 @@ code is 1 if there is a finding.
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) are no YAML before the template has run, so they are
-named and not checked.
+Templates (Helm, Jinja) only become YAML when they run, so they are named and not
+checked.
 
 If a file cannot be read, a possible repair is shown, as in every other command.
-It is never written by itself: in real questions from the web it was at the right
-place in about 8 of 10 cases, and exactly what was meant in about 6 of 10.
+It is a guess, so it is never written.
 ```
 
 ## Examples
