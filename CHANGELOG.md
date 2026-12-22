@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0, not released yet
+## 1.0.0, 2026-12-22
 
 ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming from 0.1](docs/coming-from-0.1.md).
 
