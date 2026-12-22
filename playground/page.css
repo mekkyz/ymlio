@@ -25,6 +25,7 @@
   --side: 1.5rem;
   --bar: 2.5rem;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --sans: "Source Sans 3", system-ui, sans-serif;
   color-scheme: light dark;
 }
 
@@ -41,7 +42,7 @@ body {
   margin: 0;
   background: var(--back);
   color: var(--letters);
-  font: 1rem/1.5 system-ui, sans-serif;
+  font: 1rem/1.5 var(--sans);
 }
 
 p { margin: 0; }
@@ -55,7 +56,7 @@ button:hover, header a:hover { color: var(--key); text-decoration: underline; }
 
 /* the header of the website */
 
-header { flex: none; height: 4rem; padding: 0.75rem 1.5rem; border-bottom: 1px solid light-dark(#f0f0f0, #1d1f21); background: light-dark(#f7f7f7, #2a2c2e); line-height: 1.6; }
+header { flex: none; height: 4rem; padding: 0.75rem 1.5rem; border-bottom: 1px solid light-dark(#f0f0f0, #1d1f21); background: light-dark(#f7f7f7, #2a2c2e); line-height: 1.55; }
 header :is(div, label, a, .icon) { display: flex; align-items: center; }
 div.header { justify-content: space-between; height: 100%; }
 .right-group, .social-icons { gap: 1rem; }
@@ -152,7 +153,7 @@ textarea::selection { background: var(--selected); color: transparent; }
 .number.changed { color: var(--good); font-weight: 600; }
 .gone { box-shadow: inset 0 2px var(--old-words); }
 
-.note { position: absolute; z-index: 2; font: 0.875rem/var(--height) system-ui, sans-serif; pointer-events: none; }
+.note { position: absolute; z-index: 2; font: 0.875rem/var(--height) var(--sans); pointer-events: none; }
 .note.below { background: var(--sheet); box-shadow: 0 1px var(--line), 0 -1px var(--line); }
 .note.below > * { display: block; padding: 0 var(--side) 0 calc(var(--start) + 0.5ch); }
 .note del::before { position: absolute; left: var(--side); content: "-"; }
