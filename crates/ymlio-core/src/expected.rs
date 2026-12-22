@@ -147,6 +147,10 @@ impl<'a> Expected<'a> {
         after.check()?;
         let found = after.documents();
         if found.is_empty() && matches!(self.documents.as_slice(), [item] if self.is_empty(*item)) {
+            if after.tokens().iter().any(|token| token.kind == TokenKind::DocumentEnd) {
+                let message = "only the line with ... would be left, and other programs cannot read that";
+                return Err(Problem::new("no-document", message, "write null for an empty value"));
+            }
             // an empty text counts as one empty document
             let comments = self.check_comments(after)?;
             return Ok(Checked { nodes: 1, comments });

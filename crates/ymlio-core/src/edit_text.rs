@@ -113,7 +113,8 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         Some(proven) => Ok(proven),
         None => first_proven(places, &expected, |way| {
             let put = Put {
-                area_end: Some(area.end),
+                // the comments of an empty value are not shown, so they stay
+                area_end: (!area.pieces.list.is_empty()).then_some(area.end),
                 ..Put::new(places, old)
             };
             let edits = put.edits(&edited, way)?;
@@ -270,6 +271,13 @@ mod tests {
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
             ("nothing in the whole file", "a: 1\n", "", "", ""),
             ("first value of a file", "", "", "a: 1\n", "a: 1\n"),
+            (
+                "value for a key with a comment",
+                "a: # c\nb: 1\n",
+                "a",
+                "5 # d\n",
+                "a: # c\n  5 # d\nb: 1\n",
+            ),
             ("only a tag in brackets", "[a]\n", "[0]", "!!str\n", "[!!str ]\n"),
             (
                 "first value below a comment",
@@ -410,6 +418,12 @@ mod tests {
                 assert_eq!(editor.replace(0, &path, &shown).unwrap().text(), text, "{path}");
             }
         }
+    }
+
+    #[test]
+    fn a_lone_end_mark_is_not_left() {
+        let problem = replace("a: 1\n...\n", "", "# c\n").unwrap_err();
+        assert_eq!(problem.code, "no-document", "{problem}");
     }
 
     #[test]
