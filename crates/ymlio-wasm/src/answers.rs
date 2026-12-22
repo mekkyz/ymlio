@@ -7,6 +7,7 @@ use crate::units::Units;
 use std::collections::HashMap;
 use ymlio_core::lint::{Rule, lint};
 use ymlio_core::preview::{Preview, Row, Side};
+use ymlio_core::text::Lines;
 use ymlio_core::{
     File, NodeId, Note, Path, Plan, Problem, PutBackOptions, SplitOptions, Step, Tree, is_yaml_name, parse,
 };
@@ -296,8 +297,9 @@ fn usual_place(tree: &Tree) -> Path {
     let root = tree.documents().iter().find_map(|document| document.root);
     let entries = root.filter(|_| !has_several_documents(tree)).into_iter();
     let count = tree.text().lines().count();
+    let starts = Lines::new(tree.text());
     let found = entries.flat_map(|root| tree.entries(root)).find(|(key, value)| {
-        let (first, last) = lines_of(tree, tree.node(*value).outer());
+        let (first, last) = lines_of(tree, &starts, tree.node(*value).outer());
         let (maps, others): (Vec<_>, Vec<_>) = tree
             .entries(*value)
             .partition(|(_, value)| tree.entries(*value).next().is_some());
