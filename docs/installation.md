@@ -40,11 +40,12 @@ scoop bucket add mekkyz https://github.com/mekkyz/homebrew-tap
 scoop install mekkyz/ymlio
 ```
 
-`scoop update ymlio` updates it, and `scoop uninstall ymlio` removes it. If you have Node.js, [npm](#npm) works too.
+`scoop update ymlio` updates it, and `scoop uninstall ymlio` removes it.
 
-Without both, download the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest): `windows-x86_64` for
-almost all computers, `windows-aarch64` for those with an ARM processor. Unpack it, open "Edit environment variables for your account"
-from the start menu, and add the folder with `ymlio.exe` to `Path`.
+[npm](#npm) works too. Without both, download the `.zip` file of the
+[latest release](https://github.com/mekkyz/ymlio/releases/latest): `windows-x86_64` for almost all computers, `windows-aarch64` for those
+with an ARM processor. Unpack it, open "Edit environment variables for your account" from the start menu, and add the folder with
+`ymlio.exe` to `Path`.
 
 These pages put some paths in single quotes. In `cmd.exe`, use double quotes there. The script above also works in Git Bash.
 
