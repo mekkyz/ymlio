@@ -2,8 +2,8 @@
 
 `ymlio lint` ends each finding with the name of a rule. Here you can look up what the rule means and how to correct the line.
 
-If the value is meant like that, [allow it with a comment](#exceptions). Dates, `y` and `n`, and numbers such as `0x1F` are not reported.
-Some programs read them differently too, but they are nearly always written that way on purpose.
+If the value is meant like that, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
+differently too, but they are nearly always written that way on purpose.
 
 ## boolean-word
 
@@ -178,7 +178,7 @@ background: "#ff8800"
 
 ## duplicate-key
 
-The same key stands twice in one map. Many programs take the last value without a word, others refuse the file.
+The same key is there twice in one map. Many programs take the last value without a word, others refuse the file.
 
 <!-- file: duplicate-key.yml -->
 ```yaml
@@ -352,14 +352,15 @@ $ ymlio lint --exclude vendor,'*.tmpl.yml' k8s
 no findings in 1 file
 ```
 
-In a path, `**` stands for any number of folders, also none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
+In a path, `**` means any number of folders, or none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
 
 With `--format github` or `--format sarif`, `syntax` and `unknown-alias` are errors and all other rules are warnings. The exit code is 1
 for both. If a file cannot be opened, `lint` names it, checks the others and ends with exit code 2.
 
 ## Templates
 
-A template of Helm, Jinja or Ruby on Rails (`<% %>`) only becomes YAML when it runs, so `lint` does not check it:
+A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
+check it:
 
 <!-- file: deployment.yaml -->
 ```yaml
