@@ -62,7 +62,7 @@ A template cannot be compared by meaning, but its result can. In bash and zsh, `
 ymlio diff <(helm template old) <(helm template new)
 ```
 
-Objects are compared by kind and name, also if the new chart writes them in another order. For one of the two files you can also give `-`
+Objects are compared by kind and name, even if the new chart writes them in another order. For one of the two files you can also give `-`
 and send it through a pipe:
 
 ```console
