@@ -108,7 +108,7 @@ compose.yml fits, 3 parts checked
 ```console
 $ rm services/db.yml
 $ ymlio combine services --into compose.yml --at services
-error: in services: the part db.yml is missing. Bring them back, or use --delete to remove their entries from compose.yml
+error: in services: the part db.yml is missing. Bring it back, or use --delete to remove its entry from compose.yml
 
   tip: ymlio combine services --into compose.yml --at services --delete --dry-run shows what would go
 $ ymlio combine services --into compose.yml --at services --delete

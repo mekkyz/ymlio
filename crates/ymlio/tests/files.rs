@@ -224,7 +224,7 @@ fn combine_names_what_would_be_lost() {
         ("older.yml", &format!("{old}mail.yml:\n    size: 5\n")),
     ]);
     let before = place.all();
-    let ways = "tip: --into puts a folder back and --extend adds new files, both keep the other entries";
+    let ways = "tip: --extend only adds new files and keeps the rest";
     let comment = "tip: write the comment into one of the files, then it stays";
     for (output, more, lost, ways) in [
         ("all.yml", None, "mail.yml, notes.txt, the comment \"# by hand\"", ways),
@@ -236,12 +236,7 @@ fn combine_names_what_would_be_lost() {
         ),
         ("equal.yml", Some("--short-keys"), "web", ways),
         ("older.yml", None, "mail.yml", ways),
-        (
-            "stream.yml",
-            Some("--documents"),
-            "document 2, document 3",
-            "tip: --into puts a folder back and keeps the other documents",
-        ),
+        ("stream.yml", Some("--documents"), "document 2, document 3", ""),
     ] {
         let combine: Vec<_> = ["combine", "app.yml", "db.yml", "-o", output]
             .into_iter()
@@ -261,10 +256,7 @@ fn combine_names_what_would_be_lost() {
         .run(&["combine", "app.yml", "db.yml", "all.yml"])
         .expect(2, "", &["lost: mail.yml, notes.txt"]);
     assert_eq!(place.all(), before);
-    // --into would take the comment away, so it is no way out
     let combine = ["combine", "app.yml", "db.yml", "-o", "short.yml", "--short-keys"];
-    let ran = place.run(&combine);
-    assert!(!ran.messages.contains("--into"), "{}", ran.messages);
     place.write("db.yml", "# mine\n# yours\nuser: shop\n");
     place.run(&combine).expect(0, "", &["changed short.yml"]);
     place.write("db.yml", "user: shop\n");
@@ -299,6 +291,12 @@ fn combine_renews_its_result_until_a_part_is_gone() {
             .expect(2, "", &["all.yml stays as it is, because this would be lost: "]);
         std::fs::remove_file(place.path("all.yml")).unwrap();
     }
+    // without the first file, the other documents get new numbers
+    let combine = ["combine", "c", "-o", "all.yml", "--documents"];
+    place.run(&combine).expect(0, "", &["created all.yml"]);
+    std::fs::remove_file(place.path("c/a.yml")).unwrap();
+    place.run(&combine).expect(2, "", &["would be lost: document 1\n"]);
+    place.write("c/a.yml", "2\n");
     // the result is in the folder with the parts
     place.write("c/b.yml", "b: 1\n");
     let combine = ["combine", "c", "-o", "c/all.yml"];
