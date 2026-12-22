@@ -258,6 +258,10 @@ $ ymlio lint --exclude vendor,'*.tmpl.yml' conf
 no findings in 1 file
 ```
 
+In a path, `**` stands for any number of folders, also none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
+
+If a file or a folder cannot be read, `lint` names it, checks the others and ends with exit code 2.
+
 ## Templates
 
 A template of Helm, Jinja or Ruby on Rails (`<% %>`) only becomes YAML when it runs, so ymlio does not check it:
