@@ -3,6 +3,7 @@ import { Code } from "@astrojs/starlight/components";
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { getEntry, render } from "astro:content";
 import cargo from "../../../Cargo.toml?raw";
+import "../menu-on-phones.css";
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 const address = new URL(base, Astro.site).href;
@@ -43,6 +44,7 @@ const facts = {
 ---
 
 <StarlightPage
+  hasSidebar
   frontmatter={{
     title: sentence,
     description,
@@ -143,9 +145,6 @@ const facts = {
 </script>
 
 <style is:global>
-  :root:not([data-has-sidebar]) {
-    --sl-content-width: 54rem;
-  }
   /* the button to copy the line does not wait for the mouse */
   .install .copy button {
     opacity: 1 !important;

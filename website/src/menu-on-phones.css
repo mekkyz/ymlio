@@ -1,0 +1,15 @@
+/* Phones get the menu of the docs, and wide screens get its space for the text. */
+:root {
+  --sl-content-width: 54rem;
+}
+
+@media (min-width: 50rem) {
+  /* the theme is only there to win over Starlight */
+  :root[data-has-sidebar][data-theme] {
+    --sl-content-inline-start: 0rem;
+    --__sidebar-pad: 0rem;
+  }
+  nav.sidebar {
+    display: none;
+  }
+}
