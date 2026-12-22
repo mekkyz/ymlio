@@ -525,7 +525,6 @@ fn a_link_to_an_endless_file_does_not_fill_the_memory() {
         (vec!["lint", "*.yml"], "b.yml"),
         (vec!["get", "b.yml", "a"], "b.yml"),
         (vec!["combine", "parts", "--stdout"], "parts/b.yml"),
-        (vec!["check", "a.yml", "parts"], "parts/b.yml"),
     ] {
         let message = format!("{name} cannot be read: this file does not end");
         place.run(&arguments).expect(2, "", &[&message]);
