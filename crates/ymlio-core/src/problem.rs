@@ -44,6 +44,11 @@ impl Problem {
         self
     }
 
+    /// For a text that is not written yet, so nobody can look there.
+    pub(crate) fn without_place(self) -> Problem {
+        Problem { place: None, ..self }
+    }
+
     /// Puts `what: ` before the message.
     pub(crate) fn during(mut self, what: impl fmt::Display) -> Problem {
         self.message = format!("{what}: {}", self.message);

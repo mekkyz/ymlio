@@ -1,6 +1,6 @@
 //! The same change in many files, in all of them or in none.
 
-use super::changes::{ChangedValue, Request, Work, check_value, delete_all, similar_key};
+use super::changes::{ChangedValue, Request, Work, about_star, check_value, delete_all, similar_key};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
@@ -196,7 +196,8 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                 continue;
             };
             check_value(call, &source, now, (document, &path), wanted, value, request.options)?;
-            editor.set(document, &path, value, request.options).map_err(in_file)?;
+            let result = editor.set(document, &path, value, request.options).map(drop);
+            result.map_err(|problem| in_file(about_star(problem, value, request.options.read_as)))?;
             let after = editor.text().to_string();
             let after = parse(&after);
             let path = new_path(&after, document, &path);

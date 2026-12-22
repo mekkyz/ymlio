@@ -767,3 +767,91 @@ fn a_refused_step_changes_nothing() {
     let changed = editor.finish().unwrap();
     assert_eq!((changed.changes.len(), changed.proof.nodes()), (1, 5));
 }
+
+#[test]
+fn a_new_alias_needs_its_anchor_above_it() {
+    let options = SetOptions {
+        creates_path: true,
+        ..SetOptions::default()
+    };
+    let no_anchor = "the alias \"*x\" has no anchor before it";
+    for (text, path, value, expected) in [
+        ("a: 1\n", "b", "*x", no_anchor),
+        ("a: 1\n", "a", "*x", no_anchor),
+        ("a: 1\n", "b", "{c: [*x]}", no_anchor),
+        ("a: 1\n", "b.c.d", "*x", no_anchor),
+        ("a: [1]\n", "a[+]", "*x", no_anchor),
+        ("a: []\n", "a[+]", "*x", no_anchor),
+        ("a: {b: 1}\n", "a.c", "*x", no_anchor),
+        ("{\"a\": 1}\n", "b", "*x", no_anchor),
+        ("", "a", "*x", no_anchor),
+        ("", "a.b", "[*x]", no_anchor),
+        ("# c\n", "a", "{b: *x}", no_anchor),
+        ("---\n", "a", "*x", no_anchor),
+        ("a: 1\nb: &x 2\n", "a", "*x", "the anchor comes only further down"),
+        ("", "a", "{b: *x, c: &x 1}", "the anchor comes only further down"),
+        ("a: 1\n---\nb: &x 2\n", "a", "*x", no_anchor),
+        ("a: *x\nb: 1\n", "b", "*x", no_anchor),
+        ("a: *x\nb: 1\n", "b", "*y", "the alias \"*y\" has no anchor before it"),
+        ("a: &x 1\n", "a", "[*x]", no_anchor),
+    ] {
+        let problem = set_with(text, path, value, options).unwrap_err();
+        assert_eq!(problem.code, "unknown-alias", "{text:?} {value}: {problem}");
+        assert!(problem.message.contains(expected), "{text:?} {value}: {problem}");
+        assert_eq!(
+            problem.place, None,
+            "the new text is not written, so nobody can look there"
+        );
+    }
+    for (text, path, value, expected) in [
+        ("a: &x 1\n", "b", "*x", "a: &x 1\nb: *x\n"),
+        ("a: &x 1\nb: 2\n", "b", "[*x]", "a: &x 1\nb: [*x]\n"),
+        ("", "a", "{b: &x 1, c: *x}", "a: {b: &x 1, c: *x}\n"),
+        ("a: 1\n", "b", "{b: &x 1, c: *x}", "a: 1\nb: {b: &x 1, c: *x}\n"),
+        ("a: x\n", "a", "*x", "a: \"*x\"\n"),
+    ] {
+        let changed = set_with(text, path, value, options).unwrap();
+        assert_eq!(changed.text, expected, "{text:?} {value}");
+    }
+}
+
+#[test]
+fn an_old_alias_without_an_anchor_is_in_nobodys_way() {
+    for (path, value, expected) in [
+        ("b", "2", "a: *x\nb: 2\n"),
+        ("c", "3", "a: *x\nb: 1\nc: 3\n"),
+        ("a", "2", "a: 2\nb: 1\n"),
+        ("a", "*x", "a: *x\nb: 1\n"),
+        ("b", "&x 1", "a: *x\nb: &x 1\n"),
+    ] {
+        assert_eq!(set("a: *x\nb: 1\n", path, value, ReadAs::Yaml), expected);
+    }
+    assert_eq!(set("a: 1\nb: *x\n", "a", "&x 2", ReadAs::Yaml), "a: &x 2\nb: *x\n");
+    let text = "a:\n  b: *x\n  c: 1\n";
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.replace(0, &"a".parse().unwrap(), "b: *x\nc: 2\n").unwrap();
+    assert_eq!(editor.finish().unwrap().text, "a:\n  b: *x\n  c: 2\n");
+}
+
+#[test]
+fn the_first_text_of_a_file_keeps_its_blank_lines() {
+    for before in [
+        "",
+        "# c\n",
+        "# c",
+        "\n",
+        "\u{feff}",
+        "---\n",
+        "---\n# c\n",
+        "---\n# c",
+        "# c\r\n",
+    ] {
+        for value in ["a\n", "a\n\n", "|+\n  a\n\n", "\n", "\n\n", " \n", "a\n\n\n b\n\n"] {
+            let text = set(before, "new", value, ReadAs::Text);
+            let tree = parse(&text).valid().unwrap();
+            let found = tree.find(0, &"new".parse().unwrap()).unwrap();
+            assert_eq!(tree.value(found.value), value, "{before:?} became {text:?}");
+        }
+    }
+}

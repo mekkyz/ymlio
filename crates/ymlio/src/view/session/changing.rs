@@ -405,15 +405,17 @@ impl Session {
         Ok(())
     }
 
+    /// The first line that programs cannot read, also because of an alias without an anchor.
+    pub(crate) fn what_is_unreadable(&self) -> Option<String> {
+        let first_alias = || parse(&self.outline.text).unknown_aliases().into_iter().next();
+        let problem = self.outline.problem.clone().or_else(first_alias)?;
+        let line = problem.place.map_or(1, |place| place.line);
+        Some(format!("{line} still cannot be read: {}", problem.message))
+    }
+
     pub(crate) fn say_state(&mut self, is_new: bool) {
-        match self.outline.problem.clone() {
-            Some(problem) => {
-                let line = problem.place.map_or(1, |place| place.line);
-                self.say(
-                    Tone::Bad,
-                    format!("line {line} still cannot be read: {}", problem.message),
-                );
-            }
+        match self.what_is_unreadable() {
+            Some(text) => self.say(Tone::Bad, format!("line {text}")),
             None if is_new => self.say(Tone::Good, "the file can be read"),
             None => self.say(Tone::Information, "nothing changed"),
         }

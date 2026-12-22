@@ -205,6 +205,53 @@ fn combine_overwrites_only_its_own_results() {
 }
 
 #[test]
+fn combine_never_makes_a_file_that_no_program_can_read() {
+    let place = Workplace::new(&[
+        ("parts/a.yml", "1\n"),
+        ("parts/k.yml", "*x\n"),
+        ("old.yml", "a: 1\n"),
+        ("anchor.yml", "z: &x 1\n"),
+    ]);
+    let before = place.all();
+    for arguments in [
+        ["-o", "new.yml"].as_slice(),
+        &["-o", "new.yml", "--dry-run"],
+        &["-o", "new.yml", "--documents"],
+        &["-o", "old.yml", "--extend"],
+        &["--stdout"],
+        &["--into", "old.yml"],
+    ] {
+        place.run(&[&["combine", "parts"], arguments].concat()).expect(
+            2,
+            "",
+            &[
+                "k.yml",
+                "the alias \"*x\" has no anchor before it",
+                "put the text in quotes if the * belongs to it",
+            ],
+        );
+    }
+    assert_eq!(place.all(), before);
+    place
+        .run(&["combine", "parts", "-o", "anchor.yml", "--extend", "--short-keys"])
+        .expect(0, "", &["changed anchor.yml"]);
+    assert_eq!(place.read("anchor.yml"), "z: &x 1\na: 1\nk: *x\n");
+}
+
+/// The mistake was there before, so it is still possible to work with the file.
+#[test]
+fn split_keeps_an_old_alias_without_an_anchor() {
+    let place = Workplace::new(&[("a.yml", "a: *x\nb: 1\n")]);
+    place
+        .run(&["split", "a.yml", "--stdout"])
+        .expect(0, "# a.yml\n*x\n---\n# b.yml\n1\n", &[]);
+    place.run(&["split", "a.yml", "-o", "parts"]).expect(0, "", &[]);
+    place.write("parts/b.yml", "2\n");
+    place.run(&["combine", "parts", "--into", "a.yml"]).expect(0, "", &[]);
+    assert_eq!(place.read("a.yml"), "a: *x\nb: 2\n");
+}
+
+#[test]
 fn combine_with_one_input_says_how_to_name_the_output() {
     let place = Workplace::new(&[("k8s/a.yml", "a: 1\n")]);
     place.run(&["combine", "k8s", "all.yml", "--short-keys"]).expect(

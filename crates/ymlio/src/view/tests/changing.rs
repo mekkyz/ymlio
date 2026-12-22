@@ -317,6 +317,43 @@ fn a_text_that_is_still_broken_says_so_before_it_is_written() {
 }
 
 #[test]
+fn an_alias_without_an_anchor_is_never_written() {
+    let no_anchor = "the alias \"*x\" has no anchor before it";
+    let wide = |text: &str| Player::with(text, (160, 24), Options::default());
+    let mut player = wide("a: 1\nb: [1]\n");
+    player.press("<enter><ctrl-u>*x<enter>").has(no_anchor).press("<esc>");
+    player.press("ac: *x<enter>").has(no_anchor).press("<esc>");
+    player.press("i<back>*x<ctrl-s>").has(no_anchor);
+    assert_eq!(player.text(), "a: 1\nb: [1]\n");
+
+    for text in ["", "# c\n"] {
+        let mut player = wide(text);
+        player.press("aa: *x<enter>").has(no_anchor).press("<esc>");
+        assert_eq!(player.text(), text);
+        player
+            .press("i<home>a: *x<enter><ctrl-s>")
+            .has("cannot be read")
+            .has(no_anchor);
+        player.press("s").has("this cannot be written").press("<enter>");
+        assert_eq!(player.file(), text);
+        assert!(player.view.session.save().is_err());
+        assert_eq!(player.file(), text);
+    }
+    let mut player = wide("");
+    player.press("ia: [1<ctrl-s>").press("s").has("this cannot be written");
+    assert_eq!(player.file(), "");
+
+    // the mistake was there before
+    let mut player = wide("a: *x\nb: 1\n");
+    player
+        .press("jj<enter><ctrl-u>2<enter>")
+        .press("s")
+        .has("still cannot be read")
+        .press("<enter>");
+    assert_eq!(player.file(), "a: *x\nb: 2\n");
+}
+
+#[test]
 fn the_code_of_a_template_stays() {
     let text = "{{- if .Values.on }}\nkind: Service\nname: {{ .Values.name }}\nport: 80\nlabels:\n  {{- toYaml .x | nindent 2 }}\n{{- end }}\n";
     let mut player = Player::new(text);

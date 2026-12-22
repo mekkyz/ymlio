@@ -123,17 +123,25 @@ impl Operation<'_> {
     }
 
     fn written(&self, places: &Places, value: NodeId) -> Result<String> {
-        let written = if is_json(places) {
-            in_braces(self.tree, value, Braces::Json)
-        } else {
-            in_lines(self.tree, value)
+        let tree = self.tree;
+        let span = tree.node(value).outer();
+        let leads_out = |alias| {
+            let target = tree.anchors().target(alias);
+            target.is_some_and(|target| !span.contains(tree.node(target).outer()))
         };
-        written
-            .or_else(|| in_braces(self.tree, value, Braces::Yaml))
-            .ok_or_else(|| {
-                let place = self.tree.place_of(value);
-                Problem::new("wrong-patch", "this value is no JSON", "").at(place)
-            })
+        let written = if tree.aliases_below(value).any(leads_out) {
+            // this anchor is in another operation and not in the file
+            let copy = Cutter::new(&Places::new(tree)).copy(value)?;
+            let copy = parse_plain(&copy);
+            copy.first_root()
+                .map_or(Some("null".into()), |root| written(places, &copy, root))
+        } else {
+            written(places, tree, value)
+        };
+        written.ok_or_else(|| {
+            let place = tree.place_of(value);
+            Problem::new("wrong-patch", "this value is no JSON", "").at(place)
+        })
     }
 
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
@@ -177,6 +185,15 @@ impl Operation<'_> {
         added.notes = removed.notes.into_iter().chain(added.notes).collect();
         Ok(added)
     }
+}
+
+fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
+    let written = if is_json(places) {
+        in_braces(tree, value, Braces::Json)
+    } else {
+        in_lines(tree, value)
+    };
+    written.or_else(|| in_braces(tree, value, Braces::Yaml))
 }
 
 /// Leaves out comments that stay behind: at the top of the file and outside the brackets around the value.
@@ -240,11 +257,9 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
 fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
     let tree = parse_plain(value);
     let root = tree.first_root();
-    let Some(anchor) = places
-        .node(old)
-        .anchor
-        .filter(|_| root.is_some_and(|root| tree.node(root).anchor.is_none()))
-    else {
+    let Some(anchor) = places.node(old).anchor.filter(|_| {
+        root.is_some_and(|root| tree.node(root).anchor.is_none()) && !tree.wants_anchor_of(places.tree, old)
+    }) else {
         return value.to_string();
     };
     let is_block = root.is_some_and(|root| Places::new(&tree).is_block_collection(root));
@@ -494,6 +509,35 @@ mod tests {
             Ok(_) => editor
                 .finish()
                 .map_or_else(|problem| problem.to_string(), |changed| changed.text),
+        }
+    }
+
+    #[test]
+    fn an_alias_in_a_patch_means_the_patch_or_the_file() {
+        for (text, operations, expected) in [
+            (
+                "a: 1\n",
+                "- {op: add, path: /b, value: *x}\n",
+                "operation 1 of the patch: /b cannot be added: the alias \"*x\" has no anchor before it",
+            ),
+            (
+                "a: 1\n",
+                "- {op: replace, path: '', value: *x}\n",
+                "operation 1 of the patch: the alias \"*x\" has no anchor before it",
+            ),
+            (
+                "a: &x 1\n",
+                "- {op: replace, path: /a, value: [*x]}\n",
+                "operation 1 of the patch: the alias \"*x\" has no anchor before it",
+            ),
+            ("a: &x 1\n", "- {op: add, path: /b, value: *x}\n", "a: &x 1\nb: *x\n"),
+            (
+                "a: &x 1\n",
+                "- {op: add, path: /b, value: &x 2}\n- {op: add, path: /c, value: [*x]}\n",
+                "a: &x 1\nb: 2\nc:\n  - 2\n",
+            ),
+        ] {
+            assert_eq!(patch(text, operations), expected, "{text:?} {operations}");
         }
     }
 

@@ -1,7 +1,7 @@
 //! Adds entries to maps and lists.
 
 use super::new_value::{as_json, empty_value, with_old_style};
-use super::{first_proven, put_value, step_key};
+use super::{first_proven, put_value, step_key, with_last_break};
 use crate::change::Edit;
 use crate::entries::{Entry, Places, is_gap};
 use crate::expected::{Checked, Expected, Item};
@@ -142,8 +142,9 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
 pub(super) fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Checked)> {
     let text = entries_text(places, 0, std::slice::from_ref(entry))?;
     let tree = parse_plain(&text);
-    let mut expected = Expected::documents(vec![Item::whole(&tree)]);
-    expected.comments = places.tree.comment_texts().chain(tree.comment_texts()).collect();
+    let mut expected = Expected::like(places);
+    expected.documents = vec![Item::whole(&tree)];
+    expected.comments.extend(tree.comment_texts());
     expected.areas.push(Span::new(0, places.text.len()));
     let value_places = Places::new(&tree);
     let end = places.text.len().max(if places.text == BYTE_ORDER_MARK {
@@ -151,7 +152,14 @@ pub(super) fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(St
     } else {
         0
     });
-    expected.prove(places, &[place_into_nothing(places, end, &Value::new(&value_places))])
+    let edits = vec![place_into_nothing(places, end, &Value::new(&value_places))];
+    expected
+        .prove(places, &edits)
+        // only text with |+ needs its last line break here
+        .or_else(|problem| {
+            let edits = with_last_break(places, &text, edits);
+            expected.prove(places, &edits).map_err(|_| problem)
+        })
 }
 
 fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is_apart: bool) -> Result<Vec<Edit>> {
