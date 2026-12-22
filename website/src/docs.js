@@ -116,12 +116,12 @@ export const menu = (root) => {
       const goal = posix.join(posix.dirname(file), target);
       if (!known.has(goal)) throw new Error(`${file}: there is no page ${target}`);
       listed.add(goal);
-      const entry = { label: spoken(label), slug: idOf(goal) };
+      const entry = { label: spoken(label), slug: idOf(goal), ...(file === allCommands && { attrs: { class: "command" } }) };
       return goal === allCommands ? [entry, ...entries(goal, readFileSync(new URL(goal, root), "utf8"))] : [entry];
     });
   const [, ...parts] = readFileSync(new URL(overview, root), "utf8").split(/^## /m);
   const groups = parts.map((part) => ({ label: part.slice(0, part.indexOf("\n")), items: entries(overview, part) }));
   const missing = [...known].filter((file) => !listed.has(file));
   if (missing.length) throw new Error(`${overview} does not list ${missing.join(", ")}`);
-  return [{ label: "Overview", slug: idOf(overview) }, ...groups];
+  return [{ label: "All pages", slug: idOf(overview) }, ...groups];
 };

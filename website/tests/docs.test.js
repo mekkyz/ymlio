@@ -79,10 +79,10 @@ test("a dead link, a page without a heading and a page outside of the menu stop 
 test("the menu is the list in docs/README.md", () =>
   inFolder(good, (root) => {
     assert.deepEqual(menu(root), [
-      { label: "Overview", slug: "docs" },
+      { label: "All pages", slug: "docs" },
       { label: "Start", items: [{ label: "Install", slug: "docs/installation" }] },
       { label: "Guides", items: [{ label: "Guide", slug: "docs/guide" }] },
-      { label: "Commands", items: [{ label: "All commands", slug: "docs/commands" }, { label: "split", slug: "docs/commands/split" }] },
+      { label: "Commands", items: [{ label: "All commands", slug: "docs/commands" }, { label: "split", slug: "docs/commands/split", attrs: { class: "command" } }] },
       { label: "Reference", items: [{ label: "Changelog", slug: "docs/changelog" }] },
     ]);
   }));

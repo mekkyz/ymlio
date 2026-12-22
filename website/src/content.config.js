@@ -1,4 +1,4 @@
-import { docsSchema } from "@astrojs/starlight/schema";
+import { docsSchema, i18nSchema } from "@astrojs/starlight/schema";
 import { defineCollection } from "astro:content";
 import { pages, partsOfReadme } from "./docs.js";
 
@@ -48,7 +48,14 @@ const readme = {
   },
 };
 
+const words = {
+  "tableOfContents.overview": "Top",
+  "page.editLink": "Edit this page on GitHub",
+};
+const i18n = { name: "i18n", load: async ({ store }) => store.set({ id: "en", data: words }) };
+
 export const collections = {
   docs: defineCollection({ loader: docs, schema: docsSchema() }),
   readme: defineCollection({ loader: readme }),
+  i18n: defineCollection({ loader: i18n, schema: i18nSchema() }),
 };
