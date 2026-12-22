@@ -20,7 +20,8 @@ pub(super) const ENTRY: Entry = Entry {
     line: "one file for each key or document",
     summary: "Take a YAML file apart into one file for each key or document",
     text: "
-Every value and every comment ends up in one of the new files.
+Every value and every comment ends up in one of the new files. A note names each
+comment that has no place there, so keep FILE in this case.
 
 One document gives one file for each key. The key is the name of the file, with
 .yml if it does not end like this. A key with / at its end is a folder with the
