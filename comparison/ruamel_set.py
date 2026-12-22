@@ -39,8 +39,9 @@ for key in parents:
     place = place[key]
 old = place[last]
 place[last] = type(old)(value) if isinstance(old, ScalarString) else value
-if hasattr(old, "comment"):
-    place[last].comment = old.comment
+for name in ("comment", "fold_pos"):
+    if hasattr(old, name):
+        setattr(place[last], name, getattr(old, name))
 
 # the offset of lists is also written for a list at the top, but there files have none
 at_the_top = layout and all(isinstance(content, list) and content.lc.col == 0 for content in documents)

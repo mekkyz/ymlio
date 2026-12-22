@@ -42,7 +42,7 @@ PAGE = HERE.parent / "docs/comparison.md"
 OUTPUT = HERE.parent / "target/comparison"
 TOOLS = json.loads((HERE / "tools.json").read_text())
 FILE = "f.yml"
-QUICK_FILES = 5  # of each kind
+QUICK_FILES, QUICK_TEXTS = 5, 2  # of each kind
 
 
 # ---- downloads ----
@@ -373,6 +373,8 @@ def count(before, after, own=(), more=0, renamed=None):
 
 # ---- files and values ----
 
+SHORT, LONG_TEXT, BLOCK = "short", "long", "block"
+
 
 @dataclasses.dataclass(frozen=True)
 class Case:
@@ -391,10 +393,13 @@ class Case:
     quote: str
     layout: tuple
     told_by: tuple = ()
+    sort: str = SHORT
 
     @property
     def new(self):
-        return self.old + "-new" if self.is_text else str(int(self.old) + 1)
+        """A number gets 1 more. A text gets -new at its end, before the line break of a block text."""
+        text = self.old.rstrip("\n") if self.sort == BLOCK else self.old
+        return text + "-new" + self.old[len(text) :] if self.is_text else str(int(self.old) + 1)
 
     @property
     def lines(self):
@@ -404,7 +409,8 @@ class Case:
         """The text of the file for another value, in the same quotes."""
         if self.old in self.written:
             return self.written.replace(self.old, value, 1)
-        return self.written + value.removeprefix(self.old)
+        text = self.written.rstrip()
+        return text + value.rstrip("\n").removeprefix(self.old.rstrip("\n")) + self.written[len(text) :]
 
 
 def children(node):
@@ -425,23 +431,31 @@ def visit(node, visits):
             visit(child, visits)
 
 
-def values(node, path, visits):
-    """All texts on one line with at most 100 characters and all whole numbers that have one clear place."""
+def sort_of(node):
+    """short: a whole number or a text of at most 100 characters. long: any other text in or without quotes. block: a text behind | or >."""
+    if node.tag == NUMBER and not node.style and re.fullmatch(r"-?(0|[1-9][0-9]{0,14})", node.value):
+        return SHORT
+    if node.tag != TEXT or not node.value:
+        return None
+    if node.style in ("|", ">"):
+        return BLOCK if node.value.strip() else None
+    return SHORT if "\n" not in node.value and len(node.value) <= 100 else LONG_TEXT
+
+
+def values(node, path, visits, sort=SHORT):
+    """All values of a sort that have one clear place."""
     if visits[id(node)] > 1:
         return
     if isinstance(node, yaml.MappingNode):
         names = collections.Counter(key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode))
         for key, value in node.value:
             if key.tag == TEXT and key.value != "<<" and names[key.value] == 1:
-                yield from values(value, (*path, key.value), visits)
+                yield from values(value, (*path, key.value), visits, sort)
     elif isinstance(node, yaml.SequenceNode):
         for index, value in enumerate(node.value):
-            yield from values(value, (*path, index), visits)
-    elif path:
-        is_number = node.tag == NUMBER and not node.style and re.fullmatch(r"-?(0|[1-9][0-9]{0,14})", node.value)
-        is_text = node.tag == TEXT and node.style not in ("|", ">") and "\n" not in node.value and 0 < len(node.value) <= 100
-        if is_number or is_text:
-            yield path, node
+            yield from values(value, (*path, index), visits, sort)
+    elif path and sort_of(node) == sort:
+        yield path, node
 
 
 def is_template(node):
@@ -481,7 +495,7 @@ def told_by(documents, number):
     return ()
 
 
-def make_case(kind, repository, path, data, seed):
+def make_case(kind, repository, path, data, seed, sort=SHORT):
     """The value with the smallest checksum is chosen, so everybody gets the same one."""
     documents = compose(data, "1.1")
     if any(is_template(document) for document in documents):
@@ -489,7 +503,7 @@ def make_case(kind, repository, path, data, seed):
     visits = collections.Counter()
     for document in documents:
         visit(document, visits)
-    found = [(number, *value) for number, document in enumerate(documents) for value in values(document, (), visits)]
+    found = [(number, *value) for number, document in enumerate(documents) for value in values(document, (), visits, sort)]
     if kind == "large":
         # these are only for the time, so every tool should be able to change the value
         found = [value for value in found if value[2].start_mark.line == value[2].end_mark.line]
@@ -497,6 +511,10 @@ def make_case(kind, repository, path, data, seed):
         return None
     number, place, node = min(found, key=lambda value: sha256(f"{seed} {repository} {path} {value[0]} {json.dumps(value[1])}".encode()))
     written = data.decode("utf-8-sig")[node.start_mark.index : node.end_mark.index]
+    is_quoted = node.style in ("'", '"')
+    # blank lines behind a block text are only a part of it with a plus sign
+    is_kept = sort == BLOCK and "+" in written.partition("\n")[0].partition("#")[0]
+    own = lines((written if is_kept else written.rstrip()).encode())
     return Case(
         name=f"{repository}/{path}",
         kind=kind,
@@ -506,11 +524,12 @@ def make_case(kind, repository, path, data, seed):
         path=place,
         old=node.value,
         is_text=node.tag == TEXT,
-        own=tuple(range(node.start_mark.line, node.end_mark.line + 1)),
-        written=written[1:-1] if node.style else written,
-        quote=node.style or "",
+        own=tuple(range(node.start_mark.line, node.start_mark.line + len(own))),
+        written=written[1:-1] if is_quoted else written,
+        quote=node.style if is_quoted else "",
         layout=layout(documents),
         told_by=told_by(documents, number) if len(documents) > 1 else (),
+        sort=sort,
     )
 
 
@@ -528,9 +547,20 @@ def pointer(path):
     return "".join("/" + str(step).replace("~", "~0").replace("/", "~1") for step in path)
 
 
-def in_yerba(path):
+def selector(path):
     """yerba has no way to write a key with a dot."""
     return "".join(f"[{step}]" if isinstance(step, int) else f".{step}" for step in path).removeprefix(".")
+
+
+def in_rt(case, value):
+    """yaml-rt takes the value as YAML. A block text starts with two spaces there, whatever the depth in the file."""
+    if case.sort == LONG_TEXT:
+        return json.dumps(value, ensure_ascii=False)
+    if case.sort == SHORT:
+        return case.quote + case.rewritten(value) + case.quote
+    head, *text = case.rewritten(value).split("\n")
+    depth = min(len(line) - len(line.lstrip(" ")) for line in text if line.strip())
+    return "\n".join([head, *("  " + line[depth:] if len(line) > depth else "" for line in text)])
 
 
 def in_yq(case):
@@ -567,10 +597,11 @@ def change_commands(case, value):
     place, alone = dots(case.path), case.documents == 1
     literal = json.dumps(value, ensure_ascii=False) if case.is_text else value
     in_ymlio = [] if alone else ["--document", str(case.number + 1)]
-    in_rt = [] if alone else ["--doc", str(case.number)]
+    rt_document = [] if alone else ["--doc", str(case.number)]
     with_yq = f"({in_yq(case)}) = " + (f"strenv({CHOSEN})" if case.is_text else value)
     line_change = shlex.quote(f"s|{for_sed(case.written)}|{for_sed(case.rewritten(value))}|")
-    in_yaml = case.quote + case.rewritten(value) + case.quote
+    for_yerba = ["--plain"] if case.sort == BLOCK or not case.is_text else []
+    in_yerba = case.rewritten(value).rstrip() if case.sort == BLOCK else value
     one_yq, patch = shlex.quote(with_yq), f"patch -s --no-backup-if-mismatch {FILE}"
     python_yq = ["python-yq", "-i", "-Y", "-w", "0", "--yml-out-ver", "1.2"]
     in_jq = [f"{place} = {literal}"] if alone else ["-s", f"(.[{case.number}]{place[1:]} = {literal}) | .[]"]
@@ -579,15 +610,17 @@ def change_commands(case, value):
         "ymlio": [["ymlio", "set", *in_ymlio, "--", FILE, pointer(case.path), value]],
         "yq": [["yq", "-i", with_yq, FILE]],
         "yq, best layout": [["yq", "-i", *flags, with_yq, FILE] for flags in YQ_LAYOUTS],
-        "yq for the line, then sed": [f'line=$(yq {shlex.quote(in_yq(case) + " | line")} {FILE}) && sed -i "$line"{line_change} {FILE}'],
+        "yq for the line, then sed": None
+        if case.sort == BLOCK
+        else [f'line=$(yq {shlex.quote(in_yq(case) + " | line")} {FILE}) && sed -i "$line"{line_change} {FILE}'],
         "yq, then diff -B and patch": with_layouts(f"yq LAYOUT {one_yq} {FILE} | diff -B {FILE} - | {patch}"),
         "yq twice, then diff and patch": with_layouts(
             f"yq LAYOUT {one_yq} {FILE} > new.yml && yq LAYOUT . {FILE} | diff -B - new.yml | {patch}"
         ),
         "yqr": [["yqr", "-i", f"{place} = {literal}", FILE]] if alone else None,
         "edikt": [["edikt", "-i", f"{'' if alone else f'^d{case.number}'}{place} = {literal}", FILE]],
-        "yaml-rt": [["yaml-rt", "replace", "-i", *in_rt, f"--value={in_yaml}", "--", pointer(case.path), FILE]],
-        "yerba": [["yerba", "set", *([] if case.is_text else ["--plain"]), "--", FILE, in_yerba(case.path), value]] if alone else None,
+        "yaml-rt": [["yaml-rt", "replace", "-i", *rt_document, f"--value={in_rt(case, value)}", "--", pointer(case.path), FILE]],
+        "yerba": [["yerba", "set", *for_yerba, "--", FILE, selector(case.path), in_yerba]] if alone else None,
         "yq (Python)": [[*python_yq, *flags, *in_jq, FILE] for flags in ([], ["--indentless"])],
         "ruamel.yaml": [ruamel],
         "ruamel.yaml, best layout": [[*ruamel, *map(str, case.layout)]],
@@ -605,7 +638,7 @@ def read_commands(case):
         "yqr": ["yqr", "-r", place, FILE] if alone else None,
         "edikt": ["edikt", "-r", ("" if alone else f"^d{case.number}") + place, FILE],
         "yaml-rt": ["yaml-rt", "get", *([] if alone else ["--doc", str(case.number)]), "--", pointer(case.path), FILE],
-        "yerba": ["yerba", "get", "--raw", "--", FILE, in_yerba(case.path)] if alone else None,
+        "yerba": ["yerba", "get", "--raw", "--", FILE, selector(case.path)] if alone else None,
         "yq (Python)": ["python-yq", "-r", *([place] if alone else ["-s", f".[{case.number}]{place[1:]}"]), FILE],
         "dasel": Piped(("dasel", "-i", "yaml", "-o", "plain", in_dasel(case))) if alone else None,
     }
@@ -783,6 +816,21 @@ def change_task(case):
         yield {"task": "again", "tool": tool, **row}
 
 
+def hard_task(case):
+    """Change a long text or a block text. Only its last line has to be different then."""
+    wanted = expected(case.data, one_new_value(case.number, case.path, case.new, case.is_text))
+    for tool, commands in change_commands(case, case.new).items():
+        if commands is None:
+            yield {"task": case.sort, "tool": tool, "result": "cannot"}
+            continue
+        _, row, after = best(
+            [attempt(command, case.data, case.new, wanted, case.own, renamed={case.new: case.old}) for command in commands]
+        )
+        if is_right(row):
+            row["only the last line"] = count(case.data, after, case.own[-1:])["other lines"] == 0
+        yield {"task": case.sort, "tool": tool, **row}
+
+
 def read_task(case):
     for tool, command in read_commands(case).items():
         if command is None:
@@ -882,6 +930,8 @@ def list_tasks(case):
 
 def examine(case):
     """All tasks for one file."""
+    if case.sort != SHORT:
+        return [{"file": case.name, "kind": case.kind, "documents": case.documents, **row} for row in hard_task(case)]
     rows = [*change_task(case), *read_task(case)]
     if case.kind == "compose":
         rows += [*back_task(case, "services", SERVICES_TO_PARTS), *list_tasks(case)]
@@ -895,6 +945,20 @@ def examine(case):
 
 LONG = 20  # seconds, after which a call is not repeated
 LARGE = 1_000_000  # bytes
+QUIET = 1  # so many processors may be at work for other programs, with more there are no times on the page
+
+
+def used_by_others(seconds=2):
+    """How many processors are at work while this program waits."""
+
+    def look():
+        times = [int(part) for part in pathlib.Path("/proc/stat").read_text().partition("\n")[0].split()[1:9]]
+        return sum(times), times[3] + times[4]  # idle, and waiting for a disk
+
+    before = look()
+    time.sleep(seconds)
+    total, idle = (new - old for new, old in zip(look(), before))
+    return round((1 - idle / total) * os.cpu_count(), 1)
 
 
 def measure(case, repeats, limit):
@@ -906,6 +970,7 @@ def measure(case, repeats, limit):
         if variants and tool not in ("yq, best layout", "ruamel.yaml")
     }
     commands |= {("read", tool): command for tool, command in read_commands(case).items() if command}
+    commands["bash", "bash alone"] = "true"
     found = {key: {"seconds": [], "computing": [], "megabytes": []} for key in commands}
     written, keys = {}, list(commands)
     with fresh_folder() as folder:
@@ -991,7 +1056,7 @@ def choose_files(source, seed, room):
         is_file = entry["type"] == "blob" and entry["mode"] != "120000"
         if is_file and re.fullmatch(pattern, entry["path"]) and not LEFT_OUT & set(entry["path"].split("/")[:-1]):
             files.setdefault(entry["sha"], entry["path"])
-    taken = {}
+    taken, passed_over = {}, collections.Counter()
     for checksum, path in sorted(files.items(), key=lambda file: sha256(f"{seed} {repository} {file[1]}".encode())):
         if len(taken) == room:
             break
@@ -999,9 +1064,15 @@ def choose_files(source, seed, room):
         try:
             documents = compose(data, "1.1")
         except (yaml.YAMLError, UnicodeDecodeError):
+            passed_over["not readable"] += 1
             continue
-        if data.count(b"\n") >= SHORTEST and documents and is_kind(source["kind"], path, documents):
+        if data.count(b"\n") < SHORTEST:
+            passed_over["too short"] += 1
+        elif documents and is_kind(source["kind"], path, documents):
             taken[path] = checksum
+        else:
+            passed_over["another kind"] += 1
+    print(f"{repository}: passed over {dict(passed_over)}", flush=True)
     return taken
 
 
@@ -1057,52 +1128,62 @@ def right_cell(rows):
 def middle_and_most(rows):
     """The middle value, and the one that 90 of 100 files do not exceed."""
     found = sorted(row["other lines"] for row in rows if "other lines" in row)
-    return f"{found[(len(found) - 1) // 2]} ({found[math.ceil(len(found) * 0.9) - 1]})" if found else "-"
+    return (found[(len(found) - 1) // 2], found[math.ceil(len(found) * 0.9) - 1]) if found else ("-", "-")
+
+
+def in_order_of_result(rows):
+    """The changes of each tool in files with one document. The best tool comes first."""
+    found = by_tool([row for row in rows if row["documents"] == 1], task="change")
+    return dict(sorted(found.items(), key=lambda item: (-sum(map(is_exact, item[1])), -sum(map(is_right, item[1])), item[0].lower())))
 
 
 def change_table(rows):
-    single = [row for row in rows if row["documents"] == 1]
-    again = by_tool(single, task="again")
     result = []
-    for tool, found in by_tool(single, task="change").items():
-        found = [row for row in found if row["result"] != "cannot"]
-        with_comments = [row for row in found if row.get("comments")]
+    for tool, found in in_order_of_result(rows).items():
         with_blank = [row for row in found if row.get("blank lines")]
-        result.append(
-            (
-                -sum(map(is_exact, found)),
-                tool.lower(),
-                [
-                    tool,
-                    right_cell(found),
-                    share(found, is_exact),
-                    middle_and_most(found),
-                    share(with_comments, lambda row: row["comments lost"] or row["comments moved"]),
-                    share(with_blank, lambda row: row["blank lines lost"]),
-                    share(again.get(tool, []), is_exact),
-                ],
-            )
-        )
-    head = [
-        "Tool",
-        "Data right",
-        "Only this line changed",
-        "Other lines changed: middle file (at most, in 9 of 10 files)",
-        "Files with comments lost or moved",
-        "Files with blank lines lost",
-        "Next change: only this line",
+        with_comments = [row for row in found if row.get("comments")]
+        cells = [
+            right_cell(found),
+            share(found, is_exact),
+            share(with_blank, lambda row: row["blank lines lost"]),
+            share(with_comments, lambda row: row["comments lost"] or row["comments moved"]),
+        ]
+        result.append([tool, *cells])
+    head = ["Tool", "Data right", "Only this line changed", "Files that lost blank lines", "Files with comments lost or moved"]
+    return table(head, result)
+
+
+def lines_table(rows):
+    again = by_tool([row for row in rows if row["documents"] == 1], task="again")
+    result = [
+        [tool, *middle_and_most(found), share(again.get(tool, []), is_exact)] for tool, found in in_order_of_result(rows).items()
     ]
-    return table(head, [cells for *_, cells in sorted(result)])
+    return table(["Tool", "Other lines changed, middle file", "In 9 of 10 files at most", "Next change: only this line"], result)
+
+
+def text_table(rows):
+    """Long texts and block texts."""
+    of_sort = {sort: by_tool(rows, task=sort) for sort in (BLOCK, LONG_TEXT)}
+    result = []
+    for tool in in_order_of_result(rows):
+        block, long = (of_sort[sort].get(tool, []) for sort in (BLOCK, LONG_TEXT))
+        if any(row["result"] == "cannot" for row in block):
+            cells = ["one line only", "-", "-"]
+        else:
+            cells = [right_cell(block), share(block, is_exact), share(block, lambda row: row.get("only the last line"))]
+        result.append([tool, *cells, right_cell(long), share(long, is_exact)])
+    head = ["Tool", "Block text: data right", "Rest of the file the same", "In the text only its last line changed"]
+    return table([*head, "Long text: data right", "Rest of the file the same"], result)
 
 
 def more_table(rows):
     several = by_tool([row for row in rows if row["documents"] > 1], task="change")
     same, read = by_tool(rows, task="same"), by_tool(rows, task="read")
     result = []
-    for tool in dict.fromkeys(row["tool"] for row in rows if row["task"] == "change"):
-        in_several = several.get(tool, [])
+    for tool in in_order_of_result(rows):
+        found = several.get(tool, [])
         cells = [
-            "cannot choose one" if in_several and all(row["result"] == "cannot" for row in in_several) else share(in_several, is_exact),
+            "cannot choose one" if found and all(row["result"] == "cannot" for row in found) else share(found, is_exact),
             share(same.get(tool, []), lambda row: row.get("same bytes", row["result"] == "right")),
             right_cell([row for row in read[tool] if row["result"] != "cannot"]) if tool in read else "-",
         ]
@@ -1124,12 +1205,20 @@ TASKS = {
 def task_table(rows):
     result = []
     for task, name in TASKS.items():
-        for tool, found in by_tool(rows, task=task).items():
+        lines_count = task != "question"
+
+        def place(item):
+            tool, found = item
+            exact = sum(map(is_exact, found)) if lines_count else 0
+            return -sum(map(is_right, found)), -exact, found[0].get("programs", 0), tool.lower()
+
+        for tool, found in sorted(by_tool(rows, task=task).items(), key=place):
             if found[0]["result"] == "cannot":
                 result.append([name, tool, "no command for it", "-", "-"])
             else:
-                exact = share(found, is_exact) if task != "question" else "-"
-                result.append([name, tool, share(found, is_right), exact, found[0]["programs"]])
+                fewest, most = (function(row["programs"] for row in found) for function in (min, max))
+                programs = fewest if fewest == most else f"{fewest} to {most}"
+                result.append([name, tool, share(found, is_right), share(found, is_exact) if lines_count else "-", programs])
             name = ""
     return table(["Task", "Tool", "Right", "No other line changed", "Programs to start"], result)
 
@@ -1147,13 +1236,17 @@ def time_cell(seconds):
     return f"{amount(statistics.median(seconds))} {spread}"
 
 
-def speed_tables(rows, task):
-    files = dict.fromkeys((row["file"], row["lines"]) for row in rows)
+def speed_tables(rows, quiet):
+    """The times, and the computing time with the memory. The times of a busy computer would only mislead."""
+    changes = [row for row in rows if row["task"] == "change"]
+    files = dict.fromkeys((row["file"], row["lines"]) for row in changes)
     head = [f"{size:,} lines" for _, size in files]
-    tools = dict.fromkeys(row["tool"] for row in rows if row["task"] == task)
+    measured = "seconds" if quiet else "megabytes"
+    middle = lambda row, name: statistics.median(row.get(name) or [math.inf])
+    tools = by_tool([row for row in changes if row["file"] == changes[0]["file"]], task="change")
     times, used = [], []
-    for tool in tools:
-        found = {row["file"]: row for row in rows if row["task"] == task and row["tool"] == tool}
+    for tool in sorted(tools, key=lambda tool: middle(tools[tool][0], measured)):
+        found = {row["file"]: row for row in changes if row["tool"] == tool}
         times.append([tool])
         used.append([tool])
         for file, _ in files:
@@ -1164,8 +1257,14 @@ def speed_tables(rows, task):
                 continue
             wrong = "" if row.get("check", "right") == "right" else f", {row['check']}"
             times[-1].append(time_cell(row["seconds"]) + wrong)
-            used[-1].append(f"{amount(statistics.median(row['computing']))}, {number(statistics.median(row['megabytes']))} MB")
-    return table(["Time to change one value", *head], times), table(["Computing time and memory", *head], used)
+            computing = f"{amount(middle(row, 'computing'))}, " if quiet else ""
+            used[-1].append(f"{computing}{number(middle(row, 'megabytes'))} MB")
+    if not quiet:
+        reason = "There are no times here, because the computer was busy with other work. The complete run has them.\n"
+        return reason, table(["Memory to change one value", *head], used)
+    bash = next(row for row in rows if row["task"] == "bash")
+    line = f"The rows with sed and patch start several programs with bash. bash alone takes {amount(middle(bash, 'seconds'))} of that.\n"
+    return table(["Time to change one value", *head], times), line, table(["Computing time and memory", *head], used)
 
 
 def examples(rows):
@@ -1174,17 +1273,23 @@ def examples(rows):
     for row in rows:
         if "command" in row and row["documents"] == (1 if row["task"] not in ("documents", "objects") else row["documents"]):
             found.setdefault((row["task"], row["tool"]), row["command"])
-    parts = [f"# {TASKS.get(task, task)}: {tool}\n{command}" for (task, tool), command in found.items() if task not in ("same", "again")]
+    parts = [f"# {TASKS.get(task, task)}: {tool}\n{command}" for (task, tool), command in found.items() if task in ("change", "read", *TASKS)]
     return "<details><summary>One example of every command</summary>\n\n```text\n" + "\n\n".join(parts) + "\n```\n\n</details>\n"
 
 
 def blocks(results):
     about, rows, speed = results["run"], results["rows"], results["speed"]
-    single = len({row["file"] for row in rows if row["documents"] == 1})
+    single, block, long = (
+        len({row["file"] for row in rows if row["documents"] == 1 and row["task"] == task}) for task in ("change", BLOCK, LONG_TEXT)
+    )
     kind = "The complete run" if about["mode"] == "complete" else f"A quick run with {about['files']} of the {about['all files']} files"
-    line = f"{kind}, {about['date']}, {about['machine']}. This table: {single} files with one document.\n"
-    task = "\n".join(speed_tables(speed, "change")) if speed else ""
-    return {"change": change_table(rows) + "\n" + line, "more": "\n".join([more_table(rows), task_table(rows), task, examples(rows)])}
+    about_files = f"{kind}, {about['date']}, {about['machine']}. This table: {single} files with one document."
+    if about["left out"]:
+        about_files += f" {len(about['left out'])} of all files are left out, because they are templates or have no value that fits."
+    about_texts = f"{block} files with a block text and {long} with a long text, each with one document.\n"
+    quiet = max(about["processors used by others"]) <= QUIET
+    more = [lines_table(rows), more_table(rows), task_table(rows), *(speed_tables(speed, quiet) if speed else ()), examples(rows)]
+    return {"change": f"{change_table(rows)}\n{about_files}\n", "texts": f"{text_table(rows)}\n{about_texts}", "more": "\n".join(more)}
 
 
 END_MARK = "<!-- end of numbers -->"
@@ -1211,8 +1316,7 @@ def write_page(results, page=PAGE):
 
 def machine():
     where = "a GitHub machine" if "GITHUB_ACTIONS" in os.environ else "a computer"
-    busy = " that was also busy with other work" if os.getloadavg()[0] > 2 else ""
-    return f"{where} with {os.cpu_count()} processors{busy}"
+    return f"{where} with {os.cpu_count()} processors"
 
 
 def processor():
@@ -1220,9 +1324,16 @@ def processor():
     return names[0] if names else platform.machine()
 
 
-def load(source, path, checksum, seed):
+def load(source, path, checksum, seed, sort=SHORT):
     data = download(raw_address(source["repository"], source["commit"], path), checksum, git_checksum)
-    return make_case(source["kind"], source["repository"], path, data, seed)
+    return make_case(source["kind"], source["repository"], path, data, seed, sort)
+
+
+def pick(cases, seed, number):
+    """So many of each kind, in the order of their checksums."""
+    ordered = sorted(cases, key=lambda case: sha256(f"{seed} {case.name}".encode()))
+    kinds = dict.fromkeys(case.kind for case in cases)
+    return [case for kind in kinds for case in [case for case in ordered if case.kind == kind][:number]]
 
 
 def main():
@@ -1238,10 +1349,9 @@ def main():
     if options.choose:
         return choose(options.seed)
 
-    started, about = (
-        time.monotonic(),
-        {"date": datetime.date.today().isoformat(), "machine": machine(), "processor": processor(), "load before": os.getloadavg()},
-    )
+    if used_by_others() > QUIET:
+        print("This computer is busy with other work, so this run will probably give no times.", flush=True)
+    started, about = time.monotonic(), {"date": datetime.date.today().isoformat(), "machine": machine(), "processor": processor()}
     install()
     shutil.rmtree(OUTPUT / "work", ignore_errors=True)
     (OUTPUT / "work").mkdir()
@@ -1262,27 +1372,28 @@ def main():
     print(f"{len(wanted)} files are here after {time.monotonic() - started:.0f} s", flush=True)
 
     with concurrent.futures.ProcessPoolExecutor(options.processes, multiprocessing.get_context("fork")) as pool:
-        cases = [case for case in pool.map(load, *zip(*wanted)) if case]
-        large = [case for case in cases if case.kind == "large"]
-        cases = [case for case in cases if case.kind != "large"]
+        found = dict(zip([f"{source['repository']}/{path}" for source, path, *_ in wanted], pool.map(load, *zip(*wanted))))
+        left_out = [name for name, case in found.items() if not case]
+        print(f"left out, because they are templates or have no value that fits: {', '.join(left_out) or 'none'}")
+        large = [case for case in found.values() if case and case.kind == "large"]
+        cases = [case for case in found.values() if case and case.kind != "large"]
         in_order = sorted((case for case in cases if case.documents == 1), key=lambda case: (case.lines, case.name))
-        chosen = cases
-        if not options.complete:
-            ordered = sorted(cases, key=lambda case: sha256(f"{seed} {case.name}".encode()))
-            chosen = [
-                case
-                for kind in dict.fromkeys(case.kind for case in cases)
-                for case in [case for case in ordered if case.kind == kind][:QUICK_FILES]
-            ]
-        rows = [row for found in pool.map(examine, chosen) for row in found]
+        texts = []
+        for sort in (BLOCK, LONG_TEXT):
+            jobs = [(*file, sort) for file in wanted if file[0]["kind"] != "large"]
+            of_sort = [case for case in pool.map(load, *zip(*jobs)) if case and case.documents == 1]
+            texts += of_sort if options.complete else pick(of_sort, seed, QUICK_TEXTS)
+        chosen = cases if options.complete else pick(cases, seed, QUICK_FILES)
+        rows = [row for found in pool.map(examine, [*chosen, *texts]) for row in found]
         print(f"{len(chosen)} files are compared after {time.monotonic() - started:.0f} s", flush=True)
 
-        speed, results_of = [], {}
+        speed, results_of, others = [], {}, [used_by_others()]
         small, middle, very_large = (50, 10, 3) if options.complete else (10, 5, 0)
         timed = [(in_order[len(in_order) // 2], small), (in_order[-1], middle), *((case, very_large) for case in large)]
         for case, repeats in timed:
             found, results_of[case.name] = measure(case, repeats, 120)
             speed += found
+        others.append(used_by_others())
         # only now, so that nothing else runs while the time is taken; many tools write the same bytes
         checks = {(case.name, data): pool.submit(check, case, data) for case, _ in timed for data in set(results_of[case.name].values())}
         for row in speed:
@@ -1295,7 +1406,9 @@ def main():
         "mode": "complete" if options.complete else "quick",
         "seed": seed,
         "files": len(chosen),
-        "all files": len(cases),
+        "all files": len(cases) + len(left_out),
+        "left out": left_out,
+        "processors used by others": others,
         "versions": versions,
     }
     about |= {"python": platform.python_version(), "seconds": round(time.monotonic() - started)}
