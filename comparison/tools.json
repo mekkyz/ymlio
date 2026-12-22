@@ -23,6 +23,18 @@
     "sha256": "703fe11f2afc267340d091a9b085759fcbd94147f5f0a2416c164f662eff2d6b",
     "program": "edikt"
   },
+  "yaml-rt": {
+    "version": "0.3.5",
+    "address": "https://github.com/hdevalke/yaml-rt/releases/download/yaml-rt-cli/v0.3.5/yaml-rt-v0.3.5-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "248c9c28d5e44263c818b36f0caa00fd54250bb6d492498858d7d6d7c6a2b376",
+    "program": "yaml-rt-v0.3.5-x86_64-unknown-linux-musl/yaml-rt"
+  },
+  "yerba": {
+    "version": "0.10.2",
+    "address": "https://rubygems.org/downloads/yerba-0.10.2-x86_64-linux-gnu.gem",
+    "sha256": "752af9138632eabf1b220e3c1b89c9717cc2d5bfc184ce5db7aca35f0ac699d5",
+    "program": "exe/x86_64-linux-gnu/yerba"
+  },
   "dasel": {
     "version": "3.12.1",
     "address": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_linux_amd64",

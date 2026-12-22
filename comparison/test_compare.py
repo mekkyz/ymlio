@@ -153,6 +153,11 @@ class Choice(unittest.TestCase):
         paths = {case(self.text, str(seed)).path for seed in range(200)}
         self.assertEqual(paths, {("a",), ("b",), ("c", 0), ("c", 1), ("c", 2)})
 
+    def test_the_new_value_keeps_the_way_of_writing(self):
+        for text, new in (("a: 'it''s'\n", "it''s-new"), ('a: "x\\ty"\n', "x\\ty-new"), ("a: one\n", "one-new"), ("a: 9\n", "10")):
+            with self.subTest(text):
+                self.assertEqual(case(text).rewritten(case(text).new), new)
+
     def test_templates_are_left_out(self):
         self.assertIsNone(case("a: {{ x }}\nb: 1\n"))
 
@@ -177,6 +182,7 @@ class Tools(unittest.TestCase):
     """Small scripts take the place of the programs. Every tool is judged in the same way, ymlio too."""
 
     text = "# top\na: one\n\nb: [1, 2]\n"
+    case = compare.Case("file.yml", "compose", text.encode(), 1, 0, ("a",), "one", True, (1,), "one", "", (2, 0))
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -195,9 +201,7 @@ class Tools(unittest.TestCase):
 
     def judge(self, script, tool="ymlio"):
         self.write_program(tool, script)
-        found = compare.Case("file.yml", "compose", self.text.encode(), 1, 0, ("a",), "one", True, (1,), "one", (2, 0))
-        rows = list(compare.change_task(found))
-        return {row["task"]: row for row in rows if row["tool"] == tool}
+        return {row["task"]: row for row in compare.change_task(self.case) if row["tool"] == tool}
 
     def test_a_careful_ymlio(self):
         found = self.judge('sed -i "s/^a: .*/a: $5/" f.yml')
@@ -222,6 +226,16 @@ class Tools(unittest.TestCase):
         self.assertEqual({task: row["other lines"] for task, row in found.items()}, {"change": 0, "same": 0, "again": 0})
         self.assertTrue(found["change"]["command"].endswith("< f.yml > new.yml && mv new.yml f.yml"))
         self.assertEqual(self.judge("echo half; exit 1", "dasel")["change"]["result"], "refused")
+
+    def test_a_yq_that_drops_blank_lines(self):
+        script = """[[ $* == *strenv* ]] && value="$NEW" || value=one
+        text=$(sed "s/^a: .*/a: $value/; /^$/d" f.yml); [[ $1 == -i ]] && echo "$text" > f.yml || echo "$text" """
+        ways = "yq", "yq, best layout", "yq, then diff -B and patch", "yq twice, then diff and patch"
+        self.write_program("yq", script)
+        found = {row["tool"]: row for row in compare.change_task(self.case) if row["task"] == "change" and row["tool"] in ways}
+        self.assertEqual([found[way]["result"] for way in ways], ["right"] * 4)
+        # diff -B sees the blank line right behind the value as a part of the change
+        self.assertEqual([found[way]["other lines"] for way in ways], [1, 1, 1, 0])
 
     def test_the_shown_command_can_be_copied(self):
         self.assertEqual(self.judge("exit 0", "yq")["change"]["command"].partition(" ")[0], "NEW=one-new")

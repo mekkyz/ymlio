@@ -99,7 +99,10 @@ def unpack(name):
     if file.endswith(".whl"):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             archive.extractall(part)
-    elif ".tar." in file:
+    elif ".tar." in file or file.endswith(".gem"):
+        if file.endswith(".gem"):
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                data = archive.extractfile("data.tar.gz").read()
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             archive.extractall(part, filter="data")
     else:
@@ -372,6 +375,7 @@ class Case:
     is_text: bool
     own: tuple
     written: str
+    quote: str
     layout: tuple
     told_by: tuple = ()
 
@@ -382,6 +386,12 @@ class Case:
     @property
     def lines(self):
         return self.data.count(b"\n")
+
+    def rewritten(self, value):
+        """The text of the file for another value, in the same quotes."""
+        if self.old in self.written:
+            return self.written.replace(self.old, value, 1)
+        return self.written + value.removeprefix(self.old)
 
 
 def children(node):
@@ -485,6 +495,7 @@ def make_case(kind, repository, path, data, seed):
         is_text=node.tag == TEXT,
         own=tuple(range(node.start_mark.line, node.end_mark.line + 1)),
         written=written[1:-1] if node.style else written,
+        quote=node.style or "",
         layout=layout(documents),
         told_by=told_by(documents, number) if len(documents) > 1 else (),
     )
@@ -502,6 +513,11 @@ def dots(path):
 
 def pointer(path):
     return "".join("/" + str(step).replace("~", "~0").replace("/", "~1") for step in path)
+
+
+def in_yerba(path):
+    """yerba has no way to write a key with a dot."""
+    return "".join(f"[{step}]" if isinstance(step, int) else f".{step}" for step in path).removeprefix(".")
 
 
 def in_yq(case):
@@ -529,14 +545,20 @@ def for_sed(text):
     return re.sub(r"([\\.*\[\]^$|&])", r"\\\1", text)
 
 
+def with_layouts(command):
+    return [command.replace("LAYOUT", " ".join(flags)) for flags in YQ_LAYOUTS]
+
+
 def change_commands(case, value):
     """The command of each tool. With several, the best result of each file counts. None: the tool cannot choose the document."""
     place, alone = dots(case.path), case.documents == 1
     literal = json.dumps(value, ensure_ascii=False) if case.is_text else value
     in_ymlio = [] if alone else ["--document", str(case.number + 1)]
+    in_rt = [] if alone else ["--doc", str(case.number)]
     with_yq = f"({in_yq(case)}) = " + (f"strenv({CHOSEN})" if case.is_text else value)
-    new_written = case.written.replace(case.old, value, 1) if case.old in case.written else case.written + value.removeprefix(case.old)
-    line_change = shlex.quote(f"s|{for_sed(case.written)}|{for_sed(new_written)}|")
+    line_change = shlex.quote(f"s|{for_sed(case.written)}|{for_sed(case.rewritten(value))}|")
+    in_yaml = case.quote + case.rewritten(value) + case.quote
+    one_yq, patch = shlex.quote(with_yq), f"patch -s --no-backup-if-mismatch {FILE}"
     python_yq = ["python-yq", "-i", "-Y", "-w", "0", "--yml-out-ver", "1.2"]
     in_jq = [f"{place} = {literal}"] if alone else ["-s", f"(.[{case.number}]{place[1:]} = {literal}) | .[]"]
     ruamel = ["ruamel_set.py", FILE, str(case.number), json.dumps(case.path), json.dumps(value if case.is_text else int(value))]
@@ -545,8 +567,14 @@ def change_commands(case, value):
         "yq": [["yq", "-i", with_yq, FILE]],
         "yq, best layout": [["yq", "-i", *flags, with_yq, FILE] for flags in YQ_LAYOUTS],
         "yq for the line, then sed": [f'line=$(yq {shlex.quote(in_yq(case) + " | line")} {FILE}) && sed -i "$line"{line_change} {FILE}'],
+        "yq, then diff -B and patch": with_layouts(f"yq LAYOUT {one_yq} {FILE} | diff -B {FILE} - | {patch}"),
+        "yq twice, then diff and patch": with_layouts(
+            f"yq LAYOUT {one_yq} {FILE} > new.yml && yq LAYOUT . {FILE} | diff -B - new.yml | {patch}"
+        ),
         "yqr": [["yqr", "-i", f"{place} = {literal}", FILE]] if alone else None,
         "edikt": [["edikt", "-i", f"{'' if alone else f'^d{case.number}'}{place} = {literal}", FILE]],
+        "yaml-rt": [["yaml-rt", "replace", "-i", *in_rt, f"--value={in_yaml}", "--", pointer(case.path), FILE]],
+        "yerba": [["yerba", "set", *([] if case.is_text else ["--plain"]), "--", FILE, in_yerba(case.path), value]] if alone else None,
         "yq (Python)": [[*python_yq, *flags, *in_jq, FILE] for flags in ([], ["--indentless"])],
         "ruamel.yaml": [ruamel],
         "ruamel.yaml, best layout": [[*ruamel, *map(str, case.layout)]],
@@ -563,13 +591,11 @@ def read_commands(case):
         "yq": ["yq", in_yq(case), FILE],
         "yqr": ["yqr", "-r", place, FILE] if alone else None,
         "edikt": ["edikt", "-r", ("" if alone else f"^d{case.number}") + place, FILE],
+        "yaml-rt": ["yaml-rt", "get", *([] if alone else ["--doc", str(case.number)]), "--", pointer(case.path), FILE],
+        "yerba": ["yerba", "get", "--raw", "--", FILE, in_yerba(case.path)] if alone else None,
         "yq (Python)": ["python-yq", "-r", *([place] if alone else ["-s", f".[{case.number}]{place[1:]}"]), FILE],
         "dasel": Piped(("dasel", "-i", "yaml", "-o", "plain", in_dasel(case))) if alone else None,
     }
-
-
-def with_layouts(command):
-    return [command.replace("LAYOUT", " ".join(flags)) for flags in YQ_LAYOUTS]
 
 
 SERVICES_TO_PARTS = {
