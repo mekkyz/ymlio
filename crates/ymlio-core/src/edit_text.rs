@@ -69,6 +69,9 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
 pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &str) -> Result<Done> {
     let given = edited.strip_prefix(BYTE_ORDER_MARK).unwrap_or(edited);
     let edited = with_breaks(given, places.newline);
+    if places.tree.documents().is_empty() && document == 0 && path.is_empty() {
+        return replace_all(places, edited);
+    }
     let found = template::target(places, document, path)?;
     let area = area(places, document, path, &found)?;
     let old = found.value;
@@ -115,7 +118,8 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let put = || {
         first_proven(places, &expected, |way| {
             let put = Put {
-                area_end: Some(area.end),
+                // the comments of an empty value are not shown, so they stay
+                area_end: (!area.pieces.list.is_empty()).then_some(area.end),
                 ..Put::new(places, old)
             };
             let edits = put.edits(&edited, way)?;
@@ -153,6 +157,32 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         checked,
         changes,
         notes: alias_notes(places, old),
+    })
+}
+
+/// For a text without a document, which is shown as a whole.
+fn replace_all(places: &Places, edited: String) -> Result<Done> {
+    template::check_new_text(places, &edited)?;
+    let tree = parse_plain(&edited);
+    check_value(&tree, "")?;
+    let mark = if places.text.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK
+    } else {
+        ""
+    };
+    let text = format!("{mark}{edited}");
+    let after = read_again(&text, places.tree.is_template());
+    let checked = Expected::like(&Places::new(&tree)).check(&after)?;
+    let changes = vec![Change {
+        document: 0,
+        path: Path::default(),
+        action: Action::Replace(edited.clone()),
+    }];
+    Ok(Done {
+        checked,
+        changes: if text == places.text { Vec::new() } else { changes },
+        notes: Vec::new(),
+        text,
     })
 }
 
@@ -252,6 +282,33 @@ mod tests {
                 "a:\n  b: 1\nc: 2\n",
             ),
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
+            ("nothing in the whole file", "a: 1\n", "", "", ""),
+            ("first value of a file", "", "", "a: 1\n", "a: 1\n"),
+            (
+                "value for a key with a comment",
+                "a: # c\nb: 1\n",
+                "a",
+                "5 # d\n",
+                "a: # c\n  5 # d\nb: 1\n",
+            ),
+            ("only a tag in brackets", "[a]\n", "[0]", "!!str\n", "[!!str ]\n"),
+            (
+                "first value below a comment",
+                "\u{FEFF}# c\r\n",
+                "",
+                "# c\na: 1\n",
+                "\u{FEFF}# c\r\na: 1\r\n",
+            ),
+            ("only a comment behind a mark", "--- # c\n", "", "y\n", "--- y\n"),
+            (
+                "only a comment behind a mark, map",
+                "---\n# c\n",
+                "",
+                "# c\na: 1\n",
+                "---\n# c\na: 1\n",
+            ),
+            ("only a comment is left", "a: 1\n# c\n", "", "# c\n", "# c\n"),
+            ("only a new comment", "--- # c\na: 1\n", "", "# d\n", "--- # d\n"),
             (
                 "no line break at the end",
                 "a:\n  b: 1\nc: 2\n",
@@ -397,6 +454,12 @@ mod tests {
                 assert_eq!(editor.replace(0, &path, &shown).unwrap().text(), text, "{path}");
             }
         }
+    }
+
+    #[test]
+    fn a_lone_end_mark_is_not_left() {
+        let problem = replace("a: 1\n...\n", "", "# c\n").unwrap_err();
+        assert_eq!(problem.code, "no-document", "{problem}");
     }
 
     #[test]

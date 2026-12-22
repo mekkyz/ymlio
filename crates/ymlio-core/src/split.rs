@@ -1,6 +1,6 @@
 //! Plans a split: the files, their names and their contents.
 
-use crate::anchors::UnknownAliases;
+use crate::anchors::Unreadable;
 use crate::cut::{Cut, Cutter};
 use crate::entries::{Entry, Places};
 use crate::expected::Checked;
@@ -89,7 +89,7 @@ pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Pl
             cuts: Vec::new(),
         },
         original,
-        unknown_aliases: UnknownAliases::of(&[places.tree]),
+        unreadable: Unreadable::of(&[places.tree]),
         origins: Origins {
             is_by_document,
             pattern: options.name_pattern.map(str::to_string),
@@ -146,7 +146,7 @@ struct Planner<'p, 't> {
     planned: Planned<'t>,
     /// What the second parser says about the whole text.
     original: SecondOpinion,
-    unknown_aliases: UnknownAliases<'t>,
+    unreadable: Unreadable<'t>,
     origins: Origins,
     empty_folders: BTreeSet<String>,
     /// What `only` can name besides the file names.
@@ -393,7 +393,7 @@ impl<'t> Planner<'_, 't> {
         self.check_name(&name, place)?;
         let proof = match mark {
             Some(_) => Proof::known(checked, self.original.clone()),
-            None => Proof::known(checked, self.original.clone()).written(&self.unknown_aliases, &parse_plain(&text))?,
+            None => Proof::known(checked, self.original.clone()).written(&self.unreadable, &parse_plain(&text))?,
         };
         let part = Part {
             document,

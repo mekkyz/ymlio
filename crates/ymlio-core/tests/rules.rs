@@ -342,7 +342,12 @@ fn what_the_rules_forbid() {
         assert_eq!((found.code, place.line, place.column), (code, line, column), "{text:?}");
     }
     let long = format!("{}: 1", "a".repeat(1025));
-    for (text, code) in [("!größe a", "letter-in-tag"), (long.as_str(), "long-key")] {
+    for (text, code) in [
+        ("!größe a", "letter-in-tag"),
+        ("!<größe> a", "letter-in-tag"),
+        ("!<a|b> a", "letter-in-tag"),
+        (long.as_str(), "long-key"),
+    ] {
         assert_eq!(parse(text).valid().unwrap().remarks()[0].code, code);
         let strict = Options {
             is_strict: true,

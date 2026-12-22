@@ -8,11 +8,11 @@ use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::reader::{Form, Meaning, Reading};
+use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
-use crate::value::expand_tag;
 use crate::write::{
-    Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, is_unsafe, literal, parse_plain,
-    shortened, single_quoted,
+    Braces, Spot, can_be_plain, double_quoted, in_braces, is_json, is_unsafe, literal, parse_plain, shortened,
+    single_quoted, written_tag,
 };
 
 pub(super) fn empty_value() -> Problem {
@@ -34,7 +34,7 @@ pub(super) fn new_value(
         }
         return text_value(places, old, text, read_as);
     }
-    let value = adapted_breaks(text, places.newline);
+    let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
         None => return Err(empty_value()),
@@ -119,7 +119,8 @@ fn keeps_tag(tree: &Tree, id: NodeId) -> bool {
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
-        return Ok((with_properties(places, old, text), Vec::new()));
+        let text = adapted_breaks(text, places.newline);
+        return Ok((with_properties(places, old, &text), Vec::new()));
     }
     for candidate in text_styles(places, old, text) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
@@ -161,7 +162,9 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
         Some(Style::Double) => {}
         _ if !is_one_line && !is_in_brackets => styles.push(literal(text)),
         Some(Style::Single) => styles.push(single_quoted(text)),
-        _ if is_one_line && (can_be_plain(text, spot) || has_own_tag) => styles.push(text.to_string()),
+        _ if can_be_plain(text, spot) || is_one_line && has_own_tag && !text.contains('\t') => {
+            styles.push(text.to_string());
+        }
         _ => {}
     }
     styles.push(double_quoted(text));
@@ -178,19 +181,11 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
     if let Some(anchor) = node.anchor {
         properties = format!("{} ", places.tree.raw(anchor));
     }
-    if let Some(tag) = tag_text(places, old).filter(|_| keeps_tag(places.tree, old)) {
+    if let Some(tag) = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old)) {
         properties.push_str(&tag);
         properties.push(' ');
     }
     properties + text
-}
-
-/// The tag of a node, written so that it needs no `%TAG` line.
-pub(super) fn tag_text(places: &Places, id: NodeId) -> Option<String> {
-    let raw = places.tree.raw(places.node(id).tag?);
-    let tag = places.tree.explicit_tag(id)?;
-    let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
-    Some(if is_known { raw.into() } else { independent_tag(&tag) })
 }
 
 fn is_quoted_alone(text: &str) -> bool {

@@ -233,7 +233,7 @@ impl Combiner<'_> {
             self.notes.push(Note::new(message));
             return Ok((raw_value(&file.text)?, true));
         }
-        self.check_aliases(&tree)?;
+        self.check_aliases(&tree, &file.name)?;
         if tree.documents().len() > filled.len().max(1) {
             self.notes
                 .push(Note::new(format!("an empty document of {} is left out", file.name)));
@@ -252,10 +252,16 @@ impl Combiner<'_> {
         Ok((Cutter::new(&places).value_of_document(*number)?.text, false))
     }
 
-    fn check_aliases(&mut self, tree: &Tree) -> Result<()> {
+    fn check_aliases(&mut self, tree: &Tree, file_name: &str) -> Result<()> {
         let mut unknown = tree.anchors().unknown().iter().zip(tree.unknown_aliases());
         if let Some((_, problem)) = unknown.find(|(alias, _)| !self.anchors.contains(tree.alias(**alias))) {
             return Err(problem);
+        }
+        if let Some(name) = tree.anchor_names().find(|name| self.anchors.contains(*name)) {
+            let message = format!(
+                "the anchor &{name} of {file_name} is above it too, programs with PyYAML such as Ansible refuse that"
+            );
+            self.notes.push(Note::new(message));
         }
         self.anchors.extend(tree.anchor_names().map(str::to_string));
         Ok(())
@@ -557,6 +563,15 @@ mod tests {
             assert_eq!(problem.code, "unknown-alias");
             assert!(problem.message.starts_with(expected), "{problem}");
         }
+    }
+
+    #[test]
+    fn an_anchor_in_two_files_is_named() {
+        let file = |name: &str| File::yaml(name, "a: &x 1\nb: *x\n");
+        let combined = combine(&[file("one.yml"), file("two.yml")]).unwrap();
+        let message = "the anchor &x of two.yml is above it too, programs with PyYAML such as Ansible refuse that";
+        assert_eq!(combined.notes, [Note::new(message)]);
+        assert_eq!(combine(&[file("one.yml")]).unwrap().notes, []);
     }
 
     #[test]

@@ -455,15 +455,22 @@ impl<'t> Put<'t> {
         let mut before = String::new();
         if is_first_on_line(text, start) {
             site.indent = places.column(start);
-        }
-        let header = places.header_lines(self.old, site.indent);
-        if !header.is_empty() && self.area_end.is_none() {
-            before = format!("{header}{}{}", places.newline, spaces(site.indent));
-        } else if !is_first_on_line(text, start) && value.is_block_collection() && !value.has_properties() {
-            before = places.newline.into();
+        } else if value.is_block_collection() && !value.has_properties() {
+            before.push_str(places.newline);
+        } else if slice(text, 0, start).ends_with("---") {
+            before.push(' ');
         }
         let mut moved = site.moved(value, value_start, value_end, false);
         let beside = places.comments_between(end, line_end(text, end)).first();
+        let header = places.header_lines(self.old, site.indent);
+        if !header.is_empty() && self.area_end.is_none() {
+            let is_one_line = !value.has_block_style() && value.places.comments.is_empty() && beside.is_none();
+            if is_one_line && count_breaks(&header) == 0 {
+                moved = format!("{moved} {header}");
+            } else {
+                before = format!("{header}{}{}", places.newline, spaces(site.indent));
+            }
+        }
         if let Some(comment) = beside.filter(|_| value.has_block_style() || !value.places.comments.is_empty()) {
             // it was next to the last line of the old value
             end = comment.span.start as usize;
@@ -508,16 +515,15 @@ impl<'t> Put<'t> {
         }
         let mut end = self.with_key_comment(end, value, &mut site);
         let header = places.header_lines(old, site.indent);
-        let is_one_line = !value.has_block_style() && value.places.comments.is_empty();
         let has_comment_beside = !places.comments_between(end, line_end(text, end)).is_empty();
-        let goes_behind = is_one_line && !has_comment_beside && count_breaks(&header) == 0;
+        let is_one_line = !value.has_block_style() && value.places.comments.is_empty() && !has_comment_beside;
+        let goes_behind = is_one_line && count_breaks(&header) == 0;
         if !header.is_empty() && !goes_behind {
-            let beside = site.key_comment.trim();
-            site.key_comment = if beside.is_empty() {
-                format!(" {header}")
-            } else {
-                format!(" {header}{}{}{beside}", places.newline, spaces(site.indent))
+            let beside = match site.key_comment.trim() {
+                "" => String::new(),
+                beside => format!("{}{}{beside}", places.newline, spaces(site.indent)),
             };
+            site.key_comment = format!(" {header}{beside}");
         }
         let mut written = site.render(value);
         if !header.is_empty() && goes_behind {
@@ -774,6 +780,13 @@ mod tests {
             ("---\n", "", "a: 1", "---\na: 1\n"),
             ("a: 1\nb: 2 # c\n", "", "x: 1 # d\n", "x: 1 # d\n# c\n"),
             ("a: 1\nb: 2 # c\n", "", "5", "5 # c\n"),
+            ("| # h\n  x\n", "", "5", "5 # h\n"),
+            ("| # h\n  x\n", "", "a: 1", "# h\na: 1\n"),
+            ("--- | # h\n  x\n", "", "a: 1", "--- # h\na: 1\n"),
+            ("--- !t # h\na: 1\n", "", "|\n  y\n", "--- # h\n|\n  y\n"),
+            ("&x !t # h\na: 1 # c\n", "", "5", "# h\n5 # c\n"),
+            ("a: !t # h\n  b: 1 # c\n", "a", "5", "a: # h\n  5 # c\n"),
+            ("a: !t # h\n  b: 1 # c\n", "a", "d: 2", "a: # h\n  # c\n  d: 2\n"),
             ("a: 1\n", "a", "# new\n5 # five\n", "a:\n  # new\n  5 # five\n"),
         ] {
             assert_eq!(put(text, path, value), expected, "{text:?} at {path} becomes {value:?}");
