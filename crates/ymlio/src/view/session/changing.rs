@@ -6,7 +6,7 @@ use crate::view::engine::{Action, Answer, Change, Question, Reading, different};
 use crate::view::outline::{EntryId, Holds, first_line};
 use crate::view::plural_is;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Result, Step, Style, parse, same_value};
+use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Result, Step, parse};
 
 impl Session {
     /// The place for a change, or why there can be none.
@@ -311,7 +311,9 @@ impl Session {
         let around = found.parent.unwrap_or(0);
         let (document, path) = self.check_can_change(around)?;
         let before = self.edit_text(document, &path)?;
-        let after = without_entry(&before, found.index).ok_or_else(|| {
+        let key = found.key.unwrap_or_default();
+        self.engine.ask(Question::WithoutDouble(document, path.clone(), key));
+        let after = self.wait_for_text().map_err(|_| {
             let around = self.outline.path_for_people(around);
             let hint = format!("i on {around} opens its text, remove it there");
             Problem::new("double-key", "this one cannot be removed alone", hint)
@@ -325,6 +327,10 @@ impl Session {
 
     pub(crate) fn edit_text(&mut self, document: usize, path: &Path) -> Result<String> {
         self.engine.ask(Question::EditText(document, path.clone()));
+        self.wait_for_text()
+    }
+
+    fn wait_for_text(&mut self) -> Result<String> {
         self.wait_for(|answer| match answer {
             Answer::EditText(text) => Ok(text),
             other => Err(other),
@@ -430,12 +436,7 @@ impl Session {
         self.go_to_text(text, &step)?;
         let name = name_of(&step);
         self.undone.push(step);
-        let end = if self.done.is_empty() && self.is_changed() {
-            ", but different from the saved file, s writes it".into()
-        } else {
-            left(self.done.len())
-        };
-        self.say(Tone::Information, format!("{name} is as it was before{end}"));
+        self.say(Tone::Information, format!("{name} is as it was before{}", self.left()));
         Ok(())
     }
 
@@ -448,11 +449,17 @@ impl Session {
         self.go_to_text(text, &step)?;
         let name = name_of(&step);
         self.done.push(step);
-        self.say(
-            Tone::Information,
-            format!("{name} is changed again{}", left(self.done.len())),
-        );
+        self.say(Tone::Information, format!("{name} is changed again{}", self.left()));
         Ok(())
+    }
+
+    fn left(&self) -> String {
+        match self.done.len() {
+            0 if self.is_changed() => ", but different from the saved file, s writes it".into(),
+            0 => ", no change is left".into(),
+            _ if !self.is_changed() => ", as in the saved file".into(),
+            count => format!(", {} left", plural_is(count, "change")),
+        }
     }
 
     fn go_to_text(&mut self, text: String, step: &Done) -> Result<()> {
@@ -497,21 +504,14 @@ fn is_worth_saying(note: &Note) -> bool {
     note.advice.is_none() && !note.message.starts_with("the second parser") && !note.message.ends_with("is a new key")
 }
 
-fn name_of(step: &Done) -> String {
+pub(super) fn name_of(step: &Done) -> String {
     match &step.change {
         Some(change) if !change.path.is_empty() => change.path.to_string(),
         _ => "the text".into(),
     }
 }
 
-fn left(count: usize) -> String {
-    match count {
-        0 => ", no change is left".into(),
-        count => format!(", {} left", plural_is(count, "change")),
-    }
-}
-
-/// Reads `key: value`. The value stays as it was typed.
+/// Reads `key: value`. The value stays as it was typed, with the comment behind it.
 fn key_and_value(typed: &str) -> Option<(String, String)> {
     let typed = typed.trim();
     let tree = parse(typed);
@@ -522,40 +522,9 @@ fn key_and_value(typed: &str) -> Option<(String, String)> {
     let mut entries = tree.entries(root);
     let (key, value) = entries.next()?;
     let is_single = entries.next().is_none() && tree.node(key).kind == Kind::Scalar;
-    let value = tree.raw(tree.node(value).outer()).to_string();
+    let place = tree.node(value).outer();
+    let comment = tree.comments().find(|comment| comment.span.start >= place.end);
+    let comment = comment.map(|comment| format!(" {}", tree.raw(comment.span)));
+    let value = format!("{}{}", tree.raw(place), comment.unwrap_or_default());
     is_single.then(|| (tree.value(key).into_owned(), value))
-}
-
-/// The text of a map without one of its entries. `None` if that is not clear.
-fn without_entry(text: &str, index: usize) -> Option<String> {
-    let tree = parse(text);
-    let root = tree.documents().first()?.root?;
-    if tree.node(root).style != Style::Block {
-        return None;
-    }
-    let entries: Vec<_> = tree.entries(root).collect();
-    let line_start = |at: u32| {
-        let before = text.get(..at as usize).unwrap_or_default();
-        before.rfind(['\n', '\r']).map_or(0, |at| at + 1)
-    };
-    let (key, _) = entries.get(index)?;
-    let start = line_start(tree.node(*key).outer_start);
-    let end = match entries.get(index + 1) {
-        Some((next, _)) => line_start(tree.node(*next).outer_start),
-        None => text.len(),
-    };
-    let after = exchange(text, start, text.get(start..end)?, "");
-    let new_tree = parse(&after);
-    let new_root = new_tree.documents().first()?.root?;
-    let mut new_entries = new_tree.entries(new_root);
-    for (number, (key, value)) in entries.iter().enumerate() {
-        if number != index {
-            let (new_key, new_value) = new_entries.next()?;
-            same_value(&tree, *key, &new_tree, new_key).ok()?;
-            same_value(&tree, *value, &new_tree, new_value).ok()?;
-        }
-    }
-    let is_right = new_entries.next().is_none() && new_tree.problems().is_empty();
-    drop(new_entries);
-    is_right.then_some(after)
 }

@@ -9,6 +9,7 @@ use crate::files::{self, Options};
 use crate::input::{STANDARD_INPUT, Source, explain, settle, shown_name};
 use crate::output::{Ink, say, say_line, say_notes};
 use crate::places::{Choice, Named, Wanted};
+use crate::view::again::place_in_new;
 use crate::writing::{check_stopped, listen, say_saved, write_named};
 use clap::Command;
 use signal_hook::consts::SIGINT;
@@ -91,16 +92,15 @@ fn run(call: &Call) -> Result<Answer> {
     };
     let file = PrivateFile::new(&file_name(&path), &text)
         .map_err(|error| Failure::new(format!("no temporary file for the editor: {error}")))?;
-    let answer = edit(
+    let part = Part {
         call,
-        &source,
-        &tree,
-        (document, &path),
-        &text,
-        (&editor, &file),
-        &ending,
-        &interrupt,
-    );
+        source: &source,
+        tree: &tree,
+        document,
+        path,
+        text,
+    };
+    let answer = edit(&part, (&editor, &file), &ending, &interrupt);
     if let Err(error) = file.remove() {
         let folder = file.folder().display();
         say(format!(
@@ -110,30 +110,35 @@ fn run(call: &Call) -> Result<Answer> {
     answer
 }
 
-#[expect(clippy::too_many_arguments, reason = "this is the state of one conversation")]
+/// What is edited, as it was before.
+struct Part<'a> {
+    call: &'a Call,
+    source: &'a Source,
+    tree: &'a Tree<'a>,
+    document: usize,
+    path: Path,
+    text: String,
+}
+
 fn edit(
-    call: &Call,
-    source: &Source,
-    tree: &Tree,
-    (document, path): (usize, &Path),
-    text: &str,
+    part: &Part,
     (editor, file): (&str, &PrivateFile),
     ending: &Arc<AtomicBool>,
     interrupt: &Arc<AtomicBool>,
 ) -> Result<Answer> {
-    let name = &source.name;
+    let (name, text) = (&part.source.name, part.text.as_str());
     let stays = format!("{name} stays as it is");
     loop {
         let Edited { text: edited, problem } = file.edit(editor, 1);
         if ending.load(Ordering::Relaxed) && !edited.is_empty() && edited != text.as_bytes() {
             let reason = check_stopped(ending, name).err().unwrap_or_default();
-            return Err(keep_text(call, name, &edited, reason));
+            return Err(keep_text(part, &edited, reason));
         }
         if let Some(problem) = problem {
             let failure = Failure::new(format!("{problem}, {stays}"));
             let is_saved = !edited.is_empty() && edited != text.as_bytes();
             return Err(if is_saved {
-                keep_text(call, name, &edited, failure)
+                keep_text(part, &edited, failure)
             } else {
                 failure
             });
@@ -146,8 +151,8 @@ fn edit(
             return Err(Failure::new(format!("the text is empty, so {stays}"))
                 .tip("'ymlio set' with null empties a value, and 'ymlio delete' removes it"));
         }
-        let failure = match changed(source, tree, document, path, &edited) {
-            Ok(changed) => return save(call, source, &edited, &changed),
+        let failure = match changed(part, &edited) {
+            Ok(changed) => return save(part, &edited, &changed),
             Err(failure) => failure,
         };
         for message in &failure.messages {
@@ -161,19 +166,19 @@ fn edit(
         match ask_again(&[ending, interrupt]) {
             Reply::Yes => {}
             Reply::No => return Err(Failure::new(format!("gave up, {stays}"))),
-            Reply::Nothing => return Err(keep_text(call, name, &edited, Failure::new(stays))),
+            Reply::Nothing => return Err(keep_text(part, &edited, Failure::new(stays))),
         }
     }
 }
 
-fn changed(source: &Source, tree: &Tree, document: usize, path: &Path, edited: &[u8]) -> Result<ymlio_core::Changed> {
+fn changed(part: &Part, edited: &[u8]) -> Result<ymlio_core::Changed> {
     let edited = crate::input::decode("the edited text", edited)?;
-    let mut editor = Editor::new(tree)?;
-    editor.replace(document, path, edited).map_err(|problem| {
+    let mut editor = Editor::new(part.tree)?;
+    editor.replace(part.document, &part.path, edited).map_err(|problem| {
         let tree = ymlio_core::parse(edited);
         let is_syntax = tree.problems().first().is_some_and(|first| first.code == problem.code);
         let Some(mut broken) = broken::explain("", &tree).filter(|_| is_syntax) else {
-            return Failure::from(problem).in_file(shown_name(&source.name));
+            return Failure::from(problem).in_file(shown_name(&part.source.name));
         };
         broken.message = format!("this is not valid YAML: {}", broken.message);
         Failure::from(broken)
@@ -181,22 +186,23 @@ fn changed(source: &Source, tree: &Tree, document: usize, path: &Path, edited: &
     Ok(editor.finish()?)
 }
 
-fn save(call: &Call, source: &Source, edited: &[u8], changed: &ymlio_core::Changed) -> Result<Answer> {
+fn save(part: &Part, edited: &[u8], changed: &ymlio_core::Changed) -> Result<Answer> {
+    let source = part.source;
     let name = &source.name;
     let now = match fs::read(name) {
         Ok(now) => now,
-        Err(error) => return Err(keep_text(call, name, edited, explain(call, name, &error))),
+        Err(error) => return Err(keep_text(part, edited, explain(part.call, name, &error))),
     };
     if now != source.text.as_bytes() {
         let reason = format!("{name} was changed in the meantime and stays as it is now");
-        return Err(keep_text(call, name, edited, Failure::new(reason)));
+        return Err(keep_text(part, edited, Failure::new(reason)));
     }
     let options = Options {
         force: true,
         ..Options::default()
     };
     if let Err(failure) = write_named(name, &changed.text, Some(source.text.as_bytes()), &options) {
-        return Err(keep_text(call, name, edited, failure));
+        return Err(keep_text(part, edited, failure));
     }
     let tree = ymlio_core::parse(&changed.text);
     say_notes(name, &super::changes::plain_notes(&tree, changed.notes.clone()));
@@ -204,17 +210,46 @@ fn save(call: &Call, source: &Source, edited: &[u8], changed: &ymlio_core::Chang
     Ok(Answer::Fine)
 }
 
-/// How to put a kept text into the file.
-fn again(call: &Call, kept: &str) -> String {
+/// How to put a kept text into the file, but never over a change of somebody else.
+fn again(part: &Part, kept: &str) -> String {
+    // the reason says already that the file cannot be read
+    let Ok(now) = fs::read_to_string(&part.source.name) else {
+        return String::new();
+    };
+    let Some(command) = command_now(part, &now) else {
+        let path = part.path.to_string();
+        let path = if path.is_empty() { "the document" } else { &path };
+        return format!("{path} was changed too or has moved, compare it with your text first");
+    };
     if cfg!(windows) {
-        return format!("run the command again and take the text from {kept}");
+        return format!("{command} opens it again, take the text from {kept}");
     }
     let editor = shell_word(&format!("cp {}", shell_word(kept)));
-    format!("EDITOR={editor} {} puts it into the file", call.corrected("", ""))
+    format!("VISUAL={editor} {command} puts it into the file")
+}
+
+/// Opens the same part again. `None` if it is not the same any more, or if its place is not certain.
+fn command_now(part: &Part, now: &str) -> Option<String> {
+    if now == part.source.text {
+        return Some(part.call.corrected("", ""));
+    }
+    let tree = ymlio_core::parse(now);
+    let (document, path) = place_in_new(part.tree, &tree, part.document, &part.path)?;
+    if tree.edit_text(document, &path).ok()? != part.text {
+        return None;
+    }
+    let number = if tree.documents().len() > 1 {
+        format!(" --document {}", document + 1)
+    } else {
+        String::new()
+    };
+    let (name, path) = (shell_word(&part.source.name), shell_word(&path.to_string()));
+    Some(format!("ymlio edit {name} {path}{number}"))
 }
 
 /// Saves the edited text next to the file, or prints it if that fails.
-fn keep_text(call: &Call, name: &str, edited: &[u8], mut reason: Failure) -> Failure {
+fn keep_text(part: &Part, edited: &[u8], mut reason: Failure) -> Failure {
+    let name = &part.source.name;
     let options = Options {
         new_mode: 0o600,
         ..Options::default()
@@ -233,7 +268,7 @@ fn keep_text(call: &Call, name: &str, edited: &[u8], mut reason: Failure) -> Fai
             if let Some(message) = reason.messages.last_mut() {
                 message.text.push_str(&format!(", your text is in {kept}"));
             }
-            reason = reason.tip(again(call, &kept));
+            reason = reason.tip(again(part, &kept));
         }
         other => {
             say_line("your text could not be saved, so here it is:");

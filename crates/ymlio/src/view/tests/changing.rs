@@ -74,6 +74,23 @@ fn entries_are_added_to_maps_and_lists() {
 }
 
 #[test]
+fn a_typed_comment_stays_with_the_new_entry() {
+    for (typed, line) in [
+        ("port: 80 # Ada needs it", "port: 80 # Ada needs it"),
+        ("port: {b: 1} # c", "port: {b: 1} # c"),
+        ("port: \"80 # no comment\"", "port: \"80 # no comment\""),
+        ("{port: 80} # c", "port: 80 # c"),
+    ] {
+        let mut player = Player::new("a: 1\n");
+        player.press("a").press(typed).has(&format!("+  2 ┃ {line}"));
+        player.press("<enter>").has("port is new");
+        assert_eq!(player.text(), format!("a: 1\n{line}\n"));
+    }
+    let mut player = Player::new("a: 1\n");
+    player.press("aport: # why<enter>").has("the new value is empty");
+}
+
+#[test]
 fn an_empty_file_gets_its_first_entry() {
     let mut player = Player::new("");
     player.has("the file is empty").has("a adds the first entry");
@@ -398,7 +415,7 @@ fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
         .press("d")
         .has("web.image is gone")
         .has_not("twice");
-    assert_eq!(player.text(), "web:\n  image: one\n  port: 80\n  # the second\n");
+    assert_eq!(player.text(), "web:\n  image: one\n  port: 80\n");
     player.press("u").has("image  twice");
     // in a template only one of them may be written
     let mut player = Player::new("{{ if .x }}\na: 1\n{{ else }}\na: 2\n{{ end }}\n");
@@ -408,7 +425,39 @@ fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
         .press("<enter>")
         .has("only the template decides");
     let mut player = Player::new("a: {b: 1, b: 2}\n");
+    player.press("wd").has("a.b is gone");
+    assert_eq!(player.text(), "a: {b: 2}\n");
+    // another line needs its anchor
+    let text = "a:\n  b: &x 1\n  b: 2\nc: *x\n";
+    let mut player = Player::new(text);
     player.press("wd").has("i on a opens its text");
+    assert_eq!(player.text(), text);
+}
+
+#[test]
+fn one_of_two_equal_keys_takes_only_its_own_comments_along() {
+    let text =
+        "a:\n  # about the first x\n  x: 1\n  # about y\n  y: 2\n  x: 3 # beside\n  # below\n\n  # a note\nb: 1\n";
+    for (text, line, gone) in [
+        (text, 3, "  # about the first x\n  x: 1\n"),
+        (text, 6, "  x: 3 # beside\n  # below\n"),
+        ("x: 1\ny: 2\nx: 3\n\n# end\n", 3, "x: 3\n"),
+        ("# top\nx: 1\n# y\n\"x\": 3\n", 2, "x: 1\n"),
+        ("a:\r\n  x: 1\r\n  # x\r\n  x: 3\r\n# b\r\nb: 1\r\n", 2, "  x: 1\r\n"),
+        ("- x: 1\n  # x\n  x: 3\n  # y\n  y: 1\n- 1\n", 3, "  # x\n  x: 3\n"),
+        (
+            "a: 1\n---\nx:\n  y: 1\n# x\nx: |\n  text\n\n# end\n",
+            6,
+            "# x\nx: |\n  text\n",
+        ),
+    ] {
+        let mut player = Player::new(text);
+        player.view.session.start_at(line, None);
+        player.press("d").has("x is gone");
+        assert_eq!(player.text(), text.replacen(gone, "", 1), "line {line} of {text:?}");
+        player.press("u");
+        assert_eq!(player.text(), text);
+    }
 }
 
 #[test]

@@ -66,6 +66,14 @@ pub(super) struct Difference {
     pub(super) marks: Vec<(usize, char)>,
 }
 
+/// An own change that has no place in the file of another program.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Misfit {
+    /// Its path.
+    pub(super) name: String,
+    pub(super) reason: String,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Saved {
     Written,
