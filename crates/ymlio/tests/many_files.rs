@@ -299,6 +299,44 @@ fn a_change_of_many_files_is_never_a_guess() {
     assert_eq!(place.read("other/none.yml"), "kind: Deployment\nspec:\n  replicas: 5\n");
 }
 
+#[test]
+fn a_path_that_none_of_the_files_has_stops_every_change() {
+    let place = Workplace::new(&[
+        ("k/a.yml", "kind: A\nspec:\n  replicas: 1\n"),
+        ("k/b.yml", "kind: A\nspec:\n  replicas: 1\n---\nkind: B\nport: 1\n"),
+    ]);
+    let before = place.all();
+    let missing = "none of the 2 files has spec.replcas\n";
+    for (arguments, message) in [
+        (vec!["set", "k", "spec.replicas", "3", "spec.replcas", "4"], missing),
+        (vec!["set", "k", "spec.replcas", "4", "spec.replicas", "1"], missing),
+        (
+            vec!["set", "k", "spec.replicas", "3", "spec.replcas", "4", "--all-documents"],
+            missing,
+        ),
+        (vec!["delete", "k", "spec.replicas", "spec.replcas"], missing),
+        (
+            vec![
+                "set",
+                "k",
+                "spec.replicas",
+                "3",
+                "spec.replcas",
+                "4",
+                "--where",
+                "kind=A",
+            ],
+            "did you mean ymlio set k spec.replicas 3 spec.replicas 4 --where kind=A",
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[message]);
+        assert_eq!(place.all(), before, "{arguments:?}");
+    }
+    place
+        .run(&["set", "k", "spec.replicas", "3", "port", "2"])
+        .expect(0, "", &["3 values in 2 files changed"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_wrong_file_among_many_is_never_called_empty() {
