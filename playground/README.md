@@ -1,9 +1,12 @@
 # The playground
 
-A page that shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this change comes back
-into the file. It also marks traps and shows a possible repair for a broken file.
+<https://mekkyz.github.io/ymlio/> shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this
+change comes back into the file. It also marks traps and shows a possible repair for a broken file.
 
 The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address.
+
+Every push to `main` tests the page and puts it online ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has to be
+the source under "Pages" in the settings of the repository.
 
 ## Build it
 
