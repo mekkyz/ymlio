@@ -256,6 +256,7 @@ pub struct Tree<'text> {
     pub(crate) is_template: bool,
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
+    pub(crate) comments: OnceLock<Vec<Comment>>,
 }
 
 impl<'text> Tree<'text> {
@@ -392,6 +393,10 @@ impl<'text> Tree<'text> {
                     has_own_line,
                 }
             })
+    }
+
+    pub(crate) fn all_comments(&self) -> &[Comment] {
+        self.comments.get_or_init(|| self.comments().collect())
     }
 
     /// All comments without trailing blanks.

@@ -35,7 +35,7 @@ pub(crate) struct Region {
 pub(crate) struct Places<'text> {
     pub(crate) tree: &'text Tree<'text>,
     pub(crate) text: &'text str,
-    pub(crate) comments: Vec<Comment>,
+    pub(crate) comments: &'text [Comment],
     /// The first line break of the text.
     pub(crate) newline: &'text str,
     /// Many questions are about the same map.
@@ -55,7 +55,7 @@ impl<'text> Places<'text> {
         Places {
             tree,
             text: tree.text(),
-            comments: tree.comments().collect(),
+            comments: tree.all_comments(),
             newline: first_break(tree.text()),
             known: RefCell::default(),
         }
