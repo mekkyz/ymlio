@@ -5,8 +5,8 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{folded, read_content};
 use crate::input::{
-    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, note_stopped, note_stopped_in,
-    read_below, settle_folder, shown_name, similar_name,
+    STANDARD_INPUT, Source, decode, explain, explain_folder, is_inside, is_same_file, joined, note_stopped,
+    note_stopped_in, read_below, settle_folder, shown_name, similar_name,
 };
 use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
@@ -280,7 +280,7 @@ impl PartFiles {
 /// Says which files in the folder have no entry any more. A split does not delete them.
 pub(super) fn say_old_parts(call: &Call, plan: &Plan, source: &Source, folder: &str) {
     const MOST_SHOWN: usize = 5;
-    let others = files_in(call, folder).unwrap_or_default();
+    let others = files_in(call, folder);
     let is_source = |other: &FoundFile| source.name != STANDARD_INPUT && is_same_file(&other.place, &source.name);
     if others.iter().any(is_source) {
         return;
@@ -336,8 +336,11 @@ pub(super) fn open_folder(call: &Call, folder: &str, only_reads: bool) -> Result
             "{folder} is a file and not the folder with the parts"
         )));
     }
-    if fs::read_dir(place).is_err() {
-        let failure = Failure::new(format!("there is no folder {folder} that can be read"));
+    if let Err(error) = fs::read_dir(place) {
+        if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+            return Err(explain_folder(folder, &error));
+        }
+        let failure = Failure::new(format!("there is no folder {folder}"));
         let similar = similar_name(folder, |entry| entry.is_dir());
         return Err(failure.tip(
             similar
