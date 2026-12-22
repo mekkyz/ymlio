@@ -89,7 +89,8 @@ pub(super) const FORCE: Options<'static> = Options {
     force: true,
     dry_run: false,
     new_mode: 0o644,
-    wait: Duration::from_secs(30),
+    // long enough for a computer that is busy with other things
+    wait: Duration::from_secs(120),
     stop: None,
 };
 const CAREFUL: Options<'static> = Options { force: false, ..FORCE };

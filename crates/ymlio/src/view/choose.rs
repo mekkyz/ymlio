@@ -32,9 +32,12 @@ const LEFT_OUT: [&str; 8] = [
 
 /// The closest ones first. It stops early in a huge folder.
 pub(super) fn files(start: &Path) -> Vec<PathBuf> {
+    files_within(start, Duration::from_millis(500))
+}
+
+fn files_within(start: &Path, longest: Duration) -> Vec<PathBuf> {
     const MOST_FILES: usize = 5000;
     const DEEPEST: usize = 8;
-    const LONGEST: Duration = Duration::from_millis(500);
     let begin = Instant::now();
     let mut found = Vec::new();
     let mut open = VecDeque::from([(PathBuf::new(), 0)]);
@@ -57,7 +60,7 @@ pub(super) fn files(start: &Path) -> Vec<PathBuf> {
         files.sort();
         folders.sort();
         found.append(&mut files);
-        if found.len() >= MOST_FILES || begin.elapsed() > LONGEST {
+        if found.len() >= MOST_FILES || begin.elapsed() >= longest {
             break;
         }
         if depth < DEEPEST {
@@ -345,11 +348,15 @@ mod tests {
         let folder = folder("files");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&folder, folder.join("deep/circle")).unwrap();
-        let names: Vec<_> = files(&folder)
-            .iter()
-            .map(|file| file.to_string_lossy().replace('\\', "/"))
-            .collect();
-        assert_eq!(names, ["a.yaml", "b.yml", ".github/workflows/ci.yml", "deep/er/c.yml"]);
+        let names = |longest| -> Vec<_> {
+            let found = files_within(&folder, longest).into_iter();
+            found.map(|file| file.to_string_lossy().replace('\\', "/")).collect()
+        };
+        assert_eq!(
+            names(Duration::MAX),
+            ["a.yaml", "b.yml", ".github/workflows/ci.yml", "deep/er/c.yml"]
+        );
+        assert_eq!(names(Duration::ZERO), ["a.yaml", "b.yml"], "it has no time for more");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

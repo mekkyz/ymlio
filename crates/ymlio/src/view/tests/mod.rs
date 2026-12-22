@@ -17,6 +17,7 @@ use super::{Options, plain};
 use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use ymlio_core::{Problem, ReadAs, Result, SetOptions, parse};
 
 const SHOP: &str = "\
@@ -78,9 +79,18 @@ impl Player {
         std::fs::write(&file, text).unwrap();
         let session = Session::new(Some(file), "shop.yml".into(), text.into()).unwrap();
         let paper = Paper::new(width, height);
-        let mut view = View::new(session, Theme::without_colours(), paper, options);
-        view.draw().unwrap();
-        Player { view, folder }
+        let view = View::new(session, Theme::without_colours(), paper, options);
+        let mut player = Player { view, folder };
+        player.settle();
+        player
+    }
+
+    /// Waits for every answer and draws the page.
+    fn settle(&mut self) {
+        while self.view.session.is_waiting() {
+            self.view.session.take_answers();
+        }
+        self.view.draw().unwrap();
     }
 
     fn press(&mut self, keys: &str) -> &mut Player {
@@ -106,6 +116,12 @@ impl Player {
     fn click(&mut self, column: u16, row: u16) {
         self.mouse(MouseEventKind::Down(MouseButton::Left), column, row);
         self.mouse(MouseEventKind::Up(MouseButton::Left), column, row);
+    }
+
+    /// Lets the last click be so new that the next one is the second of two.
+    fn hurry(&mut self) {
+        let clicked = self.view.layout.clicked.as_mut().unwrap();
+        clicked.0 = Instant::now() + Duration::from_secs(60);
     }
 
     /// Clicks on a word of the screen.
@@ -177,10 +193,15 @@ impl Player {
 
     /// Writes the file as another program would do it.
     fn write_outside(&mut self, text: &str) {
-        std::fs::write(self.folder.join("shop.yml"), text).unwrap();
+        let file = self.folder.join("shop.yml");
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, text).unwrap();
+        // the clock of a disk can stand still for some milliseconds
+        let file = std::fs::File::options().write(true).open(&file).unwrap();
+        file.set_modified(before + Duration::from_secs(1)).unwrap();
         let is_looking = matches!(self.view.mode, Mode::Look);
         self.view.session.look_outside(is_looking);
-        self.view.draw().unwrap();
+        self.settle();
     }
 }
 
