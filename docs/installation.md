@@ -10,8 +10,8 @@ worked.
 curl -fsSL https://ymlio.com/install.sh | sh
 ```
 
-If your shell does not find `ymlio` afterwards, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new terminal.
-Without that line it says `command not found`.
+If your shell says `command not found` afterwards, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new
+terminal.
 
 [The script](../install.sh) compares the checksum and puts the newest release into `~/.local/bin`, without `sudo`. Run it again to update,
 and delete the program to remove it. You can also choose the version and the folder:
@@ -99,7 +99,7 @@ sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 mise use --global github:mekkyz/ymlio
 ```
 
-mise takes a new version only a day after its release. With the number behind it, as in `github:mekkyz/ymlio@1.0.0`, you get it at once.
+mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/ymlio@1.0.0`, you get it at once.
 `mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion

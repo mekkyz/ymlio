@@ -40,7 +40,7 @@ All commands take the same forms:
 | `containers[+]` | a new item at the end, only for `set` |
 | `''` | the whole document |
 
-In front of the `=` you can use any key, but only one item may have this value. If two have it, ymlio stops and names the position of the
+You can use any key in front of the `=`, but only one item may have this value. If two have it, ymlio stops and names the position of the
 first one.
 
 Put a path with brackets in single quotes, because shells such as zsh give `[ ]` a meaning of their own. In `cmd.exe`, use double quotes.
