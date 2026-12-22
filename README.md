@@ -194,13 +194,14 @@ compares by meaning, and `paths` lists every value for grep. [All commands](docs
 
 | Tool | What it does better | What is different |
 |---|---|---|
-| [yq](https://github.com/mikefarah/yq) | A whole language for queries and changes, also for JSON, XML, TOML and more | Writes the whole file again, so blank lines and indentation can change. Cannot put a split file back together, and its split overwrites existing files |
+| [yq](https://github.com/mikefarah/yq) | A whole language for queries and changes, also for JSON, XML, TOML and more | Writes the whole file again, so blank lines and indentation can change. Has no command to put a split file back, and its split overwrites existing files |
 | [yqr](https://github.com/zoosky/yqr) | Queries like jq | Changes a value without touching the rest, like ymlio. Does not split files |
 | [kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) | Made for Kubernetes: picks objects by kind and name, and reads whole folders | Only for Kubernetes, and cannot put the parts back |
 | [dyff](https://github.com/homeport/dyff) | Differences with more detail and several output formats | `ymlio diff` is the simple one |
 | [yamllint](https://github.com/adrienverge/yamllint) | Style: line length, indentation, spaces, with settings | `ymlio lint` ignores style and only looks for values that programs read differently than people |
 
 Use yq to query data. Use ymlio to change files that people read, with comments and an order of their own.
+[Why not yq?](docs/comparison.md) has numbers for changing and splitting real files.
 
 ## More
 

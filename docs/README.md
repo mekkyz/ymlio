@@ -18,5 +18,6 @@
 - [Scripts, git, pre-commit and GitHub Actions](programs.md)
 - [Coming from version 0.1](coming-from-0.1.md)
 - [What stays stable](stability.md)
+- [Why not yq? A comparison with numbers](comparison.md)
 
 [All commands](commands/ymlio.md), the same text as in `--help`.
