@@ -1,6 +1,7 @@
 # ymlio
 
-ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
+ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes.
+Everything you did not touch stays as it is.
 
 [Documentation](https://ymlio.com/docs/), or [try it in your browser](https://ymlio.com/playground/)
 
@@ -18,7 +19,7 @@ ymlio takes big YAML files apart and puts them together again without changing a
 
 [Other ways to install it](docs/installation.md), such as `.deb`, `.rpm` and `.zip` files.
 
-## Split, edit, combine, check
+## Take a file apart and put it back
 
 <!-- file: compose.yml -->
 ```yaml
@@ -26,51 +27,54 @@ ymlio takes big YAML files apart and puts them together again without changing a
 services:
   web:
     image: nginx:1.27   # the page
-    ports: ["80:80"]
+    restart: no
 
   # the nightly backup needs this name
   db:
     image: 'postgres:17'
 ```
 
-`split` writes one file for each service and prints the command for the way back:
+`split` writes one file for each service. Change one and put it back, and only this line is different in `compose.yml`:
 
 ```console
 $ ymlio split compose.yml --at services -o services
 created services/web.yml
 created services/db.yml
 the way back: ymlio combine services --into compose.yml --at services
-$ cat services/db.yml
-# the nightly backup needs this name
-image: 'postgres:17'
+$ ymlio set services/db.yml image postgres:18
+changed services/db.yml (1 line changed, 1 stays exactly as it is)
+$ ymlio combine services --into compose.yml --at services
+replaced: services.db (line 9) with services/db.yml
+changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
-Change a part and put it back. Only the line that you changed is different:
+If somebody else changes `compose.yml` in between, `combine` brings the older text back ([what to do then](docs/way-back.md#the-parts-win)).
+A Kubernetes manifest becomes [one file for each object](docs/documents.md).
+
+## Change a value
 
 ```console
-$ ymlio set services/web.yml image nginx:1.29
-changed services/web.yml (1 line changed, 1 stays exactly as it is)
-$ ymlio combine services --into compose.yml --at services
-replaced: services.web (line 4) with services/web.yml
+$ ymlio set compose.yml services.web.image nginx:1.29
 changed compose.yml (1 line changed, 8 stay exactly as they are)
-$ ymlio check compose.yml services --at services
-compose.yml fits, 2 parts checked
+$ grep nginx compose.yml
+    image: nginx:1.29   # the page
 ```
 
-The parts win. If somebody else changed `compose.yml` after your split, `combine` brings the older text back, so look at it with `--dry-run`
-first ([what to do then](docs/way-back.md#the-parts-win)).
+[`set`](docs/changing-values.md) also works [for a whole folder](docs/image-versions.md) and in [Helm templates](docs/templates.md), and
+`ymlio log` shows [who changed a value](docs/log.md). For queries and for JSON, XML or TOML, take [yq](https://github.com/mikefarah/yq).
 
-## What else it does
+## Find and repair mistakes
 
-- `ymlio split k8s.yml -o k8s` writes [one file for each object](docs/documents.md) of a Kubernetes manifest.
-- `ymlio set k8s 'spec.template.spec.containers[name=web].image' shop/web:1.10.0` changes
-  [an image version in a whole folder](docs/image-versions.md) of manifests.
-- `ymlio log compose.yml services.web.image` shows [who changed a value](docs/log.md) in git, even if somebody formatted the file later.
-- `ymlio lint .` finds [broken files](docs/problems.md) and [values such as `no` and `3.10`](docs/surprising-values.md), also
-  [in GitHub Actions](docs/github-actions.md).
-- `ymlio compose.yml` opens the file as in the recording ([all keys](docs/view.md)).
+```console
+$ ymlio lint compose.yml
+compose.yml:5:14: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+1 finding in 1 file
+$ ymlio set compose.yml services.web.restart no --text
+changed compose.yml (1 line changed, 8 stay exactly as they are)
+```
 
-For queries, and for JSON, XML or TOML, [yq](https://github.com/mikefarah/yq) is the better tool.
+`lint` knows [more such values](docs/surprising-values.md) and also runs [in GitHub Actions](docs/github-actions.md). For a broken file, it
+shows [a possible repair](docs/problems.md). Open the file with `ymlio compose.yml`, and `r` makes this repair ([all keys](docs/view.md)).
 
 ## Is it safe?
 

@@ -164,8 +164,8 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     };
     assert.match(await copied(".install .frame"), /^curl .*install\.sh \| sh$/);
     assert.equal(
-      await copied("#example ~ .expressive-code ~ .expressive-code .frame"),
-      "ymlio split compose.yml --at services -o services\ncat services/db.yml",
+      await copied("#change ~ .expressive-code .frame"),
+      "ymlio set compose.yml services.web.image nginx:1.29\ngrep nginx compose.yml",
     );
   });
 
