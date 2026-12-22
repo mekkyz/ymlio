@@ -43,6 +43,21 @@ kind: Service
 metadata:
   name: cart
 Y
+cat > k8s/report.yaml <<'Y'
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: report
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: log
+              image: fluent/fluent-bit:3.1.0
+Y
 printf 'image:\n  repository: ghcr.io/shop/web\n  tag: "1.9" # set by the release\n' > chart/values.yaml
 printf 'apiVersion: v2\nname: shop\nversion: 0.4.2\nappVersion: "1.9"\n' > chart/Chart.yaml
 printf 'images:\n  - name: ghcr.io/shop/web\n    newTag: "1.9"\n' > kustomization.yaml
@@ -73,20 +88,32 @@ $ tail -n 5 k8s/web/deployment.yaml
 ## One image in all manifests
 
 A container that collects the logs often runs next to every program. Then name the folder, and `set` changes the image in all `.yml` and
-`.yaml` files below it, or in none if something is wrong:
+`.yaml` files below it that have this path:
 
 ```console
 $ ymlio set k8s 'spec.template.spec.containers[name=log].image' fluent/fluent-bit:3.1.9
 k8s/cart/all.yaml:12        spec.template.spec.containers[1].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
 k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-2 values in 2 files changed
+2 values in 2 files changed, 1 file has no such value
+$ grep -rn fluent-bit:3.1.0 k8s
+k8s/report.yaml:13:              image: fluent/fluent-bit:3.1.0
 ```
 
-To see which images you have, `grep -rn image: k8s` is enough.
+`grep` still finds the old version in a CronJob, because its containers are one level deeper. The first path fits Deployments, StatefulSets
+and DaemonSets, a CronJob needs its own:
+
+```console
+$ ymlio set k8s 'spec.jobTemplate.spec.template.spec.containers[name=log].image' fluent/fluent-bit:3.1.9
+k8s/report.yaml:13  spec.jobTemplate.spec.template.spec.containers[0].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
+1 value in 1 file changed, 2 files have no such value
+```
+
+Containers that run before the others are below `initContainers` in place of `containers`. Templates with lines such as `{{- if }}` are left
+out, and `set` names them. In all these cases the exit code is 0, so let the script run the `grep` too.
 
 ## Helm and Kustomize
 
-There the version stands on its own, in `values.yaml`, `Chart.yaml` or `kustomization.yaml`:
+There the version is a value of its own, in `values.yaml`, `Chart.yaml` or `kustomization.yaml`:
 
 ```console
 $ ymlio set chart/values.yaml image.tag 1.10
@@ -105,12 +132,12 @@ image:
 ```
 
 Without quotes `1.10` would be the number 1.1, and Kubernetes would look for an image with the tag 1.1. Here the old value was a text, so
-the new one is written as a text too. If yours is a number so far, add `--text`.
+the new one is written as a text too. If yours is still a number, add `--text`.
 
 ## Only the tag
 
 If the script knows the new version but not the name of the image, read the old value first. In bash and zsh, `${image%:*}` is the part
-before the last colon. This does not fit an image with a digest (`@sha256:`).
+before the last colon. This does not fit an image with a digest (`@sha256:`), or one without a tag whose registry has a port.
 
 ```console
 $ image=$(ymlio get compose.yml services.web.image); ymlio set compose.yml services.web.image "${image%:*}:1.11.0"
@@ -171,8 +198,9 @@ image:
 imageTag: 1.10.0
 ```
 
-`set` stops at typos in longer names, such as `imgae` for `image`, but a short one such as `image.tga` becomes a new key too. So look at
-`--dry-run` once while you write the script, or let the script run `ymlio get` with the same path first. That fails if there is nothing:
+`set` stops if letters inside of a longer name are wrong, such as `imgae` for `image`. With a wrong end, such as `replica` for `replicas`,
+or in a short name, such as `tga` for `tag`, it adds a new key. So look at `--dry-run` once while you write the script, or let the script
+run `ymlio get` with the same path first. That fails if there is nothing:
 
 ```console
 $ ymlio get chart/values.yaml image.version || echo "exit code $?"
