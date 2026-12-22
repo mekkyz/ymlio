@@ -261,22 +261,32 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
 
 /// A new value keeps the lines above and below the old one.
 pub fn other_lines_stay(tree: &Tree, old: NodeId, after: &str, what: &str) {
-    let node = tree.node(old);
+    let (text, node) = (tree.text(), tree.node(old));
+    let is_empty = node.outer().is_empty();
+    if is_empty && is_only_longer(text, after) {
+        return;
+    }
     let end = node.span.end as usize;
     // an action can make a comment longer than its line
     let comment = tree.comments().map(|comment| comment.span).find(|span| {
-        let gap = tree.text().get(end..span.start as usize);
+        let gap = text.get(end..span.start as usize);
         gap.is_some_and(|gap| !gap.contains(['\n', '\r']))
     });
     let end = comment.map_or(end, |span| span.end as usize);
-    let (before, behind) = lines_around(tree.text(), end_before(tree, old), end);
+    let (before, behind) = lines_around(text, end_before(tree, old), end);
     // a value for an empty one can go before or after the blank lines
-    let behind = if node.outer().is_empty() {
+    let behind = if is_empty {
         behind.trim_start_matches(['\n', '\r', ' ', '\t'])
     } else {
         behind
     };
     Around { before, behind }.check(after, what);
+}
+
+/// True if something was added at one place and nothing else changed.
+fn is_only_longer(text: &str, after: &str) -> bool {
+    let same = text.bytes().zip(after.bytes()).take_while(|(old, new)| old == new);
+    after.len() >= text.len() && after.ends_with(&text[text.floor_char_boundary(same.count())..])
 }
 
 fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs, after: &str) {
