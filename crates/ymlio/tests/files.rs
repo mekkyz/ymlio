@@ -387,6 +387,19 @@ fn answers_for_programs_are_json() {
          {\n      \"file\": \"parts/c.yml\",\n      \"problem\": \"new\"\n    }\n  ]\n}\n",
         &[],
     );
+    let place_with_broken = Workplace::new(&[
+        ("all.yml", "a: 1\nb: 2\n"),
+        ("parts/a.yml", "x: [\n"),
+        ("parts/b.yml", "2\n"),
+    ]);
+    place_with_broken
+        .run(&["check", "all.yml", "parts", "--format", "json"])
+        .expect(
+            2,
+            "{\n  \"fits\": false,\n  \"parts\": 2,\n  \"problems\": [\n    {\n      \"file\": \"parts/a.yml\",\n      \
+         \"problem\": \"unreadable\"\n    }\n  ]\n}\n",
+            &["error: parts/a.yml:1: the [ that opens here is never closed"],
+        );
     place.run(&["split", "new.yml", "-o", "parts", "--only", "a", "b", "--force", "-n", "--format", "json"]).expect(
         0,
         "{\n  \"files\": [\n    {\n      \"file\": \"parts/a.yml\",\n      \"action\": \"overwrite\",\n      \"document\": 1,\n      \"path\": \"a\",\n      \
