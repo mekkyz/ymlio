@@ -335,6 +335,7 @@ fn what_the_rules_forbid() {
     for (text, code) in [
         ("!größe a", "letter-in-tag"),
         ("!<größe> a", "letter-in-tag"),
+        ("!<a|b> a", "letter-in-tag"),
         (long.as_str(), "long-key"),
     ] {
         assert_eq!(parse(text).valid().unwrap().remarks()[0].code, code);

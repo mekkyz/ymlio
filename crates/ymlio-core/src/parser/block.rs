@@ -322,15 +322,17 @@ impl Parser<'_> {
                 "write %25 for the character itself",
             );
         }
-        let other_letters = "a tag may only hold English letters, this one has others";
-        if raw.starts_with("!<") {
-            return match raw.find(|letter: char| !letter.is_ascii()) {
-                Some(place) => self.remark(start + place, "letter-in-tag", other_letters, "write them as %XX"),
+        let other_letters = "a tag may only hold English letters and some signs, this one has others";
+        let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || b"-#;/?:@&=+$_.~*'()%".contains(&byte);
+        if let Some(rest) = raw.strip_prefix("!<") {
+            let name = rest.strip_suffix('>').unwrap_or(rest);
+            let is_other = |byte: u8| !is_allowed(byte) && !b"!,[]".contains(&byte);
+            return match name.bytes().position(is_other) {
+                Some(place) => self.remark(start + 2 + place, "letter-in-tag", other_letters, "write them as %XX"),
                 None => Ok(()),
             };
         }
         let (handle, suffix) = raw.split_at_checked(handle_length(raw)).unwrap_or((raw, ""));
-        let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || b"-#;/?:@&=+$_.~*'()%".contains(&byte);
         if let Some(place) = suffix.bytes().position(|byte| !is_allowed(byte)) {
             let at = start + handle.len() + place;
             if self.byte(at).is_some_and(|byte| byte.is_ascii()) {
