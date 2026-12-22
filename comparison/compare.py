@@ -10,6 +10,7 @@ compare.py --choose             picks the files of the repositories in files.jso
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import dataclasses
 import datetime
 import hashlib
@@ -372,6 +373,7 @@ class Case:
     own: tuple
     written: str
     layout: tuple
+    told_by: tuple = ()
 
     @property
     def new(self):
@@ -386,6 +388,10 @@ def children(node):
     if isinstance(node, yaml.MappingNode):
         return [part for pair in node.value for part in pair]
     return node.value if isinstance(node, yaml.SequenceNode) else []
+
+
+def entries(node):
+    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)} if isinstance(node, yaml.MappingNode) else {}
 
 
 def visit(node, visits):
@@ -437,6 +443,21 @@ def layout(documents):
     return (maps[0][0] if maps else 2), (max(0, lists[0][0]) if lists else 0)
 
 
+def told_by(documents, number):
+    """One or two texts near the top that only this document has, for tools that cannot count documents."""
+    found = []
+    for document in documents:
+        near = {(key,): value for key, value in entries(document).items()}
+        near |= {(*path, key): value for path, node in [*near.items()] for key, value in entries(node).items()}
+        found.append({path: node.value for path, node in near.items() if node.tag == TEXT and node.style not in ("|", ">")})
+    own, others = found[number].items(), found[:number] + found[number + 1 :]
+    for size in (1, 2):
+        for texts in itertools.combinations(own, size):
+            if not any(all(other.get(path) == text for path, text in texts) for other in others):
+                return texts
+    return ()
+
+
 def make_case(kind, repository, path, data, seed):
     """The value with the smallest checksum is chosen, so everybody gets the same one."""
     documents = compose(data, "1.1")
@@ -465,6 +486,7 @@ def make_case(kind, repository, path, data, seed):
         own=tuple(range(node.start_mark.line, node.end_mark.line + 1)),
         written=written[1:-1] if node.style else written,
         layout=layout(documents),
+        told_by=told_by(documents, number) if len(documents) > 1 else (),
     )
 
 
@@ -484,6 +506,23 @@ def pointer(path):
 
 def in_yq(case):
     return f"select(di == {case.number}) | {dots(case.path)}" if case.documents > 1 else dots(case.path)
+
+
+@dataclasses.dataclass(frozen=True)
+class Piped:
+    """A program that reads the file from its input. With new_file its output replaces the file."""
+
+    words: tuple
+    new_file: bool = False
+
+
+def in_dasel(case, change=""):
+    """dasel chooses a document by its content, it has no number for it."""
+    place = "$this" + dots(case.path)[1:] + change
+    if case.documents == 1:
+        return place
+    tests = [f"($this{dots(path)[1:]} ?? \"\") == {json.dumps(text, ensure_ascii=False)}" for path, text in case.told_by]
+    return f"if ({' && '.join(tests)}) {{ {place} }} else {{ $this }}"
 
 
 def for_sed(text):
@@ -511,8 +550,8 @@ def change_commands(case, value):
         "yq (Python)": [[*python_yq, *flags, *in_jq, FILE] for flags in ([], ["--indentless"])],
         "ruamel.yaml": [ruamel],
         "ruamel.yaml, best layout": [[*ruamel, *map(str, case.layout)]],
-        "dasel": [f"dasel -i yaml --root {shlex.quote('$root' + place[1:] + ' = ' + literal)} < {FILE} > new.yml && mv new.yml {FILE}"]
-        if alone
+        "dasel": [Piped(("dasel", "-i", "yaml", "--root", in_dasel(case, f" = {literal}")), new_file=True)]
+        if alone or case.told_by
         else None,
     }
 
@@ -525,7 +564,7 @@ def read_commands(case):
         "yqr": ["yqr", "-r", place, FILE] if alone else None,
         "edikt": ["edikt", "-r", ("" if alone else f"^d{case.number}") + place, FILE],
         "yq (Python)": ["python-yq", "-r", *([place] if alone else ["-s", f".[{case.number}]{place[1:]}"]), FILE],
-        "dasel": f"dasel -i yaml -o yaml {shlex.quote('$root' + place[1:])} < {FILE}" if alone else None,
+        "dasel": Piped(("dasel", "-i", "yaml", "-o", "plain", in_dasel(case))) if alone else None,
     }
 
 
@@ -596,33 +635,45 @@ class Outcome:
 
 
 def words(command):
-    return ["bash", "-c", command] if isinstance(command, str) else command
+    return ["bash", "-c", command] if isinstance(command, str) else command.words if isinstance(command, Piped) else command
 
 
-def shown(command):
-    text = command if isinstance(command, str) else shlex.join(command)
-    return f"{CHOSEN}=... {text}" if f"strenv({CHOSEN})" in text else text
+def shown(command, new=""):
+    """The command as a person would type it."""
+    text = command if isinstance(command, str) else shlex.join(words(command))
+    if isinstance(command, Piped):
+        text += f" < {FILE}" + (f" > new.yml && mv new.yml {FILE}" if command.new_file else "")
+    return f"{CHOSEN}={shlex.quote(new)} {text}" if f"strenv({CHOSEN})" in text else text
 
 
-def run(command, folder, new="", limit=60):
+def run(command, folder, new="", limit=60, watcher=()):
     environment = {"PATH": f"{OUTPUT / 'programs'}:/usr/bin:/bin", "HOME": str(folder), "LC_ALL": "C.UTF-8", CHOSEN: new}
-    start = time.perf_counter()
-    process = subprocess.Popen(
-        words(command),
-        cwd=folder,
-        env=environment,
-        start_new_session=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    try:
-        output, errors = process.communicate(timeout=limit)
-        code = process.returncode
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        (output, errors), code = process.communicate(), None
-    return Outcome(code, output.decode(errors="replace"), errors.decode(errors="replace"), time.perf_counter() - start)
+    environment["TMPDIR"] = str(folder)
+    file, written = pathlib.Path(folder, FILE), pathlib.Path(folder, "new.yml")
+    piped = isinstance(command, Piped)
+    with contextlib.ExitStack() as files:
+        given = files.enter_context(file.open("rb")) if piped else subprocess.DEVNULL
+        taken = files.enter_context(written.open("wb")) if piped and command.new_file else subprocess.PIPE
+        start = time.perf_counter()
+        process = subprocess.Popen(
+            [*watcher, *words(command)],
+            cwd=folder,
+            env=environment,
+            start_new_session=True,
+            stdin=given,
+            stdout=taken,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            output, errors = process.communicate(timeout=limit)
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            (output, errors), code = process.communicate(), None
+        seconds = time.perf_counter() - start
+    if piped and command.new_file and code == 0:
+        written.replace(file)
+    return Outcome(code, (output or b"").decode(errors="replace"), errors.decode(errors="replace"), seconds)
 
 
 def fresh_folder():
@@ -653,7 +704,7 @@ def attempt(command, data, new, wanted, own=(), more=0, renamed=None):
         file.write_bytes(data)
         outcome = run(command, folder, new)
         after = file.read_bytes() if file.exists() else b""
-        return {"command": shown(command), **judge(data, after, outcome, wanted, own, more, renamed)}, after
+        return {"command": shown(command, new), **judge(data, after, outcome, wanted, own, more, renamed)}, after
 
 
 def best(attempts):
@@ -831,12 +882,10 @@ def measure(case, repeats, limit):
                     and max(found["change", tool]["seconds"], default=0) > LONG
                 ):
                     continue
-                command = commands[task, tool]
-                if with_memory:
-                    command = ["/usr/bin/time", "-q", "-f", "%M", "-o", str(note), *words(command)]
+                watcher = ["/usr/bin/time", "-q", "-f", "%M", "-o", str(note)] if with_memory else []
                 file.write_bytes(case.data)
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
-                outcome = run(command, folder, case.new, limit)
+                outcome = run(commands[task, tool], folder, case.new, limit, watcher)
                 after = resource.getrusage(resource.RUSAGE_CHILDREN)
                 if outcome.code != 0:
                     row["result"] = f"over {limit} s" if outcome.code is None else "refused"
@@ -865,10 +914,6 @@ def check(case, data):
 
 WANTED, MOST, FEWEST, SHORTEST = 40, 20, 10, 20
 LEFT_OUT = {"testdata", "vendor", "node_modules", "third_party"}
-
-
-def entries(node):
-    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)} if isinstance(node, yaml.MappingNode) else {}
 
 
 def is_kind(kind, path, documents):
@@ -1015,8 +1060,9 @@ def more_table(rows):
     same, read = by_tool(rows, task="same"), by_tool(rows, task="read")
     result = []
     for tool in dict.fromkeys(row["tool"] for row in rows if row["task"] == "change"):
+        in_several = several.get(tool, [])
         cells = [
-            "cannot choose one" if several.get(tool, [{"result": ""}])[0]["result"] == "cannot" else share(several.get(tool, []), is_exact),
+            "cannot choose one" if in_several and all(row["result"] == "cannot" for row in in_several) else share(in_several, is_exact),
             share(same.get(tool, []), lambda row: row.get("same bytes", row["result"] == "right")),
             right_cell([row for row in read[tool] if row["result"] != "cannot"]) if tool in read else "-",
         ]

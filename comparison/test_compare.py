@@ -156,6 +156,22 @@ class Choice(unittest.TestCase):
         self.assertIsNone(case("a: {{ x }}\nb: 1\n"))
 
 
+class OneOfSeveralDocuments(unittest.TestCase):
+    def told_by(self, *texts, number=0):
+        return compare.told_by(compare.compose("\n---\n".join(texts).encode(), "1.1"), number)
+
+    def test_one_text_is_enough(self):
+        self.assertEqual(self.told_by("kind: A", "kind: B\nx: 1", number=1), ((("kind",), "B"),))
+        self.assertEqual(self.told_by("kind: A\nmetadata: {name: a}", "kind: A\nmetadata: {name: b}"), ((("metadata", "name"), "a"),))
+
+    def test_two_texts(self):
+        texts = "kind: A\nmetadata: {name: a}", "kind: A\nmetadata: {name: b}", "kind: B\nmetadata: {name: a}"
+        self.assertEqual(self.told_by(*texts), ((("kind",), "A"), (("metadata", "name"), "a")))
+
+    def test_the_same_document_twice(self):
+        self.assertEqual(self.told_by("kind: A", "kind: A"), ())
+
+
 class Tools(unittest.TestCase):
     """Small scripts take the place of the programs. Every tool is judged in the same way, ymlio too."""
 
@@ -176,11 +192,11 @@ class Tools(unittest.TestCase):
         program.write_text(f"#!/bin/bash\n{script}\n")
         program.chmod(0o755)
 
-    def judge(self, script):
-        self.write_program("ymlio", script)
+    def judge(self, script, tool="ymlio"):
+        self.write_program(tool, script)
         found = compare.Case("file.yml", "compose", self.text.encode(), 1, 0, ("a",), "one", True, (1,), "one", (2, 0))
         rows = list(compare.change_task(found))
-        return {row["task"]: row for row in rows if row["tool"] == "ymlio"}
+        return {row["task"]: row for row in rows if row["tool"] == tool}
 
     def test_a_careful_ymlio(self):
         found = self.judge('sed -i "s/^a: .*/a: $5/" f.yml')
@@ -199,6 +215,15 @@ class Tools(unittest.TestCase):
 
     def test_an_ymlio_that_changes_something_else(self):
         self.assertEqual(self.judge('sed -i "s/one/$5/; s/2/3/" f.yml')["change"]["result"], "wrong")
+
+    def test_a_program_that_reads_its_input(self):
+        found = self.judge("""[[ $4 =~ \\"(one.*)\\"$ ]] && sed "s/^a: .*/a: ${BASH_REMATCH[1]}/" """, "dasel")
+        self.assertEqual({task: row["other lines"] for task, row in found.items()}, {"change": 0, "same": 0, "again": 0})
+        self.assertTrue(found["change"]["command"].endswith("< f.yml > new.yml && mv new.yml f.yml"))
+        self.assertEqual(self.judge("echo half; exit 1", "dasel")["change"]["result"], "refused")
+
+    def test_the_shown_command_can_be_copied(self):
+        self.assertEqual(self.judge("exit 0", "yq")["change"]["command"].partition(" ")[0], "NEW=one-new")
 
     def test_what_can_go_wrong(self):
         for script, result in (
