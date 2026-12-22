@@ -1,6 +1,9 @@
 //! Finds out which marks, comments and lines belong to an entry.
 
+use crate::change::{Edit, apply};
 use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
+use crate::problem::{Problem, Result};
+use crate::proof::MISTAKE;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
 use std::cell::RefCell;
@@ -38,6 +41,8 @@ pub(crate) struct Places<'text> {
     pub(crate) comments: &'text [Comment],
     /// The first line break of the text.
     pub(crate) newline: &'text str,
+    /// The only document that a proof compares, `None` for all.
+    pub(crate) only: Option<usize>,
     /// Many questions are about the same map.
     known: RefCell<Known>,
 }
@@ -57,6 +62,7 @@ impl<'text> Places<'text> {
             text: tree.text(),
             comments: tree.all_comments(),
             newline: first_break(tree.text()),
+            only: None,
             known: RefCell::default(),
         }
     }
@@ -143,6 +149,34 @@ impl<'text> Places<'text> {
 
     pub(crate) fn comment_text(&self, comment: &Comment) -> &'text str {
         self.tree.raw(comment.span).trim_end_matches([' ', '\t'])
+    }
+
+    /// The comments of one document without trailing blanks.
+    pub(crate) fn comments_in(&self, document: usize) -> impl Iterator<Item = &'text str> {
+        let span = self.region(document).span;
+        let comments = self.comments_between(span.start as usize, span.end as usize);
+        comments.iter().map(|comment| self.comment_text(comment))
+    }
+
+    /// The text with these edits, or only the document that is compared.
+    pub(crate) fn edited(&self, edits: &[Edit]) -> Result<String> {
+        let Some(document) = self.only else {
+            return apply(self.text, edits);
+        };
+        let region = self.region(document).span;
+        let mut inside = edits.to_vec();
+        for edit in &mut inside {
+            let starts = [edit.span.start, edit.span.end].map(|at| at.checked_sub(region.start));
+            let [Some(start), Some(end)] = starts else {
+                return Err(Problem::new(
+                    "other-bytes",
+                    "another document would be different",
+                    MISTAKE,
+                ));
+            };
+            edit.span = Span { start, end };
+        }
+        apply(self.tree.raw(region), &inside)
     }
 
     /// Empty for a scalar.

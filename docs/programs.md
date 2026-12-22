@@ -132,6 +132,8 @@ $ ymlio get compose.yml /services/web
 image: nginx:1.27
 ```
 
+Each operation is checked on its own, so a patch with 1000 operations for a file of 100 KB takes several seconds.
+
 ## pre-commit and GitHub Actions
 
 With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:

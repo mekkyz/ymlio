@@ -4,6 +4,7 @@ mod new_entry;
 mod new_value;
 #[cfg(test)]
 mod tests;
+mod together;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
 pub(crate) use new_value::{adapted_breaks, check_value};

@@ -181,11 +181,23 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                 }),
             }
         }
+        if found.is_empty() {
+            continue;
+        }
+        if let Work::Set { wanted, value } = work {
+            for (document, path) in &found {
+                check_value(call, &source, now, (*document, path), wanted, value, request.options)?;
+            }
+            let result = editor.set_in_documents(&found, value, request.options).map(drop);
+            result.map_err(|(_, problem)| in_file(about_star(problem, value, request.options.read_as)))?;
+        }
+        let after = editor.text().to_string();
+        let after = parse(&after);
         for (document, path) in found {
             let old = now.find(document, &path).ok().map(|found| found.value);
             let old = old.map(|value| (line_of(now, value), short(now, document, &path)));
             let (line, old) = old.map_or((None, None), |(line, text)| (Some(line), Some(text)));
-            let Work::Set { wanted, value } = work else {
+            if let Work::Delete { .. } = work {
                 values.push(ChangedValue {
                     line: line.unwrap_or(1),
                     path: path.to_string(),
@@ -194,12 +206,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                 });
                 deleted.push((document, path));
                 continue;
-            };
-            check_value(call, &source, now, (document, &path), wanted, value, request.options)?;
-            let result = editor.set(document, &path, value, request.options).map(drop);
-            result.map_err(|problem| in_file(about_star(problem, value, request.options.read_as)))?;
-            let after = editor.text().to_string();
-            let after = parse(&after);
+            }
             let path = new_path(&after, document, &path);
             let new = short(&after, document, &path);
             if old.as_ref() == Some(&new) {
