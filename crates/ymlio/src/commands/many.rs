@@ -53,6 +53,11 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         let message = "--document is for one file, use --where for several";
         return Err(Failure::wrong_use(message));
     }
+    if request.options.creates_path && !request.choice.has_conditions() {
+        let message = "--create needs --where for several files, so that not every file gets the new value";
+        let command = call.with("--where kind=Deployment");
+        return Err(Failure::wrong_use(message).tip(format!("such as {command}")));
+    }
     if request
         .steps
         .iter()
