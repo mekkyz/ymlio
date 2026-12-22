@@ -29,6 +29,7 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 - Tab completion for commands, flags, files and the keys of a file.
 - Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
 - A GitHub Action and a hook for pre-commit.
+- A [page to try ymlio in the browser](https://mekkyz.github.io/ymlio/).
 
 ### Removed
 
