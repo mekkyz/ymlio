@@ -5,7 +5,7 @@ use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::text::excerpt;
-use crate::tree::{NodeId, Tree, Visit};
+use crate::tree::{Node, NodeId, Style, Tree, Visit};
 
 /// Only a successful comparison creates one, so nothing can be written unchecked.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -125,6 +125,31 @@ pub(crate) fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId, 
     if old_node.kind != new_node.kind {
         return Some(format!("{} becomes {}", before.describe(old), after.describe(new)));
     }
+    if !is_written_alike(before, old_node, after, new_node)
+        && let Some(message) = other_content(before, old, after, new)
+    {
+        return Some(message);
+    }
+    let anchor = before.anchor(old).filter(|_| !is_copy);
+    if anchor != after.anchor(new) {
+        let [old, new] = [anchor, after.anchor(new)].map(|name| excerpt(name.unwrap_or_default()));
+        return Some(format!("the anchor changes from {old} to {new}"));
+    }
+    (old_node.has_action != new_node.has_action).then(|| "an action of the template moves".into())
+}
+
+/// The same text in the same style has the same content. Block text also depends on its indentation.
+fn is_written_alike(before: &Tree, old: &Node, after: &Tree, new: &Node) -> bool {
+    old.tag.is_none()
+        && new.tag.is_none()
+        && old.style == new.style
+        && match old.style {
+            Style::Plain | Style::Single | Style::Double => before.raw(old.span) == after.raw(new.span),
+            _ => old.is_collection(),
+        }
+}
+
+fn other_content(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Option<String> {
     let (old_tag, new_tag) = (before.tag(old), after.tag(new));
     if old_tag != new_tag {
         return Some(format!(
@@ -142,18 +167,8 @@ pub(crate) fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId, 
             excerpt(&new_value)
         ));
     }
-    if before.reading(old).form != after.reading(new).form && !is_null {
-        return Some(format!(
-            "{} means something else with quotes than without",
-            excerpt(&old_value)
-        ));
-    }
-    let anchor = before.anchor(old).filter(|_| !is_copy);
-    if anchor != after.anchor(new) {
-        let [old, new] = [anchor, after.anchor(new)].map(|name| excerpt(name.unwrap_or_default()));
-        return Some(format!("the anchor changes from {old} to {new}"));
-    }
-    (old_node.has_action != new_node.has_action).then(|| "an action of the template moves".into())
+    let has_other_form = before.reading(old).form != after.reading(new).form && !is_null;
+    has_other_form.then(|| format!("{} means something else with quotes than without", excerpt(&old_value)))
 }
 
 fn same_comments(before: &Tree, after: &Tree) -> Result<usize> {
