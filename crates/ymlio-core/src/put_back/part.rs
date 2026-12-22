@@ -78,6 +78,14 @@ pub(super) fn changed_part<'p, 't>(
     if wanted == source.text {
         return Ok(None);
     }
+    if source.path.is_empty() && wanted.is_empty() {
+        let message = "the file is empty, but a document needs a value";
+        return Err(Problem::new(
+            "empty-document",
+            message,
+            "write null, or delete the file if the document should go",
+        ));
+    }
     let Some(old) = cut.and_then(|cut| cut.value) else {
         return Err(no_way());
     };
