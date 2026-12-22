@@ -8,6 +8,7 @@ use crate::parser::template::find_actions;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
+use crate::tabs::words_before_tabs;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::collections::{HashMap, HashSet};
@@ -254,6 +255,19 @@ impl<'a> Expected<'a> {
         };
         let tree = parse_with(after, options);
         let checked = self.check(&tree)?;
+        let words = words_before_tabs(&tree);
+        if let Some(word) = words
+            .last()
+            .filter(|_| words.len() > words_before_tabs(places.tree).len())
+        {
+            let word = excerpt(tree.raw(tree.node(*word).span));
+            let message = format!("after {word} many programs refuse the tab on the next line");
+            return Err(Problem::new(
+                "tab-in-brackets",
+                message,
+                "indent the lines in these brackets with spaces first",
+            ));
+        }
         if places.tree.is_template() && !has_same_actions(places.text, after) {
             return Err(Problem::new(
                 "other-action",
@@ -291,7 +305,8 @@ impl<'a> Expected<'a> {
     fn changed_areas(&self, places: &Places) -> Vec<Span> {
         let mut areas = self.areas.clone();
         areas.extend(&self.gone);
-        let changed = self.replaced.keys().chain(&self.deleted);
+        let filled = self.added.keys().filter(|id| places.node(**id).first.is_none());
+        let changed = self.replaced.keys().chain(&self.deleted).chain(filled);
         for id in changed {
             let outer = places.node(*id).outer();
             let entry = places.entry_of(*id);
@@ -311,6 +326,11 @@ impl<'a> Expected<'a> {
                 // the first value of a document goes below its comments
                 let end = places.region(places.node(*id).document as usize).content_end;
                 areas.push(Span::new(end, end));
+            }
+            let bare_key = entry.filter(|entry| entry.mark.is_none() && places.is_flow(entry.owner));
+            if let Some(key) = bare_key.and_then(|entry| entry.key) {
+                // its value can need a question mark in front of the key
+                areas.push(Span::new(places.start(key), places.start(key)));
             }
             let around = entry
                 .map(|entry| entry.owner)

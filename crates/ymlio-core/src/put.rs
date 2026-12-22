@@ -177,12 +177,29 @@ impl Places<'_> {
                 .count()
     }
 
-    /// The comment in `| # comment`, which stays when the value is replaced.
-    pub(crate) fn header_comment(&self, id: NodeId) -> Option<&Comment> {
-        let goes_on_below = self.is_block_text(id) || self.is_block_collection(id) && self.has_properties(id);
-        let start = self.start(id);
-        let end = self.end(id).min(line_end(self.text, start));
-        self.comments_between(start, end).first().filter(|_| goes_on_below)
+    /// The comments in `| # comment` and behind an anchor or a tag, which stay when the value is replaced.
+    pub(crate) fn header_comments(&self, id: NodeId) -> &[Comment] {
+        let (start, content) = (self.start(id), self.node(id).span.start as usize);
+        let end = if self.is_block_text(id) {
+            self.node(id).text_start as usize
+        } else if self.is_in_brackets(id) {
+            start
+        } else if self.is_block_collection(id) {
+            content.min(line_end(self.text, start))
+        } else {
+            content
+        };
+        self.comments_between(start, end)
+    }
+
+    fn header_lines(&self, id: NodeId, indent: usize) -> String {
+        let comments = self
+            .header_comments(id)
+            .iter()
+            .map(|comment| self.comment_text(comment));
+        comments
+            .collect::<Vec<_>>()
+            .join(&format!("{}{}", self.newline, spaces(indent)))
     }
 
     fn other_header(&self, id: NodeId, ending: &str) -> Option<Edit> {
@@ -250,6 +267,9 @@ impl Site<'_> {
         let (is_collection, is_block_text) = (value.is_block_collection(), value.is_block_text());
         if self.key_comment.is_empty() {
             return self.is_in_list || start == root_start && (!is_collection || value.has_properties());
+        }
+        if is_block_text && count_breaks(&self.key_comment) > 0 {
+            return false;
         }
         if start != root_start || !is_block_text && !(is_collection && value.has_properties()) {
             return false;
@@ -324,9 +344,29 @@ impl<'t> Put<'t> {
         with_value(value, way, is_in_brackets || is_key, |value| match entry {
             Some(_) if is_key => self.as_key(value),
             Some(entry) if is_in_brackets => self.in_brackets(&entry, value),
+            _ if let Some(edits) = self.below_header(value) => Ok(edits),
             Some(entry) => Ok(self.in_block(&entry, value)),
             None => Ok(self.as_document(value)),
         })
+    }
+
+    /// Replaces only the last line of `key: &anchor # comment` with the value below it.
+    fn below_header(&self, value: &Value) -> Option<Vec<Edit>> {
+        let (places, new) = (self.places, value.places);
+        let (old, root) = (places.node(self.old), new.node(value.root?));
+        let is_simple = |places: &Places, id: NodeId| !places.is_block_collection(id) && !places.is_block_text(id);
+        let content = slice(new.text, root.span.start as usize, root.span.end as usize);
+        let has_same = [(old.anchor, root.anchor), (old.tag, root.tag)]
+            .into_iter()
+            .all(|(old, new_one)| old.map(|span| places.tree.raw(span)) == new_one.map(|span| new.tree.raw(span)));
+        let fits = has_same
+            && is_simple(places, self.old)
+            && value.is(is_simple)
+            && new.comments.is_empty()
+            && !content.is_empty()
+            && count_breaks(content) == 0;
+        let is_below = self.area_end.is_none() && !places.header_comments(self.old).is_empty();
+        (fits && is_below).then(|| self.change(old.span.start as usize, old.span.end as usize, content.into()))
     }
 
     fn change(&self, start: usize, end: usize, text: String) -> Vec<Edit> {
@@ -352,8 +392,9 @@ impl<'t> Put<'t> {
         let places = self.places;
         let text = text_in_brackets(value)?;
         let columns = count_spaces(places.text, places.line_start(entry.start));
-        let text = move_right(&text, columns, false);
+        let text = move_right(&places.without_tabs(entry.owner, &text), columns, false);
         let (start, end) = (places.start(self.old), places.end(self.old));
+        let text = format!("{text}{}", places.comma_before_tab(entry.owner, &text, end));
         if !places.is_absent(self.old) {
             return Ok(self.change(start, end, text));
         }
@@ -362,8 +403,7 @@ impl<'t> Put<'t> {
         if let Some(key) = key.filter(is_long_key) {
             // many programs read a key over several lines only after a question mark
             let start = places.start(key);
-            let is_marked = slice(places.text, 0, start).trim_end().ends_with('?');
-            let mark = if is_marked { "" } else { "? " };
+            let mark = if entry.start < start { "" } else { "? " };
             return Ok(vec![edit(start, start, mark), edit(end, end, format!(" : {text}"))]);
         }
         let before = match entry.mark {
@@ -402,11 +442,15 @@ impl<'t> Put<'t> {
             // a tab is allowed before some values only
             start = blanks;
         }
-        let mut before = "";
+        let mut before = String::new();
         if is_first_on_line(text, start) {
             site.indent = places.column(start);
-        } else if value.is_block_collection() && !value.has_properties() {
-            before = places.newline;
+        }
+        let header = places.header_lines(self.old, site.indent);
+        if !header.is_empty() && self.area_end.is_none() {
+            before = format!("{header}{}{}", places.newline, spaces(site.indent));
+        } else if !is_first_on_line(text, start) && value.is_block_collection() && !value.has_properties() {
+            before = places.newline.into();
         }
         let mut moved = site.moved(value, value_start, value_end, false);
         let beside = places.comments_between(end, line_end(text, end)).first();
@@ -459,14 +503,20 @@ impl<'t> Put<'t> {
             return self.below_comment(value, site);
         }
         let mut end = self.with_key_comment(end, value, &mut site);
-        let header = places.header_comment(old);
-        let header = header.map_or("", |comment| places.comment_text(comment));
+        let header = places.header_lines(old, site.indent);
         let is_one_line = !value.has_block_style() && value.places.comments.is_empty();
-        if !header.is_empty() && !is_one_line {
-            site.key_comment = format!(" {header}");
+        let has_comment_beside = !places.comments_between(end, line_end(text, end)).is_empty();
+        let goes_behind = is_one_line && !has_comment_beside && count_breaks(&header) == 0;
+        if !header.is_empty() && !goes_behind {
+            let beside = site.key_comment.trim();
+            site.key_comment = if beside.is_empty() {
+                format!(" {header}")
+            } else {
+                format!(" {header}{}{}{beside}", places.newline, spaces(site.indent))
+            };
         }
         let mut written = site.render(value);
-        if !header.is_empty() && is_one_line {
+        if !header.is_empty() && goes_behind {
             written = format!("{written} {header}");
         }
         let gap = slice(text, mark, start);
@@ -479,6 +529,12 @@ impl<'t> Put<'t> {
         }
     }
 
+    /// True for `key: value`, false for an item and for a key with a question mark.
+    fn is_behind_key(&self) -> bool {
+        let entry = self.places.entry_of(self.old);
+        entry.is_some_and(|entry| entry.key.is_some_and(|key| self.places.start(key) == entry.start))
+    }
+
     /// Moves a comment after the old value to the line of the key if the new value needs more lines.
     fn with_key_comment(&self, end: usize, value: &Value, site: &mut Site) -> usize {
         if !value.has_block_style() && value.places.comments.is_empty() {
@@ -487,9 +543,16 @@ impl<'t> Put<'t> {
         let text = self.places.text;
         match self.places.comments_between(end, line_end(text, end)).first() {
             Some(comment) => {
-                let comment_end = comment.span.end as usize;
-                site.key_comment = slice(text, end, comment_end).to_string();
-                comment_end
+                let start = comment.span.start as usize;
+                let gap = slice(text, end, start);
+                // libyaml refuses a tab directly behind a dash or a question mark
+                let gap = if self.is_behind_key() {
+                    gap.into()
+                } else {
+                    gap.replace('\t', " ")
+                };
+                site.key_comment = gap + self.places.tree.raw(comment.span);
+                comment.span.end as usize
             }
             // blanks after the old value would join the last line
             None if is_blank_line(text, end) => skip_blanks(text, end),

@@ -855,3 +855,147 @@ fn the_first_text_of_a_file_keeps_its_blank_lines() {
         }
     }
 }
+
+#[test]
+fn empty_brackets_keep_their_comments_and_their_tag() {
+    for (text, path, value, expected) in [
+        // comments
+        (
+            "a: [\n  # names\n]\nb: 1\n",
+            "a[+]",
+            "x",
+            "a: [\n  # names\n  x\n]\nb: 1\n",
+        ),
+        ("a: { # names\n}\n", "a.b", "1", "a: { # names\n  b: 1\n}\n"),
+        ("{\n  # names\n}\n", "b", "x: 1\n", "{\n  # names\n  b: {x: 1}\n}\n"),
+        ("a: &x # why\n  []\n", "a[+]", "1", "a: &x # why\n  [1]\n"),
+        ("a: []  # why\n", "a[+]", "1", "a:  # why\n  - 1\n"),
+        (
+            "a: [\r\n  # names\r\n]\r\n",
+            "a[+]",
+            "x",
+            "a: [\r\n  # names\r\n  x\r\n]\r\n",
+        ),
+        (
+            "a: [\n  # names\n]\n",
+            "a[+]",
+            "1 # one",
+            "a[+] cannot be added: a comment cannot be written around a value inside { } or [ ]",
+        ),
+        // tags
+        ("a: !reset []\n", "a[+]", "1", "a: !reset\n  - 1\n"),
+        ("a: !!set {}\nb: 1\n", "a.c", "null", "a: !!set\n  c: null\nb: 1\n"),
+        ("a: &x !y {}\nb: *x\n", "a.c", "1", "a: !y &x\n  c: 1\nb: *x\n"),
+        ("a: {b: !x []}\n", "a.b[+]", "1", "a: {b: !x [1]}\n"),
+        ("--- ! {}\n", "a", "1", "--- !\na: 1\n"),
+        (
+            "%TAG !e! tag:example.com,2000:\n---\na: !e!x []\n",
+            "a[+]",
+            "1",
+            "%TAG !e! tag:example.com,2000:\n---\na: !<tag:example.com,2000:x>\n  - 1\n",
+        ),
+        // its own anchor
+        (
+            "a: &x []\n",
+            "a[+]",
+            "*x",
+            "a[+] cannot be added: the alias \"*x\" has no anchor before it",
+        ),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn marks_of_a_document_do_not_go_behind_an_anchor() {
+    for (value, expected) in [
+        ("---\n5\n", "a: &x 5\nb: *x\n"),
+        ("--- 5\n", "a: &x 5\nb: *x\n"),
+        ("...\n5\n", "a: &x 5\nb: *x\n"),
+        ("5\n...\n", "a: &x 5\nb: *x\n"),
+        ("\u{FEFF}5\n", "a: &x 5\nb: *x\n"),
+        ("\u{FEFF}---\n  c: 5\n  d: 6\n", "a: &x\n  c: 5\n  d: 6\nb: *x\n"),
+        ("# c\n---\n5\n", "a: &x # c\n  5\nb: *x\n"),
+        ("--- # c\n5\n", "a: &x # c\n  5\nb: *x\n"),
+        ("--- |\n  c\n", "a: &x |\n  c\nb: *x\n"),
+        ("--- !t\nc: 5\n", "a: &x !t\n  c: 5\nb: *x\n"),
+    ] {
+        assert_eq!(set("a: &x 1\nb: *x\n", "a", value, ReadAs::Yaml), expected, "{value:?}");
+    }
+}
+
+#[test]
+fn comments_behind_an_anchor_stay() {
+    for (text, value, expected) in [
+        ("a: &x # why\n  5\nb: 1\n", "6", "a: &x # why\n  6\nb: 1\n"),
+        (
+            "a: &x # why\n  # more\n  5 # five\n",
+            "6",
+            "a: &x # why\n  # more\n  6 # five\n",
+        ),
+        ("a: !!str # why\n  [5]\n", "6", "a: 6 # why\n"),
+        ("a: &x # why\n  [5] # five\n", "[7]", "a: &x # why\n  [7] # five\n"),
+        ("a: &x # why\n  5 # five\n", "c: 6", "a: &x # why\n  # five\n  c: 6\n"),
+        (
+            "a: &x # why\n  5 # five\n",
+            "|\n  c\n",
+            "a: # why\n  # five\n  &x |\n  c\n",
+        ),
+        ("a: &x # why\n  b: 5\n", "6", "a: &x 6 # why\n"),
+        ("a: &x # why\n  b: 5 # five\n", "6", "a: # why\n  &x 6 # five\n"),
+        ("- &x # why\n  5\n- 1\n", "c: 6", "- &x # why\n  c: 6\n- 1\n"),
+    ] {
+        let path = if text.starts_with('-') { "[0]" } else { "a" };
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?}");
+    }
+    for (text, value, expected) in [
+        ("&x # why\n5\n", "6", "&x # why\n6\n"),
+        ("--- &x # why\nb: 5\n", "6", "--- # why\n&x 6\n"),
+        ("&x # why\n[5] # five\n", "c: 6", "# why\n&x\nc: 6\n# five\n"),
+    ] {
+        assert_eq!(set(text, "", value, ReadAs::Yaml), expected, "{text:?}");
+    }
+}
+
+/// libyaml and PyYAML take such a tab as indentation, also in brackets.
+#[test]
+fn a_word_never_stands_before_a_tab_that_programs_refuse() {
+    let nested = "a: {\n\t\"b\": 1,\n\t\"c\": \"x\"\n\t}\n";
+    for (text, path, value, expected) in [
+        (nested, "a.c", "7", "a: {\n\t\"b\": 1,\n\t\"c\": 7,\n\t}\n"),
+        (nested, "a.c", "\"7\"", "a: {\n\t\"b\": 1,\n\t\"c\": \"7\"\n\t}\n"),
+        (nested, "a.d", "7", "a: {\n\t\"b\": 1,\n\t\"c\": \"x\",\n\td: 7,\n\t}\n"),
+        ("a: [\n\t# c\n\t]\n", "a[+]", "7", "a: [\n\t# c\n\t7,\n\t]\n"),
+        ("- {a: b}\n", "[0].a", "x\n\ty", "- {a: x\n  y}\n"),
+        ("- {a: b}\n", "[0].c", "[x\n\t]", "- {a: b, c: [x\n  ]}\n"),
+        // outside of a block the tab is no indentation
+        ("{\n\t\"b\": \"x\"\n\t}\n", "b", "7", "{\n\t\"b\": 7\n\t}\n"),
+        (
+            "a: {\n\t\"b\": \"x\"\n\t, c: 1}\n",
+            "a.b",
+            "7",
+            "a.b cannot be set: after \"7\" many programs refuse the tab on the next line",
+        ),
+        ("- a\t# c\n- b\n", "[0]", "x: 1", "- # c\n  x: 1\n- b\n"),
+        ("? a\n: b\t# c\n", "a", "x: 1", "? a\n: # c\n  x: 1\n"),
+        ("a: b\t# c\n", "a", "x: 1", "a:\t# c\n  x: 1\n"),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?} {value:?}");
+    }
+}
+
+#[test]
+fn other_programs_read_the_same_text() {
+    for (text, path, value, expected) in [
+        // a last line of blanks counts only for some programs
+        ("- a", "[+]", "b\n ", "- a\n- |-\n  b\n   \n"),
+        ("- a", "[+]", "b\nc", "- a\n- |-\n  b\n  c"),
+        ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),
+        ("a: 'x'\n", "a", "y\u{9F}", "a: \"y\\x9F\"\n"),
+        ("{\"a\": \"x\"}\n", "a", "y\u{FFFE}", "{\"a\": \"y\\ufffe\"}\n"),
+        // the question mark belongs to the comment
+        ("{#?\na\nb}", "\"a b\"", "1", "{#?\n? a\nb : \"1\"}"),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
+    }
+}
