@@ -13,7 +13,7 @@ use crate::delete;
 use crate::edit_text;
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
-use crate::find::{Found, plural};
+use crate::find::Found;
 use crate::parser::{Options, Templates, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
@@ -202,12 +202,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     let missing = path.steps().get(gap.depth..).unwrap_or_default();
     let here: Path = path.steps().iter().take(gap.depth + 1).cloned().collect();
     if missing.len() > 1 && !options.creates_path {
-        let verb = if missing.len() == 2 { "is" } else { "are" };
-        let message = format!(
-            "{}, and {} after it {verb} missing too",
-            gap.problem.message,
-            plural(missing.len() - 1, "step")
-        );
+        let message = format!("{}. The rest of the path is missing too", gap.problem.message);
         return Err(Problem {
             code: "missing-steps",
             message,

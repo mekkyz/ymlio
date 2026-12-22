@@ -152,7 +152,7 @@ fn explain(
     if problem.code == "missing-steps" {
         let similar = Problem {
             code: "no-such-key",
-            message: format!("{}, use --create to add them", problem.message),
+            message: format!("{}, --create adds all of it", problem.message),
             place: None,
             hint: String::new(),
         };
@@ -267,7 +267,7 @@ fn check_new_key(
         .split_last()
         .map(|(around, _)| around.join(Step::Key(similar.clone())));
     let right = right.map(|path| path.to_string()).unwrap_or_default();
-    let message = format!("there is no key {key}, and it looks like a typing mistake of {similar}");
+    let message = format!("there is no key {key}, and it looks like a typo of {similar}");
     Err(Failure::new(message)
         .in_file(name)
         .tip(call.did_you_mean(typed, &right))

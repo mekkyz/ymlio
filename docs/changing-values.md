@@ -103,7 +103,7 @@ If more is missing, it could be a typo, so `set` stops. `--create` adds all of i
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2
-error: compose.yml: there is nothing at services.web.deploy: the keys are image, ports, environment, and 1 step after it is missing too, use --create to add them
+error: compose.yml: there is nothing at services.web.deploy: the keys are image, ports, environment. The rest of the path is missing too, --create adds all of it
 $ ymlio set compose.yml services.web.deploy.replicas 2 --create
 note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)

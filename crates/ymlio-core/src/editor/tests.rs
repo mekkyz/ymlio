@@ -731,7 +731,7 @@ fn missing_steps_are_named() {
     assert!(
         problem
             .message
-            .ends_with("the keys are a, and 2 steps after it are missing too"),
+            .ends_with("the keys are a. The rest of the path is missing too"),
         "{problem}"
     );
     for (text, path, expected) in [
