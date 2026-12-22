@@ -16,19 +16,9 @@ use crate::write::{
     single_quoted, wants_escapes,
 };
 
-pub(super) fn empty_value(text: &str) -> Problem {
-    let (message, hint) = if text.trim_start().starts_with('#') {
-        (
-            "the new value is only a comment",
-            "put it in quotes if the # belongs to it",
-        )
-    } else {
-        (
-            "the new value is empty",
-            "write \"\" for an empty text or null for no value",
-        )
-    };
-    Problem::new("empty-value", message, hint)
+pub(super) fn empty_value() -> Problem {
+    let hint = "write \"\" for an empty text or null for no value";
+    Problem::new("empty-value", "the new value is empty", hint)
 }
 
 /// `old` is `None` for a new entry.
@@ -41,19 +31,23 @@ pub(super) fn new_value(
     let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| is_text(places, old));
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
-            return Err(empty_value(text));
+            return Err(empty_value());
         }
         return text_value(places, old, text, read_as);
     }
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
-        None => return Err(empty_value(text)),
+        None if tree.comments().next().is_some() => {
+            let hint = "put it in quotes if the # belongs to it";
+            return Err(Problem::new("empty-value", "the new value is only a comment", hint));
+        }
+        None => return Err(empty_value()),
         Some(_) => as_json(places, &tree).unwrap_or_else(|| value.clone()),
     };
     let tree = parse_plain(&value);
     let Some(root) = tree.first_root() else {
-        return Err(empty_value(text));
+        return Err(empty_value());
     };
     let mut notes: Vec<_> = misread_note(&tree, root).into_iter().collect();
     let Some(old) = old else { return Ok((value, notes)) };
