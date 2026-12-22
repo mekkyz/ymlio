@@ -385,6 +385,87 @@ fn why_explains_what_programs_read() {
         .expect(2, "", &["did you mean ymlio why base.yml use.level"]);
 }
 
+/// `*.example.com` is an alias for YAML, and without its anchor no program can read the file.
+#[test]
+fn a_star_needs_an_anchor_or_quotes() {
+    let files = [
+        ("a.yml", "a: 1\nl: [1]\n"),
+        ("text.yml", "a: x\n"),
+        ("empty.yml", ""),
+        ("comment.yml", "# hosts\n"),
+        ("anchor.yml", "a: &x 1\n"),
+        ("old.yml", "a: *x\nb: 1\n"),
+        ("patch.yml", "- {op: add, path: /new, value: *x}\n"),
+    ];
+    let place = Workplace::new(&files);
+    let before = place.all();
+    let no_anchor = "the alias \"*.example.com\" has no anchor before it\n\n  tip: put the text in quotes or use --text if the * belongs to it";
+    let host = "*.example.com";
+    for (arguments, start) in [
+        (vec!["a.yml", "host", host], "a.yml: host cannot be added: "),
+        (vec!["a.yml", "a", host], "a.yml: a cannot be set: "),
+        (vec!["a.yml", "l[+]", host], "a.yml: l[+] cannot be added: "),
+        (vec!["a.yml:1", host], "a.yml: a cannot be set: "),
+        (vec!["a.yml", "a", "2", "host", host], "a.yml: host cannot be added: "),
+        (
+            vec!["a.yml", "x.y.host", host, "--create"],
+            "a.yml: x.y.host cannot be added: ",
+        ),
+        (
+            vec!["a.yml", "host", host, "--dry-run"],
+            "a.yml: host cannot be added: ",
+        ),
+        (vec!["empty.yml", "host", host], "empty.yml: host cannot be added: "),
+        (
+            vec!["empty.yml", "x.host", host, "--create"],
+            "empty.yml: x.host cannot be added: ",
+        ),
+        (vec!["comment.yml", "host", host], "comment.yml: host cannot be added: "),
+        (vec!["old.yml", "b", host], "old.yml: b cannot be set: "),
+    ] {
+        place
+            .run(&[vec!["set"], arguments].concat())
+            .expect(2, "", &[&format!("error: {start}{no_anchor}")]);
+    }
+    let in_quotes = "tip: check the name, or put the text in quotes if the * belongs to it";
+    for arguments in [
+        ["set", "a.yml", "new", "[*x]"].as_slice(),
+        &["set", "empty.yml", "new", "{a: *x}"],
+        &["set", "text.yml", "a", "*x", "--yaml"],
+        &["patch", "a.yml", "patch.yml"],
+        &["patch", "empty.yml", "patch.yml"],
+    ] {
+        let messages = ["the alias \"*x\" has no anchor before it", in_quotes];
+        place.run(arguments).expect(2, "", &messages);
+    }
+    place
+        .run_with("a: 1\n", &["set", "-", "host", host])
+        .expect(2, "", &[no_anchor]);
+    assert_eq!(place.all(), before);
+
+    for (file, arguments, expected) in [
+        (
+            "a.yml",
+            vec!["host", host, "--text"],
+            "a: 1\nl: [1]\nhost: \"*.example.com\"\n",
+        ),
+        ("empty.yml", vec!["host", "'*.example.com'"], "host: '*.example.com'\n"),
+        (
+            "comment.yml",
+            vec!["hosts", "{a: &x 1, b: *x}"],
+            "# hosts\nhosts: {a: &x 1, b: *x}\n",
+        ),
+        ("text.yml", vec!["a", host], "a: \"*.example.com\"\n"),
+        ("anchor.yml", vec!["b", "*x"], "a: &x 1\nb: *x\n"),
+        ("old.yml", vec!["b", "2"], "a: *x\nb: 2\n"),
+    ] {
+        place
+            .run(&[vec!["set", file], arguments].concat())
+            .expect(0, "", &["changed "]);
+        assert_eq!(place.read(file), expected);
+    }
+}
+
 /// Such as `command[-c=]` for `-c=/etc/app.conf`.
 #[test]
 fn paths_from_the_log_lead_to_the_same_texts() {

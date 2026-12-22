@@ -12,7 +12,7 @@ use crate::writing::{past, private_mode, write_all};
 use clap::{Arg, ArgAction, Command, ValueHint};
 use std::path::Path;
 use ymlio_core::text::visible;
-use ymlio_core::{File, Plan, combine_documents, json};
+use ymlio_core::{Plan, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "split",
@@ -218,11 +218,6 @@ fn print_parts(plan: &Plan) -> Result<Answer> {
         );
         return Err(Failure::new(message).tip("print it alone with --only"));
     }
-    let with_name = |file: &ymlio_core::PlannedFile| {
-        let text = file.part.text.trim_start_matches('\u{FEFF}');
-        File::yaml(&file.name, format!("# {}\n{text}", file.name))
-    };
-    let parts: Vec<File> = plan.files().iter().map(with_name).collect();
-    print_text(&combine_documents(&parts)?.text)?;
+    print_text(&plan.stream()?.text)?;
     Ok(Answer::Fine)
 }

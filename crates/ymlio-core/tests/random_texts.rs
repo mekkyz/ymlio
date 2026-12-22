@@ -7,7 +7,7 @@ use ymlio_core::preview::Preview;
 use ymlio_core::suggest::paths;
 use ymlio_core::why::why;
 use ymlio_core::{
-    Editor, File, Kind, NodeId, Path, PutBackOptions, SetOptions, SplitBy, SplitOptions, Step, Tree, combine,
+    Changed, Editor, File, Kind, NodeId, Path, PutBackOptions, SetOptions, SplitBy, SplitOptions, Step, Tree, combine,
     combine_documents, extend, parse,
 };
 
@@ -300,12 +300,32 @@ fn damaged_text(numbers: &mut Numbers) -> String {
     text.into_iter().collect()
 }
 
-/// Only checks that every function returns.
+/// A change may leave an old mistake in the file, but it adds none that keeps programs from reading it.
+fn is_readable_as_before(before: &str, changed: &Changed) {
+    let mistakes = |text: &str| {
+        let report = lint(text.as_bytes(), &[]).unwrap_or_default();
+        report.findings.iter().filter(|finding| finding.rule.is_error()).count()
+    };
+    assert!(
+        mistakes(&changed.text) <= mistakes(before),
+        "{before:?} became {:?}",
+        changed.text
+    );
+}
+
+/// Checks that every function returns, and that every result can be read.
 fn use_everything(text: &str, other: &str) {
     let file = File::yaml("a.yml", text);
-    let _ = combine(&[file.clone(), File::text("b.txt", other)]);
-    let _ = combine_documents(&[file.clone(), File::yaml("c.yml", other)]);
-    let _ = extend(other, std::slice::from_ref(&file));
+    for combined in [
+        combine(&[file.clone(), File::text("b.txt", other)]),
+        combine_documents(&[file.clone(), File::yaml("c.yml", other)]),
+    ] {
+        combined.iter().for_each(|changed| is_readable_as_before("", changed));
+    }
+    let extended = extend(other, std::slice::from_ref(&file));
+    extended
+        .iter()
+        .for_each(|changed| is_readable_as_before(other, changed));
     let tree = parse(text);
     let paths = [
         "",
@@ -335,8 +355,16 @@ fn use_everything(text: &str, other: &str) {
                     creates_path: true,
                     ..SetOptions::default()
                 };
-                let _ = editor.clone().set(number, &path, value, options).is_ok();
-                let _ = editor.clone().replace(number, &path, value).is_ok();
+                let (mut set, mut replaced) = (editor.clone(), editor.clone());
+                if set.set(number, &path, value, options).is_ok() {
+                    set.finish()
+                        .iter()
+                        .for_each(|changed| is_readable_as_before(text, changed));
+                }
+                if replaced.replace(number, &path, value).is_ok() {
+                    let replaced = replaced.finish();
+                    replaced.iter().for_each(|changed| is_readable_as_before(text, changed));
+                }
             }
             if editor.delete(number, &path).is_err() {
                 assert_eq!(editor.text(), before, "a refused step has to change nothing");
@@ -371,10 +399,12 @@ fn use_everything(text: &str, other: &str) {
             first.text = other.into();
         }
         files.push(File::yaml("new.yml", other));
-        let _ = tree.put_back(&files, &options);
+        let back = tree.put_back(&files, &options);
+        back.iter().for_each(|back| is_readable_as_before(text, &back.changed));
         files.pop();
         files.pop();
-        let _ = tree.put_back(&files, &options);
+        let back = tree.put_back(&files, &options);
+        back.iter().for_each(|back| is_readable_as_before(text, &back.changed));
     }
 }
 

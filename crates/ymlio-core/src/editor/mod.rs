@@ -118,7 +118,7 @@ impl<'t> Editor<'t> {
             read_again(self.original, self.is_template),
             read_again(&self.text, self.is_template),
         );
-        let proof = Proof::of(self.checked, &[&before, &after])?;
+        let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
         notes.extend(proof.note());
         Ok(Changed {
