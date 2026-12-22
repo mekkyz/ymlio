@@ -1,6 +1,6 @@
 // The commands that the page shows, with the real program named in YMLIO.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,5 +36,26 @@ test("the commands on the page really do the same", { skip: !YMLIO && "YMLIO is 
     } finally {
       await rm(here, { recursive: true });
     }
+  }
+});
+
+test("the page refuses the same names of parts as the program", { skip: !YMLIO && "YMLIO is not set" }, async () => {
+  const library = await Library.from(await readFile(join(folder, "ymlio.wasm")));
+  const here = await mkdtemp(join(process.env.PROFILES ?? tmpdir(), "with-program-"));
+  const names = ["a\\b", "c:x", "a./b", "a /b", "nul", "Com1.a", "lpt¹", "x/aux", ".git/a", "GIT~1/a", "é".repeat(130), "a\nb", "..", "/", "a.", "a:b", "common", "-a", "a//b", "system:node", ".github/a", "größe"];
+  const refused = [];
+  try {
+    for (const name of names) {
+      const text = `${JSON.stringify(name)}: 1\nother: 2\n`;
+      await writeFile(join(here, "file.yml"), text);
+      const { status, stderr } = spawnSync(YMLIO, ["split", "file.yml", "-o", "parts", "--dry-run"], { cwd: here, env: { HOME: here }, encoding: "utf8" });
+      const { files, refused: problem } = library.look(text, "file.yml", text);
+      assert.equal(files === null, status !== 0, `${name}: ${stderr}`);
+      if (!files) refused.push(name);
+      if (!files) assert.ok(stderr.includes(problem.message), `${problem.message} is not in ${stderr}`);
+    }
+    assert.equal(refused.length, 15);
+  } finally {
+    await rm(here, { recursive: true });
   }
 });
