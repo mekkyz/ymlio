@@ -48,8 +48,7 @@ ymlio edit compose.yml:7   # the value on line 7
 ymlio edit k8s.yml spec --document Deployment/web
 ```
 
-When this is better than a split, and what to do with `compose.yml.edited`, stands in the guide:
-[Edit one part in your editor](../changing-values.md#edit-one-part-in-your-editor).
+For VS Code and PowerShell see [Edit one part in your editor](../changing-values.md#edit-one-part-in-your-editor).
 
 ## Flags
 

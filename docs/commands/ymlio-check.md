@@ -6,7 +6,7 @@ Check that a file and its parts say the same.
 ymlio check FILE [DIR] [OPTIONS]
 ```
 
-Looks whether the parts in `DIR` are the ones that `ymlio split` would write. Use the same `--at`, `--by` and `--name` as for the split. Without `DIR` it is this folder.
+Compares the parts in `DIR` with the ones that `ymlio split` would write. Use the same `--at`, `--by` and `--name` as for the split. Without `DIR` it is this folder.
 
 YAML parts are compared by meaning, so a changed comment is no difference here. `ymlio combine` with `--into` and `--dry-run` shows it. Other texts have to be the same. Nothing is written.
 

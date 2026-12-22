@@ -27,8 +27,8 @@ numbers with a zero at the start, times that become numbers, keys that appear
 twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
-A folder means all .yml and .yaml files in it. The exit code is 1 if there is a
-finding. Nothing is changed.
+If you name a folder, all .yml and .yaml files in it and below it are checked.
+The exit code is 1 if something is found, so a build server can stop there.
 
 A comment allows a value that is right as it is:
 

@@ -9,7 +9,7 @@ ymlio combine FILE... -o OUTPUT [OPTIONS]
 
 `--into` puts the parts of `ymlio split` back into the file they come from, with the same `--at`, `--by` and `--name`. The order, the keys and every line that is the same in a part stay as they are. New files in `DIR` are added at the end.
 
-What is in `DIR` counts, also if `FILE` was changed since the split. Every replaced part is named, and `--dry-run` shows the lines. There you also see changed comments, which `ymlio check` leaves out.
+What is in `DIR` counts, even if `FILE` has changed since the split. Every replaced part is named, and `--dry-run` shows the lines, with the changed comments that `ymlio check` leaves out.
 
 Without `--into`, the new file has one key for each file, and the key is its name. Comments stay. Files that do not end with `.yml` or `.yaml` are kept as a text below `__RAW`, and `ymlio split` gives them back byte for byte. A folder means all files in it, sorted by name, and its own name is not part of the keys. With a pattern such as `config/*.yml` it is part of them.
 
@@ -126,8 +126,7 @@ created manifests.yml
 ymlio combine k8s --documents --stdout | kubectl apply -f -
 ```
 
-What happens if somebody changed `compose.yml` in the meantime stands in the guide:
-[Split a Docker Compose file and put it back](../way-back.md#the-parts-win).
+If somebody else changed `compose.yml` in the meantime, read [the parts win](../way-back.md#the-parts-win) first.
 
 ## Flags
 

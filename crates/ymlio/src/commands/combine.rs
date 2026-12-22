@@ -34,9 +34,9 @@ pub(super) const ENTRY: Entry = Entry {
 the same --at, --by and --name. The order, the keys and every line that is the
 same in a part stay as they are. New files in DIR are added at the end.
 
-What is in DIR counts, also if FILE was changed since the split. Every replaced
-part is named, and --dry-run shows the lines. There you also see changed
-comments, which 'ymlio check' leaves out.
+What is in DIR counts, even if FILE has changed since the split. Every replaced
+part is named, and --dry-run shows the lines, with the changed comments that
+'ymlio check' leaves out.
 
 Without --into, the new file has one key for each file, and the key is its name.
 Comments stay. Files that do not end with .yml or .yaml are kept as a text below
