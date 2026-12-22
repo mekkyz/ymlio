@@ -1,14 +1,17 @@
-# Installation
-
-The commands for each system are in the [README](../README.md#install).
+# Install ymlio
 
 ymlio is a single program without other files. It runs on x86_64 and aarch64, on Linux, macOS 11 or newer and Windows 10 or newer.
 `ymlio log` and the older values in the view need `git`.
 
-## The script
+## Linux and macOS
 
-[install.sh](../install.sh) downloads the newest release, compares its checksum and puts the program into `~/.local/bin`, without
-`sudo`. To choose a version or another folder:
+<!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
+```sh
+curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | sh
+```
+
+[The script](../install.sh) downloads the newest release, compares its checksum and puts the program into `~/.local/bin`, without `sudo`.
+To choose a version or another folder:
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
@@ -17,16 +20,16 @@ curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/
 
 Run it again to update. To remove ymlio, delete the program.
 
-## macOS
-
 The programs are not notarised by Apple, so macOS probably blocks one that you downloaded with a browser. The script does not
 have this problem.
 
 ## Windows
 
-Unpack the `.zip` file of the release and put `ymlio.exe` into a folder of your `PATH`.
+Unpack the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) and put `ymlio.exe` into a folder of your `PATH`.
 
 ## Debian and Ubuntu
+
+With the `.deb` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest):
 
 <!-- not run: changes the system -->
 ```sh
@@ -37,7 +40,8 @@ It works from Debian 12 and Ubuntu 22.04 on, and does not update itself.
 
 ## Fedora, openSUSE and Alpine
 
-The files are not signed, so [check the download](#check-a-download) first.
+The files of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) are not signed, so [check the download](#check-a-download)
+first.
 
 <!-- not run: changes the system -->
 ```sh
@@ -46,7 +50,13 @@ sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.0-1.x86_64.rpm
 sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 ```
 
-## Cargo
+## mise and Cargo
+
+<!-- not run: loads from the internet -->
+```sh
+mise use --global github:mekkyz/ymlio
+cargo install --locked --git https://github.com/mekkyz/ymlio ymlio
+```
 
 `cargo install` compiles the program, with Rust 1.95 or newer.
 
