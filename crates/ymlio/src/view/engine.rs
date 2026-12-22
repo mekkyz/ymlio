@@ -99,7 +99,7 @@ pub(super) enum Answer {
     Read(Result<Box<Reading>>),
     /// All traps, and the places of the keys that are there twice.
     Traps(Vec<Finding>, Vec<usize>),
-    /// What the text looks like if it is no YAML, and its possible repairs.
+    /// What the text looks like if it is not YAML, and its possible repairs.
     Repairs(Option<&'static str>, Vec<Repair>),
     Draft(u64, Result<Draft>),
     Check(u64, Box<Outline>),

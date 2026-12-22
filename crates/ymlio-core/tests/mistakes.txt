@@ -233,9 +233,9 @@ command: `date`
 ```yaml
 name: web
 ```
--> 1:1 markdown: this line is a mark of Markdown, it is no YAML
+-> 1:1 markdown: this line is Markdown and not YAML
    remove the lines with ```
--> 3:1 markdown: this line is a mark of Markdown, it is no YAML
+-> 3:1 markdown: this line is Markdown and not YAML
    remove the lines with ```
 === a star for everything
 hosts: *

@@ -291,7 +291,7 @@ fn unreadable(problem: &Problem) -> Finding {
 
 /// For text that was never YAML, where any other advice would be wrong.
 fn foreign(words: &str) -> Finding {
-    let message = format!("This is no YAML, it looks like {words}.");
+    let message = format!("This is not YAML, it looks like {words}.");
     about_the_file(START, message, "Check the name of the file, or leave it out.")
 }
 

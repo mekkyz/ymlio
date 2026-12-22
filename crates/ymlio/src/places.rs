@@ -99,8 +99,8 @@ impl Wanted {
                     .rsplit_once(':')
                     .filter(|(file, _)| std::path::Path::new(file).is_file())
                 {
-                    Some((_, "0")) => Failure::wrong_use(format!("{word} is no line, the first one is 1")),
-                    Some((file, end)) => Failure::wrong_use(format!("{end} is no line of {file}"))
+                    Some((_, "0")) => Failure::wrong_use(format!("{word} is not a line, the first one is 1")),
+                    Some((file, end)) => Failure::wrong_use(format!("{end} is not a line of {file}"))
                         .tip(format!("a line is a number, such as {file}:14")),
                     None => Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")),
                 },

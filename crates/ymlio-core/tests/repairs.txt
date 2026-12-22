@@ -87,7 +87,7 @@ services
   web: 1
 -> 1) 1:9 missing-colon: a colon is missing after "services"
    write a colon at the end of this line
--> 2) 1:1 text-around: "services" is no YAML, it does not belong to the file
+-> 2) 1:1 text-around: "services" is not YAML, it does not belong to the file
    remove this line
 -> text
 services:
@@ -114,7 +114,7 @@ port:80
 user: me
 -> 1) 1:6 no-space-after-colon: a space is missing after the colon in "host:localhost", here and on 1 more line
    write a space after the colon
--> 2) 1:1 text-around: "host:localhost" is no YAML, it does not belong to the file
+-> 2) 1:1 text-around: "host:localhost" is not YAML, it does not belong to the file
    remove the lines 1 to 2
 -> text
 host: localhost
@@ -151,7 +151,7 @@ name：web
 port: 80
 -> 1) 1:5 foreign-colon: the colon in "name：web" is not the one of the keyboard
    write : and a space after it
--> 2) 1:1 text-around: "name：web" is no YAML, it does not belong to the file
+-> 2) 1:1 text-around: "name：web" is not YAML, it does not belong to the file
    remove this line
 -> text
 name: web
@@ -416,7 +416,7 @@ base: &base
 web:
   *base
   name: web
--> 1) 4:3 alias-beside-keys: "*base" stands alone beside keys, so it is no value of any key
+-> 1) 4:3 alias-beside-keys: "*base" stands alone beside keys, so it is not the value of any key
    write "<<: *base"
 -> 2) 5:3 wrong-indentation: this line has 2 spaces too many at the start
    write 0 spaces before it
@@ -524,7 +524,7 @@ other: 'C:\Apps\data'
 port: 80
 -> 1) 1:1 pair-in-quotes: the quotes are around the key and the value together
    remove the quotes around the whole line
--> 2) 1:1 text-around: ""name: 'web'"" is no YAML, it does not belong to the file
+-> 2) 1:1 text-around: ""name: 'web'"" is not YAML, it does not belong to the file
    remove this line
 -> 3) 2:1 second-value: a second text starts here, but the first one is already complete
    write a line with --- before it
@@ -645,7 +645,7 @@ web:
   image: nginx
   ...
   port: 80
--> 1) 3:3 placeholder: "..." is no YAML, it seems to stand for something that was left out
+-> 1) 3:3 placeholder: "..." is not YAML, it seems to mark something that was left out
    remove this line
 -> text
 web:
@@ -658,7 +658,7 @@ web:
 (...)
 db:
   image: mysql
--> 1) 3:1 placeholder: "(...)" is no YAML, it seems to stand for something that was left out
+-> 1) 3:1 placeholder: "(...)" is not YAML, it seems to mark something that was left out
    remove this line
 -> 2) 3:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
    write spaces before it
@@ -673,7 +673,7 @@ cat <<EOF | kubectl apply -f -
 kind: Service
 name: web
 EOF
--> 1) 1:1 text-around: "cat <<EOF | kubectl apply -f -" is no YAML, it does not belong to the file
+-> 1) 1:1 text-around: "cat <<EOF | kubectl apply -f -" is not YAML, it does not belong to the file
    remove this line
 -> text
 
@@ -684,7 +684,7 @@ name: web
 compose.yml
 - name: web
   port: 80
--> 1) 1:1 text-around: "compose.yml" is no YAML, it does not belong to the file
+-> 1) 1:1 text-around: "compose.yml" is not YAML, it does not belong to the file
    remove this line
 -> 2) 1:12 missing-colon: a colon is missing after "compose.yml"
    write a colon at the end of this line
@@ -696,7 +696,7 @@ compose.yml
 ```yaml
 name: web
 ```
--> 1) 1:1 markdown: this line is a mark of Markdown and no YAML, here and on 1 more line
+-> 1) 1:1 markdown: this line is Markdown and not YAML, here and on 1 more line
    remove the lines with ```
 -> text
 
@@ -733,7 +733,7 @@ name: web
 port: 80
 -> 1) 1:5 collection-on-key-line: a map cannot start on the line of the ---
    start it on the next line
--> 2) 1:1 text-around: "--- name: web" is no YAML, it does not belong to the file
+-> 2) 1:1 text-around: "--- name: web" is not YAML, it does not belong to the file
    remove this line
 -> text
 ---
@@ -751,7 +751,7 @@ Subnets:
 port: 80
 -> 1) 1:1 stray-sign: there is a ` before the key "name"
    remove it
--> 2) 1:1 text-around: "`name: web" is no YAML, it does not belong to the file
+-> 2) 1:1 text-around: "`name: web" is not YAML, it does not belong to the file
    remove this line
 -> text
 name: web
@@ -761,7 +761,7 @@ port: 80
 {"a": 2}
 -> 1) 2:1 second-value: a second text starts here, but the first one is already complete
    write a line with --- before it
--> 2) 2:1 text-around: "{"a": 2}" is no YAML, it does not belong to the file
+-> 2) 2:1 text-around: "{"a": 2}" is not YAML, it does not belong to the file
    remove this line
 -> 3) 2:1 unknown-line: "{"a": 2}" is neither a key with a value nor an item of a list
    remove this line, or write # before it
@@ -800,7 +800,7 @@ web:
   image: nginx
   ...
   port: 80
--> 1) 1:1 placeholder: "..." is no YAML, it seems to stand for something that was left out, here and on 1 more line
+-> 1) 1:1 placeholder: "..." is not YAML, it seems to mark something that was left out, here and on 1 more line
    remove this line
 -> text
 
@@ -823,7 +823,7 @@ web:
 === a line with a percent sign that is no directive
 %YAML:1.0
 name: web
--> 1) 1:1 text-around: "%YAML:1.0" is no YAML, it does not belong to the file
+-> 1) 1:1 text-around: "%YAML:1.0" is not YAML, it does not belong to the file
    remove this line
 -> text
 

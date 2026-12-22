@@ -79,7 +79,7 @@ impl Folder {
         let (folder, last) = self.at(name)?;
         let mut file = File::from(openat(&*folder, last, OFlags::RDONLY | EXISTING, Mode::empty())?);
         if !file.metadata()?.is_file() {
-            return Err(Error::new(ErrorKind::InvalidInput, "this is no normal file"));
+            return Err(Error::new(ErrorKind::InvalidInput, "this is not a regular file"));
         }
         let mut content = Vec::new();
         file.read_to_end(&mut content)?;

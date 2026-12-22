@@ -218,7 +218,7 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
     let place = fs::canonicalize(folder.join(name))?;
     // a pipe or a device could keep the program waiting forever
     if !fs::metadata(&place)?.is_file() {
-        return Err(Error::other("this is no normal file"));
+        return Err(Error::other("this is not a regular file"));
     }
     if place.starts_with(fs::canonicalize(folder)?) {
         fs::read(place).map(Some)

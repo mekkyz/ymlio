@@ -342,7 +342,7 @@ impl Entry {
             }
             (Kind::Other, _) => {
                 return problem(
-                    format!("{place} is a device or a pipe and not a normal file"),
+                    format!("{place} is a device or a pipe and not a regular file"),
                     "choose another name",
                 );
             }

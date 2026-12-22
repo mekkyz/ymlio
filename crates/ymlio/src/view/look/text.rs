@@ -111,7 +111,7 @@ impl Page<'_, '_> {
                 let hint = hint.map(|hint| format!(", {hint}")).unwrap_or_default();
                 let text = clean(&format!("{}{hint}", problem.message));
                 if let Some(words) = session.looks_like {
-                    let text = format!("this is no YAML, it looks like {words}");
+                    let text = format!("this is not YAML, it looks like {words}");
                     return self.below(x, y + 1, end, layout.text.end, &text, theme.error);
                 }
                 let y = self.below(x, y + 1, end, layout.text.end, &text, theme.error);

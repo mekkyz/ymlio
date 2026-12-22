@@ -297,7 +297,8 @@ impl<'t> Planner<'_, 't> {
         if node.kind != Kind::Map {
             let message = format!("{path}: a key with a / at the end is a folder and needs a map with its files");
             return Err(
-                Problem::new("wrong-folder", message, "leave the / out if it is no folder").at(tree.place_of(target)),
+                Problem::new("wrong-folder", message, "leave the / out if it is not a folder")
+                    .at(tree.place_of(target)),
             );
         }
         self.note_comments(range.start as usize, entry.mark.unwrap_or(entry.start), line, folder);
