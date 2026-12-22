@@ -1,0 +1,41 @@
+# The website
+
+<https://mekkyz.github.io/ymlio/> has a start page, the pages of [docs](../docs/README.md) and the [playground](../playground/README.md). It is
+made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build), loads nothing from other servers and has no cookies.
+
+- The files in `docs` stay as they are. While building, title and description are read from the heading and the first paragraph, and a link
+  to another file becomes a link to its page. A link that leads nowhere stops the build.
+- The list in [docs/README.md](../docs/README.md) is the menu. A page that is missing there stops the build too.
+- The examples on the start page are read from the [README.md](../README.md) of the project.
+- The search index is made while building and searched in the browser.
+
+## Build it
+
+This needs Node.js 22.23.4 or newer, and Rust for the [playground](../playground/README.md#build-it). The site is in `website/dist` afterwards:
+
+<!-- not run: needs Node.js and loads its packages -->
+```sh
+playground/build.sh
+npm ci --prefix website --ignore-scripts
+npm run build --prefix website
+```
+
+`npm run dev --prefix website` shows the pages while you write, without the playground and the search.
+
+## Test it
+
+The tests use the browser and the axe-core of the playground:
+
+<!-- not run: needs Node.js and Chrome -->
+```sh
+npm ci --prefix playground
+npm test --prefix website
+```
+
+Every push to `main` runs these tests and puts the site online ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has
+to be the source under "Pages" in the settings of the repository.
+
+## Another address
+
+`homepage` in `package.json` is the address of the site, and all pages follow it. Change it in the other files with a link to the site too:
+`grep -rl mekkyz.github.io/ymlio --include='*.md' .` lists them. A build with `ADDRESS=https://ymlio.dev/` in front tries another address.
