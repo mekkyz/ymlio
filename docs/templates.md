@@ -1,7 +1,6 @@
 # Change values in Helm and Jinja templates
 
-A Helm or Jinja template is usually not valid YAML, because of lines such as `{{- if .Values.enabled }}`. `ymlio get`, `set` and `edit`
-work anyway, as long as there is no template action in the value itself.
+`ymlio get`, `set` and `edit` work in a template too, although lines such as `{{- if .Values.enabled }}` are not valid YAML.
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -33,11 +32,11 @@ $ grep revisionHistoryLimit deployment.yaml
   revisionHistoryLimit: 3   # enough to go back
 ```
 
+In most charts the version of an image stands in `values.yaml`, and it is easier to [change it there](image-versions.md#helm-and-kustomize).
+
 ## What ymlio refuses
 
-ymlio does not run the template, so it does not know what an action writes. If it is not sure, it stops and says why.
-
-A value with an action in it, or with one after it that can add lines:
+ymlio does not run the template, so it cannot know what an action writes. It leaves a value with an action in it alone:
 
 ```console
 $ ymlio get deployment.yaml metadata.labels
@@ -50,7 +49,7 @@ error: deployment.yaml: metadata.name: the template action {{ .Release.Name }} o
   tip: change the template itself
 ```
 
-A key that appears twice, as with `if` and `else`:
+The same goes for a key that appears twice, as with `if` and `else`:
 
 ```console
 $ ymlio get deployment.yaml spec.replicas
@@ -59,30 +58,30 @@ error: deployment.yaml: the key spec.replicas appears twice, on line 9 and on li
   tip: change it in the template yourself
 ```
 
-A new value with an action in it:
+You cannot write a new action with `set`, and `split` does not take a template apart, because a cut could separate an `if` from its
+`end`:
 
 ```console
 $ ymlio set deployment.yaml spec.strategy.type '{{ .Values.strategy }}'
 error: deployment.yaml: the new value has {{ in it, which would start a new template action
 
   tip: write it into the template yourself
-```
-
-`split`, because it could separate an `if` from its `end`:
-
-```console
 $ ymlio split deployment.yaml -o parts
 error: deployment.yaml: this is a template and stays in one piece, because a cut could leave an if or a range without its end
 
   tip: split what the template produces
 ```
 
-## Good to know
+`[0]` is the first item of a list as you see it in the template. If there is an `if` or a `range` around it, the first item of the result
+can be another one. Templates with `<% %>` cannot be read at all.
 
-- A file that is valid YAML is read as normal YAML, even with `{{ }}` in some values. Only a value that is just `{{ name }}` without
-  quotes still counts as an action.
-- `[0]` counts the items as they are in the file. An `if` or a `range` around them can change how many the template produces.
-- `ymlio combine` keeps a template as a text below `__RAW`, and `ymlio split` writes it back byte for byte.
-- `ymlio lint` does not check templates. Check what they produce: `helm template . | ymlio lint -`.
-- ymlio cannot read templates with `<% %>`, with an action that is never closed, or with indentation that only fits after the template
-  has run. It says so and shows no repair.
+## Check what the template produces
+
+`ymlio lint` does not check templates. Let Helm fill them in and check the result. The `-` stands for standard input:
+
+<!-- not run: needs Helm and a chart -->
+```sh
+helm template . | ymlio lint -
+```
+
+In the same way you can [compare the results of two versions](diff.md#two-versions-of-a-chart) of a chart.
