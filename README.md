@@ -82,9 +82,12 @@ More: [split and put back](docs/way-back.md), [Kubernetes files with many docume
 |---|---|
 | Linux, macOS | `curl -fsSL https://ymlio.com/install.sh \| sh` |
 | Windows | unpack the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
+| npm | `npm install --global @ymlio/cli` |
+| Cargo | `cargo install --locked ymlio` |
 | Debian, Ubuntu, Fedora, openSUSE, Alpine | the `.deb`, `.rpm` or `.apk` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
 | mise | `mise use --global github:mekkyz/ymlio` |
-| Cargo | `cargo install --locked --git https://github.com/mekkyz/ymlio ymlio` |
+
+The npm package is called `@ymlio/cli`, the command is `ymlio`.
 
 More: [notes on each way](docs/installation.md), [check a download](docs/installation.md#check-a-download),
 [GitHub Actions and pre-commit](docs/github-actions.md)

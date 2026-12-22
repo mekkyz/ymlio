@@ -26,6 +26,32 @@ have this problem.
 ## Windows
 
 Unpack the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) and put `ymlio.exe` into a folder of your `PATH`.
+If you have Node.js, [npm](#npm) does that for you.
+
+## npm
+
+On Linux, macOS and Windows, with Node.js 18 or newer:
+
+<!-- not run: loads from the internet -->
+```sh
+npm install --global @ymlio/cli
+```
+
+The npm package is called `@ymlio/cli`, the command is `ymlio`. `npx` starts it without installing it:
+
+<!-- not run: loads from the internet -->
+```sh
+npx @ymlio/cli compose.yml
+```
+
+## Cargo
+
+This compiles the program, with Rust 1.95 or newer:
+
+<!-- not run: loads from the internet -->
+```sh
+cargo install --locked ymlio
+```
 
 ## Debian and Ubuntu
 
@@ -50,15 +76,14 @@ sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.0-1.x86_64.rpm
 sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 ```
 
-## mise and Cargo
+## mise
+
+[mise](https://mise.jdx.dev) takes the program from the newest release:
 
 <!-- not run: loads from the internet -->
 ```sh
 mise use --global github:mekkyz/ymlio
-cargo install --locked --git https://github.com/mekkyz/ymlio ymlio
 ```
-
-`cargo install` compiles the program, with Rust 1.95 or newer.
 
 ## Tab completion
 
