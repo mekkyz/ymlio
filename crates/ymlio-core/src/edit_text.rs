@@ -237,6 +237,9 @@ mod tests {
                 "a:\n  b: 1\nc: 2\n",
             ),
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
+            ("nothing in the whole file", "a: 1\n", "", "", ""),
+            ("only a comment is left", "a: 1\n# c\n", "", "# c\n", "# c\n"),
+            ("only a new comment", "--- # c\na: 1\n", "", "# d\n", "--- # d\n"),
             (
                 "no line break at the end",
                 "a:\n  b: 1\nc: 2\n",

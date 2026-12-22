@@ -130,6 +130,13 @@ fn values_are_changed_and_nothing_else() {
             "2 # c",
             "a.b cannot be set: a comment cannot stand around a value inside { } or [ ]",
         ),
+        (
+            "comment in a new entry of a JSON file",
+            "{\"a\": 1}\n",
+            "b",
+            "2 # c",
+            "b cannot be added: a comment cannot stand around a value inside { } or [ ]",
+        ),
     ] {
         assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{name}");
     }
@@ -817,6 +824,21 @@ fn a_new_alias_needs_its_anchor_above_it() {
     ] {
         let changed = set_with(text, path, value, options).unwrap();
         assert_eq!(changed.text, expected, "{text:?} {value}");
+    }
+}
+
+#[test]
+fn a_new_anchor_must_not_take_over_an_old_alias() {
+    for (path, value) in [("b", "&x 2"), ("b", "[&x 2]"), ("a[+]", "&x 2")] {
+        let problem = set_with("a: [&x 1]\nb: 1\nc: *x\n", path, value, SetOptions::default()).unwrap_err();
+        assert!(
+            problem.message.contains("the alias *x would get another value"),
+            "{problem}"
+        );
+        assert_eq!(
+            problem.hint,
+            "another anchor &x would come before it, use a different name for one of them"
+        );
     }
 }
 

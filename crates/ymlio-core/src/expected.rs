@@ -176,7 +176,12 @@ impl<'a> Expected<'a> {
     }
 
     /// Also true behind an expanded alias.
-    fn is_empty(&self, item: Item) -> bool {
+    fn is_empty(&self, item: Item<'a>) -> bool {
+        let new = match item {
+            Item::Value(source) if self.is_base(source.tree) => self.replaced.get(&source.node),
+            _ => None,
+        };
+        let item = *new.unwrap_or(&item);
         let Item::Value(source) = item else {
             return matches!(item, Item::Nothing);
         };
@@ -651,7 +656,17 @@ impl<'a> Comparison<'a, '_, '_> {
         }
         if tree.node(node).kind == Kind::Alias {
             if !self.leads_to_same(source, new) {
-                return wrong(format!("the alias *{} would get another value", tree.alias(node)));
+                let name = tree.alias(node);
+                let problem = wrong(format!("the alias *{name} would get another value"));
+                return match self.after.anchors().target(new) {
+                    None => problem,
+                    Some(_) => problem.map_err(|problem| Problem {
+                        hint: format!(
+                            "another anchor &{name} would come before it, use a different name for one of them"
+                        ),
+                        ..problem
+                    }),
+                };
             }
         } else if tree.node(node).anchor.is_some() && !is_copy {
             self.partners.insert((std::ptr::from_ref(tree), node), new);
