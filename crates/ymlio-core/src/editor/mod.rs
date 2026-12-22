@@ -6,7 +6,7 @@ mod new_value;
 mod tests;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
-pub(crate) use new_value::{adapted_breaks, check_value};
+pub(crate) use new_value::{adapted_breaks, as_json, check_value};
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;

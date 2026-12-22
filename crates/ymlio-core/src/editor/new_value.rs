@@ -283,7 +283,8 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     Some(Note::new(format!("the value was {before} and is now {after}{advice}")))
 }
 
-pub(super) fn as_json(places: &Places, value: &Tree) -> Option<String> {
+/// The value as JSON if the file is JSON.
+pub(crate) fn as_json(places: &Places, value: &Tree) -> Option<String> {
     let root = value.documents().first()?.root?;
     (is_json(places) && value.comments().next().is_none()).then(|| in_braces(value, root, Braces::Json))?
 }

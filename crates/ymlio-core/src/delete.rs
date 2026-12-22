@@ -338,9 +338,8 @@ impl Removal<'_, '_> {
         };
         if places.comments_between(previous_end, entry.start).is_empty() {
             let is_before_bracket = matches!(text.as_bytes().get(end), Some(b'}' | b']'));
-            let needs_space = is_before_bracket && previous.is_some_and(|previous| places.is_only_tag(previous.value));
             let previous = slice(text, 0, previous_end);
-            let kept = if needs_space {
+            let kept = if is_before_bracket && places.ends_with_tag(previous_end) {
                 " "
             } else {
                 places.comma_before_tab(entry.owner, previous, end)
@@ -455,6 +454,8 @@ mod tests {
             ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
             ("after a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
             ("after a tag in a list", "[!x, 1 ]\n", "[1]", "[!x ]\n"),
+            ("after a tag that is a key", "{a, !x, b}\n", "b", "{a, !x }\n"),
+            ("after a tag in a pair", "[a: !x, b]\n", "[1]", "[a: !x ]\n"),
             (
                 "behind an anchor with a comment",
                 "a: &x # why\n  {b: 1, c: 2}\n",

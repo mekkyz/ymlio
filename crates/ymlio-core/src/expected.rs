@@ -327,6 +327,11 @@ impl<'a> Expected<'a> {
                 let end = places.region(places.node(*id).document as usize).content_end;
                 areas.push(Span::new(end, end));
             }
+            let bare_key = entry.filter(|entry| entry.mark.is_none() && places.is_flow(entry.owner));
+            if let Some(key) = bare_key.and_then(|entry| entry.key) {
+                // its value can need a question mark in front of the key
+                areas.push(Span::new(places.start(key), places.start(key)));
+            }
             let around = entry
                 .map(|entry| entry.owner)
                 .filter(|owner| self.is_emptied(places, *owner));

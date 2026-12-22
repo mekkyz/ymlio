@@ -2,11 +2,11 @@
 
 use crate::change::{Action, Change, apply};
 use crate::cut::Pieces;
-use crate::editor::{Done, alias_notes, check_value, explain_anchor, first_proven, read_again};
+use crate::editor::{Done, alias_notes, as_json, check_value, explain_anchor, first_proven, read_again};
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
-use crate::lines::with_breaks;
+use crate::lines::{count_breaks, with_breaks};
 use crate::merge::merge;
 use crate::parser::template::find_actions;
 use crate::path::Path;
@@ -15,7 +15,7 @@ use crate::put::{Put, Way};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::Tree;
-use crate::write::parse_plain;
+use crate::write::{is_refused_in_brackets, parse_plain};
 
 struct Area<'t> {
     pieces: Pieces<'t>,
@@ -85,6 +85,12 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     }
     template::check_new_text(places, &edited)?;
     let tree = parse_plain(&edited);
+    check_value(&tree, "")?;
+    // then no line of the old value has to stay as it is
+    let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
+    let json = as_json(places, &tree).filter(|_| is_one_line);
+    let edited = json.unwrap_or_else(|| edited.clone());
+    let tree = parse_plain(&edited);
     let root = check_value(&tree, "")?;
     template::check_new_value(places, old, path, &edited)?;
     let value_places = Places::new(&tree);
@@ -102,11 +108,12 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let becomes_short = root.is_none_or(|root| !value_places.is_block_collection(root))
         && places.is_block_collection(old)
         && places.tree.parent(old).is_some();
-    let patched = merge(places, &area.pieces, &area.text, &edited).filter(|_| !becomes_short);
-    let patched = patched.and_then(|edits| expected.prove(places, &edits).ok());
-    let proven = match patched {
-        Some(proven) => Ok(proven),
-        None => first_proven(places, &expected, |way| {
+    let merged = || {
+        let edits = merge(places, &area.pieces, &area.text, &edited).filter(|_| !becomes_short)?;
+        expected.prove(places, &edits).ok()
+    };
+    let put = || {
+        first_proven(places, &expected, |way| {
             let put = Put {
                 area_end: Some(area.end),
                 ..Put::new(places, old)
@@ -123,7 +130,15 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
                 edits.iter_mut().for_each(|edit| edit.text.push_str(places.newline));
             }
             Ok(edits)
-        }),
+        })
+    };
+    // only `put` adds the spaces and quotes that many programs need in brackets
+    let needs_quotes = root.is_some_and(|root| tree.node(root).is_plain() && is_refused_in_brackets(&tree.value(root)));
+    let goes_whole = places.is_in_brackets(old) && value_places.comments.is_empty() && (is_one_line || needs_quotes);
+    let proven = if goes_whole {
+        put().or_else(|problem| merged().ok_or(problem))
+    } else {
+        merged().map_or_else(put, Ok)
     };
     let (text, checked) = proven.map_err(|problem| {
         explain_anchor(places, old, problem).during(format!("{} cannot be replaced", path.name()))
@@ -328,6 +343,29 @@ mod tests {
                 "a.b",
                 "[1, 3]\n",
                 "a: {b: [1, 3]} # c\n",
+            ),
+            ("nothing in braces", "{a:\n}\n", "a", "[1]\n", "{a: [1]\n}\n"),
+            (
+                "word that needs quotes in brackets",
+                "a: [b]\n",
+                "a[0]",
+                "http://x/?a=b\n",
+                "a: [\"http://x/?a=b\"]\n",
+            ),
+            (
+                "text over two lines in brackets",
+                "a: [b]\n",
+                "a[0]",
+                "\n?c\nd\n",
+                "a: [\"?c d\"]\n",
+            ),
+            ("tag in brackets", "a: [b]\n", "a[0]", "!x\n", "a: [!x ]\n"),
+            (
+                "word in a JSON file",
+                "{\"a\": \"b\"}\n",
+                "a",
+                "1.2.3\n",
+                "{\"a\": \"1.2.3\"}\n",
             ),
             (
                 "tab in front of the value",

@@ -325,7 +325,7 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     match comma {
         Some(comma) => end = comma + 1,
         // libyaml refuses a comma directly after the colon of an empty value
-        None if slice(text, end.saturating_sub(1), end) == ":" || places.is_only_tag(last.value) => {
+        None if slice(text, end.saturating_sub(1), end) == ":" || places.ends_with_tag(end) => {
             edits.push(edit(end, end, " ,"));
         }
         None => edits.push(edit(end, end, ",")),

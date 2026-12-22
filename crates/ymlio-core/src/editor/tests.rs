@@ -990,6 +990,8 @@ fn other_programs_read_the_same_text() {
         ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),
         ("a: 'x'\n", "a", "y\u{9F}", "a: \"y\\x9F\"\n"),
         ("{\"a\": \"x\"}\n", "a", "y\u{FFFE}", "{\"a\": \"y\\ufffe\"}\n"),
+        // the question mark belongs to the comment
+        ("{#?\na\nb}", "\"a b\"", "1", "{#?\n? a\nb : \"1\"}"),
     ] {
         assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
     }
