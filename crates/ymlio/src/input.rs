@@ -93,6 +93,13 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     }
 }
 
+pub(crate) fn explain_folder(name: &str, error: &Error) -> Failure {
+    Failure::new(match error.kind() {
+        ErrorKind::PermissionDenied => format!("no permission to read the folder {name}"),
+        _ => format!("the folder {name} cannot be read: {error}"),
+    })
+}
+
 /// The name in the same folder that was probably meant.
 pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Option<String> {
     let path = Path::new(name);
@@ -221,7 +228,7 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
         return Err(Error::other("this is not a regular file"));
     }
     if place.starts_with(fs::canonicalize(folder)?) {
-        fs::read(place).map(Some)
+        read_content(&place).map(Some)
     } else {
         Ok(None)
     }

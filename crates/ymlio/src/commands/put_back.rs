@@ -88,8 +88,13 @@ fn explain(call: &Call, source: &Source, folder: &str, problem: Problem) -> Fail
         }
         "missing-parts" => {
             let what = &problem.message;
+            let (them, entries) = if what.starts_with("the part ") {
+                ("it", "its entry")
+            } else {
+                ("them", "their entries")
+            };
             let message =
-                format!("in {folder}: {what}. Bring them back, or use --delete to remove their entries from {name}");
+                format!("in {folder}: {what}. Bring {them} back, or use --delete to remove {entries} from {name}");
             Failure::new(message).tip(format!("{} shows what would go", call.with("--delete --dry-run")))
         }
         _ => Failure::from(problem).in_file(name),

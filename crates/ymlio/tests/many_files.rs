@@ -48,6 +48,38 @@ fn many_files_are_changed_at_once() {
 }
 
 #[test]
+fn a_value_is_only_so_already_if_all_of_it_is_the_same() {
+    let image = "123456789012.dkr.ecr.eu-central-1.amazonaws.com/platform/webshop";
+    let text = format!("image: {image}:1.4.2\nscript: |\n  a\n    b\nn: &n 1\nm: *n\n");
+    let place = Workplace::new(&[("k/a.yml", &text), ("k/b.yml", &text)]);
+    let (old, new) = (format!("{image}:1.4.2"), format!("{image}:1.4.3"));
+    place
+        .run(&["set", "k/*.yml", "image", &old])
+        .expect(0, "", &["0 values in 0 files changed, 2 are so already"]);
+    let list = "k/a.yml:1  image  …latform/webshop:1.4.2 -> …latform/webshop:1.4.3\n\
+                k/b.yml:1  image  …latform/webshop:1.4.2 -> …latform/webshop:1.4.3\n";
+    place.run(&["set", "k", "image", &new, "--dry-run"]).expect(
+        0,
+        list,
+        &["2 values in 2 files would change. Nothing was written."],
+    );
+    place
+        .run(&["set", "k/*.yml", "image", &new])
+        .expect(0, "", &[list, "2 values in 2 files changed\n"]);
+    let text = text.replace(&old, &new);
+    assert_eq!(place.read("k/a.yml"), text);
+    place
+        .run(&["set", "k", "script", "a\nb\n"])
+        .expect(0, "", &["k/a.yml:2  script  | a b, with other blanks\n"]);
+    let text = text.replace("    b", "  b");
+    assert_eq!(place.read("k/b.yml"), text);
+    place
+        .run(&["set", "k", "m", "1"])
+        .expect(0, "", &["k/a.yml:6  m  1, written in another way\n"]);
+    assert_eq!(place.read("k/b.yml"), text.replace("*n", "1"));
+}
+
+#[test]
 fn a_note_names_its_file() {
     let place = Workplace::new(&[
         ("k8s/a.yml", "version: \"3.8\"\n"),
@@ -168,7 +200,7 @@ fn an_alias_needs_its_anchor_in_every_file() {
         &[
             "nothing was written, because of 1 file",
             "k/b.yml: b cannot be set: the alias \"*x\" has no anchor before it",
-            "use --text if the * belongs to it",
+            "--text writes it as a text, otherwise check the name",
         ],
     );
     assert_eq!(place.all(), before);
@@ -267,6 +299,44 @@ fn a_change_of_many_files_is_never_a_guess() {
     assert_eq!(place.read("other/none.yml"), "kind: Deployment\nspec:\n  replicas: 5\n");
 }
 
+#[test]
+fn a_path_that_none_of_the_files_has_stops_every_change() {
+    let place = Workplace::new(&[
+        ("k/a.yml", "kind: A\nspec:\n  replicas: 1\n"),
+        ("k/b.yml", "kind: A\nspec:\n  replicas: 1\n---\nkind: B\nport: 1\n"),
+    ]);
+    let before = place.all();
+    let missing = "none of the 2 files has spec.replcas\n";
+    for (arguments, message) in [
+        (vec!["set", "k", "spec.replicas", "3", "spec.replcas", "4"], missing),
+        (vec!["set", "k", "spec.replcas", "4", "spec.replicas", "1"], missing),
+        (
+            vec!["set", "k", "spec.replicas", "3", "spec.replcas", "4", "--all-documents"],
+            missing,
+        ),
+        (vec!["delete", "k", "spec.replicas", "spec.replcas"], missing),
+        (
+            vec![
+                "set",
+                "k",
+                "spec.replicas",
+                "3",
+                "spec.replcas",
+                "4",
+                "--where",
+                "kind=A",
+            ],
+            "did you mean ymlio set k spec.replicas 3 spec.replicas 4 --where kind=A",
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[message]);
+        assert_eq!(place.all(), before, "{arguments:?}");
+    }
+    place
+        .run(&["set", "k", "spec.replicas", "3", "port", "2"])
+        .expect(0, "", &["3 values in 2 files changed"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_wrong_file_among_many_is_never_called_empty() {
@@ -296,4 +366,94 @@ fn a_wrong_file_among_many_is_never_called_empty() {
     place
         .run(&["set", "k/c.yml", "l[n=w].v", "3", "--all-documents"])
         .expect(2, "", &["2 items have this n"]);
+}
+
+/// Before, the entries of such a folder were missing in the result without a word.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_opened_stops_every_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Workplace::new(&[("v/a.yml", "a: 1\n"), ("v/closed/deep/b.yml", "a: 1\n")]);
+    place.run(&["combine", "v/**/*.yml", "-o", "all.yml"]).says(0, &[]);
+    let before = place.all();
+    let set = |mode| {
+        let folder = place.path("v/closed");
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o000);
+    // root may open everything
+    let is_open = std::fs::read_dir(place.path("v/closed")).is_ok();
+    let words = [
+        "v",
+        "v/closed",
+        "v/*",
+        "v/**",
+        "v/**/*.yml",
+        "v/*/*/*.yml",
+        "v/*/deep/*.yml",
+    ];
+    let mut answers = Vec::new();
+    for word in words {
+        for command in [
+            vec!["set", word, "a", "2"],
+            vec!["delete", word, "a"],
+            vec!["combine", word, "-o", "all.yml"],
+        ] {
+            answers.push((command.clone(), place.run(&command)));
+        }
+    }
+    answers.push((vec!["check"], place.run(&["check", "all.yml", "v/closed"])));
+    set(0o755);
+    if is_open {
+        return;
+    }
+    for (command, ran) in answers {
+        assert_eq!(
+            (ran.code, ran.messages.as_str()),
+            (2, "error: no permission to read the folder v/closed\n"),
+            "{command:?}"
+        );
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_name_that_matters_has_to_be_text() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let place = Workplace::new(&[("k/a.yml", "a: 1\n")]);
+    let odd = |name: &[u8]| place.path("k").join(OsStr::from_bytes(name));
+    std::fs::write(odd(b"caf\xe9.txt"), "a: 1\n").unwrap();
+    place
+        .run(&["set", "k", "a", "2"])
+        .expect(0, "", &["1 value in 1 file changed"]);
+    place
+        .run(&["set", "k/*", "a", "3"])
+        .expect(0, "", &["1 value in 1 file changed"]);
+    place
+        .run(&["combine", "k/*", "--stdout"])
+        .expect(2, "", &["its name is not UTF-8 text"]);
+    std::fs::write(odd(b"caf\xe9.yml"), "a: 1\n").unwrap();
+    for word in ["k", "k/*.yml", "**/*.yml"] {
+        place
+            .run(&["set", word, "a", "4"])
+            .expect(2, "", &[".yml cannot be read: its name is not UTF-8 text"]);
+    }
+    assert_eq!(place.read("k/a.yml"), "a: 3\n");
+}
+
+#[test]
+fn create_for_several_files_needs_a_condition() {
+    let place = Workplace::new(&[("k/a.yml", "kind: A\n"), ("k/b.yml", "kind: B\nx: 1\n")]);
+    let before = place.all();
+    let said = [
+        "--create needs --where for several files",
+        "such as ymlio set k x 1 --create --where kind=Deployment",
+    ];
+    place.run(&["set", "k", "x", "1", "--create"]).expect(2, "", &said);
+    place
+        .run(&["set", "k/*.yml", "x", "1", "--create", "--all-documents"])
+        .expect(2, "", &said[..1]);
+    assert_eq!(place.all(), before);
 }

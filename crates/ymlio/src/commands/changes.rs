@@ -8,10 +8,11 @@ use crate::output::{one_line, plural, print_text, say_notes};
 use crate::places::{Choice, Wanted};
 use crate::preview::Changes;
 use crate::writing::save;
+use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, typing_mistake};
 use ymlio_core::{
     Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order,
-    is_go_action, parse,
+    is_go_action, json, parse,
 };
 
 pub(super) enum Work {
@@ -101,15 +102,15 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
                     .several(call, source, now, wanted, request.options.creates_path)?;
                 for (document, path) in &found {
                     check_value(call, source, now, (*document, path), wanted, value, request.options)?;
-                    let result = editor.set(*document, path, value, request.options).map(drop);
-                    result.map_err(|problem| {
-                        if let Some(failure) = broken_value(source, value, &problem) {
-                            return failure;
-                        }
-                        let problem = about_star(problem, value, request.options.read_as);
-                        explain(call, source, now, request, wanted, (found.len(), *document), problem)
-                    })?;
                 }
+                let result = editor.set_in_documents(&found, value, request.options).map(drop);
+                result.map_err(|(document, problem)| {
+                    if let Some(failure) = broken_value(call, source, request, value, &problem) {
+                        return failure;
+                    }
+                    let problem = about_value(call, request, value, problem);
+                    explain(call, source, now, request, wanted, (found.len(), document), problem)
+                })?;
             }
             // paths to delete belong to the old text
             Work::Delete { wanted } => {
@@ -127,18 +128,26 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
 }
 
 /// Deletes from the end, so that the numbers of the other list items stay right.
-pub(super) fn delete_all(editor: &mut Editor, mut deleted: Vec<(usize, Path)>) -> ymlio_core::Result<()> {
-    deleted.sort();
-    while let Some((document, _)) = deleted.last().cloned() {
-        let paths: Vec<Path> = deleted
-            .extract_if(.., |(number, _)| *number == document)
-            .map(|(_, path)| path)
-            .collect();
-        for path in delete_order(&paths) {
-            editor.delete(document, &path)?;
-        }
+pub(super) fn delete_all(editor: &mut Editor, deleted: Vec<(usize, Path)>) -> ymlio_core::Result<()> {
+    let mut paths: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
+    for (document, path) in deleted {
+        paths.entry(document).or_default().push(path);
     }
-    Ok(())
+    for paths in paths.values_mut() {
+        *paths = delete_order(paths);
+        paths.reverse();
+    }
+    loop {
+        // one path of each document at a time
+        let documents = paths.iter_mut().rev();
+        let next: Vec<_> = documents
+            .filter_map(|(document, paths)| Some((*document, paths.pop()?)))
+            .collect();
+        if next.is_empty() {
+            return Ok(());
+        }
+        editor.delete_in_documents(&next).map_err(|(_, problem)| problem)?;
+    }
 }
 
 fn explain(
@@ -171,25 +180,56 @@ fn explain(
 }
 
 /// The failure if the new value itself is broken, and not the file.
-fn broken_value(source: &Source, value: &str, problem: &Problem) -> Option<Failure> {
+pub(super) fn broken_value(
+    call: &Call,
+    source: &Source,
+    request: &Request,
+    value: &str,
+    problem: &Problem,
+) -> Option<Failure> {
     let tree = parse(value);
     let first = tree.problems().first()?;
-    let is_it = problem.message.ends_with(first.message.as_str());
+    if !problem.message.ends_with(first.message.as_str()) {
+        return None;
+    }
     let message = format!("the new value: this is not valid YAML: {first}");
-    is_it.then(|| Failure::new(message).in_file(source.shown_name()).tip(&first.hint))
+    let failure = Failure::new(message).in_file(source.shown_name());
+    if value.contains(['\n', '\r']) {
+        return Some(failure.tip(&first.hint));
+    }
+    let can_only_be_text = value.trim_start().starts_with(['@', '`', '%']);
+    let hint = if can_only_be_text { "" } else { &first.hint };
+    Some(failure.tip(hint).tip(as_text(call, request, value)))
 }
 
-/// `*.txt` alone is often meant as a text.
-pub(super) fn about_star(problem: Problem, value: &str, read_as: ReadAs) -> Problem {
-    let is_in_question = problem.code == "unknown-alias" && problem.hint.contains("in quotes");
+/// Quotes alone do not help, because the shell removes them.
+fn as_text(call: &Call, request: &Request, value: &str) -> String {
+    let what = if value.is_empty() {
+        "an empty text"
+    } else {
+        "it as a text"
+    };
+    if request.steps.len() == 1 && request.options.read_as == ReadAs::LikeBefore {
+        format!("{} writes {what}", call.with("--text"))
+    } else {
+        format!("{} writes {what}", shell_word(&json::string(value)))
+    }
+}
+
+/// An empty value, or `*.txt` alone, is often meant as a text.
+pub(super) fn about_value(call: &Call, request: &Request, value: &str, problem: Problem) -> Problem {
+    let is_unknown = problem.code == "unknown-alias" && problem.hint.contains("in quotes");
     let tree = parse(value);
     let root = tree.documents().first().and_then(|document| document.root);
-    let is_alone = root.is_some_and(|root| tree.node(root).kind == Kind::Alias);
-    if read_as != ReadAs::LikeBefore || !is_in_question || !is_alone {
-        return problem;
-    }
+    let is_alias = root.is_some_and(|root| tree.node(root).kind == Kind::Alias);
+    let rest = match problem.code {
+        "empty-value" if value.trim().is_empty() => ", null with --yaml writes no value",
+        "empty-value" => "",
+        _ if is_unknown && is_alias => ", otherwise check the name",
+        _ => return problem,
+    };
     Problem {
-        hint: "put the text in quotes or use --text if the * belongs to it, otherwise check the name".into(),
+        hint: as_text(call, request, value) + rest,
         ..problem
     }
 }
@@ -283,6 +323,7 @@ fn check_new_key(
         .split_last()
         .map(|(around, _)| around.join(Step::Key(similar.clone())));
     let right = right.map(|path| path.to_string()).unwrap_or_default();
+    let key = Path::from_iter([Step::Key(key)]);
     let message = format!("there is no key {key}, and it looks like a typo of {similar}");
     Err(Failure::new(message)
         .in_file(name)

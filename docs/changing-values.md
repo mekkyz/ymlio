@@ -36,7 +36,8 @@ $ ymlio get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
-For a new key, and if the old value is anything else, the new value is read as YAML:
+For a new key, and if the old value is anything else, the new value is read as YAML. The same goes for a new value with a tag in place
+of another one with a tag, such as `!Ref New` for `!Ref Old`:
 
 ```console
 $ ymlio set compose.yml services.web.environment.WORKERS 8
@@ -56,7 +57,7 @@ note: compose.yml: line 8: 8.10 is read as the number 8.1, use --text to keep it
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-`--text` always writes a text, and `--yaml` always reads YAML:
+`--text` always writes a text, also an empty one or one with ` #`, which starts a comment in YAML. `--yaml` always reads YAML:
 
 ```console
 $ ymlio set compose.yml services.web.ports '[80, 443]' --yaml --dry-run
@@ -139,6 +140,8 @@ With `-` as the file, both commands read standard input and print the changed te
 - A changed file keeps its owner, permissions and extended attributes. Its access list (ACL) is only kept on Linux.
 - A symbolic link stays a link, and the file it leads to is changed. If that file is outside of the current folder, a note says where.
 - The other names of a hard link keep the old content, and a note says so.
+- If two commands change files in the same folder at the same moment, one waits or stops, so no change gets lost. A command for a folder
+  and one for a folder below it do not see each other, so run them one after the other.
 - If a command is killed while it writes many files, every later command says so, and the next change in this folder undoes the
   unfinished one first. To recognise its own notes about this, ymlio keeps a random key in `~/.local/state/ymlio`, on macOS in
   `~/Library/Application Support/ymlio` and on Windows in `%LOCALAPPDATA%\ymlio`.

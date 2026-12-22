@@ -3,7 +3,7 @@
 use ymlio_core::{Kind, NodeId, Path, Step, Tree, same_value};
 
 /// `None` if it is not certain, for example because two items of a list are alike.
-pub(super) fn place_in_new(old: &Tree, new: &Tree, document: usize, path: &Path) -> Option<(usize, Path)> {
+pub(crate) fn place_in_new(old: &Tree, new: &Tree, document: usize, path: &Path) -> Option<(usize, Path)> {
     let in_new = document_in_new(old, new, document)?;
     let (mut old_path, mut new_path) = (Path::default(), Path::default());
     for step in path.steps() {

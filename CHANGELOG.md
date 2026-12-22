@@ -8,7 +8,8 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 
 - Values, comments, the order of the keys and large numbers stay as they are.
 - All documents of a file are used, not only the first one.
-- `split` and `combine` no longer overwrite a file that ymlio did not write. `--force` does.
+- `split` and `combine` no longer overwrite a file that ymlio did not write, and `combine` stops if an entry of an older result would be
+  lost. `--force` overwrites.
 - `-o` is the folder or the file to write. Before, it was short for `--only`.
 - A name or a key can no longer lead out of the target folder. `__IMPORT` only reads below the folder of the file, unless you use
   `--allow-outside`.
@@ -32,7 +33,7 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 - `--format json` for `split --dry-run`, `check`, `diff`, `lint` and `log`, and `lint --format sarif` for GitHub code scanning.
 - Tab completion for commands, flags, files and the keys of a file.
 - Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
-- `lint` as a GitHub Action and as a hook for pre-commit.
+- `lint` as a GitHub Action and as a hook for pre-commit, which uses the installed ymlio.
 - A [page to try ymlio in the browser](https://mekkyz.github.io/ymlio/).
 
 ### Removed

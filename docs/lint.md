@@ -36,7 +36,7 @@ lost-zero.yml:1:17: This is read as a number, so 3.10 becomes 3.1. Write "3.10" 
 1 finding in 1 file
 ```
 
-ymlio looks at the key to tell a version from an amount, so `price: 2.50` is not reported.
+ymlio looks at the key and at the other items of a list to tell a version from an amount, so `price: 2.50` is not reported.
 
 ## leading-zero
 
@@ -257,6 +257,10 @@ mkdir -p conf/vendor && printf 'port: 80\n' > conf/app.yml && printf 'a: no\n' >
 $ ymlio lint --exclude vendor,'*.tmpl.yml' conf
 no findings in 1 file
 ```
+
+In a path, `**` stands for any number of folders, also none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
+
+If a file or a folder cannot be read, `lint` names it, checks the others and ends with exit code 2.
 
 ## Templates
 

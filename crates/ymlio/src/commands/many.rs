@@ -1,6 +1,6 @@
 //! The same change in many files, in all of them or in none.
 
-use super::changes::{ChangedValue, Request, Work, about_star, check_value, delete_all, similar_key};
+use super::changes::{ChangedValue, Request, Work, about_value, broken_value, check_value, delete_all, similar_key};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
@@ -9,6 +9,7 @@ use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_
 use crate::places::{Choice, Wanted, has_value};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
 use crate::writing::write_all;
+use std::collections::HashSet;
 use std::path::Path as Folder;
 use ymlio_core::text::visible;
 use ymlio_core::{Address, Editor, NodeId, Note, Path, Step, Tree, parse};
@@ -42,6 +43,8 @@ struct Count {
     /// Values that are already right.
     same: usize,
     lacking: Vec<Lacking>,
+    /// The numbers of the paths that at least one file has.
+    found: HashSet<usize>,
     templates: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     similar: Option<String>,
@@ -52,6 +55,11 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if request.choice.has_document() {
         let message = "--document is for one file, use --where for several";
         return Err(Failure::wrong_use(message));
+    }
+    if request.options.creates_path && !request.choice.has_conditions() {
+        let message = "--create needs --where for several files, so that not every file gets the new value";
+        let command = call.with("--where kind=Deployment");
+        return Err(Failure::wrong_use(message).tip(format!("such as {command}")));
     }
     if request
         .steps
@@ -98,8 +106,9 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         ));
         Failure::all(failures)?;
     }
-    if changes.is_empty() && count.same == 0 {
-        return Err(nothing_found(call, request, &count, files.len()));
+    let missing = missing_paths(request, &count.found);
+    if !missing.is_empty() {
+        return Err(not_found(call, request, &count, files.len(), &missing));
     }
     for change in &changes {
         say_notes(&change.place, &change.notes);
@@ -181,11 +190,16 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                 }),
             }
         }
-        for (document, path) in found {
-            let old = now.find(document, &path).ok().map(|found| found.value);
-            let old = old.map(|value| (line_of(now, value), short(now, document, &path)));
-            let (line, old) = old.map_or((None, None), |(line, text)| (Some(line), Some(text)));
-            let Work::Set { wanted, value } = work else {
+        if !found.is_empty() {
+            count.found.insert(number);
+        }
+        let old_value = |document, path: &Path| {
+            let found = now.find(document, path).ok()?;
+            Some((line_of(now, found.value), text_of(now, document, path)))
+        };
+        let Work::Set { wanted, value } = work else {
+            for (document, path) in found {
+                let (line, old) = old_value(document, &path).unzip();
                 values.push(ChangedValue {
                     line: line.unwrap_or(1),
                     path: path.to_string(),
@@ -193,19 +207,30 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                     new: None,
                 });
                 deleted.push((document, path));
-                continue;
-            };
-            check_value(call, &source, now, (document, &path), wanted, value, request.options)?;
-            let result = editor.set(document, &path, value, request.options).map(drop);
-            result.map_err(|problem| in_file(about_star(problem, value, request.options.read_as)))?;
-            let after = editor.text().to_string();
-            let after = parse(&after);
-            let path = new_path(&after, document, &path);
-            let new = short(&after, document, &path);
-            if old.as_ref() == Some(&new) {
+            }
+            continue;
+        };
+        if found.is_empty() {
+            continue;
+        }
+        for (document, path) in &found {
+            check_value(call, &source, now, (*document, path), wanted, value, request.options)?;
+        }
+        let result = editor.set_in_documents(&found, value, request.options).map(drop);
+        result.map_err(|(_, problem)| {
+            broken_value(call, &source, request, value, &problem)
+                .unwrap_or_else(|| in_file(about_value(call, request, value, problem)))
+        })?;
+        let after = editor.text().to_string();
+        let after = parse(&after);
+        for (document, path) in found {
+            if document_text(now, document) == document_text(&after, document) {
                 count.same += 1;
                 continue;
             }
+            let (line, old) = old_value(document, &path).unzip();
+            let path = new_path(&after, document, &path);
+            let new = text_of(&after, document, &path);
             let added = || after.find(document, &path).map(|found| line_of(&after, found.value));
             values.push(ChangedValue {
                 line: line.or_else(|| added().ok()).unwrap_or(1),
@@ -270,19 +295,35 @@ fn line_of(tree: &Tree, value: NodeId) -> usize {
     tree.place(tree.node(value).outer_start).line
 }
 
-fn short(tree: &Tree, document: usize, path: &Path) -> String {
-    const LONGEST: usize = 60;
-    let text = tree.get(document, path).map(|shown| shown.text).unwrap_or_default();
-    one_line(&text, LONGEST)
+/// Everything up to the next document, also the comments behind the last value.
+fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
+    let start = |number: usize| {
+        tree.documents()
+            .get(number)
+            .map(|document| document.span.start as usize)
+    };
+    let end = start(number + 1).unwrap_or(tree.text().len());
+    tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
 }
 
-fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) -> Failure {
-    let files = plural(files, "file");
-    let typed = request.steps.iter().filter_map(|work| match work.wanted() {
+fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
+    tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
+}
+
+/// The paths that none of the files has.
+fn missing_paths<'request>(request: &'request Request, found: &HashSet<usize>) -> Vec<&'request str> {
+    let steps = request.steps.iter().enumerate();
+    let missing = steps.filter(|(number, _)| !found.contains(number));
+    let typed = missing.filter_map(|(_, work)| match work.wanted() {
         Wanted::Path { typed, .. } => Some(typed.as_str()),
         Wanted::Line { .. } => None,
     });
-    let wanted = typed.collect::<Vec<_>>().join(", ");
+    typed.collect()
+}
+
+fn not_found(call: &Call, request: &Request, count: &Count, files: usize, missing: &[&str]) -> Failure {
+    let files = plural(files, "file");
+    let wanted = missing.join(", ");
     let conditions = request.choice.shown_conditions();
     if conditions.is_empty() {
         return Failure::new(format!("none of the {files} has {wanted}")).tip("check the path with 'ymlio paths FILE'");
@@ -293,8 +334,9 @@ fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) ->
     };
     let failure = Failure::new(format!("no document with {conditions} has {wanted}"));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
-    match similar_path(lacking, &wanted) {
-        Some(similar) => failure.tip(call.did_you_mean(&wanted, &similar)),
+    let first = missing.first().copied().unwrap_or_default();
+    match similar_path(lacking, first) {
+        Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
         None if adds => failure.tip(format!("{} adds it", call.with("--create"))),
         None => failure,
     }
@@ -337,13 +379,38 @@ fn as_list(changes: &[FileChange]) -> String {
     rows.iter().map(line).collect()
 }
 
+const LONGEST: usize = 60;
+
 fn what_changed(value: &ChangedValue) -> String {
     match (&value.old, &value.new) {
-        (Some(old), Some(new)) => format!("{old} -> {new}"),
-        (None, Some(new)) => format!("new: {new}"),
-        (Some(old), None) => format!("removed: {old}"),
+        (Some(old), Some(new)) => old_and_new(old, new),
+        (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),
+        (Some(old), None) => format!("removed: {}", one_line(old, LONGEST)),
         (None, None) => String::new(),
     }
+}
+
+/// A long beginning that both values have is left out if the difference would be cut off.
+fn old_and_new(old: &str, new: &str) -> String {
+    const BEFORE_DIFFERENCE: usize = 20;
+    let (short_old, short_new) = (one_line(old, LONGEST), one_line(new, LONGEST));
+    if short_old != short_new {
+        return format!("{short_old} -> {short_new}");
+    }
+    // such as a value instead of its alias
+    if old == new {
+        return format!("{short_old}, written in another way");
+    }
+    let (old, new) = (one_line(old, usize::MAX), one_line(new, usize::MAX));
+    if old == new {
+        return format!("{short_old}, with other blanks");
+    }
+    let same = old.chars().zip(new.chars()).take_while(|(old, new)| old == new).count();
+    let end = |text: &str| {
+        let end: String = text.chars().skip(same.saturating_sub(BEFORE_DIFFERENCE)).collect();
+        format!("…{}", one_line(&end, LONGEST))
+    };
+    format!("{} -> {}", end(&old), end(&new))
 }
 
 fn summary(changes: &[FileChange], count: &Count, request: &Request) -> String {

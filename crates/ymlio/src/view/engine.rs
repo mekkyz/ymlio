@@ -83,6 +83,8 @@ pub(super) enum Question {
     Draft(u64, Change),
     Check(u64, String),
     EditText(usize, Path),
+    /// The text of a map without the entry that has its key at this place. The answer is an `EditText`.
+    WithoutDouble(usize, Path, Range<usize>),
     Split(SplitWish),
     Why(u64, usize, Path),
     /// Makes these changes to a text and says if the result is the text of today.
@@ -224,6 +226,9 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
                 Answer::Check(number, Box::new(outline.unwrap_or_default()))
             }
             Question::EditText(document, path) => Answer::EditText(careful(|| valid(tree)?.edit_text(document, &path))),
+            Question::WithoutDouble(document, around, key) => {
+                Answer::EditText(careful(|| without_double(tree, document, &around, key)))
+            }
             Question::Split(wish) => Answer::Split(careful(|| split(tree, &wish)).map(Box::new)),
             Question::Why(number, document, path) => {
                 Answer::Why(number, careful(|| why(tree, document, &path)).map(Box::new))
@@ -269,6 +274,25 @@ fn make(tree: &Tree, change: &Change) -> Result<(String, Vec<Note>)> {
     change.make(&mut editor)?;
     let changed = editor.finish()?;
     Ok((changed.text, changed.notes))
+}
+
+/// No path can name one of two equal keys, so this one gets another name first.
+fn without_double(tree: &Tree, document: usize, around: &Path, key: Range<usize>) -> Result<String> {
+    let mut names = (0_u64..).map(|number| format!("x{number}"));
+    let name = names.find(|name| !tree.text().contains(name)).unwrap_or_default();
+    let mut renamed = tree.text().to_string();
+    renamed.replace_range(key, &format!("\"{name}\""));
+    let renamed = parse(&renamed);
+    let mut editor = Editor::new(&renamed)?;
+    editor.delete(document, &around.join(Step::Key(name)))?;
+    let text = editor.text();
+    let after = parse(text).edit_text(document, around)?;
+    let mut editor = Editor::new(tree)?;
+    editor.replace(document, around, &after)?;
+    if editor.text() != text {
+        return Err(Problem::new("double-key", "something else would change too", ""));
+    }
+    Ok(after)
 }
 
 fn repeat(text: &str, changes: &[Change]) -> Result<String> {

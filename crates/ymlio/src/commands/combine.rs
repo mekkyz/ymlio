@@ -8,18 +8,20 @@ use crate::files::{Options, read_content};
 use crate::input::{
     STANDARD_INPUT, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
 };
-use crate::output::{print_text, say, say_note, say_notes};
+use crate::output::{print_text, say, say_note, say_notes, some_of};
 use crate::places::document_name;
 use crate::preview::Changes;
-use crate::search::{FoundFile, find_files};
+use crate::search::{FoundFile, find_files, stored_name};
 use crate::writing::{private_mode, say_saved, write_named};
 use clap::{Arg, Command, ValueHint};
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use ymlio_core::text::excerpt;
 use ymlio_core::{
-    Changed, File, Kind, NodeId, Path as YamlPath, Problem, Step, Tree, combine_documents, extend, is_yaml_name,
-    short_key,
+    Changed, Comment, File, Kind, NodeId, Path as YamlPath, Problem, RAW_MARK, Step, Tree, combine_documents, extend,
+    is_yaml_name, short_key,
 };
 
 pub(super) const ENTRY: Entry = Entry {
@@ -42,7 +44,8 @@ in DIR counts, also if FILE was changed since the split. Every replaced part is
 named, and --dry-run shows the lines.
 
 Without -o, --stdout and --into the last of three or more names is the file to
-write. An older result of ymlio is overwritten, any other file only with --force.
+write. An older result is overwritten. If something in it would be lost, such as
+an entry without a file, or if it is not from ymlio, this needs --force.
 --dry-run shows the changed lines, also with -o.",
     usage: "DIR --into FILE [OPTIONS]\nFILE... -o OUTPUT [OPTIONS]",
     examples: "
@@ -85,7 +88,7 @@ fn define(command: Command) -> Command {
             "Write a stream with --- between the files,\nwithout their names",
         ))
         .arg(switch("short-keys", "Leave .yml out of the keys"))
-        .arg(force("Overwrite the file, even if it is not from ymlio"))
+        .arg(force("Overwrite the file, whatever is in it"))
         .arg(switch("delete", "With --into: remove the entries whose file is gone"))
         .arg(dry_run("Show the changed lines, write nothing"));
     PartOptions::flags(command)
@@ -125,19 +128,28 @@ fn run(call: &Call) -> Result<Answer> {
     if found.is_empty() && !is_also_input {
         return Err(Failure::new("there are no files to combine"));
     }
-    let is_file = has_output && Path::new(&target.output).is_file();
-    let before = is_file.then(|| fs::read(&target.output).ok()).flatten();
+    let output = Path::new(&target.output);
+    let before = (has_output && output.is_file())
+        .then(|| read_content(output).map_err(|error| explain(call, &target.output, &error)))
+        .transpose()?;
     if is_also_input && (call.has("extend") || call.has("documents") || found.is_empty()) {
         return Err(also_input(&target.output));
     }
     let changed = combined(call, &found, &target.output, before.as_deref())?;
     if let Some(before) = before.as_deref().filter(|_| !call.has("extend")) {
-        let is_safe = is_result(&String::from_utf8_lossy(before), &changed.text, &found);
-        if is_also_input && !is_safe {
-            return Err(also_input(&target.output));
-        }
-        if !is_safe && !call.has("force") {
-            return Err(not_from_ymlio(call, &target));
+        let has_force = call.has("force");
+        match lost_with(
+            &String::from_utf8_lossy(before),
+            &changed.text,
+            &found,
+            call.has("documents"),
+        ) {
+            None if is_also_input => return Err(also_input(&target.output)),
+            None if !has_force => return Err(not_from_ymlio(call, &target)),
+            Some(lost) if lost != Lost::default() && !has_force => {
+                return Err(would_lose(call, &target, &lost));
+            }
+            _ => {}
         }
     }
     if is_also_input {
@@ -259,63 +271,158 @@ fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
         .tip(format!("{} overwrites it", call.with("--force")))
 }
 
-/// True if nothing is lost with the old content of the output: it looks as if `combine` had made it from these files.
-fn is_result(before: &str, after: &str, inputs: &[FoundFile]) -> bool {
-    if before.trim().is_empty() || before == after || without_old_header(before).len() < before.len() {
-        return true;
+/// What only the old output has.
+#[derive(Default, PartialEq)]
+struct Lost {
+    entries: Vec<String>,
+    /// Between the entries, so they are in no file.
+    comments: Vec<String>,
+}
+
+fn would_lose(call: &Call, target: &Target, lost: &Lost) -> Failure {
+    const MOST_SHOWN: usize = 5;
+    let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
+    let for_entries = if lost.entries.is_empty() || call.has("documents") {
+        ""
+    } else {
+        "--extend only adds new files and keeps the rest"
+    };
+    let for_comments = if lost.comments.is_empty() {
+        ""
+    } else {
+        "write the comment into one of the files, then it stays"
+    };
+    let output = &target.output;
+    let for_input = if target.is_last_name {
+        format!("if {output} is an input, name the output with -o")
+    } else {
+        String::new()
+    };
+    Failure::new(format!("{output} stays as it is, because this would be lost: {names}"))
+        .tip(for_input)
+        .tip(for_entries)
+        .tip(for_comments)
+        .tip(format!("{} overwrites it", call.with("--force")))
+}
+
+/// `None` if the old content is not from `combine`.
+fn lost_with(before: &str, after: &str, inputs: &[FoundFile], has_documents: bool) -> Option<Lost> {
+    if before.trim().is_empty() || before == after {
+        return Some(Lost::default());
     }
+    let has_old_header = without_old_header(before).len() < before.len();
     let (before, after) = (ymlio_core::parse(before), ymlio_core::parse(after));
     if !before.problems().is_empty() || before.is_template() {
-        return false;
+        return has_old_header.then(Lost::default);
     }
-    let is_name = |key: &str| {
-        let name = key.trim_start_matches("./");
-        inputs.iter().any(|file| file.name == name)
+    let (entries, comments) = if has_documents {
+        (lost_documents(&before, &after, has_old_header)?, Vec::new())
+    } else {
+        let entries = lost_entries(&before, &after, inputs, has_old_header)?;
+        (entries, lost_comments(&before, &after))
     };
-    if let Some(entries) = files_at_top(&before) {
-        return entries.iter().any(|key| is_name(key));
-    }
-    // short keys and documents have no file names, so at least one piece has to be the same
-    let (old, new) = (pieces(&before), pieces(&after));
-    let has_twin =
-        |(name, text): &(String, String)| new.iter().any(|(other, content)| content == text || other == name);
-    old.iter().all(has_twin) && old.iter().any(|piece| new.contains(piece))
+    Some(Lost { entries, comments })
 }
 
-/// The keys at the top, `None` if one of them is not the name of a file.
-fn files_at_top(tree: &Tree) -> Option<Vec<String>> {
+fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile], is_result: bool) -> Option<Vec<String>> {
+    let keys = keys_at_top(before);
+    // short keys look like the keys of any other file, so at least one entry has to be the same
+    if !is_result && !has_file_names(before) && !has_same_entry(before, after, &keys) {
+        return None;
+    }
+    let names_of = |file: &FoundFile| [file.name.clone(), short_key(&file.name, !is_yaml_name(&file.name))];
+    let names: HashSet<String> = inputs.iter().flat_map(names_of).collect();
+    let is_lost = |key: &String| !names.contains(key) && !names.contains(&stored_name(key));
+    Some(keys.into_iter().filter(is_lost).collect())
+}
+
+fn map_at_top(tree: &Tree) -> Option<NodeId> {
     let [document] = tree.documents() else { return None };
-    let root = document.root.filter(|root| tree.node(*root).kind == Kind::Map)?;
-    let name = |(key, value): (NodeId, NodeId)| {
-        let key = tree.value(key).into_owned();
-        let is_text = || tree.entries(value).any(|(mark, _)| tree.value(mark) == "__RAW");
-        (is_yaml_name(&key) || is_text()).then_some(key)
-    };
-    let names: Vec<String> = tree.entries(root).map(name).collect::<Option<_>>()?;
-    (!names.is_empty()).then_some(names)
+    document.root.filter(|root| tree.node(*root).kind == Kind::Map)
 }
 
-/// Every key with its value, or every document with its name.
-fn pieces(tree: &Tree) -> Vec<(String, String)> {
-    let text = |document, path: &YamlPath| tree.edit_text(document, path).unwrap_or_default();
-    let root = match tree.documents() {
-        [document] => document.root.filter(|root| tree.node(*root).kind == Kind::Map),
-        _ => None,
+fn keys_at_top(tree: &Tree) -> Vec<String> {
+    let entries = map_at_top(tree).into_iter().flat_map(|root| tree.entries(root));
+    entries.map(|(key, _)| tree.value(key).into_owned()).collect()
+}
+
+fn has_file_names(tree: &Tree) -> bool {
+    let is_file = |(key, value): (NodeId, NodeId)| {
+        is_yaml_name(&tree.value(key)) || tree.entries(value).any(|(mark, _)| tree.value(mark) == RAW_MARK)
     };
-    if let Some(root) = root {
-        let keys = tree.entries(root).map(|(key, _)| tree.value(key).into_owned());
-        return keys
-            .map(|key| {
-                let path = YamlPath::from_iter([Step::Key(key.clone())]);
-                (key, text(0, &path))
-            })
-            .collect();
+    map_at_top(tree).is_some_and(|root| tree.entries(root).count() > 0 && tree.entries(root).all(is_file))
+}
+
+fn has_same_entry(before: &Tree, after: &Tree, keys: &[String]) -> bool {
+    keys.iter().any(|key| {
+        let path = YamlPath::from_iter([Step::Key(key.clone())]);
+        before
+            .edit_text(0, &path)
+            .is_ok_and(|old| after.edit_text(0, &path) == Ok(old))
+    })
+}
+
+fn lost_documents(before: &Tree, after: &Tree, is_result: bool) -> Option<Vec<String>> {
+    if before.documents().len() < 2 && after.documents().len() < 2 {
+        let (old, new) = (keys_at_top(before), keys_at_top(after));
+        let is_result = is_result || has_same_entry(before, after, &old);
+        return is_result.then(|| old.into_iter().filter(|key| !new.contains(key)).collect());
     }
+    let (old, new) = (documents_of(before), documents_of(after));
+    // the numbers of documents without a name change if one is gone
+    let is_name_known = |name: &str| name.contains('/') || new.len() >= old.len();
+    let is_the_same = |(name, text): &(String, String)| {
+        let mut others = new.iter().filter(|(_, content)| content == text);
+        others.any(|(other, _)| other == name || !is_name_known(name))
+    };
+    if !is_result && !old.iter().any(is_the_same) {
+        return None;
+    }
+    let has_twin = |(name, text): &(String, String)| {
+        let is_twin = |(other, content): &(String, String)| content == text || other == name && is_name_known(name);
+        new.iter().any(is_twin)
+    };
+    let without_twin = old.iter().filter(|document| !has_twin(document));
+    Some(without_twin.map(|(name, _)| format!("document {name}")).collect())
+}
+
+/// Every document with its name.
+fn documents_of(tree: &Tree) -> Vec<(String, String)> {
     let documents = (0..tree.documents().len()).map(|number| {
         let name = document_name(&tree.document_title(number), number);
-        (name, text(number, &YamlPath::default()).trim().to_string())
+        let text = tree.edit_text(number, &YamlPath::default()).unwrap_or_default();
+        (name, text.trim().to_string())
     });
     documents.collect()
+}
+
+/// `combine` writes the comments of a file further right than its key.
+fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
+    let entries: Vec<_> = map_at_top(before)
+        .into_iter()
+        .flat_map(|root| before.entries(root))
+        .collect();
+    let start = |id: NodeId| before.node(id).outer_start;
+    let column = |at: u32| before.place(at).column;
+    let is_between = |comment: &Comment| {
+        let at = comment.span.start;
+        let above = entries.partition_point(|(key, _)| start(*key) < at);
+        let Some((key, value)) = above.checked_sub(1).and_then(|above| entries.get(above)) else {
+            return true;
+        };
+        if comment.has_own_line {
+            column(at) <= column(start(*key))
+        } else {
+            at < start(*value)
+        }
+    };
+    let kept: HashSet<&str> = after.comments().map(|comment| after.raw(comment.span)).collect();
+    let between = before.comments().filter(is_between);
+    let texts = between.map(|comment| before.raw(comment.span));
+    texts
+        .filter(|text| !kept.contains(text) && !without_old_header(text).is_empty())
+        .map(|text| format!("the comment {}", excerpt(text)))
+        .collect()
 }
 
 fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]>) -> Result<Changed> {

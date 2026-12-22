@@ -4,6 +4,7 @@ mod new_entry;
 mod new_value;
 #[cfg(test)]
 mod tests;
+mod together;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
@@ -28,7 +29,7 @@ use new_value::new_value;
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ReadAs {
-    /// As text if the old value is text, otherwise as YAML.
+    /// As text if the old value is text, otherwise as YAML. `!Ref b` in place of `!Ref a` is YAML too.
     #[default]
     LikeBefore,
     /// As text, every character counts.

@@ -414,6 +414,14 @@ fn changed_parts_go_back_to_their_place() {
             "added b.yml".into(),
         ),
         (
+            "new part below a comment that belongs to the last one",
+            "services:\n  web: 1\n  db:\n    image: x\n",
+            services,
+            vec![("db.yml", "image: x\n\n# only at night\n"), ("cache.yml", "image: y\n")],
+            "services:\n  web: 1\n  db:\n    image: x\n\n    # only at night\n  cache:\n    image: y\n".into(),
+            "replaced db.yml|added cache.yml".into(),
+        ),
+        (
             "new part between file names",
             "a.yml: 1\nb.yml: 2\n",
             whole,
@@ -699,7 +707,8 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
         ..SplitOptions::default()
     };
     let whole = SplitOptions::default();
-    let renumbered = "note: the parts have other numbers in their names now, split again to get the new names";
+    let renumbered =
+        "note: the parts have other numbers in their names now, split again and remove the old parts that it names";
     let conf = ["conf/".to_string()];
     for (name, text, split, gone, folders, expected, expected_report) in [
         (

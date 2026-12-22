@@ -96,6 +96,10 @@ compose.yml fits, 3 parts checked
 - The parts win. If the file was changed after the split, a different part replaces the newer text. Every replaced part is named, so
   look at `--dry-run` first.
 - Use the same `--at`, `--by` and `--name` as for the split.
+- The key `web` becomes the file `web.yml`, and a key with a dot such as `.base` becomes `.base.yml`. Only a text (`__RAW`) keeps its
+  name, such as `.env`.
+- `split` never deletes a file. If an entry is gone from `compose.yml`, a new split into the same folder names its old part. Remove that
+  file, or `combine` adds the entry again.
 - A new YAML file becomes a new entry at the end. Its key is the file name without `.yml`, or with it if most other keys have it.
 - Files that are not YAML only become new entries if the file already has such texts (`__RAW`).
 - If the parts are in the same folder as the file itself, other files there are not taken for new parts.
@@ -104,7 +108,7 @@ compose.yml fits, 3 parts checked
 ```console
 $ rm services/db.yml
 $ ymlio combine services --into compose.yml --at services
-error: in services: the part db.yml is missing. Bring them back, or use --delete to remove their entries from compose.yml
+error: in services: the part db.yml is missing. Bring it back, or use --delete to remove its entry from compose.yml
 
   tip: ymlio combine services --into compose.yml --at services --delete --dry-run shows what would go
 $ ymlio combine services --into compose.yml --at services --delete
@@ -135,8 +139,9 @@ If you change the part with the anchor, the alias follows, and `combine` names t
 
 ## Without the old file
 
-`combine` without `--into` makes a new file, with the parts sorted by name. It overwrites an older result of its own, and any other file
-only with `--force`. `--short-keys` gives the keys `cache` and `web` instead of `cache.yml` and `web.yml`:
+`combine` without `--into` makes a new file, with the parts sorted by name. It overwrites an older result, also if somebody changed an
+entry there by hand. If an entry has no file any more, or if a comment between the entries would be lost, it stops and names them.
+`--force` overwrites every file. `--short-keys` gives the keys `cache` and `web` instead of `cache.yml` and `web.yml`:
 
 ```console
 $ ymlio combine services --stdout --short-keys

@@ -11,7 +11,7 @@ use super::parts::Parts;
 use super::past::PastPage;
 use super::pen::Pen;
 use super::review::Review;
-use super::session::{Focus, Saved, Session, Tone};
+use super::session::{Focus, Misfit, Saved, Session, Tone};
 use super::terminal::{LateAnswer, Screen, Surface};
 use super::theme::Theme;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -43,8 +43,8 @@ pub(super) enum Mode {
     Area(Box<Area>),
     Review(Review),
     Leave,
-    /// Another program has written the file.
-    Outside,
+    /// Another program has written the file. These own changes do not fit there.
+    Outside(Vec<Misfit>),
     /// The text from the editor does not fit.
     Broken {
         target: Change,
@@ -296,21 +296,7 @@ impl<S: Surface> View<S> {
                 KeyCode::Esc => {}
                 _ => self.mode = Mode::Leave,
             },
-            Mode::Outside => match key.code {
-                KeyCode::Char('r') => {
-                    self.announce("making your changes in the new file …");
-                    match self.session.repeat_on_new_file() {
-                        Ok(()) => {
-                            let message = self.session.message.take();
-                            self.start_review();
-                            self.session.message = message;
-                        }
-                        Err(problem) => self.session.say_problem(&problem),
-                    }
-                }
-                KeyCode::Esc => self.session.say(Tone::Information, "nothing is written"),
-                _ => self.mode = Mode::Outside,
-            },
+            Mode::Outside(misfits) => self.press_outside(key, misfits),
             Mode::Broken { target, text, problem } => match key.code {
                 KeyCode::Char('e') | KeyCode::Enter => self.edit_outside(Edited::Part(target, text)),
                 KeyCode::Esc => self.session.say(Tone::Information, "nothing changed"),
@@ -736,14 +722,14 @@ impl<S: Surface> View<S> {
     // ---- saving
 
     pub(super) fn start_review(&mut self) {
+        if self.session.is_changed_outside {
+            self.mode = Mode::Outside(Vec::new());
+            return;
+        }
         if !self.session.is_changed() {
             return self
                 .session
                 .say(Tone::Information, "nothing to save, the file is as it was");
-        }
-        if self.session.is_changed_outside {
-            self.mode = Mode::Outside;
-            return;
         }
         if let Err(problem) = self.session.check_text() {
             return self.session.say_problem(&problem);
@@ -752,12 +738,46 @@ impl<S: Surface> View<S> {
         self.mode = Mode::Review(Review::new(&mut self.session, &self.theme));
     }
 
+    fn press_outside(&mut self, key: KeyEvent, misfits: Vec<Misfit>) {
+        match key.code {
+            KeyCode::Char('r') => {
+                self.announce("making your changes in the new file …");
+                match self.session.repeat_on_new_file(&misfits) {
+                    Ok(misfits) if misfits.is_empty() => {
+                        let message = self.session.message.take();
+                        self.start_review();
+                        self.session.message = message;
+                    }
+                    Ok(misfits) => self.mode = Mode::Outside(misfits),
+                    Err(problem) => self.session.say_problem(&problem),
+                }
+                return;
+            }
+            KeyCode::Char('y') => {
+                let commands = self.session.commands();
+                self.copy_commands(commands);
+            }
+            KeyCode::Esc => return self.session.say(Tone::Information, "nothing is written"),
+            _ => {}
+        }
+        self.mode = Mode::Outside(misfits);
+    }
+
+    fn copy_commands(&mut self, commands: Option<Vec<String>>) {
+        match commands {
+            Some(commands) => self.copy(&commands.join("\n"), format!("the command {SENT}")),
+            None => self
+                .session
+                .say(Tone::Information, "there is no command for these changes"),
+        }
+    }
+
     fn press_review(&mut self, key: KeyEvent, mut review: Review) {
         match key.code {
             KeyCode::Enter => {
                 return match self.session.save() {
                     Ok(Saved::Written) => {}
-                    Ok(Saved::ChangedOutside) => self.mode = Mode::Outside,
+                    Ok(Saved::ChangedOutside) => self.mode = Mode::Outside(Vec::new()),
                     Err(problem) => self.session.say_problem(&problem),
                 };
             }
@@ -765,12 +785,7 @@ impl<S: Surface> View<S> {
                 self.session.message = None;
                 return;
             }
-            KeyCode::Char('y') => match review.commands.clone() {
-                Some(commands) => self.copy(&commands.join("\n"), format!("the command {SENT}")),
-                None => self
-                    .session
-                    .say(Tone::Information, "there is no command for these changes"),
-            },
+            KeyCode::Char('y') => self.copy_commands(review.commands.clone()),
             _ => review.scroll(&key),
         }
         self.mode = Mode::Review(review);

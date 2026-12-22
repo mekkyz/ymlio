@@ -3,16 +3,16 @@
 use super::option;
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
-use crate::files::folded;
+use crate::files::{folded, read_content};
 use crate::input::{
-    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, note_stopped, note_stopped_in,
-    read_below, settle_folder, shown_name, similar_name,
+    STANDARD_INPUT, Source, decode, explain, explain_folder, is_inside, is_same_file, joined, note_stopped,
+    note_stopped_in, read_below, settle_folder, shown_name, similar_name,
 };
 use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
-use crate::search::find_files;
+use crate::search::{FoundFile, files_in, find_files};
 use clap::Command;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
@@ -189,7 +189,7 @@ fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::resu
         return Err("it is not a regular file".into());
     }
     let content = if may_be_outside {
-        fs::read(&place).map(Some)
+        read_content(&place).map(Some)
     } else {
         read_below(folder, wanted)
     };
@@ -254,7 +254,8 @@ impl PartFiles {
                 result.left_out.push(other.name);
                 continue;
             }
-            let content = fs::read(&other.place).map_err(|error| explain(call, &other.place, &error))?;
+            let content =
+                read_content(Folder::new(&other.place)).map_err(|error| explain(call, &other.place, &error))?;
             let text = decode(&other.place, &content)?.to_string();
             result.files.push(File { text, ..part });
             result.added.push(other.name);
@@ -274,6 +275,36 @@ impl PartFiles {
         } else {
             format!("files that are not YAML have no place in {name} and are left out: {names}")
         });
+    }
+}
+
+/// Says which files in the folder have no entry any more. A split does not delete them.
+pub(super) fn say_old_parts(call: &Call, plan: &Plan, source: &Source, folder: &str) {
+    const MOST_SHOWN: usize = 5;
+    let others = files_in(call, folder);
+    let is_source = |other: &FoundFile| source.name != STANDARD_INPUT && is_same_file(&other.place, &source.name);
+    if others.iter().any(is_source) {
+        return;
+    }
+    let known: HashSet<String> = plan.files().iter().map(|file| folded(&file.name)).collect();
+    let is_old = |other: &FoundFile| {
+        let is_text = !is_yaml_name(&other.name);
+        let part = File {
+            is_text,
+            ..File::yaml(&other.name, "")
+        };
+        !known.contains(&folded(&other.name)) && plan.takes(&part)
+    };
+    let old: Vec<String> = others.into_iter().filter(is_old).map(|other| other.place).collect();
+    let (names, name) = (some_of(&old, MOST_SHOWN), source.shown_name());
+    match old.len() {
+        0 => {}
+        1 => say_note(format!(
+            "{names} has no entry in {name}. If it is an old part, remove it, because combine takes it too"
+        )),
+        _ => say_note(format!(
+            "{names} have no entry in {name}. If they are old parts, remove them, because combine takes them too"
+        )),
     }
 }
 
@@ -306,8 +337,11 @@ pub(super) fn open_folder(call: &Call, folder: &str, only_reads: bool) -> Result
             "{folder} is a file and not the folder with the parts"
         )));
     }
-    if fs::read_dir(place).is_err() {
-        let failure = Failure::new(format!("there is no folder {folder} that can be read"));
+    if let Err(error) = fs::read_dir(place) {
+        if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+            return Err(explain_folder(folder, &error));
+        }
+        let failure = Failure::new(format!("there is no folder {folder}"));
         let similar = similar_name(folder, |entry| entry.is_dir());
         return Err(failure.tip(
             similar

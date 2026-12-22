@@ -455,8 +455,23 @@ impl Plain<'_> {
                 if !matches!(answer.unwrap_or_default().trim(), "y" | "yes") {
                     return self.say("Nothing is written, your changes are still here.");
                 }
-                if let Err(problem) = self.session.repeat_on_new_file() {
-                    self.session.say_problem(&problem);
+                let mut misfits = Vec::new();
+                loop {
+                    match self.session.repeat_on_new_file(&misfits) {
+                        Ok(found) if found.is_empty() => break,
+                        Ok(found) => misfits = found,
+                        Err(problem) => {
+                            self.session.say_problem(&problem);
+                            break;
+                        }
+                    }
+                    for misfit in &misfits {
+                        self.say(&format!("{}.", misfit.reason))?;
+                    }
+                    let answer = self.ask("Make the other changes there? yes or no > ")?;
+                    if !matches!(answer.unwrap_or_default().trim(), "y" | "yes") {
+                        return self.say("Nothing is written, your changes are still here.");
+                    }
                 }
                 self.at = self.session.here.unwrap_or(0);
                 self.say_message()?;

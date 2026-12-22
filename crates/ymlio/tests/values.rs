@@ -135,6 +135,22 @@ fn set_refuses_what_is_probably_a_mistake() {
             ],
         ),
         (
+            vec!["services.web.image:", "x"],
+            vec![
+                "there is no key image:, and it looks like a typo of image",
+                "did you mean ymlio set compose.yml services.web.image x",
+                "--create adds it",
+            ],
+        ),
+        (
+            vec!["services.web.image ", "x"],
+            vec!["there is no key \"image \", and it looks like a typo of image"],
+        ),
+        (
+            vec!["services.web.environment.DEBUG=", "x"],
+            vec!["did you mean ymlio set compose.yml services.web.environment.DEBUG x"],
+        ),
+        (
             vec!["services.web", "x"],
             vec![
                 "services.web is a map with 3 keys, and x would replace all of it",
@@ -385,6 +401,99 @@ fn why_explains_what_programs_read() {
         .expect(2, "", &["did you mean ymlio why base.yml use.level"]);
 }
 
+/// A shell removes the quotes of `"@ops"`, so a tip that only says "in quotes" leads in a circle.
+#[test]
+fn a_tip_for_a_value_works_if_it_is_copied() {
+    let text = "web:\n  image: nginx\n  port: 80\n";
+    let place = Workplace::new(&[]);
+    for (path, value, shown, expected) in [
+        (
+            "web.image",
+            "",
+            "'' --text writes an empty text, null with",
+            "image: \"\"",
+        ),
+        (
+            "web.port",
+            "",
+            "'' --text writes an empty text, null with",
+            "port: \"\"",
+        ),
+        ("web.new", "@ops", "@ops --text writes it as a text\n", "new: \"@ops\""),
+        (
+            "web.new",
+            "%d.%m",
+            "%d.%m --text writes it as a text\n",
+            "new: \"%d.%m\"",
+        ),
+        ("web.new", "[a", "'[a' --text writes it as a text\n", "new: \"[a\""),
+        (
+            "web.new",
+            "#ff8800",
+            "'#ff8800' --text writes it as a text\n",
+            "new: \"#ff8800\"",
+        ),
+        (
+            "web.new",
+            "*.txt",
+            "'*.txt' --text writes it as a text, otherwise",
+            "new: \"*.txt\"",
+        ),
+    ] {
+        place.write("c.yml", text);
+        let tip = format!("  tip: ymlio set c.yml {path} {shown}");
+        place.run(&["set", "c.yml", path, value]).expect(2, "", &[&tip]);
+        place.run(&["set", "c.yml", path, value, "--text"]).says(0, &[]);
+        assert!(place.read("c.yml").contains(expected), "{}", place.read("c.yml"));
+    }
+    // --text would be for the other values too
+    for (value, quoted) in [("", "\"\""), ("@ops", "\"@ops\""), ("*x", "\"*x\"")] {
+        for (before, path, after) in [
+            (["web.port", "81"].as_slice(), "web.new", [].as_slice()),
+            (&[], "web.image", &["--yaml"]),
+        ] {
+            place.write("c.yml", text);
+            let with = |value| [&["set", "c.yml"], before, &[path, value], after].concat();
+            place
+                .run(&with(value))
+                .expect(2, "", &[&format!("  tip: '{quoted}' writes ")]);
+            place.run(&with(quoted)).says(0, &[]);
+            assert!(
+                place.read("c.yml").contains(&format!(": {quoted}\n")),
+                "{}",
+                place.read("c.yml")
+            );
+        }
+    }
+    place.write("k8s/a.yml", text);
+    for (path, value, shown) in [
+        ("web.image", "", "'' --text writes an empty text"),
+        ("web.port", "@ops", "@ops --text writes it as a text"),
+        ("web.port", "*x", "'*x' --text writes it as a text"),
+    ] {
+        let tip = format!("  tip: ymlio set k8s {path} {shown}");
+        place.run(&["set", "k8s", path, value]).expect(2, "", &[&tip]);
+    }
+    assert_eq!(place.read("k8s/a.yml"), text);
+}
+
+#[test]
+fn a_lost_end_of_a_value_is_said() {
+    let place = Workplace::new(&[("c.yml", "web:\n  port: 80\n")]);
+    let note = "#123 is read as a comment, use --text to keep it a text";
+    place
+        .run(&["set", "c.yml", "web.password", "abc #123"])
+        .expect(0, "", &[&format!("note: c.yml: {note}")]);
+    assert_eq!(place.read("c.yml"), "web:\n  port: 80\n  password: abc #123\n");
+    place
+        .run(&["set", "c.yml", "web.port", "81 #123"])
+        .expect(0, "", &[&format!("note: c.yml: line 2: {note}")]);
+    place
+        .run(&["set", "c.yml", "web.secret", "abc #123", "--text"])
+        .expect(0, "", &["1 line added"]);
+    assert!(place.read("c.yml").ends_with("  secret: \"abc #123\"\n"));
+}
+
 /// `*.example.com` is an alias for YAML, and without its anchor no program can read the file.
 #[test]
 fn a_star_needs_an_anchor_or_quotes() {
@@ -399,7 +508,7 @@ fn a_star_needs_an_anchor_or_quotes() {
     ];
     let place = Workplace::new(&files);
     let before = place.all();
-    let no_anchor = "the alias \"*.example.com\" has no anchor before it\n\n  tip: put the text in quotes or use --text if the * belongs to it";
+    let no_anchor = "the alias \"*.example.com\" has no anchor before it\n\n  tip: ";
     let host = "*.example.com";
     for (arguments, start) in [
         (vec!["a.yml", "host", host], "a.yml: host cannot be added: "),
@@ -423,15 +532,19 @@ fn a_star_needs_an_anchor_or_quotes() {
         (vec!["comment.yml", "host", host], "comment.yml: host cannot be added: "),
         (vec!["old.yml", "b", host], "old.yml: b cannot be set: "),
     ] {
-        place
-            .run(&[vec!["set"], arguments].concat())
-            .expect(2, "", &[&format!("error: {start}{no_anchor}")]);
+        place.run(&[vec!["set"], arguments].concat()).expect(
+            2,
+            "",
+            &[
+                &format!("error: {start}{no_anchor}"),
+                "writes it as a text, otherwise check the name",
+            ],
+        );
     }
     let in_quotes = "tip: check the name, or put the text in quotes if the * belongs to it";
     for arguments in [
         ["set", "a.yml", "new", "[*x]"].as_slice(),
         &["set", "empty.yml", "new", "{a: *x}"],
-        &["set", "text.yml", "a", "*x", "--yaml"],
         &["patch", "a.yml", "patch.yml"],
         &["patch", "empty.yml", "patch.yml"],
     ] {
@@ -674,6 +787,7 @@ fn braces_without_quotes_are_a_template_action() {
 #[cfg(test)]
 #[cfg(unix)]
 mod editing {
+    use super::workplace::Ran;
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -751,25 +865,85 @@ mod editing {
         let place = editing("perl -pi -e s/nginx/caddy/ \"$1\"; exit 1");
         let said = [
             "ended with an error (exit status 1), compose.yml stays as it is, your text is in compose.yml.edited",
-            "tip: EDITOR='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
+            "tip: VISUAL='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
         ];
-        place.run(&["edit", "compose.yml", "services.web"]).expect(2, "", &said);
+        let ran = place.run(&["edit", "compose.yml", "services.web"]);
+        ran.expect(2, "", &said);
         assert_eq!(place.read("compose.yml"), COMPOSE);
         assert!(
             place
                 .read("compose.yml.edited")
                 .starts_with("image: 'caddy:1.25' # the page\n")
         );
-        let mut again = place.command(&["edit", "compose.yml", "services.web"]);
-        assert!(
-            again
-                .env("EDITOR", "cp compose.yml.edited")
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
+        follow_tip(&place, &ran);
         assert_eq!(place.read("compose.yml"), COMPOSE.replace("nginx", "caddy"));
+    }
+
+    /// Runs the command of the tip in a shell where another editor is set.
+    fn follow_tip(place: &Workplace, ran: &Ran) {
+        let (_, tip) = ran.messages.split_once("tip: ").unwrap();
+        let command = tip.trim_end().strip_suffix(" puts it into the file").unwrap();
+        let command = command.replace("ymlio edit", &format!("'{}' edit", env!("CARGO_BIN_EXE_ymlio")));
+        let mut shell = std::process::Command::new("sh");
+        shell
+            .args(["-c", &command])
+            .current_dir(place.path(""))
+            .env("VISUAL", "false");
+        assert!(shell.output().unwrap().status.success(), "{command}");
+    }
+
+    #[test]
+    fn the_tip_finds_the_part_again_after_a_change_elsewhere() {
+        for (added, words, tip) in [
+            (
+                "# top\\n",
+                &["edit", "compose.yml:4"][..],
+                "ymlio edit compose.yml services.web.image puts it",
+            ),
+            (
+                "a: 1\\n---\\n",
+                &["edit", "compose.yml", "services.web.image"],
+                "ymlio edit compose.yml services.web.image --document 2 puts it",
+            ),
+        ] {
+            let place = editing(&format!(
+                "printf '{added}' > new; cat compose.yml >> new; mv new compose.yml; perl -pi -e s/nginx/caddy/ \"$1\""
+            ));
+            let ran = place.run(words);
+            ran.expect(2, "", &["compose.yml was changed in the meantime", tip]);
+            let theirs = place.read("compose.yml");
+            assert_ne!(theirs, COMPOSE);
+            follow_tip(&place, &ran);
+            assert_eq!(place.read("compose.yml"), theirs.replace("nginx", "caddy"));
+        }
+    }
+
+    #[test]
+    fn no_tip_takes_back_a_change_in_the_same_part() {
+        for (script, reason) in [
+            ("", "compose.yml was changed in the meantime"),
+            (
+                "; exit 1",
+                "ended with an error (exit status 1), compose.yml stays as it is",
+            ),
+        ] {
+            let place = editing(&format!(
+                "perl -pi -e s/443/444/ compose.yml; perl -pi -e s/nginx/caddy/ \"$1\"{script}"
+            ));
+            let ran = place.run(&["edit", "compose.yml", "services.web"]);
+            let tip = "tip: services.web was changed too or has moved, compare it with your text first";
+            ran.expect(2, "", &[reason, "your text is in compose.yml.edited", tip]);
+            assert!(!ran.messages.contains("VISUAL"), "{}", ran.messages);
+            assert_eq!(place.read("compose.yml"), COMPOSE.replace("443", "444"));
+        }
+        let place = editing("rm compose.yml; perl -pi -e s/nginx/caddy/ \"$1\"");
+        let ran = place.run(&["edit", "compose.yml", "services.web"]);
+        ran.expect(
+            2,
+            "",
+            &["there is no file compose.yml, your text is in compose.yml.edited"],
+        );
+        assert!(!ran.messages.contains("compare"), "{}", ran.messages);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Describes the data that a new text must have, and compares it with what was written.
 
 use crate::anchors::Unreadable;
-use crate::change::{Edit, apply};
+use crate::change::Edit;
 use crate::entries::{Places, is_gap};
 use crate::lines::line_end;
 use crate::parser::template::find_actions;
@@ -103,10 +103,17 @@ impl<'a> Expected<'a> {
     /// The data of an existing text, to which changes are added.
     pub(crate) fn like(places: &Places<'a>) -> Expected<'a> {
         let tree = places.tree;
-        let roots = tree.roots();
-        let mut expected = Expected::documents(roots.map(|node| Item::Value(Source { tree, node })).collect());
+        let value = |node| Item::Value(Source { tree, node });
+        let (roots, comments) = match places.only {
+            None => (tree.roots().map(value).collect(), tree.comment_texts().collect()),
+            Some(document) => (
+                places.root(document).map(value).into_iter().collect(),
+                places.comments_in(document).collect(),
+            ),
+        };
+        let mut expected = Expected::documents(roots);
         expected.base = Some(tree);
-        expected.comments = places.tree.comment_texts().collect();
+        expected.comments = comments;
         expected
     }
 
@@ -246,7 +253,7 @@ impl<'a> Expected<'a> {
 
     /// Applies the edits and checks the data and all bytes outside the changed entries.
     pub(crate) fn prove(&self, places: &Places<'a>, edits: &[Edit]) -> Result<(String, Checked)> {
-        let text = apply(places.text, edits)?;
+        let text = places.edited(edits)?;
         let checked = self.prove_text(places, edits, &text)?;
         Ok((text, checked))
     }
@@ -288,7 +295,7 @@ impl<'a> Expected<'a> {
     }
 
     fn check_edits(&self, places: &Places, edits: &[Edit], after: &str) -> Result<()> {
-        if apply(places.text, edits)? != after {
+        if places.edited(edits)? != after {
             return Err(Problem::new(
                 "other-bytes",
                 "the text is not the old one with these changes",
