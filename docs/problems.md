@@ -354,17 +354,22 @@ choose UTF-8 in the window of "Save as".
 
 ### What VS Code, Prettier and other JavaScript programs say
 
-They have other words for the same mistakes. The first message in a row is from the package `js-yaml`, which Serverless uses, and the second
-from `yaml`, which Prettier and the YAML extension of VS Code use:
+Prettier and the YAML extension of VS Code use the package `yaml`, and Serverless uses `js-yaml`. Both have other words for the same
+mistakes:
 
-| `js-yaml` | `yaml` | Look at |
-|---|---|---|
-| `bad indentation of a mapping entry` | `Nested mappings are not allowed in compact mappings` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) |
-| `bad indentation of a mapping entry` | `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) |
-| `can not read a block mapping entry; a multiline key may not be an implicit key` | `Implicit keys need to be on a single line` | [could not find expected ':'](#could-not-find-expected-) |
-| `deficient indentation` | `Missing closing "quote` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
-| `tab characters must not be used in indentation` | `Tabs are not allowed as indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
-| `duplicated mapping key` | `Map keys must be unique` | [mapping key already defined](#mapping-key-image-already-defined) |
+| Message | Look at |
+|---|---|
+| `bad indentation of a mapping entry` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) or [did not find expected key](#did-not-find-expected-key) |
+| `Nested mappings are not allowed in compact mappings` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) |
+| `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) |
+| `can not read a block mapping entry; a multiline key may not be an implicit key` | [could not find expected ':'](#could-not-find-expected-) |
+| `Implicit keys need to be on a single line` | [could not find expected ':'](#could-not-find-expected-) |
+| `deficient indentation` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `Missing closing "quote` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `tab characters must not be used in indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `Tabs are not allowed as indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `duplicated mapping key` | [mapping key already defined](#mapping-key-image-already-defined) |
+| `Map keys must be unique` | [mapping key already defined](#mapping-key-image-already-defined) |
 
 ## What ymlio does not check
 
