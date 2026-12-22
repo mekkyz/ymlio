@@ -206,7 +206,12 @@ fn count_lines(texts: [&Text<'_>; 4]) -> Result<(), Doubt> {
         };
         if !(sum.min(once)..=sum.max(once)).contains(&result) {
             let line = crate::text::excerpt(line.trim());
-            return Err(Doubt::new(format!("the line {line} would be there {result} times")));
+            let times = match result {
+                0 => "be lost".into(),
+                1 => "be there once".into(),
+                times => format!("be there {times} times"),
+            };
+            return Err(Doubt::new(format!("the line {line} would {times}")));
         }
     }
     Ok(())

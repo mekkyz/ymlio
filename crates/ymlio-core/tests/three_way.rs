@@ -7,10 +7,13 @@
     reason = "a test may panic"
 )]
 
+#[expect(dead_code, reason = "the other half is for texts with one answer")]
+mod examples_file;
 mod held;
 #[path = "held/merging.rs"]
 mod merging;
 
+use examples_file::merges::{self, Answer};
 use merging::{Known, known_changes};
 use ymlio_core::three_way::{Side, find_mistake, merge, prove};
 
@@ -364,14 +367,14 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "- name: n\n  v: 1\n- name: a\n  v: 1\n",
             "- name: a\n  v: 1\n- name: n\n  v: 2\n",
             "- name: n\n  v: 1\n- name: a\n  v: 1\n- name: n\n  v: 2\n",
-            "the file has the same name twice",
+            "the file has two items with the same name",
         ),
         (
             "a: 1\nb: 1\n",
             "a: 1\nb: 1\n",
             "a: 1\nb: 1\n",
             "a: 1\n b: 1\n",
-            "the result cannot be used",
+            "git joined it into a file that cannot be used",
         ),
         (
             "- x\n- y\n",
@@ -435,6 +438,48 @@ fn known_changes_come_out_as_they_are_or_not_at_all() {
         merged += usize::from(known_changes(&[held::OURSELVES], &input) == Known::Merged);
     }
     assert!(merged > 50, "only {merged} of these merges were proved");
+}
+
+#[test]
+fn every_case_has_its_answer_from_both_sides() {
+    let cases = merges::read(include_str!("merges.txt"));
+    assert!(cases.len() > 200);
+    for case in cases {
+        for is_swapped in [false, true] {
+            let (ours, theirs) = if is_swapped {
+                (&case.theirs, &case.ours)
+            } else {
+                (&case.ours, &case.theirs)
+            };
+            // the other way round the reason can name the other one of two places
+            let shown = |said: &str| {
+                if is_swapped {
+                    said.split(':').next().unwrap().to_string()
+                } else {
+                    said.into()
+                }
+            };
+            let refused = |problem: ymlio_core::Problem| shown(&format!("like git: {}", problem.message));
+            let (found, expected) = match &case.answer {
+                Answer::Merged(one, two) => (
+                    merge(&case.base, ours, theirs),
+                    if is_swapped { two } else { one }.clone(),
+                ),
+                Answer::LikeGit(reason) => (merge(&case.base, ours, theirs), shown(&format!("like git: {reason}"))),
+                Answer::Joined(text, said) => {
+                    let found = match find_mistake(&case.base, ours, theirs, text) {
+                        Ok(None) => "fine".into(),
+                        Ok(Some(mistake)) => format!("stop: {mistake}"),
+                        Err(problem) => format!("nobody can say: {}", problem.message),
+                    };
+                    assert_eq!(shown(&found), shown(said), "{}", case.title);
+                    continue;
+                }
+            };
+            let found = found.map_or_else(refused, |merged| merged.text);
+            assert_eq!(found, expected, "{} (swapped: {is_swapped})", case.title);
+        }
+    }
 }
 
 /// The proof would believe a mistake of the merge if both used the same code.

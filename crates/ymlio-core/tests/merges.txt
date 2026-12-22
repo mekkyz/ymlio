@@ -1,0 +1,3792 @@
+=== two neighbours in a map, one changed by each side
+a: 1
+b: 1
+-> ours
+a: 2
+b: 1
+-> theirs
+a: 1
+b: 2
+-> merged
+a: 2
+b: 2
+=== neighbours with a comment behind a value
+services:
+  web:
+    image: nginx:1.27
+    replicas: 1
+-> ours
+services:
+  web:
+    image: nginx:1.27
+    replicas: 3 # for the sale
+-> theirs
+services:
+  web:
+    image: nginx:1.29
+    replicas: 1
+-> merged
+services:
+  web:
+    image: nginx:1.29
+    replicas: 3 # for the sale
+=== both add another new key at the end of a map
+a: 1
+-> ours
+a: 1
+b: 2
+-> theirs
+a: 1
+c: 3
+-> merged
+a: 1
+b: 2
+c: 3
+-> merged the other way round
+a: 1
+c: 3
+b: 2
+=== a changed value, and a new key right behind it
+a: 1
+z: 1
+-> ours
+a: 2
+z: 1
+-> theirs
+a: 1
+n: 3
+z: 1
+-> merged
+a: 2
+n: 3
+z: 1
+=== an entry goes, the next one changes
+a: 1
+b: 1
+c: 1
+-> ours
+a: 1
+c: 1
+-> theirs
+a: 1
+b: 1
+c: 2
+-> merged
+a: 1
+c: 2
+=== an entry goes, a new one comes right behind it
+a: 1
+b: 1
+c: 1
+-> ours
+a: 1
+c: 1
+-> theirs
+a: 1
+b: 1
+n: 1
+c: 1
+-> merged
+a: 1
+n: 1
+c: 1
+=== each side takes out one of two neighbours
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+d: 1
+-> merged
+a: 1
+d: 1
+=== the same change on both sides, and one more beside it
+a: 1
+b: 1
+-> ours
+a: 2
+b: 1
+-> theirs
+a: 2
+b: 2
+-> merged
+a: 2
+b: 2
+=== the last value of a block, and a new block behind it
+services:
+  web:
+    image: web:1
+-> ours
+services:
+  web:
+    image: web:2
+-> theirs
+services:
+  web:
+    image: web:1
+  db:
+    image: db:1
+-> merged
+services:
+  web:
+    image: web:2
+  db:
+    image: db:1
+=== two new entries at the same line but at different depths
+services:
+  web:
+    image: web:1
+-> ours
+services:
+  web:
+    image: web:1
+    port: 80
+-> theirs
+services:
+  web:
+    image: web:1
+  db:
+    image: db:1
+-> merged
+services:
+  web:
+    image: web:1
+    port: 80
+  db:
+    image: db:1
+=== a list without indentation grows, and a key comes behind it
+a:
+- x
+-> ours
+a:
+- x
+- y
+-> theirs
+a:
+- x
+b: 1
+-> merged
+a:
+- x
+- y
+b: 1
+=== a new comment below a changed entry
+a: 1
+b: 1
+-> ours
+a: 2
+b: 1
+-> theirs
+a: 1
+# about b
+b: 1
+-> merged
+a: 2
+# about b
+b: 1
+=== an empty line beside a change
+a: 1
+b: 1
+-> ours
+a: 1
+b: 2
+-> theirs
+a: 1
+
+b: 1
+-> merged
+a: 1
+
+b: 2
+=== neighbours in a file with Windows line ends
+a: 1<U+000D>
+b: 1<U+000D>
+-> ours
+a: 2<U+000D>
+b: 1<U+000D>
+-> theirs
+a: 1<U+000D>
+b: 2<U+000D>
+-> merged
+a: 2<U+000D>
+b: 2<U+000D>
+=== neighbours in a file with a byte order mark
+<U+FEFF>a: 1
+b: 1
+-> ours
+<U+FEFF>a: 2
+b: 1
+-> theirs
+<U+FEFF>a: 1
+b: 2
+-> merged
+<U+FEFF>a: 2
+b: 2
+=== neighbours, and no line break at the end of all files
+a: 1
+b: 1<NO LINE BREAK>
+-> ours
+a: 2
+b: 1<NO LINE BREAK>
+-> theirs
+a: 1
+b: 2<NO LINE BREAK>
+-> merged
+a: 2
+b: 2<NO LINE BREAK>
+=== values that a careless program writes in another way
+version: 1.10
+mode: 0644
+on: yes
+start: 12:30:00
+end: ~
+-> ours
+version: 1.20
+mode: 0644
+on: yes
+start: 12:30:00
+end: ~
+-> theirs
+version: 1.10
+mode: 0755
+on: yes
+start: 12:30:00
+end: ~
+-> merged
+version: 1.20
+mode: 0755
+on: yes
+start: 12:30:00
+end: ~
+=== two keys of the same item with a name
+- name: app
+  image: app:1
+  port: 80
+- name: log
+  image: log:1
+-> ours
+- name: app
+  image: app:2
+  port: 80
+- name: log
+  image: log:1
+-> theirs
+- name: app
+  image: app:1
+  port: 81
+- name: log
+  image: log:1
+-> merged
+- name: app
+  image: app:2
+  port: 81
+- name: log
+  image: log:1
+=== one side replaces an entry, the other one changes its neighbour
+a: 1
+b: 1
+-> ours
+x: 1
+b: 1
+-> theirs
+a: 1
+b: 2
+-> merged
+x: 1
+b: 2
+=== two new entries at the same place, each with a comment of its own
+a: 1
+-> ours
+a: 1
+# for m
+m: 1
+-> theirs
+a: 1
+# for n
+n: 1
+-> merged
+a: 1
+# for m
+m: 1
+# for n
+n: 1
+-> merged the other way round
+a: 1
+# for n
+n: 1
+# for m
+m: 1
+=== a list on one line, and the next key
+branches: [main]
+tags: [v1]
+-> ours
+branches: [main, dev]
+tags: [v1]
+-> theirs
+branches: [main]
+tags: [v2]
+-> merged
+branches: [main, dev]
+tags: [v2]
+=== an alias that nobody touched follows its anchor
+a: &x 1
+c: 1
+b: *x
+-> ours
+a: &x 2
+c: 1
+b: *x
+-> theirs
+a: &x 1
+c: 2
+b: *x
+-> merged
+a: &x 2
+c: 2
+b: *x
+=== values over two lines beside each other
+a: "one
+  two"
+b: >
+  text
+  more
+c: 1
+-> ours
+a: "one
+  three"
+b: >
+  text
+  more
+c: 1
+-> theirs
+a: "one
+  two"
+b: >
+  text
+  other
+c: 1
+-> git joins them
+a: "one
+  three"
+b: >
+  text
+  other
+c: 1
+-> fine
+=== a block goes, the block beside it changes
+web:
+  image: web:1
+  port: 80
+db:
+  image: db:1
+-> ours
+db:
+  image: db:1
+-> theirs
+web:
+  image: web:1
+  port: 80
+db:
+  image: db:2
+-> git joins them
+db:
+  image: db:2
+-> fine
+=== the last value of a document, and a new document behind it
+a: 1
+-> ours
+a: 2
+-> theirs
+a: 1
+---
+b: 1
+-> merged
+a: 2
+---
+b: 1
+=== strings with braces of a template are normal YAML
+- name: "{{ item }}"
+  port: "{{ port }}"
+  user: root
+-> ours
+- name: "{{ item }}"
+  port: "{{ web_port }}"
+  user: root
+-> theirs
+- name: "{{ item }}"
+  port: "{{ port }}"
+  user: www
+-> merged
+- name: "{{ item }}"
+  port: "{{ web_port }}"
+  user: www
+=== quotes, signs and keys that look like something else
+"a: b": "x # no comment"
+url: http://x/#a
+'- c': '{'
+-> ours
+"a: b": "y # no comment"
+url: http://x/#a
+'- c': '{'
+-> theirs
+"a: b": "x # no comment"
+url: http://x/#b
+'- c': '{'
+-> merged
+"a: b": "y # no comment"
+url: http://x/#b
+'- c': '{'
+=== both take the same entry out, and each changes a neighbour
+a: 1
+b: 1
+z: 1
+-> ours
+a: 1
+z: 2
+-> theirs
+a: 2
+z: 1
+-> merged
+a: 2
+z: 2
+=== a container gets another image, and a new key behind it
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: web
+          image: web:1.4
+        - name: log
+          image: log:2.0
+-> ours
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: web
+          image: web:1.5
+        - name: log
+          image: log:2.0
+-> theirs
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: web
+          image: web:1.4
+          ports:
+            - containerPort: 80
+        - name: log
+          image: log:2.0
+-> merged
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: web
+          image: web:1.5
+          ports:
+            - containerPort: 80
+        - name: log
+          image: log:2.0
+=== the values of a chart, with a comment above each new key
+image:
+  repository: web
+  tag: "1.4"
+
+service:
+  port: 80
+-> ours
+image:
+  repository: web
+  tag: "1.5"
+
+service:
+  port: 80
+-> theirs
+image:
+  repository: web
+  tag: "1.4"
+  # when to load the image again
+  pullPolicy: Always
+
+service:
+  port: 80
+-> merged
+image:
+  repository: web
+  tag: "1.5"
+  # when to load the image again
+  pullPolicy: Always
+
+service:
+  port: 80
+=== both change the same value
+a: 1
+-> ours
+a: 2
+-> theirs
+a: 3
+-> like git: both sides changed line 1 of the base
+=== one takes the entry out, the other one changes it
+a: 1
+b: 1
+-> ours
+b: 1
+-> theirs
+a: 2
+b: 1
+-> like git: both sides changed line 1 of the base
+=== one takes a block out, the other one changes a value deep inside
+a: 1
+web:
+  env:
+    x: 1
+    y: 1
+z: 1
+-> ours
+a: 1
+z: 1
+-> theirs
+a: 1
+web:
+  env:
+    x: 1
+    y: 2
+z: 1
+-> like git: both sides changed line 5 of the base
+=== both add the same key with other values
+a: 1
+-> ours
+a: 1
+b: 2
+-> theirs
+a: 1
+b: 3
+-> like git: the key b is there twice (lines 2 and 3)
+=== both add the same block with other keys in it
+a: 1
+-> ours
+a: 1
+db:
+  image: db:1
+-> theirs
+a: 1
+db:
+  port: 5432
+-> like git: the key db is there twice (lines 2 and 4)
+=== the same new value in other words
+a: x
+-> ours
+a: "y"
+-> theirs
+a: 'y'
+-> like git: both sides changed line 1 of the base
+=== one changes the quotes, the other one the value
+a: 'x'
+-> ours
+a: "x"
+-> theirs
+a: 'y'
+-> like git: both sides changed line 1 of the base
+=== one changes the value, the other one the comment behind it
+cpu: 1 # cores
+-> ours
+cpu: 2 # cores
+-> theirs
+cpu: 1 # one is enough
+-> like git: both sides changed line 1 of the base
+=== a new comment above an entry that the other side changes
+a: 1
+b: 1
+-> ours
+a: 1
+b: 2
+-> theirs
+a: 1
+# 1 because of the old server
+b: 1
+-> like git: both sides changed b
+=== both change the same comment
+# old
+a: 1
+-> ours
+# new
+a: 1
+-> theirs
+# other
+a: 1
+-> like git: both sides changed line 1 of the base
+=== one makes a comment out of an entry, the other one changes it
+a: 1
+b: 1
+c: 1
+-> ours
+a: 1
+# b: 1
+c: 1
+-> theirs
+a: 1
+b: 2
+c: 1
+-> like git: both sides changed line 2 of the base
+=== one puts an entry under another key, the other one changes it
+a: 1
+b: 1
+-> ours
+n:
+  a: 1
+b: 1
+-> theirs
+a: 5
+b: 1
+-> like git: both sides changed line 1 of the base
+=== a value becomes a block, the other side changes the value
+db: old
+z: 1
+-> ours
+db:
+  image: db:1
+z: 1
+-> theirs
+db: other
+z: 1
+-> like git: both sides changed line 1 of the base
+=== one empties a value, the other one takes the entry out
+a: 1
+b: 1
+z: 1
+-> ours
+a: 1
+b:
+z: 1
+-> theirs
+a: 1
+z: 1
+-> like git: both sides changed line 2 of the base
+=== both fill an empty map
+a: {}
+-> ours
+a:
+  x: 1
+-> theirs
+a:
+  y: 1
+-> like git: both sides changed line 1 of the base
+=== each side takes out one half of a map
+web:
+  a: 1
+  b: 1
+z: 1
+-> ours
+web:
+  b: 1
+z: 1
+-> theirs
+web:
+  a: 1
+z: 1
+-> like git: web would not be as either side wrote it
+=== each side takes out one of the two items of a list
+x:
+  - a
+  - b
+z: 1
+-> ours
+x:
+  - b
+z: 1
+-> theirs
+x:
+  - a
+z: 1
+-> like git: both sides changed line 1 of the base
+=== both add the same key in other words at the same place
+a: 1
+-> ours
+a: 1
+n: 1
+-> theirs
+a: 1
+"n": 2
+-> like git: the key n is there twice (lines 2 and 3)
+=== two keys for one program and one key for another
+a: 1
+-> ours
+a: 1
+on: 1
+-> theirs
+a: 1
+true: 2
+-> like git: the key true is there twice (lines 2 and 3)
+=== numbers in one line of braces
+limits: {cpu: 1, mem: 1}
+-> ours
+limits: {cpu: 2, mem: 1}
+-> theirs
+limits: {cpu: 1, mem: 2}
+-> like git: both sides changed line 1 of the base
+=== both add to the same list on one line
+branches: [main]
+-> ours
+branches: [main, dev]
+-> theirs
+branches: [main, test]
+-> like git: both sides changed line 1 of the base
+=== one conflict and one place that could be solved
+a: 1
+b: 1
+
+m: 1
+n: 1
+
+z: 1
+-> ours
+a: 2
+b: 1
+
+m: 1
+n: 1
+
+z: 2
+-> theirs
+a: 1
+b: 2
+
+m: 1
+n: 1
+
+z: 3
+-> like git: both sides changed line 7 of the base
+=== both give an entry another name
+image: nginx:1.25
+port: 80
+-> ours
+picture: nginx:1.25
+port: 80
+-> theirs
+img: nginx:1.25
+port: 80
+-> like git: both sides changed line 1 of the base
+=== one takes an entry out, the other one gives it a new name
+a: 1
+b: 1
+z: 1
+-> ours
+a: 1
+z: 1
+-> theirs
+a: 1
+c: 1
+z: 1
+-> like git: both sides changed line 2 of the base
+=== a new name and a new value on the same line
+a: 1
+port: 80
+z: 1
+-> ours
+a: 1
+http_port: 80
+z: 1
+-> theirs
+a: 1
+port: 81
+z: 1
+-> like git: both sides changed line 2 of the base
+=== a new name on one side, another place on the other one
+a: 1
+b: 1
+c: 1
+-> ours
+x: 1
+b: 1
+c: 1
+-> theirs
+b: 1
+c: 1
+a: 1
+-> like git: one side has another order
+=== the same new name with other values
+old: 1
+z: 1
+-> ours
+new: 2
+z: 1
+-> theirs
+new: 3
+z: 1
+-> like git: both sides changed line 1 of the base
+=== the same new name, and one side adds a key
+- name: a
+  v: 1
+  w: 1
+- name: z
+-> ours
+- name: b
+  v: 1
+  w: 1
+- name: z
+-> theirs
+- name: b
+  v: 1
+  w: 1
+  x: 1
+- name: z
+-> git joins them
+- name: b
+  v: 1
+  w: 1
+  x: 1
+- name: z
+-> fine
+=== an item is replaced by another one with the same default
+features:
+  - name: search
+    enabled: true
+  - name: login
+    enabled: true
+-> ours
+features:
+  - name: export
+    enabled: true
+  - name: login
+    enabled: true
+-> theirs
+features:
+  - name: search
+    enabled: false
+  - name: login
+    enabled: true
+-> like git: both sides changed features[name=search].enabled
+=== the same with more defaults, so that git is clean and wrong
+features:
+  - name: search
+    owner: web
+    level: 1
+    percent: 100
+    enabled: true
+  - name: login
+    enabled: true
+-> ours
+features:
+  - name: export
+    owner: web
+    level: 1
+    percent: 100
+    enabled: true
+  - name: login
+    enabled: true
+-> theirs
+features:
+  - name: search
+    owner: web
+    level: 1
+    percent: 100
+    enabled: false
+  - name: login
+    enabled: true
+-> git joins them
+features:
+  - name: export
+    owner: web
+    level: 1
+    percent: 100
+    enabled: false
+  - name: login
+    enabled: true
+-> stop: features[name=export] is not as the two sides wrote it
+=== a block gets a new name, the other side changes something inside
+web:
+  a: 1
+  b: 1
+  c: 1
+  d: 1
+  e: 1
+-> ours
+front:
+  a: 1
+  b: 1
+  c: 1
+  d: 1
+  e: 1
+-> theirs
+web:
+  a: 1
+  b: 1
+  c: 1
+  d: 2
+  e: 1
+-> git joins them
+front:
+  a: 1
+  b: 1
+  c: 1
+  d: 2
+  e: 1
+-> stop: front is not as the two sides wrote it
+=== a service is replaced by another one
+services:
+  redis:
+    restart: always
+    image: redis:7
+-> ours
+services:
+  worker:
+    restart: always
+    image: worker:1
+-> theirs
+services:
+  redis:
+    restart: "no"
+    image: redis:7
+-> like git: both sides changed line 3 of the base
+=== a block is replaced by another one, the other side adds a key to the old one
+hosts:
+  hatchling: 1
+
+deps:
+  foo: 1
+-> ours
+tasks:
+  after: develop
+
+deps:
+  foo: 1
+-> theirs
+hosts:
+  hatchling: 1
+  uv: 1
+
+deps:
+  foo: 1
+-> like git: hosts.uv would not be as either side wrote it
+=== everything in a block is replaced, the other side takes parts out
+with:
+  keep: 1
+  v1: a
+  v2: b
+  v3: c
+-> ours
+with:
+  keep: 1
+  v1: a
+-> theirs
+with:
+  keep: 1
+  v10: d
+  v11: e
+-> like git: both sides changed line 4 of the base
+=== a new entry has the old value of a changed one
+theme: dark
+z: 1
+-> ours
+theme: blue
+z: 1
+-> theirs
+theme: light
+spare: dark
+z: 1
+-> like git: both sides changed line 1 of the base
+=== a new name that the other side uses for something new
+port: 80
+b: 1
+c: 1
+d: 1
+-> ours
+http: 80
+b: 1
+c: 1
+d: 1
+-> theirs
+port: 80
+b: 1
+c: 1
+d: 1
+http: 8080
+-> git joins them
+http: 80
+b: 1
+c: 1
+d: 1
+http: 8080
+-> stop: the key http is there twice (lines 1 and 5)
+=== both add another plain value at the end of a list
+- a
+-> ours
+- a
+- b
+-> theirs
+- a
+- c
+-> like git: it is no block of entries
+=== both add the same value, and one of them one more
+- a
+-> ours
+- a
+- x
+-> theirs
+- a
+- x
+- y
+-> like git: it is no block of entries
+=== two plain values beside each other, one changed by each side
+- nginx:1.25
+- redis:6
+-> ours
+- nginx:1.27
+- redis:6
+-> theirs
+- nginx:1.25
+- redis:7
+-> like git: it is no block of entries
+=== both add another step with a name
+steps:
+  - name: build
+    run: make
+-> ours
+steps:
+  - name: build
+    run: make
+  - name: test
+    run: make test
+-> theirs
+steps:
+  - name: build
+    run: make
+  - name: push
+    run: make push
+-> like git: both sides changed steps
+=== one side moves an item, the other one changes a value in it
+- name: a
+  v: 1
+- name: b
+  v: 1
+-> ours
+- name: b
+  v: 1
+- name: a
+  v: 1
+-> theirs
+- name: a
+  v: 2
+- name: b
+  v: 1
+-> like git: one side has another order
+=== two items swap their names
+- name: a
+  v: 1
+- name: b
+  v: 2
+-> ours
+- name: b
+  v: 1
+- name: a
+  v: 2
+-> theirs
+- name: a
+  v: 3
+- name: b
+  v: 2
+-> like git: one side has another order
+=== a new item at the end, while the other side moves one there
+- name: checkout
+  uses: checkout
+- name: build
+  run: make
+-> ours
+- name: checkout
+  uses: checkout
+- name: build
+  run: make
+- name: test
+  run: make test
+-> theirs
+- name: build
+  run: make
+- name: checkout
+  uses: checkout
+-> like git: one side has another order
+=== one takes an item out, the other one moves it
+- a
+- b
+- c
+- d
+-> ours
+- b
+- c
+- d
+-> theirs
+- b
+- c
+- d
+- a
+-> git joins them
+- b
+- c
+- d
+- a
+-> stop: the file has other items than the two sides wrote
+=== both move the same item to another place
+- a
+- b
+- c
+- d
+- e
+-> ours
+- b
+- c
+- a
+- d
+- e
+-> theirs
+- b
+- c
+- d
+- e
+- a
+-> git joins them
+- b
+- c
+- a
+- d
+- e
+- a
+-> stop: the file has other items than the two sides wrote
+=== the same for a key of a map
+a: 1
+b: 1
+c: 1
+d: 1
+e: 1
+-> ours
+b: 1
+c: 1
+a: 1
+d: 1
+e: 1
+-> theirs
+b: 1
+c: 1
+d: 1
+e: 1
+a: 1
+-> git joins them
+b: 1
+c: 1
+a: 1
+d: 1
+e: 1
+a: 1
+-> stop: the key a is there twice (lines 3 and 6)
+=== one takes a key out, the other one moves it
+a: 1
+b: 1
+c: 1
+-> ours
+b: 1
+c: 1
+-> theirs
+b: 1
+c: 1
+a: 1
+-> git joins them
+b: 1
+c: 1
+a: 1
+-> stop: a is there again
+=== both add an item with the same name at another place
+- name: x
+  v: 1
+- name: y
+  v: 1
+-> ours
+- name: n
+  v: 1
+- name: x
+  v: 1
+- name: y
+  v: 1
+-> theirs
+- name: x
+  v: 1
+- name: y
+  v: 1
+- name: n
+  v: 2
+-> git joins them
+- name: n
+  v: 1
+- name: x
+  v: 1
+- name: y
+  v: 1
+- name: n
+  v: 2
+-> stop: the file has two items with the same name
+=== an item without a name, changed by both
+- uses: checkout@v3
+  with:
+    depth: 0
+- run: make
+-> ours
+- uses: checkout@v4
+  with:
+    depth: 0
+- run: make
+-> theirs
+- uses: checkout@v3
+  with:
+    depth: 1
+- run: make
+-> git joins them
+- uses: checkout@v4
+  with:
+    depth: 1
+- run: make
+-> fine
+=== an item without a name, neighbours changed by both
+- uses: checkout
+  depth: 0
+  lfs: no
+- run: make
+-> ours
+- uses: checkout
+  depth: 1
+  lfs: no
+- run: make
+-> theirs
+- uses: checkout
+  depth: 0
+  lfs: yes
+- run: make
+-> like git: it is no block of entries
+=== two items that differ only in the second key
+ports:
+  - containerPort: 53
+    protocol: UDP
+  - containerPort: 53
+    protocol: TCP
+-> ours
+ports:
+  - containerPort: 53
+    protocol: UDP
+    name: dns
+  - containerPort: 53
+    protocol: TCP
+-> theirs
+ports:
+  - containerPort: 53
+    protocol: UDP
+  - containerPort: 53
+    protocol: TCP
+    name: dns-tcp
+-> git joins them
+ports:
+  - containerPort: 53
+    protocol: UDP
+    name: dns
+  - containerPort: 53
+    protocol: TCP
+    name: dns-tcp
+-> fine
+=== two items with the same name, one changed by each side
+- name: a
+  v: 1
+- name: a
+  v: 1
+-> ours
+- name: a
+  v: 2
+- name: a
+  v: 1
+-> theirs
+- name: a
+  v: 1
+- name: a
+  v: 3
+-> git joins them
+- name: a
+  v: 2
+- name: a
+  v: 3
+-> fine
+=== equal items, and both sides take some out
+- a
+- a
+- b
+-> ours
+- a
+- b
+-> theirs
+- a
+- c
+- b
+-> like git: it is no block of entries
+=== a list that repeats itself moves by one round
+- on
+- off
+- on
+- off
+- on
+- off
+-> ours
+- on
+- off
+- on
+- off
+- on
+- off
+- on
+- off
+-> theirs
+- on
+- off
+- on
+- off
+- on
+- end
+-> like git: it is no block of entries
+=== the same variable twice in a list of words
+env:
+  - A=1
+  - B=1
+  - C=1
+  - D=1
+-> ours
+env:
+  - DEBUG=1
+  - A=1
+  - B=1
+  - C=1
+  - D=1
+-> theirs
+env:
+  - A=1
+  - B=1
+  - C=1
+  - D=1
+  - DEBUG=0
+-> git joins them
+env:
+  - DEBUG=1
+  - A=1
+  - B=1
+  - C=1
+  - D=1
+  - DEBUG=0
+-> fine
+=== equal lines lead git into the wrong block
+c:
+  restart: 1
+  image: 1
+a:
+  restart: 1
+  image: 1
+-> ours
+c:
+  image: 1
+-> theirs
+c:
+  restart: 1
+  image: 1
+a:
+  restart: 1
+  image: 1
+  extra: 1
+-> git joins them
+c:
+  image: 1
+  extra: 1
+-> stop: one side took a out, the other one changed it
+=== both add the same key with other values at different places
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 1
+n: 1
+b: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+n: 2
+-> git joins them
+a: 1
+n: 1
+b: 1
+c: 1
+d: 1
+n: 2
+-> stop: the key n is there twice (lines 2 and 6)
+=== both add the same entry at different places
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 1
+n: 1
+b: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+n: 1
+-> git joins them
+a: 1
+n: 1
+b: 1
+c: 1
+d: 1
+n: 1
+-> stop: the key n is there twice (lines 2 and 6)
+=== both add the same block at different places
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+db:
+  image: db:1
+a: 1
+b: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+db:
+  port: 5432
+-> git joins them
+db:
+  image: db:1
+a: 1
+b: 1
+c: 1
+d: 1
+db:
+  port: 5432
+-> stop: the key db is there twice (lines 1 and 7)
+=== both add the same key in other words
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 1
+n: 1
+b: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+"n": 2
+-> git joins them
+a: 1
+n: 1
+b: 1
+c: 1
+d: 1
+"n": 2
+-> stop: the key n is there twice (lines 2 and 6)
+=== one side divides a map, the other one adds to its end
+web:
+  image: web:1
+  user: root
+  port: 80
+  size: 1
+-> ours
+web:
+  image: web:1
+db:
+  user: root
+  port: 80
+  size: 1
+-> theirs
+web:
+  image: web:1
+  user: root
+  port: 80
+  size: 1
+  mode: x
+-> git joins them
+web:
+  image: web:1
+db:
+  user: root
+  port: 80
+  size: 1
+  mode: x
+-> stop: db is not as the two sides wrote it
+=== one side divides a document, the other one adds to its end
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 1
+b: 1
+---
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+e: 1
+-> git joins them
+a: 1
+b: 1
+---
+c: 1
+d: 1
+e: 1
+-> stop: the file has other items than the two sides wrote
+=== two removals leave a key without anything
+web:
+  a: 1
+  # text
+  b: 1
+z: 1
+-> ours
+web:
+  # text
+  b: 1
+z: 1
+-> theirs
+web:
+  a: 1
+  # text
+z: 1
+-> git joins them
+web:
+  # text
+z: 1
+-> stop: both sides changed web
+=== one side sorts a map, the other one adds a key
+c: 1
+a: 1
+b: 1
+-> ours
+a: 1
+b: 1
+c: 1
+-> theirs
+c: 1
+a: 1
+n: 1
+b: 1
+-> git joins them
+a: 1
+n: 1
+b: 1
+c: 1
+-> fine
+=== one key moves away, a new one comes between two others
+c: 1
+a: 1
+b: 1
+-> ours
+b: 1
+c: 1
+a: 1
+-> theirs
+c: 1
+n: 1
+a: 1
+b: 1
+-> git joins them
+b: 1
+c: 1
+n: 1
+a: 1
+-> fine
+=== sorted in one part, a new entry in the other part
+# one
+a: 1
+
+# two
+d: 1
+c: 1
+-> ours
+# one
+a: 1
+
+# two
+c: 1
+d: 1
+-> theirs
+# one
+a: 1
+n: 1
+
+# two
+d: 1
+c: 1
+-> git joins them
+# one
+a: 1
+n: 1
+
+# two
+c: 1
+d: 1
+-> fine
+=== the licence at the top, a new entry and a moved one
+# Copyright
+
+a: 1
+b: 1
+-> ours
+# Copyright
+
+a: 1
+n: 1
+b: 1
+-> theirs
+# Copyright
+
+b: 1
+a: 1
+-> like git: one side has another order
+=== a copy becomes an alias, the original changes beside it
+a: &x 1
+b: 1
+-> ours
+a: &x 2
+b: 1
+-> theirs
+a: &x 1
+b: *x
+-> like git: b would not be as either side wrote it
+=== the same far apart, so that git is clean
+prod: &d
+  cpu: 1
+z: 1
+test:
+  cpu: 1
+-> ours
+prod: &d
+  cpu: 8
+z: 1
+test:
+  cpu: 1
+-> theirs
+prod: &d
+  cpu: 1
+z: 1
+test: *d
+-> git joins them
+prod: &d
+  cpu: 8
+z: 1
+test: *d
+-> stop: test.cpu is not as the two sides wrote it
+=== a new alias right behind a value that changes
+a: &x 1
+-> ours
+a: &x 2
+-> theirs
+a: &x 1
+b: *x
+-> like git: b would not be as either side wrote it
+=== both add entries with an anchor of the same name
+a: 1
+-> ours
+a: 1
+b: &n 2
+c: *n
+-> theirs
+a: 1
+d: &n 3
+e: *n
+-> like git: the anchor n is there twice (lines 2 and 4)
+=== a key that was only repeated goes, the original changes
+base: &b
+  k: 1
+web:
+  <<: *b
+  k: 1
+-> ours
+base: &b
+  k: 2
+web:
+  <<: *b
+  k: 1
+-> theirs
+base: &b
+  k: 1
+web:
+  <<: *b
+-> git joins them
+base: &b
+  k: 2
+web:
+  <<: *b
+-> stop: web.k is not as the two sides wrote it
+=== a value disappears behind an alias
+d: &d
+  m: 2
+  k: 3
+u:
+  m: 2
+  k: 3
+-> ours
+d: &d
+  m: 2
+  k: 3
+u: *d
+-> theirs
+d: &d
+  k: 3
+u:
+  m: 2
+  k: 3
+-> git joins them
+d: &d
+  k: 3
+u: *d
+-> stop: u.m is lost
+=== a value comes in through a merge key
+base: &b
+  k: 1
+web:
+  k: 1
+  z: 1
+-> ours
+base: &b
+  k: 1
+  secret: 5
+web:
+  k: 1
+  z: 1
+-> theirs
+base: &b
+  k: 1
+web:
+  <<: *b
+  z: 1
+-> git joins them
+base: &b
+  k: 1
+  secret: 5
+web:
+  <<: *b
+  z: 1
+-> stop: web.secret is there again
+=== another order of two merge keys
+a: &a
+  k: 1
+b: &b
+  k: 1
+web:
+  <<: [*a, *b]
+-> ours
+a: &a
+  k: 1
+b: &b
+  k: 2
+web:
+  <<: [*a, *b]
+-> theirs
+a: &a
+  k: 1
+b: &b
+  k: 1
+web:
+  <<: [*b, *a]
+-> git joins them
+a: &a
+  k: 1
+b: &b
+  k: 2
+web:
+  <<: [*b, *a]
+-> stop: web.k is not as the two sides wrote it
+=== both add an anchor with the same name
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+-> ours
+a: &n 1
+b: 2
+c: 3
+d: 4
+x: *n
+e: 5
+f: 6
+-> theirs
+a: 1
+b: 2
+c: &n 3
+d: 4
+e: 5
+f: 6
+y: *n
+-> git joins them
+a: &n 1
+b: 2
+c: &n 3
+d: 4
+x: *n
+e: 5
+f: 6
+y: *n
+-> stop: the anchor n is there twice (lines 1 and 3)
+=== an anchor goes, the other side adds an alias to it
+a: &x 1
+b: 1
+c: 1
+-> ours
+a: 1
+b: 1
+c: 1
+-> theirs
+a: &x 1
+b: 1
+c: 1
+d: *x
+-> git joins them
+a: 1
+b: 1
+c: 1
+d: *x
+-> stop: git joined it into a file that cannot be used: line 4 cannot be read
+=== a second anchor with the same name in front of a new alias
+a: &x 1
+b: 2
+c: 1
+-> ours
+a: &x 1
+b: &x 2
+c: 1
+-> theirs
+a: &x 1
+b: 2
+c: 1
+d: *x
+-> git joins them
+a: &x 1
+b: &x 2
+c: 1
+d: *x
+-> stop: d is not as the two sides wrote it
+=== a new alias to a value that the other side changes
+a: &x 1
+b: 1
+c: 1
+-> ours
+a: &x 2
+b: 1
+c: 1
+-> theirs
+a: &x 1
+b: 1
+c: 1
+d: *x
+-> git joins them
+a: &x 2
+b: 1
+c: 1
+d: *x
+-> stop: d is not as the two sides wrote it
+=== both add a merge key to the same map
+b1: &b1
+  k: 1
+b2: &b2
+  k: 2
+web:
+  p: 1
+-> ours
+b1: &b1
+  k: 1
+b2: &b2
+  k: 2
+web:
+  <<: *b1
+  p: 1
+-> theirs
+b1: &b1
+  k: 1
+b2: &b2
+  k: 2
+web:
+  p: 1
+  <<: *b2
+-> git joins them
+b1: &b1
+  k: 1
+b2: &b2
+  k: 2
+web:
+  <<: *b1
+  p: 1
+  <<: *b2
+-> stop: the key << is there twice (lines 6 and 8)
+=== lines that look like keys inside a block of text
+script: |
+  a: 1
+  b: 1
+z: 1
+-> ours
+script: |
+  a: 2
+  b: 1
+z: 1
+-> theirs
+script: |
+  a: 1
+  b: 2
+z: 1
+-> like git: both sides changed line 1 of the base
+=== a script, changed far apart
+run: |
+  one
+  two
+  three
+z: 1
+-> ours
+run: |
+  ONE
+  two
+  three
+z: 1
+-> theirs
+run: |
+  one
+  two
+  THREE
+z: 1
+-> git joins them
+run: |
+  ONE
+  two
+  THREE
+z: 1
+-> fine
+=== a long value without a sign for a text
+text: one
+  two
+  three
+z: 1
+-> ours
+text: ONE
+  two
+  three
+z: 1
+-> theirs
+text: one
+  two
+  THREE
+z: 1
+-> git joins them
+text: ONE
+  two
+  THREE
+z: 1
+-> fine
+=== both add the same line to a text with empty lines
+other: 1
+data: |-
+  a
+
+  b
+
+  c
+-> ours
+other: 1
+data: |-
+  a
+
+  b
+
+  new
+
+  c
+-> theirs
+other: 2
+data: |-
+  a
+
+  b
+
+  new
+
+  c
+-> git joins them
+other: 2
+data: |-
+  a
+
+  b
+
+  new
+
+  c
+-> fine
+=== an empty line at the end of a text that keeps it
+t: |+
+  x
+a: 1
+-> ours
+t: |+
+  x
+
+a: 1
+-> theirs
+t: |+
+  x
+a: 2
+-> merged
+t: |+
+  x
+
+a: 2
+=== the same new comment with an empty line at another place
+a: 1
+
+b: 1
+-> ours
+a: 1
+
+# one
+# two
+b: 1
+-> theirs
+a: 1
+# one
+# two
+
+b: 1
+-> git joins them
+a: 1
+# one
+# two
+
+# one
+# two
+b: 1
+-> stop: the comment above b is there twice
+=== one side changes the indentation, the other one a value
+l:
+  - k: "b"
+-> ours
+l:
+- k: "b"
+-> theirs
+l:
+  - k: "c"
+-> like git: both sides changed line 1 of the base
+=== one side sorts the keys, the other one changes a value
+c: 1
+a: 1
+b: 1
+-> ours
+a: 1
+b: 1
+c: 1
+-> theirs
+c: 2
+a: 1
+b: 1
+-> like git: one side has another order
+=== both sort the keys, and one changes a value
+c: 1
+a: 1
+b: 1
+-> ours
+a: 1
+b: 1
+c: 1
+-> theirs
+a: 1
+b: 2
+c: 1
+-> like git: one side has another order
+=== one side changes all line ends, the other one a value
+a: 1<U+000D>
+b: 1<U+000D>
+c: 1<U+000D>
+-> ours
+a: 1
+b: 1
+c: 1
+-> theirs
+a: 1<U+000D>
+b: 2<U+000D>
+c: 1<U+000D>
+-> like git: the byte order mark, the line breaks or the end of the last line differ
+=== two kinds of line ends in one file
+a: 1<U+000D>
+b: 1
+c: 1<U+000D>
+-> ours
+a: 2<U+000D>
+b: 1
+c: 1<U+000D>
+-> theirs
+a: 1<U+000D>
+b: 2
+c: 1<U+000D>
+-> like git: it has two kinds of line breaks
+=== the last line break goes, the other side adds an entry
+a: 1
+-> ours
+a: 1<NO LINE BREAK>
+-> theirs
+a: 1
+b: 1
+-> like git: the byte order mark, the line breaks or the end of the last line differ
+=== a template of Helm
+metadata:
+  {{- if .Values.on }}
+  name: a
+  size: 1
+  {{- end }}
+-> ours
+metadata:
+  {{- if .Values.on }}
+  name: b
+  size: 1
+  {{- end }}
+-> theirs
+metadata:
+  {{- if .Values.on }}
+  name: a
+  size: 2
+  {{- end }}
+-> like git: it is a template
+=== a template of Jinja that hides entries
+{% if a %}
+port: 80
+{% else %}
+port: 81
+{% endif %}
+-> ours
+{% if a %}
+port: 82
+{% else %}
+port: 81
+{% endif %}
+-> theirs
+{% if a %}
+port: 80
+{% else %}
+port: 83
+{% endif %}
+-> git joins them
+{% if a %}
+port: 82
+{% else %}
+port: 83
+{% endif %}
+-> nobody can say: it is a template
+=== a file that is no valid YAML
+a: 1
+b: 1
+-> ours
+a: 2
+b: 1
+-> theirs
+a: 1
+b: 2
+<TAB>c: 1
+-> like git: a tab is used for the indentation
+=== a key that is there twice already
+a: 1
+a: 2
+b: 1
+-> ours
+a: 3
+a: 2
+b: 1
+-> theirs
+a: 1
+a: 4
+b: 1
+-> like git: it is no block of entries
+=== marks of a conflict in the base
+<<<<<<< Temporary merge branch 1
+a: 2
+=======
+a: 3
+>>>>>>> Temporary merge branch 2
+b: 1
+-> ours
+a: 4
+b: 1
+-> theirs
+a: 5
+b: 1
+-> like git: this line is a mark of a merge conflict in git
+=== no base, both sides made the file
+-> ours
+a: 1
+b: 1
+-> theirs
+a: 1
+c: 1
+-> like git: it has no data
+=== one side empties the file, the other one changes it
+a: 1
+b: 1
+-> ours
+-> theirs
+a: 2
+b: 1
+-> like git: one side has more or fewer documents
+=== binary data with the name of a YAML file
+k<U+0000>base
+-> ours
+k<U+0000>a
+-> theirs
+k<U+0000>b
+-> like git: the character U+0000 is not allowed in YAML
+=== a document goes, the other side changes something in it
+a: 1
+---
+b: 1
+-> ours
+a: 1
+-> theirs
+a: 1
+---
+b: 2
+-> like git: one side has more or fewer documents
+=== both add another document at the end
+a: 1
+-> ours
+a: 1
+---
+b: 1
+-> theirs
+a: 1
+---
+c: 1
+-> like git: it has several documents without a kind and a name of their own
+=== the meaning of a tag changes above it
+%TAG !e! tag:one,2000:
+---
+a: 1
+b: 1
+c: 1
+-> ours
+%TAG !e! tag:two,2000:
+---
+a: 1
+b: 1
+c: 1
+-> theirs
+%TAG !e! tag:one,2000:
+---
+a: 1
+b: 1
+c: 1
+d: !e!x 1
+-> git joins them
+%TAG !e! tag:two,2000:
+---
+a: 1
+b: 1
+c: 1
+d: !e!x 1
+-> stop: d is not as the two sides wrote it
+=== both change the line of a tag in an empty document
+%TAG !e! tag:one,2000:
+---
+-> ours
+%TAG !e! tag:two,2000:
+---
+-> theirs
+%TAG !e! tag:three,2000:
+---
+-> like git: it is no block of entries
+=== a note below the last entry, and a new key at the same place
+web:
+  image: a
+db: 1
+-> ours
+web:
+  image: a
+  # keep this version
+db: 1
+-> theirs
+web:
+  image: a
+  port: 80
+db: 1
+-> like git: something new would be above the comment of db
+=== a heading loses its entry, a new entry comes below it
+x: 1
+# limits
+cpu: 1
+mem: 1
+-> ours
+x: 1
+# limits
+mem: 1
+-> theirs
+x: 1
+# limits
+cpu: 1
+gpu: 1
+mem: 1
+-> like git: mem would not be as either side wrote it
+=== the last item with a name changes, and a new item comes behind it
+env:
+  - name: A
+    value: 1
+-> ours
+env:
+  - name: A
+    value: 2
+-> theirs
+env:
+  - name: A
+    value: 1
+  - name: B
+    value: 1
+-> merged
+env:
+  - name: A
+    value: 2
+  - name: B
+    value: 1
+=== the same number as a key in two ways
+codes:
+  1: a
+-> ours
+codes:
+  1: a
+  16: b
+-> theirs
+codes:
+  1: a
+  0x10: c
+-> like git: the key 0x10 is there twice (lines 3 and 4)
+=== a merge key and a new key that it already has
+d: &d
+  timeout: 30
+web:
+  image: a
+-> ours
+d: &d
+  timeout: 30
+web:
+  image: a
+  <<: *d
+-> theirs
+d: &d
+  timeout: 30
+web:
+  image: a
+  timeout: 5
+-> like git: both sides changed web.timeout
+=== both take an entry out, one leaves its comment
+x: 1
+# why a
+a: 1
+b: 1
+-> ours
+x: 1
+# why a
+b: 1
+-> theirs
+x: 1
+b: 1
+-> like git: both sides changed line 3 of the base
+=== an entry moves into a new block, its neighbour changes
+image: a
+port: 1
+end: 1
+-> ours
+box:
+  image: a
+port: 1
+end: 1
+-> theirs
+image: a
+port: 2
+end: 1
+-> merged
+box:
+  image: a
+port: 2
+end: 1
+=== both take an entry out, one of them put it into another block
+web:
+  secret: abcdefgh
+  port: 1
+db:
+  port: 1
+-> ours
+web:
+  port: 1
+db:
+  secret: abcdefgh
+  port: 1
+-> theirs
+web:
+  port: 2
+db:
+  port: 1
+-> like git: one side moved web.secret to db.secret
+=== two new items whose names are one name for a program
+ports:
+  - name: 1
+    p: 1
+  - name: 2
+    p: 1
+-> ours
+ports:
+  - name: 1
+    p: 2
+  - name: 2
+    p: 1
+-> theirs
+ports:
+  - name: 1
+    p: 1
+  - name: 2
+    p: 3
+-> git joins them
+ports:
+  - name: 1
+    p: 2
+  - name: 2
+    p: 3
+-> fine
+=== an anchor comes to a block, the other side changes something inside
+a:
+  x: 1
+  y: 1
+-> ours
+a: &a
+  x: 1
+  y: 1
+b: *a
+-> theirs
+a:
+  x: 2
+  y: 1
+-> like git: b.x would not be as either side wrote it
+=== an example in a comment becomes real, the next key changes
+args:
+  # - a
+other: 1
+-> ours
+args:
+  - a
+other: 1
+-> theirs
+args:
+  # - a
+other: 2
+-> like git: a comment beside other can belong to a changed entry
+=== the same new version, other words beside it
+name: x
+version: 1.0.0
+app: 1
+-> ours
+name: x
+version: 1.0.1
+app: 2
+-> theirs
+name: x
+version: 1.0.1
+app: 1
+-> merged
+name: x
+version: 1.0.1
+app: 2
+=== a text that keeps its empty lines, and a new key behind it
+a: |+
+  x
+
+b: 1
+-> ours
+a: |+
+  x
+
+
+b: 1
+-> theirs
+a: |+
+  x
+
+c: 1
+b: 1
+-> merged
+a: |+
+  x
+
+
+c: 1
+b: 1
+=== a list becomes a map, a new key behind it
+on:
+- push
+jobs: 1
+-> ours
+on:
+  push:
+    branches: [main]
+jobs: 1
+-> theirs
+on:
+- push
+permissions: {}
+jobs: 1
+-> merged
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs: 1
+=== two documents with the same keys, one change in each
+a: 1
+---
+a: 1
+-> ours
+a: 2
+---
+a: 1
+-> theirs
+a: 1
+---
+a: 3
+-> git joins them
+a: 2
+---
+a: 3
+-> fine
+=== a new entry inside a part that the other side takes out
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 1
+b: 1
+n: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+d: 1
+-> like git: both sides changed line 3 of the base
+=== a comment on its own line between two changed entries
+a: 1
+b: 1
+-> ours
+a: 2
+# b follows a
+b: 1
+-> theirs
+a: 1
+b: 2
+-> like git: both sides changed b
+=== the same anchor in two documents
+a: &x 1
+b: *x
+c: 1
+---
+a: &x 5
+b: *x
+-> ours
+a: &x 2
+b: *x
+c: 1
+---
+a: &x 5
+b: *x
+-> theirs
+a: &x 1
+b: *x
+c: 2
+---
+a: &x 5
+b: *x
+-> git joins them
+a: &x 2
+b: *x
+c: 2
+---
+a: &x 5
+b: *x
+-> fine
+=== both add a user with the same id at different places
+users:
+  - id: a
+    r: 1
+  - id: b
+    r: 1
+  - id: c
+    r: 1
+  - id: d
+    r: 1
+-> ours
+users:
+  - id: a
+    r: 1
+  - id: n
+    r: 5
+  - id: b
+    r: 1
+  - id: c
+    r: 1
+  - id: d
+    r: 1
+-> theirs
+users:
+  - id: a
+    r: 1
+  - id: b
+    r: 1
+  - id: c
+    r: 1
+  - id: n
+    r: 6
+  - id: d
+    r: 1
+-> git joins them
+users:
+  - id: a
+    r: 1
+  - id: n
+    r: 5
+  - id: b
+    r: 1
+  - id: c
+    r: 1
+  - id: n
+    r: 6
+  - id: d
+    r: 1
+-> stop: users has two items with the same id
+=== git is right: two blocks of the same file, far apart
+a:
+  x: 1
+b:
+  y: 1
+c:
+  z: 1
+d:
+  w: 1
+-> ours
+a:
+  x: 2
+b:
+  y: 1
+c:
+  z: 1
+d:
+  w: 1
+-> theirs
+a:
+  x: 1
+b:
+  y: 1
+c:
+  z: 1
+d:
+  w: 2
+-> git joins them
+a:
+  x: 2
+b:
+  y: 1
+c:
+  z: 1
+d:
+  w: 2
+-> fine
+=== an item without the word name first
+s:
+  - image: a
+    name: web
+    port: 1
+-> ours
+s:
+  - image: b
+    name: web
+    port: 1
+-> theirs
+s:
+  - image: a
+    name: web
+    port: 2
+-> git joins them
+s:
+  - image: b
+    name: web
+    port: 2
+-> fine
+=== a new first key in an item, the old first key changes
+s:
+  - name: web
+    port: 1
+-> ours
+s:
+  - image: b
+    name: web
+    port: 1
+-> theirs
+s:
+  - name: web
+    port: 2
+-> merged
+s:
+  - image: b
+    name: web
+    port: 2
+=== an end mark behind the last entry
+a: 1
+b: 1
+...
+-> ours
+a: 2
+b: 1
+...
+-> theirs
+a: 1
+b: 2
+...
+-> merged
+a: 2
+b: 2
+...
+=== two items without names, a value changed in each
+r:
+- p: a
+  v: 1
+- p: b
+  v: 1
+-> ours
+r:
+- p: a
+  v: 2
+- p: b
+  v: 1
+-> theirs
+r:
+- p: a
+  v: 1
+- p: b
+  v: 2
+-> git joins them
+r:
+- p: a
+  v: 2
+- p: b
+  v: 2
+-> fine
+=== a value goes to a new key, the other side adds this key elsewhere in the block
+a:
+  x: 1
+  y: 1
+  z: 1
+-> ours
+a:
+  n: 1
+  y: 1
+  z: 1
+-> theirs
+a:
+  x: 1
+  y: 1
+  n: 2
+  z: 1
+-> git joins them
+a:
+  n: 1
+  y: 1
+  n: 2
+  z: 1
+-> stop: the key n is there twice (lines 2 and 4)
+=== a key without a value becomes a map, a brother comes
+a:
+b: 1
+-> ours
+a:
+  x: 1
+b: 1
+-> theirs
+a:
+n: 1
+b: 1
+-> merged
+a:
+  x: 1
+n: 1
+b: 1
+=== a value on its own line
+a:
+  one
+b: 1
+-> ours
+a:
+  two
+b: 1
+-> theirs
+a:
+  one
+b: 2
+-> merged
+a:
+  two
+b: 2
+=== a comment inside a block text at the end
+a: |
+  x
+  # y
+b: 1
+-> ours
+a: |
+  x
+  # z
+b: 1
+-> theirs
+a: |
+  x
+  # y
+b: 2
+-> merged
+a: |
+  x
+  # z
+b: 2
+=== a comment left of a block text
+w:
+  a: |
+    x
+# note
+b: 1
+-> ours
+w:
+  a: |
+    y
+# note
+b: 1
+-> theirs
+w:
+  a: |
+    x
+# note
+b: 2
+-> git joins them
+w:
+  a: |
+    y
+# note
+b: 2
+-> fine
+=== a comment behind a block text goes, the text grows
+w:
+  a: |
+    x
+  # note
+b: 1
+-> ours
+w:
+  a: |
+    x
+b: 1
+-> theirs
+w:
+  a: |
+    x
+    y
+  # note
+b: 1
+-> like git: a comment beside b can belong to a changed entry
+=== wide dashes and an inner list with the same name
+l:
+-   name: a
+    v: 1
+    l:
+    -   name: a
+        v: 1
+-> ours
+l:
+-   name: a
+    v: 2
+    l:
+    -   name: a
+        v: 1
+-> theirs
+l:
+-   name: a
+    v: 1
+    l:
+    -   name: a
+        v: 2
+-> git joins them
+l:
+-   name: a
+    v: 2
+    l:
+    -   name: a
+        v: 2
+-> fine
+=== lists in lists
+a:
+- - 1
+  - 2
+- - 3
+-> ours
+a:
+- - 9
+  - 2
+- - 3
+-> theirs
+a:
+- - 1
+  - 8
+- - 3
+-> like git: both sides changed line 1 of the base
+=== the key gets quotes on one side
+a: 1
+b: 1
+-> ours
+"a": 1
+b: 1
+-> theirs
+a: 1
+b: 2
+-> merged
+"a": 1
+b: 2
+=== a tag on the key line, a child changes
+a: !x
+  p: 1
+  q: 1
+-> ours
+a: !y
+  p: 1
+  q: 1
+-> theirs
+a: !x
+  p: 2
+  q: 1
+-> like git: both sides changed a
+=== an anchor on its own line below the key
+a:
+  &x
+  p: 1
+b: *x
+-> ours
+a:
+  &x
+  p: 2
+b: *x
+-> theirs
+a:
+  &x
+  p: 1
+b: *x
+c: 1
+-> git joins them
+a:
+  &x
+  p: 2
+b: *x
+c: 1
+-> fine
+=== a document with a name gets a second one behind it
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+-> ours
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+-> theirs
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> merged
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+=== a document in front, equal words
+kind: X
+r: 1
+-> ours
+kind: Y
+r: 1
+---
+kind: X
+r: 1
+-> theirs
+kind: X
+r: 2
+-> git joins them
+kind: Y
+r: 1
+---
+kind: X
+r: 2
+-> fine
+=== two documents change places, one changes
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> ours
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+-> theirs
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> like git: S a: image would not be as either side wrote it
+=== ours takes the first document away, theirs changes the second at the border
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> ours
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> theirs
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+# new
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 2
+-> like git: one side has more or fewer documents
+=== a header comment of the file changes, the first key too
+# v1
+a: 1
+b: 1
+-> ours
+# v2
+a: 1
+b: 1
+-> theirs
+# v1
+a: 2
+b: 1
+-> like git: both sides changed a
+=== the last comment of the file
+a: 1
+# end
+-> ours
+a: 2
+# end
+-> theirs
+a: 1
+# the end
+-> like git: a comment beside the end of the file can belong to a changed entry
+=== merge keys, one more anchor
+x: &x {p: 1}
+y: &y {p: 2}
+m:
+  <<: *x
+  q: 1
+-> ours
+x: &x {p: 1}
+y: &y {p: 2}
+m:
+  <<: *y
+  q: 1
+-> theirs
+x: &x {p: 1}
+y: &y {p: 2}
+m:
+  <<: *x
+  q: 2
+-> merged
+x: &x {p: 1}
+y: &y {p: 2}
+m:
+  <<: *y
+  q: 2
+=== a merge key goes and what it gave is overwritten
+x: &x
+  p: 1
+m:
+  <<: *x
+  q: 1
+-> ours
+x: &x
+  p: 1
+m:
+  q: 1
+-> theirs
+x: &x
+  p: 5
+m:
+  <<: *x
+  q: 1
+-> git joins them
+x: &x
+  p: 5
+m:
+  q: 1
+-> stop: one side took m.p out, the other one changed it
+=== both add the same item with a name and other values
+l:
+- name: a
+-> ours
+l:
+- name: a
+- name: b
+  v: 1
+-> theirs
+l:
+- name: a
+- name: b
+  v: 2
+-> like git: l would not be as either side wrote it
+=== blanks behind a value
+a: 1
+b: 1
+-> ours
+a: 1<U+0020><U+0020>
+b: 1
+-> theirs
+a: 1
+b: 2
+-> merged
+a: 1<U+0020><U+0020>
+b: 2
+=== the same key order, a new one in the middle of both
+a: 1
+b: 1
+-> ours
+a: 1
+m: 1
+b: 1
+-> theirs
+a: 1
+n: 1
+b: 1
+-> merged
+a: 1
+m: 1
+n: 1
+b: 1
+-> merged the other way round
+a: 1
+n: 1
+m: 1
+b: 1
+=== named documents, one changed by each
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> ours
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> theirs
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 2
+-> git joins them
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 2
+-> fine
+=== named documents, same one changed by both at other keys
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+x: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> ours
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+x: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> theirs
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+x: 2
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> merged
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 2
+x: 2
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+=== named documents, one gone, the other changed
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> ours
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 1
+-> theirs
+apiVersion: v1
+kind: S
+metadata:
+  name: a
+image: 1
+---
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 2
+-> git joins them
+apiVersion: v1
+kind: S
+metadata:
+  name: b
+image: 2
+-> fine
+=== documents shift: ours takes the first out and adds one, theirs changes the second
+k: 1
+x: 1
+---
+k: 2
+x: 1
+-> ours
+k: 2
+x: 1
+---
+k: 3
+x: 1
+-> theirs
+k: 1
+x: 1
+---
+k: 2
+x: 1
+y: 1
+-> git joins them
+k: 2
+x: 1
+---
+k: 3
+x: 1
+y: 1
+-> stop: the file has other items than the two sides wrote
+=== documents without names, each side another one
+k: 1
+---
+k: 2
+-> ours
+k: 5
+---
+k: 2
+-> theirs
+k: 1
+---
+k: 6
+-> git joins them
+k: 5
+---
+k: 6
+-> fine
+=== a new item in front of the first key
+- name: a
+  v: 1
+- name: b
+-> ours
+- id: 1
+  name: a
+  v: 1
+- name: b
+-> theirs
+- name: a
+  v: 2
+- name: b
+-> merged
+- id: 1
+  name: a
+  v: 2
+- name: b
+=== the first key of an item goes
+- id: 1
+  name: a
+  v: 1
+- name: b
+-> ours
+- name: a
+  v: 1
+- name: b
+-> theirs
+- id: 1
+  name: a
+  v: 2
+- name: b
+-> merged
+- name: a
+  v: 2
+- name: b
+=== ours wraps, theirs adds at the end
+a: 1
+b: 1
+-> ours
+n:
+  a: 1
+  b: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+-> like git: one side moved a to n.a
+=== ours wraps two of four, theirs adds behind the last
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+n:
+  a: 1
+  b: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+e: 1
+-> git joins them
+n:
+  a: 1
+  b: 1
+c: 1
+d: 1
+e: 1
+-> fine
+=== ours gives an anchor, theirs changes inside
+a:
+  p: 1
+  q: 1
+b: 1
+-> ours
+a: &x
+  p: 1
+  q: 1
+b: *x
+-> theirs
+a:
+  p: 2
+  q: 1
+b: 1
+-> like git: b.p would not be as either side wrote it
+=== a merge key map, each side one key of the anchor
+a: &x
+  p: 1
+  q: 1
+b:
+  <<: *x
+-> ours
+a: &x
+  p: 2
+  q: 1
+b:
+  <<: *x
+-> theirs
+a: &x
+  p: 1
+  q: 2
+b:
+  <<: *x
+-> merged
+a: &x
+  p: 2
+  q: 2
+b:
+  <<: *x
+=== block text at the end, a new key behind it
+r: |
+  one
+-> ours
+r: |
+  two
+-> theirs
+r: |
+  one
+n: 1
+-> merged
+r: |
+  two
+n: 1
+=== block text with a comment line in it
+r: |
+  # one
+  x
+b: 1
+-> ours
+r: |
+  # two
+  x
+b: 1
+-> theirs
+r: |
+  # one
+  x
+b: 2
+-> git joins them
+r: |
+  # two
+  x
+b: 2
+-> fine
+=== both add a section with an empty line
+a: 1
+-> ours
+a: 1
+
+m: 1
+-> theirs
+a: 1
+
+n: 1
+-> merged
+a: 1
+
+m: 1
+
+n: 1
+-> merged the other way round
+a: 1
+
+n: 1
+
+m: 1
+=== a comment at the end of the file, both add
+a: 1
+
+# end
+-> ours
+a: 1
+m: 1
+
+# end
+-> theirs
+a: 1
+n: 1
+
+# end
+-> merged
+a: 1
+m: 1
+n: 1
+
+# end
+-> merged the other way round
+a: 1
+n: 1
+m: 1
+
+# end
+=== a commented key deeper, both sides beside it
+w:
+  a: 1
+  # b: 2
+z: 1
+-> ours
+w:
+  a: 1
+  # b: 2
+  c: 3
+z: 1
+-> theirs
+w:
+  a: 2
+  # b: 2
+z: 1
+-> git joins them
+w:
+  a: 2
+  # b: 2
+  c: 3
+z: 1
+-> fine
+=== theirs takes the comment out, ours adds below it
+w:
+  a: 1
+  # b: 2
+z: 1
+-> ours
+w:
+  a: 1
+  # b: 2
+  c: 3
+z: 1
+-> theirs
+w:
+  a: 1
+z: 1
+-> like git: the line "# b: 2" would be there once
+=== tabs behind a value
+a: 1<TAB>
+b: 1
+-> ours
+a: 2<TAB>
+b: 1
+-> theirs
+a: 1<TAB>
+b: 2
+-> merged
+a: 2<TAB>
+b: 2
+=== other indentation
+a:
+  b: 1
+  c: 1
+-> ours
+a:
+    b: 1
+    c: 1
+-> theirs
+a:
+  b: 1
+  c: 1
+  d: 1
+-> like git: line 4 cannot be read
+=== a question mark for a key
+? a
+: 1
+b: 1
+-> ours
+? a
+: 2
+b: 1
+-> theirs
+? a
+: 1
+b: 2
+-> merged
+? a
+: 2
+b: 2
+=== an empty value and a new inner key
+a:
+b: 1
+-> ours
+a:
+b: 2
+-> theirs
+a:
+  x: 1
+b: 1
+-> merged
+a:
+  x: 1
+b: 2
+=== a name in quotes and without
+- name: "a"
+  v: 1
+  w: 1
+-> ours
+- name: a
+  v: 1
+  w: 1
+-> theirs
+- name: "a"
+  v: 2
+  w: 1
+-> merged
+- name: a
+  v: 2
+  w: 1
+=== a list of one item with a new item on both sides
+l:
+  - name: a
+    v: 1
+-> ours
+l:
+  - name: a
+    v: 2
+-> theirs
+l:
+  - name: a
+    v: 1
+  - name: b
+    v: 1
+-> merged
+l:
+  - name: a
+    v: 2
+  - name: b
+    v: 1
+=== marks of two documents with a comment
+a: 1
+--- # two
+b: 1
+-> ours
+a: 2
+--- # two
+b: 1
+-> theirs
+a: 1
+--- # two
+b: 2
+-> git joins them
+a: 2
+--- # two
+b: 2
+-> fine

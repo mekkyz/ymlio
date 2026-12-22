@@ -1,6 +1,8 @@
 //! Reads the files with examples: `=== title`, a text, and after `->` what the library says about it.
 #![allow(clippy::unwrap_used, clippy::string_slice, reason = "a test may panic")]
 
+pub(crate) mod merges;
+
 /// The file shows invisible characters as `<TAB>` and `<U+00A0>`.
 fn text_of(written: &str) -> String {
     let mut text = written.replace("<TAB>", "\t").replace("<NBSP>", "<U+00A0>");

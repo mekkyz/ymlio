@@ -23,7 +23,12 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     }
     let r = match Text::read(joined) {
         Ok(text) => text,
-        Err(doubt) => return Ok(Some(format!("the result cannot be used, {}", doubt.0))),
+        Err(doubt) => {
+            return Ok(Some(format!(
+                "git joined it into a file that cannot be used: {}",
+                doubt.0
+            )));
+        }
     };
     if let Some(double) = &r.double_key {
         return Ok(Some(double.show()));
@@ -162,7 +167,11 @@ impl Search {
                 continue;
             };
             let Some(r) = r else {
-                return Some(format!("{} has the same {field} twice", self.place()));
+                let place = self.place();
+                return Some(match group {
+                    Group::Items => format!("{place} has two items with the same {field}"),
+                    Group::Documents => format!("{place} has the same document twice"),
+                });
             };
             let all = [b, o, t, r];
             let known: BTreeSet<&String> = all.iter().flat_map(HashMap::keys).collect();
