@@ -440,6 +440,9 @@ impl Plain<'_> {
         if !self.session.is_changed() {
             return Ok(());
         }
+        if let Some(text) = self.session.what_is_unreadable() {
+            self.say(&format!("Line {text}."))?;
+        }
         let answer = self.ask("Write the file? yes or no > ")?.unwrap_or_default();
         if !matches!(answer.trim(), "y" | "yes") {
             return self.say("Nothing is written.");
