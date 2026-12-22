@@ -372,6 +372,20 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "the file has two items with the same name",
         ),
         (
+            "- job:\n    name: a\n    v: 1\n    w: 1\n- job:\n    name: b\n",
+            "- job:\n    name: n\n- job:\n    name: a\n    v: 2\n    w: 1\n- job:\n    name: b\n",
+            "- job:\n    name: a\n    v: 2\n    w: 2\n- job:\n    name: b\n",
+            "- job:\n    name: n\n- job:\n    name: a\n    v: 2\n    w: 2\n- job:\n    name: b\n",
+            "",
+        ),
+        (
+            "- job:\n    name: a\n",
+            "- job:\n    name: n\n- job:\n    name: a\n",
+            "- job:\n    name: a\n- job:\n    name: n\n",
+            "- job:\n    name: n\n- job:\n    name: a\n- job:\n    name: n\n",
+            "the file has two items with the same name",
+        ),
+        (
             "a: 1\nb: 1\n",
             "a: 1\nb: 1\n",
             "a: 1\nb: 1\n",

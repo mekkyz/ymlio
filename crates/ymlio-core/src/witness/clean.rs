@@ -303,7 +303,9 @@ fn by_name<'data>(items: &[&'data Data], field: &str, group: Group) -> Option<Ha
     let mut named = HashMap::new();
     for item in items {
         let name = match group {
-            Group::Items => item.field(field)?.to_string(),
+            Group::Items => (item.field(field))
+                .or_else(|| item.only_value()?.field(field))?
+                .to_string(),
             Group::Documents => item.title()?.show(),
         };
         if named.insert(name, *item).is_some() {
