@@ -248,12 +248,34 @@ class Tools(StandIns):
     def test_a_yq_that_drops_blank_lines(self):
         script = """[[ $* == *strenv* ]] && value="$NEW" || value=one
         text=$(sed "s/^a: .*/a: $value/; /^$/d" f.yml); [[ $1 == -i ]] && echo "$text" > f.yml || echo "$text" """
-        ways = "yq", "yq, best layout", "yq, then diff -B and patch", "yq twice, then diff and patch"
+        ways = "yq", "yq, best layout", "yq, then diff and patch", "yq twice, then diff and patch"
         self.write_program("yq", script)
         found = {row["tool"]: row for row in compare.change_task(self.case) if row["task"] == "change" and row["tool"] in ways}
         self.assertEqual([found[way]["result"] for way in ways], ["right"] * 4)
         # diff -B sees the blank line right behind the value as a part of the change
         self.assertEqual([found[way]["other lines"] for way in ways], [1, 1, 1, 0])
+
+    def diff_and_patch(self, before, after):
+        """The results of all attempts with this output of yq, and the row that counts."""
+        self.write_program("yq", f"[[ $* == *strenv* ]] && value=one-new || value=one; printf '{after}' $value")
+        text = case(before, kind="actions")
+        rows = {row["tool"]: row for row in compare.change_task(text) if row["task"] == "change"}
+        wanted = compare.expected(text.data, compare.one_new_value(0, text.path, text.new, True))
+        commands = compare.change_commands(text, text.new)["yq, then diff and patch"]
+        rest = [compare.attempt(command, text.data, text.new, wanted, text.own)[0] for command in commands]
+        return [(row["result"], row.get("other lines")) for row in rest], rows["yq, then diff and patch"]
+
+    def test_diff_with_w_keeps_the_indentation(self):
+        attempts, row = self.diff_and_patch("a: one\nb:\n  - 1\n\n  - 2\n", "a: %s\nb:\n- 1\n- 2\n")
+        self.assertEqual(attempts, [("right", 0)] * 4 + [("right", 3)] * 4)
+        self.assertEqual((row["result"], row["other lines"]), ("right", 0))
+        self.assertIn("| diff -Bw f.yml - |", row["command"])
+
+    def test_diff_without_w_counts_where_w_breaks_the_data(self):
+        attempts, row = self.diff_and_patch("a:\n    b: one\n    c: true\n", "a:\n  b: %s\n  c: true\n")
+        self.assertEqual(attempts, [("unreadable", None)] * 4 + [("right", 1)] * 4)
+        self.assertEqual((row["result"], row["other lines"]), ("right", 1))
+        self.assertIn("| diff -B f.yml - |", row["command"])
 
     def test_the_best_layout_counts(self):
         found = self.judge("""sed -i "s/^a: .*/a: $NEW/" f.yml; [[ $* == *-I4*-c* ]] || sed -i "/^$/d" f.yml""", "yq, best layout", "yq")
@@ -390,6 +412,12 @@ class Times(StandIns):
         self.assertEqual((found["read", "ymlio"]["result"], found["change", "yqr"]["result"]), ("refused", "refused"))
         self.assertEqual(len(found["bash", "bash alone"]["seconds"]), 3)
         self.assertEqual([compare.check(Tools.case, written[tool]) for tool in ("ymlio", "edikt")], ["right", "wrong"])
+
+    def test_the_way_that_breaks_large_files_is_not_timed(self):
+        commands = compare.change_commands(Tools.case, "one-new")
+        self.assertIn("yq -I2 ", compare.timed(commands["yq, then diff and patch"]))
+        self.assertIn("| diff -B f.yml - |", compare.timed(commands["yq, then diff and patch"]))
+        self.assertEqual(compare.timed(commands["yq (Python)"]), commands["yq (Python)"][0])
 
     def test_dasel_starts_without_bash(self):
         self.write_program("dasel", """ps -o comm= $PPID > parent; sed 's/one/one-new/'""")

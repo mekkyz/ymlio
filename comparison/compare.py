@@ -613,7 +613,9 @@ def change_commands(case, value):
         "yq for the line, then sed": None
         if case.sort == BLOCK
         else [f'line=$(yq {shlex.quote(in_yq(case) + " | line")} {FILE}) && sed -i "$line"{line_change} {FILE}'],
-        "yq, then diff -B and patch": with_layouts(f"yq LAYOUT {one_yq} {FILE} | diff -B {FILE} - | {patch}"),
+        "yq, then diff and patch": [
+            command for flags in ("-Bw", "-B") for command in with_layouts(f"yq LAYOUT {one_yq} {FILE} | diff {flags} {FILE} - | {patch}")
+        ],
         "yq twice, then diff and patch": with_layouts(
             f"yq LAYOUT {one_yq} {FILE} > new.yml && yq LAYOUT . {FILE} | diff -B - new.yml | {patch}"
         ),
@@ -963,11 +965,16 @@ def used_by_others(seconds=2):
     return round((1 - idle / total) * os.cpu_count(), 1)
 
 
+def timed(commands):
+    """The first command whose result is right for all files. diff -Bw breaks the very large ones."""
+    return next(command for command in commands if "diff -Bw" not in shown(command))
+
+
 def measure(case, repeats, limit):
     """Wall time, computing time and memory of each tool, one after another and in another order each time."""
     is_large = len(case.data) > LARGE
     commands = {
-        ("change", tool): variants[0]
+        ("change", tool): timed(variants)
         for tool, variants in change_commands(case, case.new).items()
         if variants and tool not in ("yq, best layout", "ruamel.yaml")
     }

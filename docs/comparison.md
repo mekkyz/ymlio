@@ -35,9 +35,10 @@ A quick run with 35 of the 280 files, 2026-12-22, a computer with 20 processors.
 
 - **yq, best layout**: with `-I2` or `-I4`, with and without `-c`. The best result for each file counts, here and in the two ways
   with diff and patch.
-- **yq, then diff -B and patch**, and **yq twice, then diff and patch**: the answers from
-  [issue 515](https://github.com/mikefarah/yq/issues/515) of yq. The second way changes fewer other lines, but patch sometimes
-  finds no place for the change, or a wrong one.
+- **yq, then diff and patch**, and **yq twice, then diff and patch**: the answers from
+  [issue 515](https://github.com/mikefarah/yq/issues/515) of yq. The first way was tried with `diff -B` and with `diff -Bw`, because
+  `-Bw` keeps more lines but sometimes breaks the data. The second way changes fewer other lines, but patch sometimes finds no place
+  for the change, or a wrong one.
 - **yq for the line, then sed**: yq finds the line, and sed changes the first match on it. That can also be the key. It does not
   work for a text over several lines.
 - **ruamel.yaml, best layout**: with the indentation of the file, and it keeps quotes and long lines.
@@ -342,8 +343,8 @@ This comparison is made by the project of ymlio. If a tool is not used well here
 - **Other lines**: the lines that are gone and the lines that are new, without those of the value. The larger of the two numbers
   counts.
 - **Times**: from the start of the program to its end, with the file already in memory. For ruamel.yaml and yq (Python) this includes
-  the start of Python. yq uses several processors, so its computing time can be longer than the time you wait. A difference of less
-  than about 1.5 times means nothing.
+  the start of Python. yq uses several processors, so its computing time can be longer than the time you wait. The way with diff and
+  patch is timed with `diff -B`, because `-Bw` breaks the very large files. A difference of less than about 1.5 times means nothing.
 - **Memory**: that of the largest single program. yq (Python) also starts jq, which is not in the number.
 - **Not measured**: Windows, macOS, files with Windows line ends, adding or deleting keys, and
   [yq-keep](https://github.com/Jwrede/yq-keep), a script for the way with yq twice that also checks the result.
