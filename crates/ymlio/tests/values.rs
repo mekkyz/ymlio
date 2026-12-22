@@ -135,6 +135,18 @@ fn set_refuses_what_is_probably_a_mistake() {
             ],
         ),
         (
+            vec!["services.web.image:", "x"],
+            vec![
+                "there is no key image:, and it looks like a typo of image",
+                "did you mean ymlio set compose.yml services.web.image x",
+                "--create adds it",
+            ],
+        ),
+        (
+            vec!["services.web.environment.DEBUG=", "x"],
+            vec!["did you mean ymlio set compose.yml services.web.environment.DEBUG x"],
+        ),
+        (
             vec!["services.web", "x"],
             vec![
                 "services.web is a map with 3 keys, and x would replace all of it",
