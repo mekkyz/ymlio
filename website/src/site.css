@@ -114,6 +114,9 @@ nav.sidebar .large {
   padding: 0.1em 0.3em;
   font-size: 0.79em;
 }
+.sl-markdown-content :is(p, li) > .short {
+  white-space: nowrap;
+}
 .sl-markdown-content :is(h2, h3) code {
   padding: 0;
   background: none;
@@ -128,6 +131,9 @@ nav.sidebar .large {
 }
 
 /* the link to a heading is a # */
+.sl-markdown-content .sl-anchor-link {
+  text-decoration: none;
+}
 .sl-anchor-icon > svg {
   display: none !important;
 }
