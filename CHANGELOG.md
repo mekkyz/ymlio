@@ -17,6 +17,7 @@
 - `set` and `patch` keep a blank line between a key and its value.
 - A suggested repair for the text below a `|` no longer starts with a tab, because many programs refuse that.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
+- `combine` names `--extend` only if it really adds the files, and then with the whole command.
 
 ## Not released yet
 
