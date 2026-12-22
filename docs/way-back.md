@@ -98,6 +98,8 @@ compose.yml fits, 3 parts checked
 - Use the same `--at`, `--by` and `--name` as for the split.
 - The key `web` becomes the file `web.yml`, and a key with a dot such as `.base` becomes `.base.yml`. Only a text (`__RAW`) keeps its
   name, such as `.env`.
+- `split` never deletes a file. If an entry is gone from `compose.yml`, a new split into the same folder names its old part. Remove that
+  file, or `combine` adds the entry again.
 - A new YAML file becomes a new entry at the end. Its key is the file name without `.yml`, or with it if most other keys have it.
 - Files that are not YAML only become new entries if the file already has such texts (`__RAW`).
 - If the parts are in the same folder as the file itself, other files there are not taken for new parts.

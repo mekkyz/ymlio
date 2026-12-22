@@ -33,6 +33,11 @@ pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>
     Ok(found)
 }
 
+/// The files in a folder, without notes about what is left out.
+pub(crate) fn files_in(call: &Call, folder: &str) -> Result<Vec<FoundFile>> {
+    find(call, &[folder.to_string()], &mut LeftOut::default())
+}
+
 #[derive(Default)]
 struct LeftOut {
     links: Vec<String>,

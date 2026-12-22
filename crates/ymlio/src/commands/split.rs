@@ -1,6 +1,6 @@
 //! `ymlio split`: one file for each key or document.
 
-use super::parts::PartOptions;
+use super::parts::{PartOptions, say_old_parts};
 use super::{Entry, Group, dry_run, force, json_format, option, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -31,7 +31,8 @@ and Kubernetes objects are called kind-name.yml.
   key: {__IMPORT: name}  copies this file, which has to be below the folder
                          of FILE
 
-Files with other content are only overwritten with --force. Everything is
+Files with other content are only overwritten with --force. Files are never
+deleted, and with -o the old parts without an entry are named. Everything is
 checked before the first file is written. With one name after --only, the part
 is also printed.
 
@@ -118,6 +119,9 @@ fn run(call: &Call) -> Result<Answer> {
         },
     )?;
     say_notes(source.shown_name(), plan.notes());
+    if only.is_empty() && call.is_given("output") {
+        say_old_parts(call, &plan, &source, &folder);
+    }
     if is_trial {
         print_trial(&plan, &outcome, &folder, has_json)?;
         return Ok(Answer::Fine);

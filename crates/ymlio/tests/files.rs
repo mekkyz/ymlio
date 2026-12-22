@@ -306,6 +306,38 @@ fn combine_renews_its_result_until_a_part_is_gone() {
 }
 
 #[test]
+fn split_names_old_parts_and_deletes_nothing() {
+    let place = Workplace::new(&[("c.yml", "l:\n  - a\n  - b\n  - c\n"), ("own/notes.txt", "x\n")]);
+    let split = ["split", "c.yml", "--at", "l", "-o", "own"];
+    let ran = place.run(&split);
+    ran.expect(0, "", &["created own/item-3.yml"]);
+    assert!(!ran.messages.contains("note:"), "{}", ran.messages);
+    place.write("c.yml", "l:\n  - a\n  - c\n");
+    let one =
+        "note: own/item-3.yml has no entry in c.yml. If it is an old part, remove it, because combine takes it too\n";
+    let split = [&split[..], &["--force"]].concat();
+    place.run(&[&split[..], &["--dry-run"]].concat()).says(0, &[one]);
+    place.run(&split).expect(0, "", &[one, "changed own/item-2.yml"]);
+    place
+        .run_with("l: [a]\n", &["split", "-", "--at", "l", "-o", "own"])
+        .expect(
+            0,
+            "",
+            &["own/item-2.yml, own/item-3.yml have no entry in standard input"],
+        );
+    assert_eq!(place.read("own/item-3.yml"), "c\n");
+    // one part alone says nothing about the others, and files beside the source are no parts
+    for quiet in [
+        &["split", "c.yml", "--at", "l", "-o", "own", "--only", "item-1.yml"][..],
+        &["split", "c.yml", "--at", "l", "-o", "."],
+        &["split", "c.yml", "--at", "l"],
+    ] {
+        let ran = place.run(quiet);
+        assert!(ran.code == 0 && !ran.messages.contains("no entry"), "{}", ran.messages);
+    }
+}
+
+#[test]
 fn combine_never_makes_a_file_that_no_program_can_read() {
     let place = Workplace::new(&[
         ("parts/a.yml", "1\n"),
