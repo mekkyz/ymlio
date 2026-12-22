@@ -199,7 +199,8 @@ pub fn fair(judges: &[Judge], text: &str) -> Vec<(Judge, Vec<Value>)> {
 /// The anchors of a document with their data, aliases expanded.
 #[derive(Default)]
 pub struct WrittenOut {
-    anchors: HashMap<String, String>,
+    /// `None` inside of the value with this anchor.
+    anchors: HashMap<String, Option<String>>,
     size: usize,
 }
 
@@ -214,6 +215,9 @@ impl WrittenOut {
     /// Visits every value once, because an anchor name can occur again further down.
     fn read_all(&mut self, value: &Value, place: &mut Vec<usize>, all: &mut AllData) -> Option<String> {
         let tag = value.tag.as_ref().map_or(String::new(), |tag| format!("!<{tag}> "));
+        if let Some(anchor) = &value.anchor {
+            self.anchors.insert(anchor.clone(), None);
+        }
         let mut parts = Vec::new();
         for (number, below) in value.below.iter().enumerate() {
             place.push(number);
@@ -221,7 +225,7 @@ impl WrittenOut {
             place.pop();
         }
         let data = match value.kind {
-            Kind::Alias => self.anchors.get(&value.text)?.clone(),
+            Kind::Alias => self.anchors.get(&value.text)?.clone()?,
             Kind::Scalar => value.meaning(),
             Kind::Map => format!("{tag}{{{}}}", parts.join(", ")),
             Kind::List => format!("{tag}[{}]", parts.join(", ")),
@@ -231,7 +235,9 @@ impl WrittenOut {
             return None;
         }
         if let Some(anchor) = &value.anchor {
-            self.anchors.insert(anchor.clone(), data.clone());
+            // the same anchor inside of the value comes later and counts
+            let known = self.anchors.entry(anchor.clone()).or_default();
+            known.get_or_insert_with(|| data.clone());
         }
         all.push((place.clone(), data.clone()));
         Some(data)
