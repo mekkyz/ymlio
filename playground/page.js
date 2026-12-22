@@ -1,8 +1,9 @@
-import { ask, startLibrary, startWorker } from "./ask.js";
+import { ask, startLibrary, startWorker, stop, stopped } from "./ask.js";
 import { Editor, create, isIn } from "./editor.js";
 import { largest, pack, unpack } from "./link.js";
 
 const pause = 400;
+const mostSteps = 100;
 
 const root = document.documentElement;
 const byId = (id) => document.getElementById(id);
@@ -16,8 +17,9 @@ const fill = (id, label, options) => {
 };
 const plural = (count, word) => `${count.toLocaleString("en")} ${word}${count === 1 ? "" : "s"}`;
 const sentence = ({ message, hint }) => {
-  const words = hint ? `${message}: ${hint}` : message;
-  return words.charAt(0).toUpperCase() + words.slice(1).replace(/[^.!?]$/, "$&.");
+  const words = (hint ? `${message}: ${hint}` : message).replace(/[^.!?]$/, "$&.");
+  // the name of a file keeps its first letter
+  return /^\S*[./]\S/.test(words) ? words : words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 const whole = new Editor(byId("whole"), "Paste your YAML here, or drop a file.\nIt stays in your browser.");
@@ -27,15 +29,70 @@ const part = new Editor(byId("part"));
 const files = [];
 let file;
 /** What the library said about the file, and its parts as they are now. Changed parts are put back into `base`. */
-let view = { parts: [] };
+const nothing = { parts: [], findings: [], notes: [], change: null };
+let view = nothing;
 let open = null;
 
 /** Until the library has read the new text, the old part stays on the screen. */
 const forget = () => {
-  view = { parts: [] };
+  stop();
+  Object.assign(todo, { look: false, back: false, part: false });
+  view = nothing;
   open = null;
   part.field.readOnly = true;
 };
+const showNothing = () => {
+  forget();
+  hideCause();
+  showOpen();
+  showWhole(view);
+};
+
+// ---- steps back, over both sheets and all parts
+
+/** Changed parts that are not in the file yet, because they are broken or the library still reads. */
+const unsent = () => [...(file.unsent ?? []), ...view.parts.filter(({ text, sent }) => text !== sent).map(({ name, text, broken }) => [name, { text, broken }])];
+
+const state = (cursor) => ({
+  text: whole.text,
+  before: file.before,
+  at: file.at ?? (view.at || undefined),
+  part: file.part,
+  unsent: unsent(),
+  cursor,
+});
+
+/** The last change: in which text and line, and when. */
+let typed = {};
+
+const remember = (cursor) => {
+  file.steps.push(state(cursor));
+  if (file.steps.length > mostSteps) file.steps.shift();
+  file.undone = [];
+};
+
+/** Typing without a pause is one step, and so is everything else that changes a text. */
+const beforeChange = (editor) => (kind, [start, end]) => {
+  const time = performance.now();
+  const isTyped = !/From|By|repair/.test(kind);
+  if (!isTyped || typed.editor !== editor || time - typed.time > 1000) remember({ isPart: editor === part, start, end });
+  typed = isTyped ? { editor, time } : {};
+};
+
+const step = (isBack) => {
+  const last = (isBack ? file?.steps : file?.undone)?.pop();
+  if (!last) return;
+  const { isPart } = last.cursor;
+  const { selectionStart: start, selectionEnd: end } = (isPart ? part : whole).field;
+  (isBack ? file.undone : file.steps).push(state({ isPart, start, end }));
+  Object.assign(file, last);
+  read();
+  if (!isPart) whole.select(last.cursor.start, last.cursor.end);
+};
+for (const editor of [whole, part]) {
+  editor.onbefore = beforeChange(editor);
+  editor.onstep = step;
+}
 
 // ---- the library does one thing at a time, and always with the newest text
 
@@ -45,8 +102,13 @@ let isBusy = false;
 let slow;
 const showBusy = (isShown) => {
   clearTimeout(slow);
-  if (isShown) slow = setTimeout(() => (byId("busy").hidden = false), pause);
-  else byId("busy").hidden = true;
+  if (isShown) {
+    slow = setTimeout(() => {
+      byId("busy").hidden = false;
+      // the old part belongs to another text
+      if (!open) showOpen();
+    }, pause);
+  } else byId("busy").hidden = true;
 };
 
 const want = (job) => {
@@ -54,16 +116,24 @@ const want = (job) => {
   work();
 };
 
+const jobs = { look: () => look(), back: () => putBack(), part: () => showPart() };
 const work = async () => {
   if (isBusy || !isReady) return;
   isBusy = true;
   showBusy(true);
-  try {
-    while (todo.look || todo.back || todo.part) await (todo.look ? look() : todo.back ? putBack() : showPart());
-  } catch (error) {
-    console.error(error);
-    Object.assign(todo, { look: false, back: false, part: false });
-    notify("This text was too much for the page. The program takes larger ones.");
+  for (let job; (job = Object.keys(jobs).find((job) => todo[job])); ) {
+    try {
+      await jobs[job]();
+    } catch (error) {
+      if (error === stopped) {
+        if (view !== nothing) todo[job] = true;
+        continue;
+      }
+      console.error(error);
+      file.unsent = unsent();
+      showNothing();
+      notify("This text was too much for the page. The program takes larger ones.");
+    }
   }
   showBusy(false);
   isBusy = false;
@@ -87,22 +157,25 @@ const look = async () => {
     return later(() => showCause(answer.broken), open ? pause : 0);
   }
   // a part that could not be put back yet stays as it is
-  const unsent = new Map(view.at === answer.at ? view.parts.filter((made) => made.text !== made.sent).map((made) => [made.name, made]) : []);
+  const kept = new Map(view.at === answer.at || view === nothing ? unsent() : []);
+  file.unsent = undefined;
   view = { ...answer, base: text, parts: answer.files ?? [] };
   for (const made of view.parts) {
     made.sent = made.text;
     made.before ??= made.text;
-    const last = unsent.get(made.name);
-    if (last) [made.text, made.broken, todo.back] = [last.text, last.broken, true];
+    if (kept.has(made.name)) Object.assign(made, kept.get(made.name));
+    if (made.text !== made.sent) todo.back = true;
   }
   const { parts } = view;
   const isLong = ({ lines }) => lines && lines[1] > lines[0];
   open = parts.find((made) => holds(made, file.line)) ?? parts.find(({ name }) => name === file.part) ?? parts.find(isLong) ?? parts[0] ?? null;
-  file.line = 0;
+  const { cursor } = file;
+  file.line = file.cursor = undefined;
   hideCause();
   showOpen();
   if (!open && text.trim()) showCause(answer.refused);
   showWhole(view);
+  if (cursor?.isPart) part.select(cursor.start, cursor.end);
 };
 
 const showPart = async () => {
@@ -126,7 +199,7 @@ const putBack = async () => {
   const changed = parts.filter(({ text, sent }) => text !== sent);
   const answer = await ask("putBack", base, file.before || base, at, parts.map(({ kind, name, text }) => ({ kind, name, text })));
   if (todo.look || todo.back) return;
-  if (answer.refused) return later(() => showCause(answer.refused), pause);
+  if (answer.refused) return later(() => showCause(answer.refused, parts.find(({ name }) => name === answer.part)), pause);
   hideCause();
   const count = whole.lineCount;
   whole.text = answer.text;
@@ -185,16 +258,14 @@ whole.onplace = (line, words) => {
 };
 part.onplace = (line, words) => words && say(words);
 
-whole.onchange = (text, replaced) => {
-  const { last } = file;
-  if (replaced) {
-    // the keys for undo can bring the earlier text back
-    file.last = { ...file, text: replaced.old };
-    Object.assign(file, { before: replaced.inputType.startsWith("insertFrom") ? text : "", at: undefined, part: undefined });
-  } else if (text === last?.text) Object.assign(file, last);
-  if (replaced || text === last?.text) forget();
+whole.onchange = (text, replacedBy) => {
+  if (replacedBy) {
+    Object.assign(file, { before: replacedBy.startsWith("insertFrom") ? text : "", at: undefined, part: undefined, unsent: undefined });
+    forget();
+  }
   notify(text.length > largest ? tooLarge("This text", text.length) : "");
-  if (text.length <= largest) want("look");
+  if (text.length > largest) showNothing();
+  else want("look");
 };
 
 // ---- the open part
@@ -220,6 +291,7 @@ const showOpen = () => {
 
 const choose = (made) => {
   open = made;
+  typed = {};
   showOpen();
   whole.open = made.lines ?? null;
   // a mistake in another part is said in a different way
@@ -232,6 +304,8 @@ on("names", "change", ({ target: { value } }) => {
 });
 on("place", "change", async ({ target: { value } }) => {
   await settled();
+  // a broken part would be lost
+  if (unsent().length) remember({ isPart: true, start: 0, end: 0 });
   file.at = value;
   want("look");
 });
@@ -308,29 +382,34 @@ const showRepair = ({ causes, text, rows }, number, editor) => {
 
 // ---- files
 
-const show = async (wanted) => {
-  await settled();
-  if (file) file.text = whole.text;
-  file = wanted;
+/** Puts the text of the current file on the page. */
+const read = () => {
   forget();
   hideCause();
   notify("");
-  fill("file", file.name, [...files.map((one, number) => [one.name, number, one === file]), ["New file", files.length, false]]);
-  whole.label = `${file.name}, the whole file`;
+  typed = {};
   whole.text = file.text;
-  whole.field.setSelectionRange(0, 0);
-  whole.open = null;
-  whole.box.scrollTo(0, 0);
   want("look");
 };
 
+const show = (wanted) => {
+  if (file) Object.assign(file, state());
+  file = wanted;
+  fill("file", file.name, [...files.map((one, number) => [one.name, number, one === file]), ["New file", files.length, false]]);
+  whole.label = `${file.name}, the whole file`;
+  read();
+  whole.open = null;
+  whole.field.setSelectionRange(0, 0);
+  whole.box.scrollTo(0, 0);
+};
+
 const add = (made) => {
-  files.push({ before: made.text, ...made });
+  files.push({ steps: [], undone: [], ...made, before: made.before ?? made.text });
   return files.at(-1);
 };
 
-on("file", "change", async ({ target: { value } }) => {
-  await show(files[value] ?? add({ name: "new.yml", text: "" }));
+on("file", "change", ({ target: { value } }) => {
+  show(files[value] ?? add({ name: "new.yml", text: "" }));
   if (!file.text) whole.field.focus();
 });
 
@@ -344,7 +423,7 @@ const takeFile = async (given) => {
   } catch {
     return notify(`${given.name} is not UTF-8 text, so it cannot be read. Save it as UTF-8.`);
   }
-  await show(add({ name: given.name, text: text.replace(/\r\n?/g, "\n") }));
+  show(add({ name: given.name, text: text.replace(/\r\n?/g, "\n") }));
   if (text.includes("\r")) notify("The Windows line endings are left out here, the program keeps them.");
 };
 
@@ -409,7 +488,7 @@ on("link", "click", (event) =>
 
 const openLink = async () => {
   const given = await unpack(location.hash.slice(1));
-  if (given) await show(add({ ...given, before: given.before ?? given.text }));
+  if (given) show(add(given));
   return Boolean(given);
 };
 addEventListener("hashchange", openLink);
@@ -427,6 +506,11 @@ if (theme) {
 
 // a frame around the whole field only helps people who use the keyboard
 addEventListener("keydown", ({ key }) => key === "Tab" && root.classList.add("keys"));
+addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || !/^[yz]$/i.test(event.key)) return;
+  event.preventDefault();
+  step(event.key.toLowerCase() === "z" && !event.shiftKey);
+});
 addEventListener("pointerdown", () => root.classList.remove("keys"));
 
 // iPhones put their keyboard over the page
@@ -452,7 +536,7 @@ const start = async () => {
   const texts = await Promise.all(names.map(async (name) => (await load(`examples/${name}`)).text()));
   names.forEach((name, number) => add({ name, text: texts[number] }));
   files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
-  if (!(await openLink())) await show(files[0]);
+  if (!(await openLink())) show(files[0]);
   document.querySelector("main").classList.add("ready");
   await startLibrary(await library);
   isReady = true;
