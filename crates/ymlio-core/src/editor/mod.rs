@@ -169,7 +169,7 @@ pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>
     if let Some(last) = edits.last_mut()
         && last.span.end as usize == places.text.len()
         && ends_with_text
-        && value.ends_with(['\n', '\r'])
+        && (value.ends_with(['\n', '\r']) || value_places.ends_with_open_line())
     {
         last.text.push_str(places.newline);
     }
@@ -247,7 +247,7 @@ fn comment_behind<'p>(places: &'p Places, id: NodeId) -> Option<&'p Comment> {
     places.comments_between(end, line_end(places.text, end)).first()
 }
 
-fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
+pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
     let edits = put.edits(value, way)?;
     with_value(value, way, false, |value| {
         Ok(with_last_break(put.places, value.places.text, edits.clone()))

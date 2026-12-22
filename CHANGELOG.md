@@ -9,6 +9,8 @@
 - An action of Jinja with a text over several lines ends at the right `}}`, also if another `}}` stands in quotes behind that text.
 - A line with a tab in the indentation and one more mistake, such as a quote that is not closed, now gets a suggested repair.
 - `combine --into` can put a document of only comments back again, also if it has a `...` above its line with `%YAML` or `%TAG`.
+- A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
+  they read one line less.
 
 ## 1.0.0, 2026-12-22
 

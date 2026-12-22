@@ -2,7 +2,9 @@
 
 use crate::change::{Action, Change, Edit, apply};
 use crate::cut::Pieces;
-use crate::editor::{Done, alias_notes, as_json, check_value, explain_anchor, first_proven, read_again};
+use crate::editor::{
+    Done, alias_notes, as_json, check_value, explain_anchor, first_proven, put_edits, read_again, with_last_break,
+};
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
@@ -11,7 +13,7 @@ use crate::merge::merge;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
-use crate::put::{Put, Way};
+use crate::put::Put;
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{NodeId, Tree};
@@ -55,7 +57,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
         return Err(Problem::new("template-action", message, "change the template itself").at(place));
     }
     let mut text = pieces.text(places, false);
-    if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) {
+    if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) && !places.ends_with_open_line() {
         // the file does not end with a line break, so a last | has to be shown as |-
         let open = text.strip_suffix(places.newline).unwrap_or(&text);
         let tree = parse_plain(open);
@@ -113,7 +115,10 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         && places.tree.parent(old).is_some();
     let merge_lines = |edited: &str| {
         let edits = merge(places, &area.pieces, &area.text, edited).filter(|_| !becomes_short)?;
-        expected.prove(places, &edits).ok()
+        let proven = expected.prove(places, &edits);
+        proven
+            .or_else(|_| expected.prove(places, &with_last_break(places, edited, edits)))
+            .ok()
     };
     let put = || {
         first_proven(places, &expected, |way| {
@@ -122,18 +127,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
                 area_end: (!area.pieces.list.is_empty()).then_some(area.end),
                 ..Put::new(places, old)
             };
-            let edits = put.edits(&edited, way)?;
-            let ends_file = edits
-                .last()
-                .is_some_and(|edit| edit.span.end as usize == places.text.len());
-            let mut edits = edits;
-            if ends_file
-                && way == Way::AsItIs
-                && root.is_some_and(|root| value_places.is_block_text(value_places.last_leaf(root)))
-            {
-                edits.iter_mut().for_each(|edit| edit.text.push_str(places.newline));
-            }
-            Ok(edits)
+            put_edits(&put, &edited, way)
         })
     };
     let is_in_brackets = places.is_in_brackets(old);
@@ -220,6 +214,7 @@ mod tests {
             ("a: {b: [1, 2]} # c\n", "a.b", "[1, 2]\n"),
             ("a:\nb: 1\n", "a", ""),
             ("a:\n  b: |\n    x", "a", "b: |-\n  x\n"),
+            ("a:\n  b: |\n    x\n      ", "a", "b: |\n  x\n    \n"),
             ("- a: 1\n  b: 2\n- c\n", "[0]", "a: 1\nb: 2\n"),
             ("# c\na: 1\n# d\n", "", "# c\na: 1\n# d\n"),
         ] {
@@ -319,6 +314,27 @@ mod tests {
             ),
             ("only a comment is left", "a: 1\n# c\n", "", "# c\n", "# c\n"),
             ("only a new comment", "--- # c\na: 1\n", "", "# d\n", "--- # d\n"),
+            (
+                "last line of blanks",
+                "a: 1\nb: 2",
+                "",
+                "a: 1\nb: |\n  x\n    \n",
+                "a: 1\nb: |\n  x\n    \n",
+            ),
+            (
+                "last line of blanks for a value",
+                "a:\n  b: 1",
+                "a.b",
+                "|\n  x\n    \n",
+                "a:\n  b: |\n    x\n      \n",
+            ),
+            (
+                "last line of blanks without a line break",
+                "a: 1\nb: 2\n",
+                "a",
+                "|\n  x\n    ",
+                "a: |\n  x\n    \nb: 2\n",
+            ),
             (
                 "no line break at the end",
                 "a:\n  b: 1\nc: 2\n",
