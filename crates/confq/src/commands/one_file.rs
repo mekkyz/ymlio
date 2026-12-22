@@ -760,7 +760,7 @@ impl Changing<'_> {
         }
         let is_other = |(document, path): &(usize, Path)| {
             let old = now.find(*document, path).and_then(|found| now.resolve(found.value));
-            old.is_ok_and(|old| now.type_name(old) != "str")
+            old.is_ok_and(|old| !matches!(&*now.type_name(old), "str" | "null"))
         };
         Ok(match form {
             Form::Json => {
