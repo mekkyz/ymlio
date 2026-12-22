@@ -28,6 +28,7 @@ What changed for users of ymlio, the newest version first.
 - `combine` names `--extend` only if it really adds the files, and then with the whole command.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
+- `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
 - `lint` says in a note if a list is one text because no item has a space after its dash, as in `-"443:443"`, and if a space is missing
   after a colon in brackets, as in `{a:{b: 1}}`, which many programs refuse. The exit code stays 0.
 - A command that ymlio prints means the same in PowerShell, also if a word in it has an apostrophe or starts with `@`.
