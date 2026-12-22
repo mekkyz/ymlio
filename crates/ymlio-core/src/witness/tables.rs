@@ -1,0 +1,341 @@
+//! A text as two tables: each address with its data, and each address with its lines.
+
+use super::Doubt;
+use super::data::{Data, DataReader, DoubleKey, Key, Title, is_merge_key, key, names, titles};
+use super::read::{Content, LineKind, Node, Source};
+use crate::address::Address;
+use crate::path::{Step, Typed};
+use std::collections::{BTreeMap, HashMap};
+
+/// A place that means the same in all texts. The numbers come from [`Names`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(super) struct Place(usize);
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Name {
+    Document(usize),
+    Titled(Title),
+    Key(Key),
+    Item(String),
+    EndOfFile,
+}
+
+/// The addresses of all texts.
+#[derive(Debug, Default)]
+pub(super) struct Names {
+    places: Vec<(Option<Place>, Name)>,
+    known: HashMap<(Option<Place>, Name), Place>,
+}
+
+impl Names {
+    fn place(&mut self, parent: Option<Place>, name: Name) -> Place {
+        let next = Place(self.places.len());
+        let place = *self.known.entry((parent, name.clone())).or_insert(next);
+        if place == next {
+            self.places.push((parent, name));
+        }
+        place
+    }
+
+    pub(super) fn parent(&self, place: Place) -> Option<Place> {
+        self.places.get(place.0)?.0
+    }
+
+    fn name(&self, place: Place) -> Option<&Name> {
+        self.places.get(place.0).map(|(_, name)| name)
+    }
+
+    pub(super) fn has_same_name(&self, one: Place, two: Place) -> bool {
+        self.name(one) == self.name(two)
+    }
+
+    /// Such as `containers[name=web].image`.
+    pub(super) fn show(&self, place: Place) -> String {
+        let mut steps = Vec::new();
+        let mut document = String::new();
+        let mut next = Some(place);
+        while let Some(place) = next {
+            match self.name(place) {
+                Some(Name::Key(key)) => steps.push(Typed::Step(Step::Key(key.text.clone()))),
+                Some(Name::Item(name)) => steps.push(Typed::Item {
+                    key: "name".into(),
+                    value: name.clone(),
+                }),
+                Some(Name::Titled(title)) => document = title.show(),
+                Some(Name::Document(number)) if *number > 0 => document = format!("document {}", number + 1),
+                Some(Name::Document(_) | Name::EndOfFile) | None => {}
+            }
+            next = self.parent(place);
+        }
+        steps.reverse();
+        let path = Address::from_steps(steps).to_string();
+        match (document.is_empty(), path.is_empty()) {
+            (true, true) => "the file".into(),
+            (true, false) => path,
+            (false, true) => document,
+            (false, false) => format!("{document}: {path}"),
+        }
+    }
+}
+
+/// The data at one address, without what has an address of its own.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Value<'data> {
+    Map,
+    /// The names of the items in their order.
+    List(Vec<&'data str>),
+    Whole(&'data Data),
+}
+
+/// A text with its data.
+#[derive(Debug)]
+pub(super) struct Text<'text> {
+    pub(super) source: Source<'text>,
+    pub(super) documents: Vec<Data>,
+    pub(super) double_key: Option<DoubleKey>,
+}
+
+impl<'text> Text<'text> {
+    pub(super) fn read(text: &'text str) -> Result<Text<'text>, Doubt> {
+        let source = Source::read(text)?;
+        let mut reader = DataReader::new(&source);
+        let documents = source.roots.iter().map(|root| reader.read(root.node));
+        let documents = documents.collect::<Result<_, _>>()?;
+        let double_key = reader.double;
+        Ok(Text {
+            source,
+            documents,
+            double_key,
+        })
+    }
+
+    pub(super) fn titles(&self) -> Option<Vec<Title>> {
+        titles(&self.documents)
+    }
+}
+
+/// The two tables, and the addresses in the order of the text.
+#[derive(Debug, Default)]
+pub(super) struct Tables<'a> {
+    pub(super) values: BTreeMap<Place, Value<'a>>,
+    /// The lines of an entry, with the comments directly above it in its column.
+    pub(super) lines: BTreeMap<Place, &'a [&'a str]>,
+    /// Other comments, and the empty lines above an entry.
+    pub(super) above: BTreeMap<Place, &'a [&'a str]>,
+    pub(super) order: Vec<Place>,
+    /// Everything below an address in one piece.
+    pub(super) whole: BTreeMap<Place, &'a Data>,
+    pub(super) below: BTreeMap<Place, Vec<Place>>,
+}
+
+/// Where an entry starts.
+#[derive(Clone, Copy, Debug)]
+struct Start {
+    place: Place,
+    line: usize,
+    /// False for a document in one piece and for the end of the file.
+    has_comments: bool,
+}
+
+#[derive(Debug)]
+struct Writer<'a, 'names> {
+    text: &'a Text<'a>,
+    names: &'names mut Names,
+    tables: Tables<'a>,
+    starts: Vec<Start>,
+}
+
+impl<'a> Tables<'a> {
+    pub(super) fn of(text: &'a Text<'a>, by_title: bool, names: &mut Names) -> Result<Tables<'a>, Doubt> {
+        if let Some(double) = &text.double_key {
+            return Err(Doubt::new(double.show()));
+        }
+        let titles = text.titles().filter(|_| by_title);
+        let mut writer = Writer {
+            text,
+            names,
+            tables: Tables::default(),
+            starts: Vec::new(),
+        };
+        for (number, (root, data)) in text.source.roots.iter().zip(&text.documents).enumerate() {
+            let title = titles.as_ref().and_then(|titles| titles.get(number));
+            let name = title.map_or(Name::Document(number), |title| Name::Titled(title.clone()));
+            let place = writer.names.place(None, name);
+            writer.values(data, place);
+            if !writer.entries(root.node, Some(data), place)? {
+                writer.start(place, root.line, false)?;
+            }
+        }
+        let end = writer.names.place(None, Name::EndOfFile);
+        writer.start(end, text.source.lines.len(), false)?;
+        writer.lines()?;
+        Ok(writer.tables)
+    }
+}
+
+impl<'a> Writer<'a, '_> {
+    fn values(&mut self, data: &'a Data, place: Place) {
+        self.tables.whole.insert(place, data);
+        let mut below = Vec::new();
+        let value = match data {
+            Data::Map { entries, .. } if data.is_open() => {
+                for (key, data) in entries {
+                    below.push((self.names.place(Some(place), Name::Key(key.clone())), data));
+                }
+                Value::Map
+            }
+            Data::List { items, .. } if data.is_open() => {
+                let names = names(items, "name").unwrap_or_default();
+                for (name, data) in names.iter().zip(items) {
+                    below.push((self.names.place(Some(place), Name::Item((*name).into())), data));
+                }
+                Value::List(names)
+            }
+            _ => Value::Whole(data),
+        };
+        self.tables.values.insert(place, value);
+        self.tables
+            .below
+            .insert(place, below.iter().map(|(place, _)| *place).collect());
+        for (place, data) in below {
+            self.values(data, place);
+        }
+    }
+
+    fn start(&mut self, place: Place, line: usize, has_comments: bool) -> Result<(), Doubt> {
+        if self.starts.last().is_some_and(|last| last.line > line) {
+            return Err(unclear(line));
+        }
+        self.starts.push(Start {
+            place,
+            line,
+            has_comments,
+        });
+        Ok(())
+    }
+
+    /// Finds the entries of a block. False if it is one piece.
+    fn entries(&mut self, number: usize, data: Option<&'a Data>, place: Place) -> Result<bool, Doubt> {
+        let source = &self.text.source;
+        let (Some(node), Some(data)) = (source.node(number), data) else {
+            return Ok(false);
+        };
+        match (&node.content, data) {
+            (Content::Map(children), Data::Map { entries, .. }) if is_open_map(node) => {
+                for [name, value] in children.as_chunks::<2>().0 {
+                    let Some(name) = source.node(*name) else { continue };
+                    let key = key(name)?;
+                    self.check_key(name)?;
+                    let data = entries.get(&key).filter(|_| !is_merge_key(&key));
+                    let place = self.names.place(Some(place), Name::Key(key));
+                    self.start(place, name.line, true)?;
+                    self.entries(*value, data, place)?;
+                }
+                Ok(true)
+            }
+            (Content::List(numbers), Data::List { items, .. })
+                if node.is_block && data.is_open() && self.are_open_maps(numbers) =>
+            {
+                let names = names(items, "name").unwrap_or_default();
+                for ((name, data), number) in names.iter().zip(items).zip(numbers) {
+                    let place = self.names.place(Some(place), Name::Item((*name).into()));
+                    let line = source.node(*number).map_or(0, |node| node.line);
+                    self.start(place, self.line_of_dash(line)?, true)?;
+                    self.entries(*number, Some(data), place)?;
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn are_open_maps(&self, numbers: &[usize]) -> bool {
+        numbers
+            .iter()
+            .all(|number| self.text.source.node(*number).is_some_and(is_open_map))
+    }
+
+    /// The item can start in a line below its dash.
+    fn line_of_dash(&self, from: usize) -> Result<usize, Doubt> {
+        let source = &self.text.source;
+        for line in (0..=from).rev() {
+            let rest = source.line(line).trim_start_matches([' ', '\t']).strip_prefix('-');
+            if rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t'])) {
+                return Ok(line);
+            }
+            if line < from && source.kind(line) == LineKind::Content {
+                break;
+            }
+        }
+        Err(unclear(from))
+    }
+
+    /// Refuses keys over several lines, and those below their question mark.
+    fn check_key(&self, key: &Node) -> Result<(), Doubt> {
+        let source = &self.text.source;
+        let above = (0..key.line).rev().find(|line| source.kind(*line) == LineKind::Content);
+        let has_only_question = |line: usize| {
+            let rest = source.line(line).trim_start_matches([' ', '\t', '-']).strip_prefix('?');
+            rest.is_some_and(|rest| rest.is_empty() || rest.trim_start().starts_with(['&', '!', '#']))
+        };
+        if key.line != key.last_line || above.is_some_and(has_only_question) {
+            return Err(Doubt::new(format!("the key in line {} is no plain word", key.line + 1)));
+        }
+        Ok(())
+    }
+
+    /// Gives every line to one entry.
+    fn lines(&mut self) -> Result<(), Doubt> {
+        let source = &self.text.source;
+        let is_free = |line: usize| matches!(source.kind(line), LineKind::Blank | LineKind::Comment);
+        let nexts = self.starts.iter().skip(1).map(|start| start.line);
+        let nexts: Vec<usize> = nexts.chain([source.lines.len()]).collect();
+        let mut at = 0;
+        for (start, next) in self.starts.iter().zip(nexts) {
+            let mut top = start.line;
+            if let Some(first) = (at..start.line).find(|line| !is_free(*line)) {
+                // such as `---`
+                top = first;
+            } else if start.has_comments {
+                let column = indentation(source.line(start.line));
+                let is_own = |line: usize| {
+                    let text = source.line(line);
+                    indentation(text) == column && text.trim_start_matches(' ').starts_with('#')
+                };
+                while top > at && is_own(top - 1) {
+                    top -= 1;
+                }
+            }
+            let last = (start.line..next)
+                .rev()
+                .find(|line| source.kind(*line) == LineKind::Content);
+            let least = if start.line < next { start.line + 1 } else { start.line };
+            let end = last.map_or(least, |last| last + 1).max(least);
+            let (above, lines) = (source.lines.get(at..top), source.lines.get(top..end));
+            let (Some(above), Some(lines)) = (above, lines) else {
+                return Err(unclear(start.line));
+            };
+            let is_new = self.tables.lines.insert(start.place, lines).is_none();
+            self.tables.above.insert(start.place, above);
+            self.tables.order.push(start.place);
+            if !is_new {
+                return Err(unclear(start.line));
+            }
+            at = end;
+        }
+        Ok(())
+    }
+}
+
+fn unclear(line: usize) -> Doubt {
+    Doubt::new(format!("the entry in line {} is not clear", line + 1))
+}
+
+fn is_open_map(node: &Node) -> bool {
+    let is_usual = node.tag.as_deref().is_none_or(|tag| tag == "tag:yaml.org,2002:map");
+    node.is_block && is_usual && matches!(&node.content, Content::Map(children) if !children.is_empty())
+}
+
+fn indentation(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}

@@ -128,6 +128,7 @@ mod granit {
         let options = granit_parser::options! {
             strict_indentation: false,
             emit_anchor_events: true,
+            emit_comments: false,
             emit_unresolved_aliases: true,
             block_scalar_eof_without_line_feed: is_like_libyaml,
             flow_nesting_limit: DEEPEST,
