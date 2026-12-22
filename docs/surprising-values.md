@@ -1,7 +1,9 @@
 # Why YAML reads no as false and 3.10 as 3.1
 
-A YAML value without quotes gets its type from how it looks. `3.10` looks like a number, so it becomes 3.1. `no` is false for some programs
-and a text for others, because they follow different versions of YAML.
+A YAML value without quotes gets its type from how it looks, and quotes make it a text.
+
+`3.10` looks like a number, so it becomes 3.1. `no` is false for some programs and a text for others, because they follow different versions
+of YAML.
 
 <!-- file: settings.yml -->
 ```yaml
@@ -37,10 +39,14 @@ python-version: 3.10
 | `01234` | the number 668 | the number 1234 |
 | `22:22` | the number 1342 | a text |
 | `1e3` | a text | the number 1000 |
+| `1_000` | the number 1000 | a text |
+| `0o17` | a text | the number 15 |
+| `2026-12-22` | a date | a text |
+| `y` | true for some programs, a text for others | a text |
 
 PyYAML, Ansible and Ruby read YAML 1.1. The package `yaml` of npm reads YAML 1.2, which is from 2009. Some programs are in between:
-[go-yaml](https://github.com/yaml/go-yaml/tree/v3#compatibility), which many programs in Go use, reads `no` as false only where the program expects
-a switch.
+[go-yaml](https://github.com/yaml/go-yaml/tree/v3#compatibility), which many programs in Go use, reads `no` as false only where the program
+expects a switch. A line `%YAML 1.2` at the top of the file does not help: PyYAML ignores it, and Docker Compose refuses the file.
 
 ## Find and repair it
 
@@ -69,13 +75,15 @@ $ ymlio lint settings.yml
 no findings in 1 file
 ```
 
-If a value was a text before, `ymlio set` [keeps it a text](changing-values.md#a-text-stays-a-text) without `--text`.
+If a value was a text before, `ymlio set` [keeps it a text](changing-values.md#a-text-stays-a-text) without `--text`. To find new ones in
+each pull request, let [GitHub Actions](github-actions.md) run `lint`.
 
-## Good to know
+## What lint does not report
 
-- The key `on` of a GitHub workflow is fine, because GitHub reads it as a text.
-- If `become: yes` is what you want, [allow it with a comment](lint.md#exceptions).
-- There are more such traps, for example large numbers and a `#` in a colour: [all rules](lint.md).
-- To find new ones in each pull request, see [GitHub Actions and pre-commit](github-actions.md).
-- [yamllint](https://yamllint.readthedocs.io) finds `no` and `01234` too, with its rules `truthy` and `octal-values`. If you also want to
-  check the style of your files, it is the better choice, and both can run side by side.
+Some values are read differently, but nearly always on purpose, so `lint` leaves them out: dates, `y` and `n`, and numbers such as `0x1F`.
+Ask `ymlio why` if you are not sure. The key `on` of a GitHub workflow is not reported either, because GitHub reads it as a text.
+
+If a value such as `become: yes` is what you want, [allow it with a comment](lint.md#exceptions). There are more traps than the ones on this
+page, for example large numbers and a `#` in a colour, and [the rules of lint](lint.md) has all of them.
+
+[yamllint](https://yamllint.readthedocs.io) finds `no` and `01234` too, and it also checks the style of your files.
