@@ -202,6 +202,16 @@ fn rules_for_single_values() {
         ),
         ("a minus cuts the last line break off", "|-\n a\n\n", "=VAL |a"),
         ("a plus keeps all line breaks", "|+\n a\n\n", "=VAL |a\\n\\n"),
+        (
+            "a line break of YAML 1.1 is text in quotes",
+            "\"a\n \u{85} b\n\n \u{2028}\"",
+            "=VAL \"a \u{85} b\\n\u{2028}",
+        ),
+        (
+            "a line break of YAML 1.1 is text without quotes",
+            "a \u{85} b\n\u{2029}",
+            "=VAL :a \u{85} b \u{2029}",
+        ),
         ("a number gives the indentation", "|1-\n  a", "=VAL | a"),
         ("number and ending may change places", "|-1\n  a", "=VAL | a"),
         (
