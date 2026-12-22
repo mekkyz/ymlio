@@ -70,7 +70,7 @@ fn the_same_command_after_a_kill_changes_all_files() {
     let set = ["set", "v/**/*.yml", "a", "777"];
     let place = killed_in_the_middle(&set);
     let ran = place.run(&set);
-    ran.expect(0, "", &["its changes are taken back: v/f0000.yml", " values in "]);
+    ran.expect(0, "", &["its changes are undone: v/f0000.yml", " values in "]);
     assert!(!ran.messages.contains("are so already"), "{}", ran.messages);
     let all = place.all();
     let texts: Vec<_> = all.iter().filter(|(name, _)| !name.ends_with('/')).collect();
@@ -80,11 +80,9 @@ fn the_same_command_after_a_kill_changes_all_files() {
     );
 
     let place = killed_in_the_middle(&set);
-    place.run(&["set", "v/f0000.yml", "a", "777"]).expect(
-        0,
-        "",
-        &["its changes are taken back", "changed v/f0000.yml"],
-    );
+    place
+        .run(&["set", "v/f0000.yml", "a", "777"])
+        .expect(0, "", &["its changes are undone", "changed v/f0000.yml"]);
     assert!(!place.path("v/.ymlio-unfinished").exists());
 }
 
@@ -109,7 +107,7 @@ fn whoever_reads_after_a_kill_hears_of_it_once() {
     place.run(&["set", "v/sub/f0001.yml", "b", "3"]).expect(
         0,
         "",
-        &["its changes are taken back", "changed v/sub/f0001.yml"],
+        &["its changes are undone", "changed v/sub/f0001.yml"],
     );
     assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
 }
@@ -132,7 +130,7 @@ fn check_and_a_trial_never_repair_a_folder() {
     }
     place
         .run(&["combine", "v", "--into", "all.yml"])
-        .expect(0, "", &["its changes are taken back"]);
+        .expect(0, "", &["its changes are undone"]);
     assert_eq!(place.read("v/f0000.yml"), "a: 1 # keep\nb: 2\n");
     assert!(place.read("all.yml").starts_with("f0000.yml:\n  a: 1 # keep\n  b: 2\n"));
 }

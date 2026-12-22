@@ -627,13 +627,13 @@ impl<S: Surface> View<S> {
     }
 
     fn undo(&mut self) {
-        self.announce("taking the last change back …");
+        self.announce("undoing the last change …");
         let result = self.session.undo();
         self.report(result);
     }
 
     fn redo(&mut self) {
-        self.announce("making the change again …");
+        self.announce("redoing the change …");
         let result = self.session.redo();
         self.report(result);
     }
@@ -718,7 +718,7 @@ impl<S: Surface> View<S> {
             }
             (Edited::Whole, problem) => match (self.session.commit_text(text), problem) {
                 (Ok(_), Some(problem)) => {
-                    let message = format!("{}. The text that you saved is here, u takes it back", problem.message);
+                    let message = format!("{}. The text that you saved is here, u undoes it", problem.message);
                     self.session.say(Tone::Warning, message);
                 }
                 (Ok(is_new), None) => self.session.say_state(is_new),

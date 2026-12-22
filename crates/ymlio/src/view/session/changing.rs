@@ -421,7 +421,7 @@ impl Session {
 
     pub(crate) fn undo(&mut self) -> Result<()> {
         let Some(step) = self.done.pop() else {
-            self.say(Tone::Information, "there is nothing to take back");
+            self.say(Tone::Information, "there is nothing to undo");
             return Ok(());
         };
         let text = exchange(&self.outline.text, step.at, &step.new, &step.old);
@@ -439,7 +439,7 @@ impl Session {
 
     pub(crate) fn redo(&mut self) -> Result<()> {
         let Some(step) = self.undone.pop() else {
-            self.say(Tone::Information, "there is nothing to make again");
+            self.say(Tone::Information, "there is nothing to redo");
             return Ok(());
         };
         let text = exchange(&self.outline.text, step.at, &step.old, &step.new);

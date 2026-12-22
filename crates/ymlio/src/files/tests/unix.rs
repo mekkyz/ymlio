@@ -266,7 +266,7 @@ fn a_permission_that_goes_in_the_middle_is_repaired_by_the_next_run() {
     );
     expect(
         write(&folder, vec![file("c.yml", "c")], &FORCE),
-        &["cannot be taken back yet", "locked/b.yml"],
+        &["cannot be undone yet", "locked/b.yml"],
     );
     set_mode(&folder.join("locked"), 0o755);
     repair(&folder, &FORCE).unwrap();

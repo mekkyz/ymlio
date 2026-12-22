@@ -146,7 +146,7 @@ impl Session {
             let hint = "nothing is written, your text is still here";
             return Err(Problem::new(
                 "whole-text",
-                "a change of the whole text cannot be made again",
+                "a change of the whole text cannot be repeated there",
                 hint,
             ));
         };

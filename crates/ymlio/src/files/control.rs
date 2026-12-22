@@ -206,12 +206,12 @@ fn read(file: &mut File) -> IoResult<Vec<u8>> {
 
 fn busy(path: &Path, waited: Duration) -> Problem {
     let message = format!(
-        "another run of ymlio works in the folder {} for more than {waited:?}",
+        "another run of ymlio has been working in the folder {} for more than {waited:?}",
         path.display()
     );
     let control = path.join(CONTROL_FILE);
     let hint = format!(
-        "wait for its end and run the command again, or remove {} if no ymlio is running",
+        "wait until it is done and run the command again, or remove {} if no ymlio is running",
         control.display()
     );
     Problem::new("busy", message, hint)
@@ -325,7 +325,7 @@ mod tests {
         };
         expect(
             write(&folder, vec![file("a.yml", "a")], &short),
-            &["another run of ymlio works in the folder"],
+            &["another run of ymlio has been working in the folder"],
         );
         assert_eq!(folder.names(), [CONTROL_FILE]);
         drop(other.take());

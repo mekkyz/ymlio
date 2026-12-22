@@ -20,7 +20,7 @@ set VALUE changes the open value. text VALUE writes it as a text,
 yaml VALUE as a number, a list or another kind.
 add KEY: VALUE adds an entry, in a list add VALUE.
 delete removes the open entry.
-undo takes the last change back, redo makes it again.
+undo takes back the last change, redo makes it again.
 traps lists values that programs read differently than people.
 apart FOLDER takes the open map apart into files.
 history reads out the older values.

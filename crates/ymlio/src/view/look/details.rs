@@ -127,7 +127,7 @@ impl Page<'_, '_> {
         }
         if let Some((tone, text)) = &session.message {
             let x = self.message(y, right, text, tone_style(theme, *tone));
-            let offer = "   u takes it back";
+            let offer = "   u undoes it";
             let is_change = session.has_steps() && session.is_changed() && matches!(self.mode, Mode::Look);
             if *tone == Tone::Good && is_change && x + width16(offer) <= right {
                 self.pen.put(x, y, right, offer, theme.faint);

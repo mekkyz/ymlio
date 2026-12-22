@@ -20,7 +20,7 @@ fn one_run_waits_for_the_other() {
     };
     expect(
         write(&folder, vec![file("a.yml", "a")], &short),
-        &["another run of ymlio works in the folder", "50ms"],
+        &["another run of ymlio has been working in the folder", "50ms"],
     );
     assert_eq!(folder.names(), [CONTROL_FILE]);
     std::thread::scope(|scope| {

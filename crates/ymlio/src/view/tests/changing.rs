@@ -132,18 +132,16 @@ fn changes_go_back_and_come_again() {
         .has("1 change is left")
         .press("<ctrl-z>")
         .has("no change is left");
-    player.press("u").has("there is nothing to take back");
+    player.press("u").has("there is nothing to undo");
     assert_eq!(player.text(), SHOP);
     player
         .press("U<ctrl-r>U")
         .has("volumes.z is changed again")
         .press("U")
-        .has("there is nothing to make again");
+        .has("there is nothing to redo");
     assert_eq!(player.text(), last);
     // a new change ends what could be made again
-    player
-        .press("uu<esc>g<enter>3<enter>U")
-        .has("there is nothing to make again");
+    player.press("uu<esc>g<enter>3<enter>U").has("there is nothing to redo");
 }
 
 #[test]
