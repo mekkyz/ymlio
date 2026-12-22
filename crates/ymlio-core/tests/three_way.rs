@@ -376,7 +376,7 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "a: 1\nb: 1\n",
             "a: 1\nb: 1\n",
             "a: 1\n b: 1\n",
-            "git joined it into a file that cannot be used",
+            "the result cannot be used",
         ),
         (
             "- x\n- y\n",

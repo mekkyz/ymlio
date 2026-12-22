@@ -24,10 +24,7 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     let r = match Text::read(joined) {
         Ok(text) => text,
         Err(doubt) => {
-            return Ok(Some(format!(
-                "git joined it into a file that cannot be used: {}",
-                doubt.0
-            )));
+            return Ok(Some(format!("the result cannot be used: {}", doubt.0)));
         }
     };
     if let Some(double) = &r.double_key {

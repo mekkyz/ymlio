@@ -1878,7 +1878,7 @@ a: 1
 b: 1
 c: 1
 d: *x
--> stop: git joined it into a file that cannot be used: line 4 cannot be read
+-> stop: the result cannot be used: line 4 cannot be read
 === a second anchor with the same name in front of a new alias
 a: &x 1
 b: 2
