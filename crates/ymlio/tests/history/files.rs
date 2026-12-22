@@ -428,7 +428,6 @@ fn the_old_name_of_a_file_says_where_a_value_went() {
 #[cfg(unix)]
 #[test]
 fn a_commit_that_moved_many_files_is_read_once() {
-    use std::os::unix::fs::PermissionsExt;
     let repository = Repository::new("moved-many");
     let text = |number: usize| format!("name: role-{number}\nport: {}\nuser: user-{number}\n", 4000 + number);
     for number in 0..40 {
@@ -451,13 +450,8 @@ fn a_commit_that_moved_many_files_is_read_once() {
     let program = repository.git(&["--exec-path"]);
     let program = std::path::Path::new(program.trim()).join("git");
     let calls = repository.path("calls");
-    let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n",
-        program.display()
-    );
-    repository.write("bin/git", &script);
-    let file = repository.path("bin/git");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("echo \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n", program.display());
+    write_program(&repository.path("bin/git"), &script);
     let output = log_program()
         .arg(repository.path("custom/r7/main.yml"))
         .arg("port")
