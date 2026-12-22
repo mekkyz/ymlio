@@ -116,8 +116,8 @@ fn lines_with_actions(text: &str) -> Vec<String> {
     let lines = text.split(['\n', '\r']);
     let is_code = |line: &&str| {
         let line = line.trim();
-        let inside = line.strip_prefix("{{").and_then(|line| line.strip_suffix("}}"));
-        inside.is_some_and(|inside| !inside.contains("}}"))
+        let inside = line.strip_prefix("{{");
+        inside.is_some_and(|inside| length(inside, "{{", "}}") == Some(inside.len()))
     };
     lines.filter(is_code).map(str::to_string).collect()
 }
