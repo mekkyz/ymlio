@@ -258,7 +258,8 @@ fn mentioned_commands_and_flags_exist() {
         for piece in pieces(&page) {
             let mentioned = if piece.language.is_none() {
                 code_spans(&piece.text)
-            } else if marked(&piece.mark, "not run").is_some() {
+            } else if piece.language.as_deref() == Some("yaml") || marked(&piece.mark, "not run").is_some() {
+                // workflows and hooks have commands too
                 piece.text.lines().map(String::from).collect()
             } else {
                 continue;
