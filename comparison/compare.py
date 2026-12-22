@@ -140,6 +140,19 @@ def install():
         code = f"import sys; sys.path[:0] = {folders}; {start}"
         (programs / name).write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -c {shlex.quote(code)} "$@"\n')
         (programs / name).chmod(0o755)
+    install_counters()
+
+
+def install_counters():
+    """A second folder where every program writes down that it was started. jq is left out, only yq (Python) starts it."""
+    counters = OUTPUT / "counters"
+    shutil.rmtree(counters, ignore_errors=True)
+    counters.mkdir(parents=True)
+    own = {program.name: program for program in (OUTPUT / "programs").iterdir()}
+    for name, program in {**{name: shutil.which(name, path="/usr/bin:/bin") for name in USUAL_PROGRAMS}, **own}.items():
+        note = "" if name == "jq" else f'echo {name} >> "$STARTED"\n'
+        (counters / name).write_text(f'#!/bin/sh\n{note}exec {shlex.quote(str(program))} "$@"\n')
+        (counters / name).chmod(0o755)
 
 
 # ---- what a file means ----
@@ -599,54 +612,55 @@ def read_commands(case):
 
 
 SERVICES_TO_PARTS = {
-    "ymlio": (2, [f"ymlio split {FILE} --at services -o parts && ymlio combine parts --into {FILE} --at services"]),
-    "yq": (
-        3,
-        with_layouts(
-            f"""mkdir parts && yq -s '"parts/" + (keys | .[0]) + ".yml"' 'explode(.) | .services | to_entries | .[] | {{.key: .value}}' {FILE} """
-            f"""&& yq ea '. as $part ireduce ({{}}; . * $part)' parts/*.yml > all.yml && yq -i LAYOUT '.services *= load("all.yml")' {FILE}"""
-        ),
+    "ymlio": [f"ymlio split {FILE} --at services -o parts && ymlio combine parts --into {FILE} --at services"],
+    "yq": with_layouts(
+        f"""yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services | to_entries | .[] """
+        f"""| {{"services": {{.key: .value}}}}' {FILE} && yq ea -i LAYOUT '. as $part ireduce ({{}}; . * $part)' {FILE} parts/*.yml"""
     ),
 }
 DOCUMENTS_TO_PARTS = {
-    "ymlio": (2, [f"ymlio split {FILE} -o parts && ymlio combine parts --into {FILE}"]),
-    "yq": (
-        2,
-        with_layouts(
-            f"""mkdir parts && yq LAYOUT -s '"parts/" + ($index + 1000 | tostring) + ".yml"' {FILE} && yq LAYOUT '.' parts/*.yml > new.yml && mv new.yml {FILE}"""
-        ),
+    "ymlio": [f"ymlio split {FILE} -o parts && ymlio combine parts --into {FILE}"],
+    "yq": with_layouts(
+        f"""yq LAYOUT -s '"parts/" + ($index + 1000 | tostring) + ".yml"' {FILE} && yq LAYOUT '.' parts/*.yml > {FILE}"""
     ),
-    "csplit and cat": (2, [f"mkdir parts && csplit -s -z -n 4 -f parts/ {FILE} '/^---/' '{{*}}' && cat parts/* > {FILE}"]),
+    "csplit and cat": [f"csplit -s -z -n 4 -f part- {FILE} '/^---/' '{{*}}' && cat part-* > {FILE}"],
 }
 OBJECTS_TO_FILES = {
-    "ymlio": (1, [f"ymlio split {FILE} -o parts"]),
-    "yq": (1, with_layouts(f"""mkdir parts && cd parts && yq LAYOUT --no-doc -s '.kind + "-" + .metadata.name' ../{FILE}""")),
-    "kubectl-slice": (1, [f"kubectl-slice -f {FILE} -o parts"]),
+    "ymlio": [f"ymlio split {FILE} -o parts"],
+    "yq": with_layouts(f"""yq LAYOUT --no-doc -s '"parts/" + .kind + "-" + .metadata.name' {FILE}"""),
+    "kubectl-slice": [f"kubectl-slice -f {FILE} -o parts"],
 }
 WITHOUT_RESTART = {
     "ymlio": None,
-    "yq": (1, f"yq '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"),
-    "yq (Python)": (1, f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"),
-    "edikt": (1, f"""edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""),
+    "yq": [f"yq '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
+    "yq (Python)": [f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
+    "edikt": [f"""edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""],
+    "yaml-rt": [f"""yaml-rt query '$.services[?!@.restart]' {FILE} | grep -oP '^"/services/\\K[^"]*'"""],
+    "dasel": [
+        f"""dasel -i yaml -o plain 'services.entries().filter(value.has("restart") == false).map(key).join("\\n")' < {FILE}""",
+    ],
 }
 ALL_RESTART = {
-    "ymlio": (
-        7,
-        [
-            f"""ymlio paths {FILE} services | cut -f 1 | grep -oE '^services\\.("[^"]*"|[^.[]+)' | sort -u | sed 's/$/.restart/' """
-            f"""| xargs -d '\\n' printf '%s\\nunless-stopped\\n' | xargs -d '\\n' ymlio set {FILE}"""
-        ],
-    ),
-    "yq": (1, with_layouts(f"yq -i LAYOUT '.services[].restart = \"unless-stopped\"' {FILE}")),
-    "yq (Python)": (
-        1,
-        [
-            f'python-yq -i -Y -w 0 {flag}\'(.services[] | select(type == "object")).restart = "unless-stopped"\' {FILE}'
-            for flag in ("", "--indentless ")
-        ],
-    ),
-    "edikt": (1, [f"edikt -i '(.services | .[]).restart = \"unless-stopped\"' {FILE}"]),
+    "ymlio": [
+        f"""ymlio paths {FILE} services | cut -f 1 | grep -oE '^services\\.("[^"]*"|[^.[]+)' | sort -u | sed 's/$/.restart/' """
+        f"""| xargs -d '\\n' printf '%s\\nunless-stopped\\n' | xargs -d '\\n' ymlio set {FILE}"""
+    ],
+    "yq": with_layouts(f"yq -i LAYOUT '.services[].restart = \"unless-stopped\"' {FILE}"),
+    "yq (Python)": [
+        f'python-yq -i -Y -w 0 {flag}\'(.services[] | select(type == "object")).restart = "unless-stopped"\' {FILE}'
+        for flag in ("", "--indentless ")
+    ],
+    "edikt": [f"edikt -i '(.services | .[]).restart = \"unless-stopped\"' {FILE}"],
+    "yaml-rt": [
+        f"""yaml-rt query '$.services[*]' {FILE} | sed -n 's|^"\\(/services/[^"]*\\)": .*|- {{op: add, path: "\\1/restart", value: unless-stopped}}|p' """
+        f"> patch.yml && yaml-rt patch -i --patch-file patch.yml {FILE}"
+    ],
+    "dasel": [
+        f"""dasel -i yaml --root 'services = services.mapValues({{$this..., "restart": "unless-stopped"}})' < {FILE} > new.yml && mv new.yml {FILE}"""
+    ],
 }
+# all programs of Linux that the commands use
+USUAL_PROGRAMS = ("cat", "csplit", "cut", "diff", "grep", "mv", "patch", "printf", "sed", "sort", "xargs")
 
 
 # ---- running ----
@@ -658,6 +672,7 @@ class Outcome:
     output: str
     errors: str
     seconds: float
+    programs: int = 0
 
 
 def words(command):
@@ -672,9 +687,10 @@ def shown(command, new=""):
     return f"{CHOSEN}={shlex.quote(new)} {text}" if f"strenv({CHOSEN})" in text else text
 
 
-def run(command, folder, new="", limit=60, watcher=()):
-    environment = {"PATH": f"{OUTPUT / 'programs'}:/usr/bin:/bin", "HOME": str(folder), "LC_ALL": "C.UTF-8", CHOSEN: new}
-    environment["TMPDIR"] = str(folder)
+def run(command, folder, new="", limit=60, watcher=(), counted=False):
+    programs, started = OUTPUT / ("counters" if counted else "programs"), pathlib.Path(folder, "started")
+    environment = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(folder), "TMPDIR": str(folder), "LC_ALL": "C.UTF-8"}
+    environment |= {CHOSEN: new, "STARTED": str(started)}
     file, written = pathlib.Path(folder, FILE), pathlib.Path(folder, "new.yml")
     piped = isinstance(command, Piped)
     with contextlib.ExitStack() as files:
@@ -699,7 +715,8 @@ def run(command, folder, new="", limit=60, watcher=()):
         seconds = time.perf_counter() - start
     if piped and command.new_file and code == 0:
         written.replace(file)
-    return Outcome(code, (output or b"").decode(errors="replace"), errors.decode(errors="replace"), seconds)
+    number = len(started.read_text().split()) if counted and started.exists() else 0
+    return Outcome(code, (output or b"").decode(errors="replace"), errors.decode(errors="replace"), seconds, number)
 
 
 def fresh_folder():
@@ -724,13 +741,14 @@ def rank(row):
     return order.index(row["result"]) if row["result"] in order else 9, row.get("other lines", 0), row.get("comments lost", 0)
 
 
-def attempt(command, data, new, wanted, own=(), more=0, renamed=None):
+def attempt(command, data, new, wanted, own=(), more=0, renamed=None, counted=False):
     with fresh_folder() as folder:
         file = pathlib.Path(folder, FILE)
         file.write_bytes(data)
-        outcome = run(command, folder, new)
+        outcome = run(command, folder, new, counted=counted)
         after = file.read_bytes() if file.exists() else b""
-        return {"command": shown(command, new), **judge(data, after, outcome, wanted, own, more, renamed)}, after
+        row = {"command": shown(command, new), **({"programs": outcome.programs} if counted else {})}
+        return {**row, **judge(data, after, outcome, wanted, own, more, renamed)}, after
 
 
 def best(attempts):
@@ -789,23 +807,23 @@ def read_task(case):
 def back_task(case, task, recipes):
     """Take the file apart and put it back without a change."""
     wanted = expected(case.data, nothing)
-    for tool, (programs, commands) in recipes.items():
-        _, row, _ = best([attempt(command, case.data, "", wanted) for command in commands])
-        yield {"task": task, "tool": tool, "programs": programs, **row}
+    for tool, commands in recipes.items():
+        _, row, _ = best([attempt(command, case.data, "", wanted, counted=True) for command in commands])
+        yield {"task": task, "tool": tool, **row}
 
 
 def objects_task(case):
     """One file for each Kubernetes object. The names of the files are up to the tool."""
     wanted = {version: collections.Counter(content) for version, content in expected(case.data, nothing).items()}
     old = collections.Counter(line for line in lines(case.data) if line.strip() and line[:3] not in ("---", "..."))
-    for tool, (programs, commands) in OBJECTS_TO_FILES.items():
+    for tool, commands in OBJECTS_TO_FILES.items():
         rows = []
         for command in commands:
             with fresh_folder() as folder:
                 pathlib.Path(folder, FILE).write_bytes(case.data)
-                outcome = run(command, folder)
+                outcome = run(command, folder, counted=True)
                 parts = [part.read_bytes() for part in sorted(pathlib.Path(folder, "parts").rglob("*")) if part.is_file()]
-            row = {"task": "objects", "tool": tool, "programs": programs, "command": shown(command), "files": len(parts)}
+            row = {"task": "objects", "tool": tool, "programs": outcome.programs, "command": shown(command), "files": len(parts)}
             if outcome.code != 0:
                 rows.append({**row, "result": "refused", "message": outcome.errors[:300]})
                 continue
@@ -831,20 +849,16 @@ def list_tasks(case):
         if isinstance(node, yaml.MappingNode)
     ]
     without = [name for name, keys, _ in known if "restart" not in keys]
-    for tool, recipe in WITHOUT_RESTART.items():
-        if recipe is None:
+    for tool, commands in WITHOUT_RESTART.items():
+        if commands is None:
             yield {"task": "question", "tool": tool, "result": "cannot"}
             continue
-        with fresh_folder() as folder:
-            pathlib.Path(folder, FILE).write_bytes(case.data)
-            outcome = run(recipe[1], folder)
-        yield {
-            "task": "question",
-            "tool": tool,
-            "programs": 1,
-            "command": recipe[1],
-            "result": "right" if outcome.output.split() == without else "wrong",
-        }
+        for command in commands:
+            with fresh_folder() as folder:
+                pathlib.Path(folder, FILE).write_bytes(case.data)
+                outcome = run(command, folder, counted=True)
+            result = "right" if outcome.output.split() == without and not outcome.errors else "wrong"
+            yield {"task": "question", "tool": tool, "programs": outcome.programs, "command": command, "result": result}
 
     def change(documents):
         for _, node in services(documents):
@@ -861,9 +875,9 @@ def list_tasks(case):
             own.add(node.start_mark.line)
         else:
             more += 1
-    for tool, (programs, commands) in ALL_RESTART.items():
-        _, row, _ = best([attempt(command, case.data, "", wanted, own, more) for command in commands])
-        yield {"task": "every service", "tool": tool, "programs": programs, **row}
+    for tool, commands in ALL_RESTART.items():
+        _, row, _ = best([attempt(command, case.data, "", wanted, own, more, counted=True) for command in commands])
+        yield {"task": "every service", "tool": tool, **row}
 
 
 def examine(case):

@@ -178,11 +178,8 @@ class OneOfSeveralDocuments(unittest.TestCase):
         self.assertEqual(self.told_by("kind: A", "kind: A"), ())
 
 
-class Tools(unittest.TestCase):
+class StandIns(unittest.TestCase):
     """Small scripts take the place of the programs. Every tool is judged in the same way, ymlio too."""
-
-    text = "# top\na: one\n\nb: [1, 2]\n"
-    case = compare.Case("file.yml", "compose", text.encode(), 1, 0, ("a",), "one", True, (1,), "one", "", (2, 0))
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -193,11 +190,17 @@ class Tools(unittest.TestCase):
             (compare.OUTPUT / name).mkdir()
         for name in [*compare.TOOLS, *compare.PYTHON_PROGRAMS]:
             self.write_program(name, "exit 3")
+        compare.install_counters()
 
     def write_program(self, name, script):
         program = compare.OUTPUT / "programs" / name
-        program.write_text(f"#!/bin/bash\n{script}\n")
+        program.write_text(f"#!/bin/bash\nPATH=/usr/bin:/bin\n{script}\n")
         program.chmod(0o755)
+
+
+class Tools(StandIns):
+    text = "# top\na: one\n\nb: [1, 2]\n"
+    case = compare.Case("file.yml", "compose", text.encode(), 1, 0, ("a",), "one", True, (1,), "one", "", (2, 0))
 
     def judge(self, script, tool="ymlio"):
         self.write_program(tool, script)
@@ -263,6 +266,78 @@ class Tools(unittest.TestCase):
         """What ymlio 1.0.0 did with: ymlio set f.yml a "one two"."""
         found = counted("a: one\n  two # c\n", "a: one two # c\n")
         self.assertEqual((found["other lines"], found["same bytes"], found["comments lost"]), (2, False, 0))
+
+
+    def test_reading(self):
+        for script, result in (
+            ("echo one", "right"),
+            ("echo '\"one\"'", "right in quotes"),
+            ("echo on", "other text"),
+            ("echo one; exit 1", "refused"),
+        ):
+            with self.subTest(script):
+                self.write_program("ymlio", script)
+                self.assertEqual({row["tool"]: row["result"] for row in compare.read_task(self.case)}["ymlio"], result)
+
+
+class Tasks(StandIns):
+    compose = case("# top\nservices:\n  web:\n    image: a # x\n\n  db:\n    image: b\n    restart: always\n")
+    objects = case("# top\nkind: A\nmetadata:\n  name: a\n---\nkind: B\nmetadata:\n  name: b # c\n", kind="kubernetes")
+
+    def result(self, tool, script, rows):
+        self.write_program(tool, script)
+        return next((row["result"], row.get("other lines"), row["programs"]) for row in rows if row["tool"] == tool)
+
+    def test_split_and_back(self):
+        for script, result in (
+            ("[[ $1 == split ]] && cp f.yml part || cp part f.yml", ("right", 0, 2)),
+            ("[[ $1 == split ]] && cp f.yml part || grep . part > f.yml", ("right", 1, 2)),
+            ("[[ $1 == split ]] && cp f.yml part || grep -v image part > f.yml", ("wrong", 2, 2)),
+            ("exit 1", ("refused", None, 1)),
+        ):
+            with self.subTest(script):
+                self.assertEqual(self.result("ymlio", script, compare.back_task(self.compose, "services", compare.SERVICES_TO_PARTS)), result)
+
+    def test_the_best_way_of_several_counts(self):
+        script = "[[ $1 != -s ]] && { [[ $* == *I4*-c* ]] && cp f.yml new || grep . f.yml > new; cp new f.yml; }"
+        rows = compare.back_task(self.compose, "services", compare.SERVICES_TO_PARTS)
+        self.assertEqual(self.result("yq", script + "; true", rows), ("right", 0, 2))
+
+    def test_objects(self):
+        split = "mkdir parts; csplit -s -z -n 2 -f parts/ f.yml '/^---/' '{*}'"
+        for script, result in (
+            (split, ("right", 0, 1)),
+            (split + "; sed -i '/^#/d; s/ # c//' parts/*", ("right", 2, 1)),
+            (split + "; rm parts/01", ("wrong", 3, 1)),
+            ("exit 1", ("refused", None, 1)),
+        ):
+            with self.subTest(script):
+                self.assertEqual(self.result("ymlio", script, compare.objects_task(self.objects)), result)
+
+    def test_the_question(self):
+        rows = lambda text: (row for row in compare.list_tasks(text) if row["task"] == "question")
+        self.assertEqual(self.result("yq", "echo web", rows(self.compose)), ("right", None, 1))
+        self.assertEqual(self.result("yq", "echo web; echo db", rows(self.compose)), ("wrong", None, 1))
+        self.assertEqual(self.result("yaml-rt", """echo '"/services/web": {}'""", rows(self.compose)), ("right", None, 2))
+        self.assertEqual(self.result("yq", "echo no >&2; exit 1", rows(case("services:\n  a:\n    restart: x\n"))), ("wrong", None, 1))
+
+    def test_every_service(self):
+        paths = "[[ $1 == paths ]] && exec printf 'services.web.image\\ta\\nservices.db.image\\tb\\nservices.db.restart\\talways\\n'\n"
+        paths += '[[ $* == "set f.yml services.db.restart unless-stopped services.web.restart unless-stopped" ]] || exit 1\n'
+        careful = "sed -i 's/always/unless-stopped/; s/^    image: a.*/&\\n    restart: unless-stopped/' f.yml"
+        for script, result in (
+            (careful, ("right", 0, 9)),
+            (careful + "; echo '# new' >> f.yml", ("right", 1, 9)),
+            ("sed -i 's/always/unless-stopped/' f.yml", ("wrong", 0, 9)),
+        ):
+            with self.subTest(script):
+                rows = (row for row in compare.list_tasks(self.compose) if row["task"] == "every service")
+                self.assertEqual(self.result("ymlio", paths + script, rows), result)
+
+    def test_examine_does_all_tasks_of_a_kind(self):
+        tasks = lambda case: set(row["task"] for row in compare.examine(case)) - {"change", "same", "again", "read"}
+        self.assertEqual(tasks(self.compose), {"services", "question", "every service"})
+        self.assertEqual(tasks(self.objects), {"documents", "objects"})
 
 
 class Ruamel(unittest.TestCase):
