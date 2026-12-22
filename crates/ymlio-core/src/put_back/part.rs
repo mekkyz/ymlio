@@ -159,8 +159,9 @@ pub(super) fn normal_part(places: &Places, text: &str, is_document: bool, keeps_
     let is_mark = |kind: TokenKind| matches!(kind, TokenKind::DocumentStart | TokenKind::DocumentEnd);
     let has_marks = tree.tokens().iter().any(|token| is_mark(token.kind));
     let is_plain = !has_marks && tree.documents().len() <= 1;
+    let keeps_marks = keeps_directives && !tree.documents().is_empty();
     let value = match filled.first() {
-        Some(number) if !is_plain && !keeps_directives => Cutter::new(&part).value_of_document(*number)?.text,
+        Some(number) if !is_plain && !keeps_marks => Cutter::new(&part).value_of_document(*number)?.text,
         None if !is_plain => String::new(),
         _ => text.clone(),
     };

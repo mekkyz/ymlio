@@ -484,7 +484,9 @@ impl<'text> Parser<'text> {
     }
 
     fn take(&mut self, kind: TokenKind, end: usize) {
-        use TokenKind::{BlockText, Break, Comment, Double, Plain, Single, Space, Template, Unread};
+        use TokenKind::{
+            BlockText, Break, Colon, Comma, Comment, Dash, Double, Plain, Question, Single, Space, Template, Unread,
+        };
         let start = self.position;
         if end <= start {
             return;
@@ -508,6 +510,10 @@ impl<'text> Parser<'text> {
             }
         }
         self.position = end;
+        if matches!(kind, Dash | Question | Colon | Comma) {
+            // an action before the mark does not belong to what follows it
+            self.has_seen_action = false;
+        }
         if !matches!(kind, Space | Break | Comment | Template | Unread) {
             self.solid_end = end;
             self.other_branch = None;

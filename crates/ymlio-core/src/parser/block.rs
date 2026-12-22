@@ -134,6 +134,7 @@ impl Parser<'_> {
                 }
                 Some(b':') if is_before_space => {
                     let key = self.add_node(Kind::Scalar, Style::Empty, inner, at, at);
+                    self.nodes[key].has_action = std::mem::take(&mut self.has_seen_action);
                     self.complete_block_node(key, slot)
                 }
                 Some(b'[' | b'{') if self.action_end(at).is_none() => {
@@ -178,10 +179,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn dash(&mut self, column: i64) {
-        self.has_seen_action = false;
         self.take(TokenKind::Dash, self.position + 1);
-        // an action above the dash does not belong to the item
-        self.has_seen_action = false;
         self.state = State::Node(Expected {
             column,
             may_open: true,
@@ -192,7 +190,6 @@ impl Parser<'_> {
     }
 
     fn explicit_key(&mut self, column: i64) {
-        self.has_seen_action = false;
         self.take(TokenKind::Question, self.position + 1);
         self.expect_map_value(column, true);
     }

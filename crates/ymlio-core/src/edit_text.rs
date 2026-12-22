@@ -1,6 +1,6 @@
 //! Takes a value out as text to edit, and puts the edited text back.
 
-use crate::change::{Action, Change, apply};
+use crate::change::{Action, Change, Edit, apply};
 use crate::cut::Pieces;
 use crate::editor::{Done, alias_notes, as_json, check_value, explain_anchor, first_proven, read_again};
 use crate::entries::Places;
@@ -14,8 +14,8 @@ use crate::problem::{Problem, Result};
 use crate::put::{Put, Way};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::Tree;
-use crate::write::{is_json, is_refused_in_brackets, parse_plain};
+use crate::tree::{NodeId, Tree};
+use crate::write::{double_quoted, is_json, is_refused_in_brackets, parse_plain};
 
 struct Area<'t> {
     pieces: Pieces<'t>,
@@ -111,8 +111,8 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let becomes_short = root.is_none_or(|root| !value_places.is_block_collection(root))
         && places.is_block_collection(old)
         && places.tree.parent(old).is_some();
-    let merged = || {
-        let edits = merge(places, &area.pieces, &area.text, &edited).filter(|_| !becomes_short)?;
+    let merge_lines = |edited: &str| {
+        let edits = merge(places, &area.pieces, &area.text, edited).filter(|_| !becomes_short)?;
         expected.prove(places, &edits).ok()
     };
     let put = || {
@@ -136,9 +136,19 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
             Ok(edits)
         })
     };
-    // only `put` adds the spaces and quotes that many programs need in brackets
-    let needs_quotes = root.is_some_and(|root| tree.node(root).is_plain() && is_refused_in_brackets(&tree.value(root)));
-    let goes_whole = places.is_in_brackets(old) && value_places.comments.is_empty() && (is_one_line || needs_quotes);
+    let is_in_brackets = places.is_in_brackets(old);
+    let is_refused = |root: &NodeId| tree.node(*root).is_plain() && is_refused_in_brackets(&tree.value(*root));
+    let refused_word = root.filter(|root| is_in_brackets && is_refused(root));
+    let quoted = refused_word.and_then(|root| {
+        let quotes = Edit {
+            span: tree.node(root).span,
+            text: double_quoted(&tree.value(root)),
+        };
+        apply(&edited, &[quotes]).ok()
+    });
+    let merged = || quoted.as_deref().and_then(merge_lines).or_else(|| merge_lines(&edited));
+    // only `put` adds the spaces that many programs need in brackets
+    let goes_whole = is_in_brackets && value_places.comments.is_empty() && (is_one_line || refused_word.is_some());
     let proven = if goes_whole {
         put().or_else(|problem| merged().ok_or(problem))
     } else {
@@ -408,6 +418,21 @@ mod tests {
                 "a[0]",
                 "http://x/?a=b\n",
                 "a: [\"http://x/?a=b\"]\n",
+            ),
+            (
+                "word that needs quotes in brackets, with a comment",
+                "a: [\n  b\n]\n",
+                "a[0]",
+                "http://x/?a=b # c\n",
+                "a: [\n  \"http://x/?a=b\" # c\n]\n",
+            ),
+            // with quotes no program would see the line break that some know
+            (
+                "word with an old line break in brackets",
+                "a: [b]\n",
+                "a[0]",
+                ":c\u{85}d\n",
+                "a: [:c\u{85}d]\n",
             ),
             (
                 "text over two lines in brackets",

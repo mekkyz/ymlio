@@ -9,7 +9,8 @@ ymlio split FILE [OPTIONS]
 ## Description
 
 ```text
-Every value and every comment ends up in one of the new files.
+Every value and every comment ends up in one of the new files. A note names each
+comment that has no place there, so keep FILE in this case.
 
 One document gives one file for each key. The key is the name of the file, with
 .yml if it does not end like this. A key with / at its end is a folder with the
