@@ -104,6 +104,14 @@ fn a_hint_names_the_line_of_the_whole_text() {
     assert_eq!(cause.hint, "write ] at the end of line 3604");
 }
 
+#[test]
+fn many_changes_on_one_line_take_no_longer_than_on_many() {
+    let start = std::time::Instant::now();
+    let text = format!("a: [{}]\n", ["${{ a }}"; 50_000].join(", "));
+    assert_eq!(parse(&text).repairs()[0].text, text.replace("${{ a }}", "\"${{ a }}\""));
+    assert!(start.elapsed().as_secs() < 20);
+}
+
 /// In the Harbor chart such a repair once dropped a label.
 #[test]
 fn a_template_gets_no_repair() {
