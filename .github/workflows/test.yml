@@ -105,3 +105,5 @@ jobs:
       - run: shellcheck install.sh packaging/*.sh packaging/apt/*.sh playground/*.sh
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh
+      - name: The counting of the comparison with other tools
+        run: python3 comparison/test_compare.py

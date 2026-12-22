@@ -1,0 +1,32 @@
+# Measures ymlio and other tools for docs/comparison.md
+name: comparison
+
+on:
+  push:
+    branches: [comparison]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: comparison-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 comparison/compare.py --complete
+      - run: cat target/comparison/table.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: comparison
+          path: |
+            target/comparison/results.json
+            target/comparison/table.md
+          if-no-files-found: error
