@@ -110,6 +110,10 @@ def unpack(name):
     return folder
 
 
+if sys.version_info[:2] != (3, 12) or (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+    this = f"Python {platform.python_version()} on {platform.system()} {platform.machine()}"
+    sys.exit(f"needs Python 3.12 on Linux x86_64, this is {this}. Try: python3.12 {shlex.join(sys.argv)}")
+
 sys.path.insert(0, str(unpack("PyYAML")))
 import yaml  # noqa: E402
 
