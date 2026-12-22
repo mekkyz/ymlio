@@ -41,7 +41,6 @@ impl Walk<'_> {
                 let has_place = |path: &PathId| is_there(*path) || self.names.parent(*path).is_none_or(is_there);
                 let paths: Vec<_> = paths
                     .filter(|path| shares.owner(*path) == Some(owner) && has_place(path))
-                    .filter(|path| side.numbering.list_by_place(*path, self.names).is_none())
                     .collect();
                 if paths.is_empty() {
                     continue;
