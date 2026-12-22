@@ -74,7 +74,7 @@ compose.yml fits, 2 parts checked
 The parts win: if somebody changed `compose.yml` after the split, `combine` brings the older text back. Split again first and remove
 the old parts that it names, or look with `--dry-run`.
 
-More: [split and put back](docs/way-back.md), [files with several documents](docs/documents.md), such as Kubernetes files.
+More: [split and put back](docs/way-back.md), [Kubernetes files with many documents](docs/documents.md)
 
 ## Install
 
@@ -87,7 +87,7 @@ More: [split and put back](docs/way-back.md), [files with several documents](doc
 | Cargo | `cargo install --locked --git https://github.com/mekkyz/ymlio ymlio` |
 
 More: [notes on each way](docs/installation.md), [check a download](docs/installation.md#check-a-download),
-[pre-commit and GitHub Actions](docs/programs.md#pre-commit-and-github-actions)
+[GitHub Actions and pre-commit](docs/github-actions.md)
 
 ## What else it does
 
@@ -128,7 +128,7 @@ k8s/worker.yml:3  spec.replicas  1 -> 3
 2 values in 2 files changed
 ```
 
-**Find traps.** Some programs read `no` as false, and `3.10` becomes 3.1 ([all rules](docs/lint.md)):
+**Find traps.** Some programs read `no` as false, and `3.10` becomes 3.1 ([why](docs/surprising-values.md), [all rules](docs/lint.md)):
 
 <!-- file: python.yml -->
 ```yaml

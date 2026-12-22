@@ -1,4 +1,7 @@
-# Scripts, git, pre-commit and GitHub Actions
+# Use ymlio in scripts and with git
+
+What the exit codes mean, how to get JSON, `git diff` by meaning, and JSON Patch. For build servers and hooks see
+[GitHub Actions and pre-commit](github-actions.md).
 
 ## Exit codes and output
 
@@ -137,42 +140,3 @@ image: nginx:1.27
 ```
 
 Each operation is checked on its own, so a patch with 1000 operations for a file of 100 KB takes several seconds.
-
-## pre-commit and GitHub Actions
-
-With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:
-
-```yaml
-repos:
-  - repo: local
-    hooks:
-      - id: ymlio-lint
-        name: ymlio lint
-        entry: ymlio lint --
-        language: system
-        types: [yaml]
-```
-
-Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
-
-The hook `ymlio-lint` of this repository does the same. It installs nothing, so its `rev` does not choose the version of ymlio.
-
-In GitHub Actions, the findings appear next to the lines of the pull request:
-
-```yaml
-- uses: actions/checkout@v7
-- uses: mekkyz/ymlio@v1.0.0
-  with:
-    files: .
-    exclude: vendor,node_modules
-```
-
-`files: .` checks all `.yml` and `.yaml` files, also in hidden folders such as `.github`. `ignore: boolean-word` turns a rule off.
-Without `files`, the action only installs ymlio for the next steps.
-
-To check only the files that git tracks:
-
-<!-- not run: needs a repository with such files -->
-```sh
-git ls-files -z '*.yml' '*.yaml' | xargs -0 ymlio lint --
-```
