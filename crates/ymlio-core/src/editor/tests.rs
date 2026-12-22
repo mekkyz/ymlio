@@ -828,6 +828,28 @@ fn a_new_alias_needs_its_anchor_above_it() {
 }
 
 #[test]
+fn what_no_other_program_reads_is_not_written() {
+    let long = "k".repeat(1025);
+    let long_entry = format!("{long}: 1");
+    for (text, path, value, code) in [
+        ("a: 1\n", "a", "!größe 1", "letter-in-tag"),
+        ("a: 1\n", "b", "[!<größe> 1]", "letter-in-tag"),
+        ("a: !größe 1\n", "b", "!größe 1", "letter-in-tag"),
+        ("", "a", "!größe 1", "letter-in-tag"),
+        ("a: 1\n", &long, "1", "long-key"),
+    ] {
+        let problem = set_with(text, path, value, SetOptions::default()).unwrap_err();
+        assert_eq!(problem.code, code, "{text:?}: {problem}");
+    }
+    assert_eq!(
+        set("a: 1\n", "a", &long_entry, ReadAs::Yaml),
+        format!("a: {{? {long_entry}}}\n")
+    );
+    let text = format!("a: !größe 1\n{long}: 1\nb: 1\n");
+    assert_eq!(set(&text, "b", "2", ReadAs::Yaml), text.replace("b: 1", "b: 2"));
+}
+
+#[test]
 fn a_new_anchor_must_not_take_over_an_old_alias() {
     for (path, value) in [("b", "&x 2"), ("b", "[&x 2]"), ("a[+]", "&x 2")] {
         let problem = set_with("a: [&x 1]\nb: 1\nc: *x\n", path, value, SetOptions::default()).unwrap_err();

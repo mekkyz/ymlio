@@ -1,7 +1,9 @@
 //! Block maps and lists.
 
 use super::mistakes::quote_hint;
-use super::{Around, Expected, Next, Parsed, Parser, Properties, Slot, State, fault, is_flow_mark, is_space};
+use super::{
+    Around, Expected, LONGEST_KEY, Next, Parsed, Parser, Properties, Slot, State, fault, is_flow_mark, is_space,
+};
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 use crate::value::{expand_tag, handle_length};
@@ -320,8 +322,12 @@ impl Parser<'_> {
                 "write %25 for the character itself",
             );
         }
+        let other_letters = "a tag may only hold English letters, this one has others";
         if raw.starts_with("!<") {
-            return Ok(());
+            return match raw.find(|letter: char| !letter.is_ascii()) {
+                Some(place) => self.remark(start + place, "letter-in-tag", other_letters, "write them as %XX"),
+                None => Ok(()),
+            };
         }
         let (handle, suffix) = raw.split_at_checked(handle_length(raw)).unwrap_or((raw, ""));
         let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || b"-#;/?:@&=+$_.~*'()%".contains(&byte);
@@ -331,8 +337,7 @@ impl Parser<'_> {
                 let hint = "put the text in quotes if the ! belongs to it";
                 return fault(at, "wrong-tag", "this character is not allowed in a tag", hint);
             }
-            let message = "a tag may only hold English letters, this one has others";
-            self.remark(at, "letter-in-tag", message, "write them as %XX")?;
+            self.remark(at, "letter-in-tag", other_letters, "write them as %XX")?;
         }
         let prefixes = self
             .documents
@@ -430,7 +435,6 @@ impl Parser<'_> {
     }
 
     fn check_key_length(&mut self, start: usize) -> Parsed {
-        const LONGEST_KEY: usize = 1024;
         let key = self.slice(start, self.position);
         if key.len() > LONGEST_KEY && key.chars().count() > LONGEST_KEY {
             let message = "this key is longer than 1024 characters, which YAML does not allow";

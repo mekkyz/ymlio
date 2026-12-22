@@ -89,7 +89,9 @@ enum Reading {
     WithoutDefinitions,
 }
 
-const MOST_REMARKS: usize = 100;
+pub(crate) const MOST_REMARKS: usize = 100;
+/// The most characters of a key without a question mark.
+pub(crate) const LONGEST_KEY: usize = 1024;
 
 type Parsed<Value = ()> = Result<Value, Box<Fault>>;
 
