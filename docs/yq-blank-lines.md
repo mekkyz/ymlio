@@ -69,10 +69,14 @@ yq . compose.yml > before.yml &&
 ```
 
 `patch` looks for the same lines around the change. If your file has a blank line or other spaces there, it can say `Hunk #1 FAILED` and
-leave out the change. In the file above, that happens for the image of `web`.
+leave out the change. In the file above, that happens for the image of `web`. If it has to search for the place, it keeps the old file as
+`compose.yml.orig`. With `--no-backup-if-mismatch` it does not.
 
 Keep the `-u`. Without it, `patch` does not see the lines around the change and can change another line with the same text. With `-u` that
 can still happen if a file repeats a whole block, so look at `git diff` afterwards.
+
+[yq-keep](https://github.com/Jwrede/yq-keep), a small Python program, goes a similar way in one command: `yq-keep EXPRESSION FILE`. Its page
+says that it reads the result again, and writes nothing if the data is not that of yq. We have not measured it.
 
 People often use a short form, `yq … compose.yml | diff -Bw compose.yml - | patch compose.yml`. Be careful with it:
 
