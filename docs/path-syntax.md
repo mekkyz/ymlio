@@ -35,7 +35,7 @@ All commands take the same forms:
 | `web.image` | a key inside of `web` |
 | `web.ports[0]` | the first item of a list, here `8080:80` |
 | `web.ports.0` | the same, and the shell leaves it alone |
-| `containers[name=log].image` | a key in the item with this `name` |
+| `containers[name=log]` | the item with this `name` |
 | `web.env[PORT=]` | the item that starts with `PORT=`, here `PORT=80` |
 | `containers[+]` | a new item at the end, only for `set` |
 | `''` | the whole document |
