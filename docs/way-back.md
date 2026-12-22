@@ -97,7 +97,7 @@ changed compose.yml (1 line changed, 18 stay exactly as they are)
 
 ## The parts win
 
-`combine` does not look at dates. If a part and `compose.yml` differ, the text of the part is written, also if the other one is newer. Say
+`combine` does not look at dates. If a part and `compose.yml` differ, the text of the part is written, even if the other one is newer. Say
 a colleague updates nginx, but does it in `compose.yml`:
 
 ```console
@@ -116,6 +116,8 @@ The line with `~` shows what `combine` would do: go back to 1.27. What helps dep
 - Only parts were changed: `combine`, as above.
 - Both were changed: write the newer values into the parts first, here with `ymlio set services/web.yml image nginx:1.29`, and then run
   `combine`. `split --force` would overwrite your own work.
+- Somebody added a service to `compose.yml`, for example `mail`: `ymlio split compose.yml --at services -o services --only mail` writes
+  only this part, and your other parts stay as they are.
 
 Here only `compose.yml` was changed:
 
@@ -133,8 +135,8 @@ the way back: ymlio combine services --into compose.yml --at services
 
 ## Values that several services share
 
-In this file, `&defaults` gives a name to a block and `*defaults` uses it again. A part is a file of its own and cannot see that block, so
-`split` writes it out:
+In this file, the anchor `&defaults` gives a name to a block, and the alias `*defaults` uses the block again. A part is a file of its own
+and cannot see the block, so `split` writes the values out:
 
 ```console
 $ cat services/cart.yml
@@ -182,27 +184,19 @@ dry run, nothing was written (2 lines changed, 6 added, 17 stay exactly as they 
 ```
 
 The parts still have the old port, and the parts win. The old port would come back in both services, and the block would no longer be
-shared. So change shared values in `compose.yml`, and split again before you touch a part:
+shared. So change shared values in `compose.yml`, and run `split --force` before you touch a part.
 
-```console
-$ ymlio split compose.yml --at services -o services --force
-note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
-note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
-changed services/web.yml
-changed services/cart.yml
-1 file stayed as before
-the way back: ymlio combine services --into compose.yml --at services
-$ ymlio check compose.yml services --at services
-compose.yml fits, 3 parts checked
-```
-
-The same goes for a block with `&` inside of a service. After you changed it in the part, run `combine` once and then `split --force`,
-because the other parts still have its old values.
+<!-- run
+ymlio split compose.yml --at services -o services --force 2> /dev/null
+-->
+If the block with the `&` is inside of a service, change it in the part of this service, run `combine` and then `split --force`. Otherwise
+the other parts keep the old values, and the next `combine` writes them back into `compose.yml`.
 
 ## New, renamed and deleted parts
 
-A new file in `services` becomes a new entry at the end. If a file is gone, `combine` stops, because it could be a mistake. `--delete`
-says that you mean it:
+A new file in `services` becomes a new entry at the end. If a file is missing, `combine` stops. Think first whether the file was ever there:
+if somebody added the service to `compose.yml`, `--delete` would remove it again, and you need [`split --only`](#the-parts-win). If you
+deleted the file yourself, `--delete` says that you mean it:
 
 ```console
 $ rm services/db.yml
@@ -217,8 +211,11 @@ changed compose.yml (4 lines removed, 15 stay exactly as they are)
 
 If you rename a file, that is a deleted part and a new one, so it needs `--delete` too.
 
+Without `--at`, a comment at the top of the file, such as a copyright line, goes into the first part, and `--delete` removes it with that
+part. If you want to keep the comment, write it back to the top of the file afterwards.
+
 In the other direction, `split` never deletes a file. If a service is gone from `compose.yml`, a new split names the old part. Remove that
-file, or the next `combine` brings the service back.
+part, or the next `combine` brings the service back.
 
 If you split with `--by` or `--name`, give `check` and `combine` the same flags.
 
@@ -258,7 +255,8 @@ motd.txt:
 ```
 
 A file that is not YAML becomes a text below `__RAW`, and `split` writes it back as it was. `--short-keys` turns the key `app.yml` into
-`app`. If you run it again, the result is replaced. `combine` stops if an entry has no file any more, and `--extend` only adds new files.
+`app`. You can run the command again after a change, and `all.yml` is written anew. If you deleted a file in `conf`, `combine` stops, and
+`--force` takes the old entry out.
 
 ---
 
