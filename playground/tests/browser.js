@@ -9,8 +9,10 @@ import { gzipSync } from "node:zlib";
 const require = createRequire(import.meta.url);
 const puppeteer = require("puppeteer-core");
 
-/** The folder that build.sh has filled. */
-export const folder = process.env.PLAYGROUND ?? new URL("../dist", import.meta.url).pathname;
+const { SITE } = process.env;
+
+/** The folder that build.sh has filled, or its copy in a built website. */
+export const folder = SITE ? join(SITE, "playground") : new URL("../dist", import.meta.url).pathname;
 export const axe = () => readFile(process.env.AXE ?? require.resolve("axe-core/axe.min.js"), "utf8");
 
 const types = {
@@ -29,7 +31,7 @@ const types = {
 };
 
 /** Serves the files below a place, with gzip like GitHub. */
-export const serve = async (files = folder, place = "/playground/") => {
+export const serve = async (files, place = "/playground/") => {
   const asked = [];
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
@@ -49,6 +51,13 @@ export const serve = async (files = folder, place = "/playground/") => {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { address: `http://127.0.0.1:${server.address().port}${place}`, asked, stop: () => server.close() };
+};
+
+/** The page alone, or with the website around it, which has its font. */
+export const servePage = async () => {
+  if (!SITE) return serve(folder);
+  const server = await serve(SITE, "/");
+  return { ...server, address: `${server.address}playground/` };
 };
 
 export const launch = async (more = []) => {
