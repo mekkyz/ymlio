@@ -6,7 +6,7 @@ mod new_value;
 mod tests;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
-pub(crate) use new_value::{adapted_breaks, check_value};
+pub(crate) use new_value::{adapted_breaks, as_json, check_value};
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
@@ -177,16 +177,18 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
     let mut expected = Expected::like(places);
     expected.replace(old, Item::whole(&tree));
     let inside = places.comments_between(places.start(old), places.end(old));
-    let header = usize::from(places.header_comment(old).is_some());
+    let header = places.header_comments(old).len();
     expected.drop_comments(places, inside.iter().skip(header).map(|comment| comment.span));
     expected.comments.extend(value_places.tree.comment_texts());
-    first_proven(places, &expected, |way| {
-        let edits = Put::new(places, old).edits(value, way)?;
-        with_value(value, way, false, |value| {
-            Ok(with_last_break(places, value.places.text, edits.clone()))
-        })
-        .or(Ok(edits))
+    first_proven(places, &expected, |way| put_edits(places, old, value, way))
+}
+
+fn put_edits(places: &Places, old: NodeId, value: &str, way: Way) -> Result<Vec<Edit>> {
+    let edits = Put::new(places, old).edits(value, way)?;
+    with_value(value, way, false, |value| {
+        Ok(with_last_break(places, value.places.text, edits.clone()))
     })
+    .or(Ok(edits))
 }
 
 pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {

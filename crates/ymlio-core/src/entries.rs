@@ -112,6 +112,15 @@ impl<'text> Places<'text> {
         self.tree.parent(id).is_some_and(|around| self.is_flow(around))
     }
 
+    /// True if a tag without a value ends here.
+    pub(crate) fn ends_with_tag(&self, at: usize) -> bool {
+        let tokens = self.tree.tokens();
+        let next = tokens.partition_point(|token| (token.span.end as usize) < at);
+        tokens
+            .get(next)
+            .is_some_and(|token| token.kind == TokenKind::Tag && token.span.end as usize == at)
+    }
+
     /// A value without any text, not even an anchor.
     pub(crate) fn is_absent(&self, id: NodeId) -> bool {
         self.node(id).outer().is_empty()
@@ -343,7 +352,10 @@ impl<'text> Places<'text> {
         } else if document.has_start_mark {
             document.span.start as usize
         } else {
-            span.start as usize
+            // only the first document can have a ... in its own region
+            let mark = self.last_end_mark(document.span.start as usize);
+            let end = mark.map_or(0, |mark| line_end(self.text, mark + 3));
+            end.max(span.start as usize)
         };
         let content_end = if document.has_end_mark {
             self.end_mark(document.span.end as usize)
@@ -365,7 +377,7 @@ impl<'text> Places<'text> {
             .get(number)
             .filter(|document| document.has_start_mark)
         else {
-            return region.span.start as usize;
+            return region.content_start;
         };
         let tokens = self.tree.tokens();
         let first = tokens.partition_point(|token| token.span.start < document.span.start);
