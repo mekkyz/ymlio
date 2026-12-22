@@ -137,14 +137,15 @@ fn pair_in_quotes(line: &Line) -> Option<Attempt> {
         return None;
     }
     let message = "the quotes are around the key and the value together";
+    let at = line.content_at();
     let attempt = Attempt::new(
-        line.at(),
+        at,
         "pair-in-quotes",
         80,
         message,
         "remove the quotes around the whole line",
     );
-    Some(attempt.replace(line.at(), line.at() + content.len(), inner))
+    Some(attempt.replace(at, at + content.len(), inner))
 }
 
 /// Why a value needs quotes, and the cost of adding them.

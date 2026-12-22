@@ -208,6 +208,25 @@ web:
 web:
   image: nginx
   port: 80
+=== a tab before a value that needs quotes
+owner: note: later
+log:
+<TAB>level: @home
+  file: web.log
+-> 1) 1:8 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "note: later"
+-> 1) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> text
+owner: "note: later"
+log:
+  level: "@home"
+  file: web.log
+=== a tab behind the spaces before a value that needs quotes
+log:
+  <TAB>level: @home
+  file: web.log
+-> nothing
 === spaces from a web page
 web:
 <U+00A0><U+00A0>image: nginx
