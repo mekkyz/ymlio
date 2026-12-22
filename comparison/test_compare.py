@@ -570,7 +570,7 @@ class Tables(unittest.TestCase):
     def test_times(self):
         rows = [self.speed("ymlio", [0.02, 0.01, 0.09], 2), self.speed("a", [0.01], 3), self.speed("b", [1.5], 1, check="wrong")]
         rows += [self.speed("c", [], 0, result="over 9 s"), self.speed("bash alone", [0.005], 1, task="bash")]
-        times, line, used = compare.speed_tables(rows, quiet=True)
+        times, line, used = compare.speed_tables(rows, quiet=True, is_complete=True)
         self.assertEqual(
             self.cells(times),
             [["a", "10 ms (one run)"], ["ymlio", "20 ms (10 ms to 90 ms)"], ["b", "1.5 s (one run), wrong"], ["c", "over 9 s"]],
@@ -581,9 +581,11 @@ class Tables(unittest.TestCase):
 
     def test_a_busy_computer_gives_no_times(self):
         rows = [self.speed("ymlio", [0.02], 2), self.speed("a", [0.03], 1), self.speed("bash alone", [0.005], 1, task="bash")]
-        text = "\n".join(compare.speed_tables(rows, quiet=False))
+        text = "\n".join(compare.speed_tables(rows, quiet=False, is_complete=False))
         self.assertNotRegex(text, r"\d m?s\b")
         self.assertEqual(self.cells(text.partition("\n\n")[2]), [["a", "1.0 MB"], ["ymlio", "2.0 MB"]])
+        self.assertIn("The complete run has them.", text)
+        self.assertNotIn("complete run", "\n".join(compare.speed_tables(rows, quiet=False, is_complete=True)))
 
     def test_right_for_one_kind_of_reader(self):
         rows = [self.row("x"), self.row("x", result="right for YAML 1.2")]

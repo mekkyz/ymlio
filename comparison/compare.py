@@ -1257,7 +1257,7 @@ def time_cell(seconds):
     return f"{amount(statistics.median(seconds))} {spread}"
 
 
-def speed_tables(rows, quiet):
+def speed_tables(rows, quiet, is_complete):
     """The times, and the computing time with the memory. The times of a busy computer would only mislead."""
     changes = [row for row in rows if row["task"] == "change"]
     files = dict.fromkeys((row["file"], row["lines"]) for row in changes)
@@ -1281,7 +1281,8 @@ def speed_tables(rows, quiet):
             computing = f"{amount(middle(row, 'computing'))}, " if quiet else ""
             used[-1].append(f"{computing}{number(middle(row, 'megabytes'))} MB")
     if not quiet:
-        reason = "There are no times here, because the computer was busy with other work. The complete run has them.\n"
+        reason = "There are no times here, because the computer was busy with other work."
+        reason += "\n" if is_complete else " The complete run has them.\n"
         return reason, table(["Memory to change one value", *head], used)
     bash = next(row for row in rows if row["task"] == "bash")
     line = f"The rows with sed and patch start several programs with bash. bash alone takes {amount(middle(bash, 'seconds'))} of that.\n"
@@ -1316,7 +1317,8 @@ def blocks(results):
     single, block, long = (
         len({row["file"] for row in rows if row["documents"] == 1 and row["task"] == task}) for task in ("change", BLOCK, LONG_TEXT)
     )
-    kind = "The complete run" if about["mode"] == "complete" else f"A quick run with {about['files']} of the {about['all files']} files"
+    is_complete = about["mode"] == "complete"
+    kind = "The complete run" if is_complete else f"A quick run with {about['files']} of the {about['all files']} files"
     about_files = f"{kind}, {about['date']}, {about['machine']}. This table: {single} files with one document."
     if about["left out"]:
         number = f"{len(about['left out'])} of the {about['all files']} files"
@@ -1325,7 +1327,8 @@ def blocks(results):
     about_texts = f"{block} files with a block text and {long} with a long text, each with one document. "
     about_texts += f"{over_lines} of the long texts stand on several lines.\n"
     quiet = max(about["processors used by others"]) <= QUIET
-    more = [lines_table(rows), more_table(rows), task_table(rows), *(speed_tables(speed, quiet) if speed else ()), examples(rows)]
+    times = speed_tables(speed, quiet, is_complete) if speed else ()
+    more = [lines_table(rows), more_table(rows), task_table(rows), *times, examples(rows)]
     return {"change": f"{change_table(rows)}\n{about_files}\n", "texts": f"{text_table(rows)}\n{about_texts}", "more": "\n".join(more)}
 
 
