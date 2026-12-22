@@ -15,13 +15,13 @@ pub(super) const ENTRY: Entry = Entry {
     line: "how programs read a value, and where it comes from",
     summary: "Explain how programs read a value, and where it comes from",
     text: "
-Some programs read no as false, and others as the text \"no\". This shows what each
-kind of program makes of a value, and which anchor, alias or merge key (<<)
+Some programs read no as false, and others as the text \"no\". This shows what
+each kind of program makes of a value, and which anchor, alias or merge key (<<)
 brings it to its place. Nothing is changed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   ymlio why compose.yml services.web.environment.DEBUG
-  ymlio why compose.yml:8",
+  ymlio why compose.yml:4   # the value on line 4",
     define,
     run,
 };

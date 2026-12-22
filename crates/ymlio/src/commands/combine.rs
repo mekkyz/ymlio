@@ -30,33 +30,34 @@ pub(super) const ENTRY: Entry = Entry {
     line: "the parts back into one file",
     summary: "Put files together into one YAML file",
     text: "
-The new file has one key for each file, and the key is its name. Comments stay.
-
-Files that do not end with .yml or .yaml are kept as a text below __RAW, and
-'ymlio split' gives them back byte for byte. A folder means all files in
-it, sorted by name, and its own name is not part of the keys. Patterns such as
-'conf/*.yml' work too, also in quotes.
-
 --into puts the parts of 'ymlio split' back into the file they come from, with
 the same --at, --by and --name. The order, the keys and every line that is the
-same in a part stay as they are. New files in DIR are added at the end. What is
-in DIR counts, also if FILE was changed since the split. Every replaced part is
-named, and --dry-run shows the lines.
+same in a part stay as they are. New files in DIR are added at the end.
 
-Without -o, --stdout and --into the last of three or more names is the file to
-write. An older result is overwritten. If something in it would be lost, such as
-an entry without a file, or if it is not from ymlio, this needs --force.
---dry-run shows the changed lines, also with -o.",
+What is in DIR counts, also if FILE was changed since the split. Every replaced
+part is named, and --dry-run shows the lines. There you also see changed
+comments, which 'ymlio check' leaves out.
+
+Without --into, the new file has one key for each file, and the key is its name.
+Comments stay. Files that do not end with .yml or .yaml are kept as a text below
+__RAW, and 'ymlio split' gives them back byte for byte. A folder means all files
+in it, sorted by name, and its own name is not part of the keys. With a pattern
+such as 'config/*.yml' it is part of them.
+
+Without -o and --stdout, the last of three or more names is the file to write.
+An older result is overwritten. If something in it would be lost, such as an
+entry without a file, or if it is not from ymlio, this needs --force.",
     usage: "DIR --into FILE [OPTIONS]\nFILE... -o OUTPUT [OPTIONS]",
     examples: "
-  ymlio combine parts --into all.yml               the way back after a split
   ymlio combine services --into compose.yml --at services --dry-run
-  ymlio combine app.yml database.yml notes.txt -o all.yml
-  ymlio combine app.yml database.yml all.yml       the last name is the output
-  ymlio combine conf -o all.yml                    everything in the folder conf
-  ymlio combine conf -o all.yml --short-keys       the keys are app and database
-  ymlio combine new.yml -o all.yml --extend        add one more file at the end
-  ymlio combine k8s --documents -o stream.yml      one stream with --- in it
+  ymlio combine services --into compose.yml --at services
+  ymlio combine k8s --into k8s.yml
+  ymlio combine app.yml database.yml config.yml   # the last name is the output
+  ymlio combine app.yml database.yml notes.txt -o config.yml
+  ymlio combine cache.yml -o config.yml --extend   # add one more at the end
+  ymlio combine config -o config.yml   # everything in the folder config
+  ymlio combine config --stdout --short-keys   # app instead of app.yml
+  ymlio combine k8s --documents -o manifests.yml   # one file with --- in it
   ymlio combine k8s --documents --stdout | kubectl apply -f -",
     define,
     run,

@@ -6,21 +6,13 @@ Print the version of this program.
 ymlio version
 ```
 
-## Description
-
-```text
-Prints the version. The system it was built for is printed as a message.
-'ymlio --version' does the same.
-```
+Prints the version. The system it was built for is printed as a message. `-V` and `--version` do the same.
 
 ## Examples
 
+<!-- not run: the answer is another one with each version -->
 ```sh
 ymlio version
 ```
 
-## Flags
-
-```text
-  -h, --help  Show this help
-```
+How to get a newer one is in [Install ymlio](../installation.md).

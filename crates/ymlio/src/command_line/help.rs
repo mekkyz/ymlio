@@ -1,7 +1,7 @@
 //! The help: the first page, and one page for each command.
 
 use super::command;
-use crate::commands::{ALL, Entry, Group};
+use crate::commands::{ALL, Group};
 use crate::failure::{Answer, Failure, Result};
 use crate::output::{Colour, Ink, print_bytes, say_line};
 use ymlio_core::suggest::closest;
@@ -50,7 +50,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
          Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.\n  \
          ymlio COMMAND --help says more about a command.\n",
-        ink.paint(Colour::Grey, "Good to know")
+        ink.paint(Colour::Grey, "Paths, input and exit codes")
     ));
     page
 }
@@ -112,11 +112,4 @@ fn is_heading(word: &str) -> bool {
 /// The first page on standard error, for a script that calls `ymlio` without anything.
 pub(crate) fn say_front_page() {
     say_line(front_page(Ink::for_messages()).trim_end_matches('\n'));
-}
-
-pub(crate) fn flags(entry: &Entry) -> String {
-    let page = page(entry.name, Ink::off()).unwrap_or_default();
-    let options = page.split("\nOptions:\n").nth(1).unwrap_or_default();
-    let options = options.split("\nExamples:\n").next().unwrap_or_default();
-    options.trim_matches('\n').to_string()
 }
