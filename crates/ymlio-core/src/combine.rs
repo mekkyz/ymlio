@@ -73,8 +73,7 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     };
     let old = base.root(0).filter(|root| !base.is_absent(*root));
     for (key, _) in old.into_iter().flat_map(|root| tree.entries(root)) {
-        work.names
-            .insert(tree.value(key).into_owned(), tree.value(key).into_owned());
+        work.names.insert(tree.value(key).into_owned(), None);
     }
     let mut text = match base.closing(0) {
         Some(change) => apply(existing, &[change])?,
@@ -163,8 +162,8 @@ fn check_base(base: &Places) -> Result<usize> {
 struct Combiner<'n> {
     newline: &'n str,
     column: usize,
-    /// The file name of each used key.
-    names: HashMap<String, String>,
+    /// The file of each used key, `None` for the keys of the old text.
+    names: HashMap<String, Option<String>>,
     /// A file may use the anchors above it.
     anchors: HashSet<String>,
     notes: Vec<Note>,
@@ -188,9 +187,19 @@ impl Combiner<'_> {
             let message = "this is the name of a folder, only files can be added";
             return Err(Problem::new("wrong-name", message, "name the files in it"));
         }
-        if let Some(other) = self.names.insert(key.clone(), file.name.clone()) {
-            let message = format!("the name is already there ({other})");
-            return Err(Problem::new("same-file", message, "every file needs its own name"));
+        if let Some(other) = self.names.insert(key.clone(), Some(file.name.clone())) {
+            let key = Path::from_iter([Step::Key(key)]);
+            let (message, hint) = match other {
+                Some(other) => (
+                    format!("the name is already there ({other})"),
+                    "every file needs its own name",
+                ),
+                None => (
+                    format!("the key {key} is already there"),
+                    "only new files can be added, leave this one out",
+                ),
+            };
+            return Err(Problem::new("same-file", message, hint));
         }
         let (value, is_text) = if file.is_text {
             (raw_value(&file.text)?, true)
@@ -795,7 +804,7 @@ mod tests {
             assert_eq!(extend(existing, &file).unwrap().text, expected, "{existing:?}");
         }
         for (existing, expected) in [
-            ("b.yml: 1\n", "the name is already there"),
+            ("b.yml: 1\n", "the key \"b.yml\" is already there"),
             ("- 1\n", "a map with one key on each line"),
             ("{a: 1}\n", "a map with one key on each line"),
             ("a: 1\n---\nb: 1\n", "several documents"),

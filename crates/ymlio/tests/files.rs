@@ -225,19 +225,28 @@ fn combine_names_what_would_be_lost() {
         ("other.yml", &old.replace("app.yml", "port").replace("db.yml", "user")),
     ]);
     let before = place.all();
-    let ways = "tip: --extend only adds new files and keeps the rest";
     let comment = "tip: write the comment into one of the files, then it stays";
-    for (output, more, lost, ways) in [
-        ("all.yml", None, "mail.yml, notes.txt, the comment \"# by hand\"", ways),
+    for (output, more, lost, tip) in [
+        (
+            "all.yml",
+            None,
+            "mail.yml, notes.txt, the comment \"# by hand\"",
+            comment,
+        ),
         (
             "short.yml",
             Some("--short-keys"),
             "the comment \"# mine\", the comment \"# yours\"",
             comment,
         ),
-        ("equal.yml", Some("--short-keys"), "web", ways),
-        ("older.yml", None, "mail.yml", ways),
-        ("other.yml", None, "port, user", ways),
+        ("equal.yml", Some("--short-keys"), "web", ""),
+        ("older.yml", None, "mail.yml", ""),
+        (
+            "other.yml",
+            None,
+            "port, user",
+            "tip: ymlio combine app.yml db.yml -o other.yml --extend adds the files at the end and keeps the rest",
+        ),
         ("stream.yml", Some("--documents"), "document 2, document 3", ""),
     ] {
         let combine: Vec<_> = ["combine", "app.yml", "db.yml", "-o", output]
@@ -249,7 +258,9 @@ fn combine_names_what_would_be_lost() {
             "tip: {} --force overwrites it",
             ["ymlio"].iter().chain(&combine).copied().collect::<Vec<_>>().join(" ")
         );
-        place.run(&combine).expect(2, "", &[&said, ways, &force]);
+        let ran = place.run(&combine);
+        ran.expect(2, "", &[&said, tip, &force]);
+        assert_eq!(ran.messages.contains("--extend"), tip.contains("--extend"), "{output}");
         place
             .run(&[&combine[..], &["--dry-run"]].concat())
             .expect(2, "", &[&said]);
@@ -263,6 +274,21 @@ fn combine_names_what_would_be_lost() {
         ],
     );
     assert_eq!(place.all(), before);
+    // the advice works
+    place
+        .run(&["combine", "app.yml", "db.yml", "-o", "other.yml", "--extend"])
+        .expect(0, "", &["changed other.yml"]);
+    assert!(place.read("other.yml").contains("user:\n    user: a\n"));
+    place
+        .run(&["combine", "app.yml", "-o", "older.yml", "--extend"])
+        .expect(
+            2,
+            "",
+            &[
+                "nothing was added to older.yml: app.yml: the key \"app.yml\" is already there",
+                "tip: only new files can be added, leave this one out",
+            ],
+        );
     let combine = ["combine", "app.yml", "db.yml", "-o", "short.yml", "--short-keys"];
     place.write("db.yml", "# mine\n# yours\nuser: shop\n");
     place.run(&combine).expect(0, "", &["changed short.yml"]);

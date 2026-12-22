@@ -17,6 +17,7 @@ What changed for users of ymlio, the newest version first.
 - A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
   they read one line less.
 - `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
+- `combine` names `--extend` only if it really adds the files, and then with the whole command.
 
 ## 1.0.0, 2026-12-22
 
