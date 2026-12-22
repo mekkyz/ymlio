@@ -1,5 +1,12 @@
 # Changelog
 
+## Not released yet
+
+### Fixed
+
+- `set` with a list or a map that has a comment, such as `'- 80 # web'`, no longer adds the comment once more every time. A comment on its
+  last line takes the place of the one on the last line of the old list or map, as it already did for single values.
+
 ## 1.0.0, 2026-12-22
 
 ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming from 0.1](docs/coming-from-0.1.md).
