@@ -78,7 +78,8 @@ any. Each gets `-new` at its end, so only its last line has to change.
 <!-- end of numbers -->
 
 yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`. The other tools only get the text and choose the
-way of writing themselves. ymlio writes a text behind `>` with `|` or on one line.
+way of writing themselves. ymlio writes a text behind `>` with `|` or on one line. It does the same with a long text over several
+lines, in quotes or without any.
 
 ## Where the other tools are better
 

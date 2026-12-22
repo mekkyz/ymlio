@@ -935,7 +935,8 @@ def list_tasks(case):
 def examine(case):
     """All tasks for one file."""
     if case.sort != SHORT:
-        return [{"file": case.name, "kind": case.kind, "documents": case.documents, **row} for row in hard_task(case)]
+        about = {"file": case.name, "kind": case.kind, "documents": case.documents, "lines of the text": len(case.own)}
+        return [{**about, **row} for row in hard_task(case)]
     rows = [*change_task(case), *read_task(case)]
     if case.kind == "compose":
         rows += [*back_task(case, "services", SERVICES_TO_PARTS), *list_tasks(case)]
@@ -1179,10 +1180,14 @@ def text_table(rows):
         if any(row["result"] == "cannot" for row in block):
             cells = ["one line only", "-", "-"]
         else:
-            cells = [right_cell(block), share(block, is_exact), share(block, lambda row: row.get("only the last line"))]
-        result.append([tool, *cells, right_cell(long), share(long, is_exact)])
-    head = ["Tool", "Block text: data right", "Rest of the file the same", "In the text only its last line changed"]
-    return table([*head, "Long text: data right", "Rest of the file the same"], result)
+            cells = text_cells(block)
+        result.append([tool, *cells, *text_cells(long)])
+    same = ["Rest of the file the same", "In the text only its last line changed"]
+    return table(["Tool", "Block text: data right", *same, "Long text: data right", *same], result)
+
+
+def text_cells(rows):
+    return [right_cell(rows), share(rows, is_exact), share(rows, lambda row: row.get("only the last line"))]
 
 
 def more_table(rows):
@@ -1309,7 +1314,9 @@ def blocks(results):
     if about["left out"]:
         number = f"{len(about['left out'])} of the {about['all files']} files"
         about_files += f" {number} are left out, because they are templates or have no value that fits."
-    about_texts = f"{block} files with a block text and {long} with a long text, each with one document.\n"
+    over_lines = len({row["file"] for row in rows if row["task"] == LONG_TEXT and row["lines of the text"] > 1})
+    about_texts = f"{block} files with a block text and {long} with a long text, each with one document. "
+    about_texts += f"{over_lines} of the long texts stand on several lines.\n"
     quiet = max(about["processors used by others"]) <= QUIET
     more = [lines_table(rows), more_table(rows), task_table(rows), *(speed_tables(speed, quiet) if speed else ()), examples(rows)]
     return {"change": f"{change_table(rows)}\n{about_files}\n", "texts": f"{text_table(rows)}\n{about_texts}", "more": "\n".join(more)}

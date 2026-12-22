@@ -304,6 +304,16 @@ class Tools(StandIns):
         self.assertLess(outcome.seconds, 10)
         self.assertEqual(compare.judge(b"", b"", outcome, {})["result"], "time limit")
 
+    def test_a_long_text_over_several_lines(self):
+        text = case("a: 1\nb: 'one\n\n  two'\nc: 2\n", sort=compare.LONG_TEXT)
+        on_one_line = "printf 'a: 1\nb: \"one\\\\ntwo-new\"\nc: 2\n' > f.yml"
+        for script, only_the_last_line in (("sed -i 's/two/two-new/' f.yml", True), (on_one_line, False)):
+            with self.subTest(script):
+                self.write_program("ymlio", script)
+                (row,) = (row for row in compare.examine(text) if row["tool"] == "ymlio")
+                self.assertEqual((row["task"], row["result"], row["other lines"], row["lines of the text"]), ("long", "right", 0, 3))
+                self.assertEqual(row["only the last line"], only_the_last_line)
+
     def test_ymlio_joins_the_lines_of_a_text(self):
         """What ymlio 1.0.0 did with: ymlio set f.yml a "one two"."""
         found = counted("a: one\n  two # c\n", "a: one two # c\n")
@@ -500,10 +510,11 @@ class Tables(unittest.TestCase):
     def test_texts(self):
         rows = [self.row("x"), self.row("sed")]
         rows += [self.row("x", task="block", **{"only the last line": value}) for value in (True, False)]
-        rows += [self.row("sed", task="block", result="cannot"), self.row("x", task="long", **{"other lines": 2}), self.row("sed", task="long")]
+        rows += [self.row("sed", task="block", result="cannot"), self.row("x", task="long", **{"other lines": 2})]
+        rows += [self.row("sed", task="long", **{"only the last line": value}) for value in (True, False, False)]
         sed, x = self.cells(compare.text_table(rows))
-        self.assertEqual(sed, ["sed", "one line only", "-", "-", "1 of 1", "1 of 1"])
-        self.assertEqual(x, ["x", "2 of 2", "2 of 2", "1 of 2", "1 of 1", "0 of 1"])
+        self.assertEqual(sed, ["sed", "one line only", "-", "-", "3 of 3", "3 of 3", "1 of 3"])
+        self.assertEqual(x, ["x", "2 of 2", "2 of 2", "1 of 2", "1 of 1", "0 of 1", "0 of 1"])
 
     def test_more_about_a_change(self):
         rows = [self.row("x"), self.row("x", documents=2, **{"other lines": 1}), self.row("y"), self.row("y", documents=2, result="cannot")]
@@ -561,7 +572,10 @@ class Tables(unittest.TestCase):
                 **{"mode": "quick", "files": 1, "all files": 2, "date": "today", "machine": "a computer"},
                 **{"left out": ["y"], "processors used by others": [0.1, 5]},
             },
-            "rows": [self.row("ymlio")],
+            "rows": [
+                self.row("ymlio"),
+                *(self.row("ymlio", file=name, task="long", **{"lines of the text": size}) for name, size in (("x", 1), ("y", 3))),
+            ],
             "speed": [self.speed("ymlio", [0.02], 2), self.speed("bash alone", [0.005], 1, task="bash")],
         }
         with tempfile.TemporaryDirectory() as folder:
@@ -576,6 +590,7 @@ class Tables(unittest.TestCase):
             compare.write_page(results, page)
             self.assertIn("| ymlio | 1 of 1 |", once)
             self.assertIn("1 of the 2 files are left out", once)
+            self.assertIn("0 files with a block text and 2 with a long text, each with one document. 1 of the long texts", once)
             self.assertNotIn("20 ms", once)
             results["run"]["processors used by others"] = [0.1, 0.2]
             self.assertIn("20 ms", compare.blocks(results)["more"])
