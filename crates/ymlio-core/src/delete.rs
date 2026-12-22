@@ -4,6 +4,7 @@ use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, alias_notes, comma_after};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected};
+use crate::find::plural;
 use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
     skip_blanks, slice, text_start,
@@ -49,12 +50,38 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
             "the comment at the top stays, because it can be about the whole file",
         ));
     }
+    notes.extend(note_below(places, &entry, path));
     Ok(Done {
         text,
         checked,
         changes,
         notes,
     })
+}
+
+/// Such a comment can also be a switched-off entry, or be about the next one.
+pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<Note> {
+    let comments = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    let is_below = |comment: &&Comment| {
+        let start = comment.span.start as usize;
+        comment.has_own_line && start >= places.end(entry.value) && places.column(start) == places.column(entry.start)
+    };
+    note_about(
+        places,
+        comments.iter().filter(is_below),
+        &format!("the comment below {path} goes with it"),
+    )
+}
+
+/// Shows the first comment and counts the others.
+fn note_about<'c>(places: &Places, mut comments: impl Iterator<Item = &'c Comment>, message: &str) -> Option<Note> {
+    let first = comments.next()?;
+    let more = match comments.count() {
+        0 => String::new(),
+        count => format!(" and {}", plural(count, "more line")),
+    };
+    let note = Note::new(format!("{message}: {}{more}", places.comment_text(first)));
+    Some(note.at(places.tree.place(first.span.start)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -384,6 +411,44 @@ mod tests {
         let mut editor = Editor::new(&tree)?;
         editor.delete(0, &path.parse()?)?;
         Ok(editor.finish()?.text)
+    }
+
+    #[test]
+    fn a_comment_below_in_the_column_of_the_entry_is_named() {
+        for (text, path, expected) in [
+            (
+                "services:\n  web:\n    image: nginx\n  # cache:\n  #   image: redis\n\n  db: 1\n",
+                "services.web",
+                Some((
+                    4,
+                    "the comment below services.web goes with it: # cache: and 1 more line",
+                )),
+            ),
+            (
+                "- a\n# - b\n\n- c\n",
+                "[0]",
+                Some((2, "the comment below [0] goes with it: # - b")),
+            ),
+            (
+                "a: 1\nb: 2\n# c: 3\n",
+                "b",
+                Some((3, "the comment below b goes with it: # c: 3")),
+            ),
+            ("a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n", "b", None),
+            ("a:\n  # inside\n  b: 1\n  # inside\n\nc: 3\n", "a", None),
+            ("a: 1\n# about b\nb: 2\n", "a", None),
+            ("a: 1\n\n# apart\n\nb: 2\n", "a", None),
+            ("[a, # beside\n  b]\n", "[0]", None),
+        ] {
+            let tree = parse(text).valid().unwrap();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.delete(0, &path.parse().unwrap()).unwrap();
+            let notes = editor.finish().unwrap().notes;
+            let found = notes
+                .iter()
+                .map(|note| (note.place.unwrap().line, note.message.as_str()));
+            assert_eq!(found.collect::<Vec<_>>(), Vec::from_iter(expected), "{text:?}");
+        }
     }
 
     #[test]

@@ -236,6 +236,12 @@ fn several_documents_are_changed_only_if_somebody_asks() {
             "",
             &["no document with kind=Deployment has port", "--create adds it"],
         );
+    let below = place.run_with("web: 1\n# cache:\n#   image: redis\n\ndb: 1\n", &["delete", "-", "web"]);
+    below.expect(
+        0,
+        "db: 1\n",
+        &["note: standard input: line 2: the comment below web goes with it: # cache: and 1 more line\n"],
+    );
     let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
     deleted.expect(2, "", &["no document with kind=Deployment has port"]);
     assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);
