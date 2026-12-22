@@ -16,6 +16,7 @@ What changed for users of ymlio, the newest version first.
 - `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
 - A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
   they read one line less.
+- `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
 
 ## 1.0.0, 2026-12-22
 

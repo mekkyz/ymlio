@@ -36,7 +36,7 @@ impl Meaning {
         }
     }
 
-    fn is_same(self, other: Meaning) -> bool {
+    pub(crate) fn is_same(self, other: Meaning) -> bool {
         match (self, other) {
             (Meaning::Float(one), Meaning::Float(two)) => one.to_bits() == two.to_bits(),
             _ => self == other,
@@ -394,6 +394,25 @@ fn is_base60_fraction(word: &str) -> bool {
     parts.is_some_and(|(whole, part)| is_base60_number(whole) && part.bytes().all(is_digit_or_underscore))
 }
 
+/// What Ruby makes of a number with colons, where the first part always means hours. `None` for all other words.
+pub(crate) fn number_in_ruby(word: &str) -> Option<Meaning> {
+    const SECONDS: [u16; 3] = [3600, 60, 1];
+    let is_whole = is_base60_number(unsigned(word));
+    if !is_whole && !is_base60_fraction(word) {
+        return None;
+    }
+    if word.split(':').count() > SECONDS.len() {
+        return Some(Meaning::Text);
+    }
+    let parts = word.split(':').zip(SECONDS);
+    Some(if is_whole {
+        let parts = parts.map(|(part, seconds)| integer(part, false)?.checked_mul(seconds.into()));
+        Meaning::Integer(parts.reduce(|sum, part| sum?.checked_add(part?)).flatten())
+    } else {
+        Meaning::Float(parts.map(|(part, seconds)| float(part) * f64::from(seconds)).sum())
+    })
+}
+
 /// `None` if no digits follow the `e`.
 fn split_exponent(word: &str) -> Option<(&str, Option<&str>)> {
     let Some((number, exponent)) = word.split_once(['e', 'E']) else {
@@ -676,6 +695,31 @@ mod tests {
         for (word, yaml11, yaml12) in cases {
             let found = read(word);
             assert_eq!((found.yaml11, found.yaml12), (yaml11, yaml12), "{word}");
+        }
+    }
+
+    /// The answers of Psych 3.1.0 and 5.1.2.
+    #[test]
+    fn numbers_with_colons_are_read_as_ruby_reads_them() {
+        use Meaning::{Float, Integer, Text};
+        let whole = |number| Some(Integer(Some(number)));
+        for (word, expected) in [
+            ("22:22", whole(80520)),
+            ("-1:30", whole(-1800)),
+            ("-0:30", whole(1800)),
+            ("+1:30", whole(5400)),
+            ("01:30", whole(5400)),
+            ("1_0:30", whole(37800)),
+            ("12:30:00", whole(45000)),
+            ("190:20:30", whole(685_230)),
+            ("0:30.5", Some(Float(1830.0))),
+            ("-1:30.5", Some(Float(-1770.0))),
+            ("190:20:30.15", Some(Float(685_230.15))),
+            ("1:2:3:4", Some(Text)),
+            ("1:60", None),
+            ("1230", None),
+        ] {
+            assert_eq!(number_in_ruby(word), expected, "{word}");
         }
     }
 

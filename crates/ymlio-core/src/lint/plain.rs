@@ -1,7 +1,7 @@
 //! Unquoted words that are read as something else.
 
 use super::{Rule, shorten};
-use crate::reader::{Form, Meaning, Reading};
+use crate::reader::{Form, Meaning, Reading, number_in_ruby};
 
 /// `key` is the closest key above the word.
 pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> Option<(Rule, String, String)> {
@@ -22,7 +22,12 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
             Some((Rule::BooleanWord, message, fix))
         }
         Form::Base60 | Form::Base60Fraction => {
+            let is_other_in_ruby = number_in_ruby(word).is_some_and(|ruby| !ruby.is_same(reading.yaml11));
             let number = number(reading.yaml11);
+            let number = match number.strip_prefix("the number ").filter(|_| is_other_in_ruby) {
+                Some(digits) => format!("a number, such as {digits}"),
+                None => number,
+            };
             let message = format!("Programs with YAML 1.1 read {shown} as {number}.");
             Some((Rule::Base60, message, format!("{in_quotes}.")))
         }
