@@ -212,7 +212,7 @@ changed compose.yml (4 lines removed, 15 stay exactly as they are)
 If you rename a file, that is a deleted part and a new one, so it needs `--delete` too.
 
 Without `--at`, a comment at the top of the file, such as a copyright line, goes into the first part, and `--delete` removes it with that
-part. If you want to keep the comment, write it back to the top of the file afterwards.
+part. A note names every comment that goes. If you want to keep it, write it back into the file afterwards.
 
 In the other direction, `split` never deletes a file. If a service is gone from `compose.yml`, a new split names the old part. Remove that
 part, or the next `combine` brings the service back.

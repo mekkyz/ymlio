@@ -73,6 +73,18 @@ pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<
     )
 }
 
+/// Comments that go only because the whole part goes.
+pub(crate) fn note_between(places: &Places, entry: &Entry, name: &str) -> Option<Note> {
+    let entries = places.entries(entry.owner);
+    let own = comments_of(places, &entries, entry.index, false);
+    let all = comments_of(places, &entries, entry.index, true).iter();
+    note_about(
+        places,
+        all.filter(|comment| !own.contains(comment)),
+        &format!("this comment goes too, because it was in {name}"),
+    )
+}
+
 /// Shows the first comment and counts the others.
 fn note_about<'c>(places: &Places, mut comments: impl Iterator<Item = &'c Comment>, message: &str) -> Option<Note> {
     let first = comments.next()?;
