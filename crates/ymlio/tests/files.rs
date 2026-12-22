@@ -222,6 +222,7 @@ fn combine_names_what_would_be_lost() {
         ("stream.yml", "port: 80\n---\nuser: ada\n---\nsize: 5\n"),
         ("old.yml", old),
         ("older.yml", &format!("{old}mail.yml:\n    size: 5\n")),
+        ("other.yml", &old.replace("app.yml", "port").replace("db.yml", "user")),
     ]);
     let before = place.all();
     let ways = "tip: --extend only adds new files and keeps the rest";
@@ -236,6 +237,7 @@ fn combine_names_what_would_be_lost() {
         ),
         ("equal.yml", Some("--short-keys"), "web", ways),
         ("older.yml", None, "mail.yml", ways),
+        ("other.yml", None, "port, user", ways),
         ("stream.yml", Some("--documents"), "document 2, document 3", ""),
     ] {
         let combine: Vec<_> = ["combine", "app.yml", "db.yml", "-o", output]
@@ -252,9 +254,14 @@ fn combine_names_what_would_be_lost() {
             .run(&[&combine[..], &["--dry-run"]].concat())
             .expect(2, "", &[&said]);
     }
-    place
-        .run(&["combine", "app.yml", "db.yml", "all.yml"])
-        .expect(2, "", &["lost: mail.yml, notes.txt"]);
+    place.run(&["combine", "app.yml", "db.yml", "all.yml"]).expect(
+        2,
+        "",
+        &[
+            "lost: mail.yml, notes.txt",
+            "tip: if all.yml is an input, name the output with -o\n",
+        ],
+    );
     assert_eq!(place.all(), before);
     let combine = ["combine", "app.yml", "db.yml", "-o", "short.yml", "--short-keys"];
     place.write("db.yml", "# mine\n# yours\nuser: shop\n");

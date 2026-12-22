@@ -147,7 +147,7 @@ fn run(call: &Call) -> Result<Answer> {
             None if is_also_input => return Err(also_input(&target.output)),
             None if !has_force => return Err(not_from_ymlio(call, &target)),
             Some(lost) if lost != Lost::default() && !has_force => {
-                return Err(would_lose(call, &target.output, &lost));
+                return Err(would_lose(call, &target, &lost));
             }
             _ => {}
         }
@@ -279,7 +279,7 @@ struct Lost {
     comments: Vec<String>,
 }
 
-fn would_lose(call: &Call, output: &str, lost: &Lost) -> Failure {
+fn would_lose(call: &Call, target: &Target, lost: &Lost) -> Failure {
     const MOST_SHOWN: usize = 5;
     let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
     let for_entries = if lost.entries.is_empty() || call.has("documents") {
@@ -292,7 +292,14 @@ fn would_lose(call: &Call, output: &str, lost: &Lost) -> Failure {
     } else {
         "write the comment into one of the files, then it stays"
     };
+    let output = &target.output;
+    let for_input = if target.is_last_name {
+        format!("if {output} is an input, name the output with -o")
+    } else {
+        String::new()
+    };
     Failure::new(format!("{output} stays as it is, because this would be lost: {names}"))
+        .tip(for_input)
         .tip(for_entries)
         .tip(for_comments)
         .tip(format!("{} overwrites it", call.with("--force")))
@@ -309,17 +316,18 @@ fn lost_with(before: &str, after: &str, inputs: &[FoundFile], has_documents: boo
         return has_old_header.then(Lost::default);
     }
     let (entries, comments) = if has_documents {
-        (lost_documents(&before, &after)?, Vec::new())
+        (lost_documents(&before, &after, has_old_header)?, Vec::new())
     } else {
-        (lost_entries(&before, &after, inputs)?, lost_comments(&before, &after))
+        let entries = lost_entries(&before, &after, inputs, has_old_header)?;
+        (entries, lost_comments(&before, &after))
     };
     Some(Lost { entries, comments })
 }
 
-fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile]) -> Option<Vec<String>> {
+fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile], is_result: bool) -> Option<Vec<String>> {
     let keys = keys_at_top(before);
     // short keys look like the keys of any other file, so at least one entry has to be the same
-    if !has_file_names(before) && !has_same_entry(before, after, &keys) {
+    if !is_result && !has_file_names(before) && !has_same_entry(before, after, &keys) {
         return None;
     }
     let names_of = |file: &FoundFile| [file.name.clone(), short_key(&file.name, !is_yaml_name(&file.name))];
@@ -354,10 +362,10 @@ fn has_same_entry(before: &Tree, after: &Tree, keys: &[String]) -> bool {
     })
 }
 
-fn lost_documents(before: &Tree, after: &Tree) -> Option<Vec<String>> {
+fn lost_documents(before: &Tree, after: &Tree, is_result: bool) -> Option<Vec<String>> {
     if before.documents().len() < 2 && after.documents().len() < 2 {
         let (old, new) = (keys_at_top(before), keys_at_top(after));
-        let is_result = has_same_entry(before, after, &old);
+        let is_result = is_result || has_same_entry(before, after, &old);
         return is_result.then(|| old.into_iter().filter(|key| !new.contains(key)).collect());
     }
     let (old, new) = (documents_of(before), documents_of(after));
@@ -367,7 +375,7 @@ fn lost_documents(before: &Tree, after: &Tree) -> Option<Vec<String>> {
         let mut others = new.iter().filter(|(_, content)| content == text);
         others.any(|(other, _)| other == name || !is_name_known(name))
     };
-    if !old.iter().any(is_the_same) {
+    if !is_result && !old.iter().any(is_the_same) {
         return None;
     }
     let has_twin = |(name, text): &(String, String)| {
