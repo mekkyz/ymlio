@@ -222,11 +222,78 @@ owner: "note: later"
 log:
   level: "@home"
   file: web.log
+=== a tab before a quote that is not closed
+web:
+<TAB>name: "nginx
+<TAB>port: 80
+-> 1) 2:1 tab: a tab is used for the indentation, but YAML allows only spaces there, here and on 1 more line
+   write spaces and no tab
+-> 1) 2:8 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> text
+web:
+  name: "nginx"
+  port: 80
+=== a tab that hides which column is right
+web:
+  ports:
+    - 80
+<TAB>name: "nginx
+-> 1) 4:1 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write spaces and no tab
+-> 1) 4:8 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> text
+web:
+  ports:
+    - 80
+  name: "nginx"
+=== spaces and a tab in place of the whole indentation, on the last key of a map
+services:
+  web:
+    image: nginx
+  <TAB>ports: [80]
+  db:
+    image: postgres
+-> 1) 4:3 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 4 spaces and no tab
+-> 2) 4:3 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> text
+services:
+  web:
+    image: nginx
+    ports: [80]
+  db:
+    image: postgres
+=== a tab too many behind the right indentation
+services:
+  web:
+    image: nginx
+    <TAB>ports: [80]
+-> 1) 4:5 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 4 spaces and no tab
+-> 2) 4:5 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> 3) 4:5 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 0 spaces and no tab
+-> text
+services:
+  web:
+    image: nginx
+    ports: [80]
 === a tab behind the spaces before a value that needs quotes
 log:
   <TAB>level: @home
   file: web.log
--> nothing
+-> 1) 2:3 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> 1) 2:11 needs-quotes: a value that starts with @ needs quotes
+   write "@home"
+-> text
+log:
+  level: "@home"
+  file: web.log
 === invisible characters in front of a value that needs quotes
 port: 80
 <U+FEFF>log:

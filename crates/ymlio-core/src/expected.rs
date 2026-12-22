@@ -284,6 +284,11 @@ impl<'a> Expected<'a> {
                 "indent the lines in these brackets with spaces first",
             ));
         }
+        let changes_end = edits.iter().any(|edit| edit.span.end as usize == places.text.len());
+        if changes_end && Places::new(&tree).ends_with_open_line() {
+            let message = "other programs do not count the last line, which has only blanks";
+            return Err(Problem::new("open-line", message, "add a line break at the end"));
+        }
         if places.tree.is_template() && !has_same_actions(places.text, after) {
             return Err(Problem::new(
                 "other-action",

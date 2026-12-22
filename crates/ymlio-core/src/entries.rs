@@ -110,6 +110,18 @@ impl<'text> Places<'text> {
         matches!(self.node(id).style, Style::Literal | Style::Folded)
     }
 
+    /// True if the text ends with block text and blanks without a line break. libyaml does not count such a line.
+    pub(crate) fn ends_with_open_line(&self) -> bool {
+        let line = self.text.rsplit(['\n', '\r']).next().unwrap_or_default();
+        let root = self.tree.documents().last().and_then(|document| document.root);
+        let is_open = |text: NodeId| self.end(text) >= self.text.len() && self.tree.value(text).ends_with('\n');
+        !line.is_empty()
+            && line.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+            && root
+                .and_then(|root| self.tree.below(root).filter(|id| self.is_block_text(*id)).last())
+                .is_some_and(is_open)
+    }
+
     pub(crate) fn is_flow(&self, id: NodeId) -> bool {
         self.node(id).style == Style::Flow
     }

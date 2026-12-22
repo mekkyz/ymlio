@@ -2,7 +2,9 @@
 
 use crate::change::{Action, Change, Edit, apply};
 use crate::cut::Pieces;
-use crate::editor::{Done, alias_notes, as_json, check_value, explain_anchor, first_proven, read_again};
+use crate::editor::{
+    Done, alias_notes, as_json, check_value, explain_anchor, first_proven, put_edits, read_again, with_last_break,
+};
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
@@ -11,10 +13,10 @@ use crate::merge::merge;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
-use crate::put::{Put, Way};
+use crate::put::Put;
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{NodeId, Tree};
+use crate::tree::{NodeId, Style, Tree};
 use crate::write::{double_quoted, is_json, is_refused_in_brackets, parse_plain};
 
 struct Area<'t> {
@@ -55,7 +57,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
         return Err(Problem::new("template-action", message, "change the template itself").at(place));
     }
     let mut text = pieces.text(places, false);
-    if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) {
+    if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) && !places.ends_with_open_line() {
         // the file does not end with a line break, so a last | has to be shown as |-
         let open = text.strip_suffix(places.newline).unwrap_or(&text);
         let tree = parse_plain(open);
@@ -113,7 +115,10 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         && places.tree.parent(old).is_some();
     let merge_lines = |edited: &str| {
         let edits = merge(places, &area.pieces, &area.text, edited).filter(|_| !becomes_short)?;
-        expected.prove(places, &edits).ok()
+        let proven = expected.prove(places, &edits);
+        proven
+            .or_else(|_| expected.prove(places, &with_last_break(places, edited, edits)))
+            .ok()
     };
     let put = || {
         first_proven(places, &expected, |way| {
@@ -122,33 +127,34 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
                 area_end: (!area.pieces.list.is_empty()).then_some(area.end),
                 ..Put::new(places, old)
             };
-            let edits = put.edits(&edited, way)?;
-            let ends_file = edits
-                .last()
-                .is_some_and(|edit| edit.span.end as usize == places.text.len());
-            let mut edits = edits;
-            if ends_file
-                && way == Way::AsItIs
-                && root.is_some_and(|root| value_places.is_block_text(value_places.last_leaf(root)))
-            {
-                edits.iter_mut().for_each(|edit| edit.text.push_str(places.newline));
-            }
-            Ok(edits)
+            put_edits(&put, &edited, way)
         })
     };
     let is_in_brackets = places.is_in_brackets(old);
-    let is_refused = |root: &NodeId| tree.node(*root).is_plain() && is_refused_in_brackets(&tree.value(*root));
-    let refused_word = root.filter(|root| is_in_brackets && is_refused(root));
-    let quoted = refused_word.and_then(|root| {
-        let quotes = Edit {
-            span: tree.node(root).span,
-            text: double_quoted(&tree.value(root)),
-        };
-        apply(&edited, &[quotes]).ok()
+    // the words that stand in brackets only now
+    let words = root
+        .filter(|_| is_in_brackets)
+        .into_iter()
+        .flat_map(|root| tree.below(root));
+    let is_refused = |id: &NodeId| {
+        tree.node(*id).style == Style::Plain
+            && !value_places.is_in_brackets(*id)
+            && is_refused_in_brackets(&tree.value(*id))
+    };
+    let quotes = words.filter(is_refused).map(|id| Edit {
+        span: tree.node(id).span,
+        text: double_quoted(&tree.value(id)),
     });
-    let merged = || quoted.as_deref().and_then(merge_lines).or_else(|| merge_lines(&edited));
+    let quotes: Vec<_> = quotes.collect();
+    let quoted = (!quotes.is_empty()).then(|| apply(&edited, &quotes).ok()).flatten();
+    // some words cannot stand in quotes, and then they stay as they are
+    let is_word = root.is_some_and(|root| tree.node(root).is_plain()) && count_breaks(edited.trim()) == 0;
+    let merged = || match &quoted {
+        Some(quoted) => merge_lines(quoted).or_else(|| merge_lines(&edited).filter(|_| is_word)),
+        None => merge_lines(&edited),
+    };
     // only `put` adds the spaces that many programs need in brackets
-    let goes_whole = is_in_brackets && value_places.comments.is_empty() && (is_one_line || refused_word.is_some());
+    let goes_whole = is_in_brackets && value_places.comments.is_empty() && (is_one_line || quoted.is_some());
     let proven = if goes_whole {
         put().or_else(|problem| merged().ok_or(problem))
     } else {
@@ -220,6 +226,7 @@ mod tests {
             ("a: {b: [1, 2]} # c\n", "a.b", "[1, 2]\n"),
             ("a:\nb: 1\n", "a", ""),
             ("a:\n  b: |\n    x", "a", "b: |-\n  x\n"),
+            ("a:\n  b: |\n    x\n      ", "a", "b: |\n  x\n    \n"),
             ("- a: 1\n  b: 2\n- c\n", "[0]", "a: 1\nb: 2\n"),
             ("# c\na: 1\n# d\n", "", "# c\na: 1\n# d\n"),
         ] {
@@ -293,6 +300,13 @@ mod tests {
             ),
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
             ("nothing in the whole file", "a: 1\n", "", "", ""),
+            (
+                "nothing in place of a value before a tab",
+                "---\na \t \n",
+                "",
+                "---\n",
+                "---\n\n",
+            ),
             ("first value of a file", "", "", "a: 1\n", "a: 1\n"),
             (
                 "value for a key with a comment",
@@ -302,6 +316,27 @@ mod tests {
                 "a: # c\n  5 # d\nb: 1\n",
             ),
             ("only a tag in brackets", "[a]\n", "[0]", "!!str\n", "[!!str ]\n"),
+            (
+                "key that needs quotes only in brackets",
+                "a: [\n  b\n]\n",
+                "a[0]",
+                ":x: 1 # c\n",
+                "a: [\n  \":x\": 1 # c\n]\n",
+            ),
+            (
+                "word with a tag that needs quotes only in brackets",
+                "a: [\n  b\n]\n",
+                "a[0]",
+                "!!str :x # c\n",
+                "a: [\n  !!str \":x\" # c\n]\n",
+            ),
+            (
+                "words that have brackets of their own",
+                "a: [[x?y, 1], c]\n",
+                "a[0]",
+                "[x?y, 2]\n",
+                "a: [[x?y, 2], c]\n",
+            ),
             (
                 "first value below a comment",
                 "\u{FEFF}# c\r\n",
@@ -319,6 +354,27 @@ mod tests {
             ),
             ("only a comment is left", "a: 1\n# c\n", "", "# c\n", "# c\n"),
             ("only a new comment", "--- # c\na: 1\n", "", "# d\n", "--- # d\n"),
+            (
+                "last line of blanks",
+                "a: 1\nb: 2",
+                "",
+                "a: 1\nb: |\n  x\n    \n",
+                "a: 1\nb: |\n  x\n    \n",
+            ),
+            (
+                "last line of blanks for a value",
+                "a:\n  b: 1",
+                "a.b",
+                "|\n  x\n    \n",
+                "a:\n  b: |\n    x\n      \n",
+            ),
+            (
+                "last line of blanks without a line break",
+                "a: 1\nb: 2\n",
+                "a",
+                "|\n  x\n    ",
+                "a: |\n  x\n    \nb: 2\n",
+            ),
             (
                 "no line break at the end",
                 "a:\n  b: 1\nc: 2\n",

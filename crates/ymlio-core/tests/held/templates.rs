@@ -106,18 +106,39 @@ pub fn templates(input: &[u8]) {
     );
     let after_tree = parse(&after);
     assert!(after_tree.problems().is_empty(), "{what}");
-    none_is_lost(&lines_with_actions(text), &lines_with_actions(&after), &what);
+    lines_stay(&tree, target.node, &after, &what);
     if (how / 3) % 4 == 0 {
         changes::other_lines_stay(&tree, target.node, &after, &what);
     }
 }
 
+/// Every line of actions is still there after a change of the value.
+pub fn lines_stay(tree: &Tree, value: NodeId, after: &str, what: &str) {
+    let after = match key_over_lines(tree, value) {
+        Some((mark, key)) => after.replacen(&format!("{mark}{key} : "), &format!("{key}\n"), 1),
+        None => after.to_string(),
+    };
+    none_is_lost(&lines_with_actions(tree.text()), &lines_with_actions(&after), what);
+}
+
+/// In brackets a new value of such a key makes `? key : value` of it. Also gives the mark if it is not there yet.
+fn key_over_lines<'t>(tree: &Tree<'t>, value: NodeId) -> Option<(&'static str, &'t str)> {
+    let around = tree
+        .parent(value)
+        .filter(|around| tree.node(*around).style == Style::Flow)?;
+    let is_absent = tree.node(value).style == Style::Empty;
+    let (key, _) = tree.entries(around).find(|(_, other)| *other == value && is_absent)?;
+    let (before, rest) = tree.text().split_at(tree.node(key).outer_start as usize);
+    let key = &rest[..tree.node(key).span.end as usize - before.len()];
+    let mark = if before.trim_end().ends_with('?') { "" } else { "? " };
+    key.contains(['\n', '\r']).then_some((mark, key))
+}
+
 /// Lines with nothing but actions keep their indentation.
 fn lines_with_actions(text: &str) -> Vec<String> {
-    let lines = text.split(['\n', '\r']);
+    let lines = text.split(['\n', '\r']).map(|line| line.trim_end_matches([' ', '\t']));
     let is_code = |line: &&str| {
-        let line = line.trim();
-        let inside = line.strip_prefix("{{");
+        let inside = line.trim_start_matches([' ', '\t']).strip_prefix("{{");
         inside.is_some_and(|inside| length(inside, "{{", "}}") == Some(inside.len()))
     };
     lines.filter(is_code).map(str::to_string).collect()
