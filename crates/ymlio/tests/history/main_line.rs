@@ -151,6 +151,12 @@ fn a_note_says_what_a_merge_did_not_take() {
         report.notes,
         [format!("the merge {merge} did not take over \"2\" from its other side")]
     );
+    assert_eq!(
+        ask(&repository, "a.yml", "").notes,
+        [format!(
+            "the merge {merge} did not take over limit \"2\" from its other side"
+        )]
+    );
     let mut late = request(&repository, "a.yml", "limit");
     late.since = Some("2026-06-01".into());
     assert_eq!(history(&late).unwrap().notes, [""; 0], "the merge is older");
@@ -167,6 +173,12 @@ fn a_note_says_what_a_merge_did_not_take() {
     let merge = short_head(&repository);
     let note = format!("the main line had \"3\" until the merge {merge}, which took the value of its other side");
     assert_eq!(report.notes, [note]);
+    let note = format!("the main line had limit \"3\" until the merge {merge}, which took the value of its other side");
+    assert_eq!(
+        ask(&repository, "a.yml", "").notes,
+        [note],
+        "the whole file has the note too"
+    );
     // on a branch the main line goes on with its own value
     let repository = Repository::new("both-changed-on-a-branch");
     repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
@@ -182,6 +194,14 @@ fn a_note_says_what_a_merge_did_not_take() {
     repository.merge("Max", "side into main", "side", &[("a.yml", &text("2", "5"))]);
     let notes = ask(&repository, "a.yml", "limit").notes;
     assert!(notes.iter().all(|note| !note.contains(&before)), "{notes:?}");
+    // several values of one merge are one note
+    let [first, side, main] = ["1", "2", "3"].map(|value| text(value, value));
+    let repository = merged("both-of-both", &first, &[("Lea", &side)], &[("Mia", &main)], &side);
+    let merge = short_head(&repository);
+    let note = format!(
+        "the main line had limit \"3\", other \"3\" until the merge {merge}, which took the values of its other side"
+    );
+    assert_eq!(ask(&repository, "a.yml", "").notes, [note]);
     // both changes are in the merge, so there is no note
     let repository = merged(
         "both-taken",
