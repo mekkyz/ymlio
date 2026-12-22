@@ -1,6 +1,6 @@
 //! Reads `merges.txt`: three versions of a file, and what comes out when they are merged.
 
-use super::text_of;
+use crate::examples_file::text_of;
 
 pub(crate) struct Case {
     pub(crate) title: String,
