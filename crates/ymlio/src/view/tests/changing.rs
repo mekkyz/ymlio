@@ -87,7 +87,9 @@ fn a_typed_comment_stays_with_the_new_entry() {
         assert_eq!(player.text(), format!("a: 1\n{line}\n"));
     }
     let mut player = Player::new("a: 1\n");
-    player.press("aport: # why<enter>").has("the new value is empty");
+    player
+        .press("aport: # why<enter>")
+        .has("the new value is only a comment");
 }
 
 #[test]

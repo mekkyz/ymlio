@@ -524,6 +524,7 @@ fn a_link_to_an_endless_file_does_not_fill_the_memory() {
         vec!["lint", "*.yml"],
         vec!["get", "b.yml", "a"],
         vec!["combine", "a.yml", "b.yml", "--stdout"],
+        vec!["combine", "a.yml", "-o", "b.yml"],
     ] {
         let message = "b.yml cannot be read: this file does not end";
         place.run(&arguments).expect(2, "", &[message]);
