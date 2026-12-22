@@ -603,6 +603,27 @@ fn git_shows_differences_in_meaning() {
         git(&["diff"]),
         "ymlio diff a.yml\n~ a: 1 -> 5\nymlio diff b.yml\n  only the layout or comments are different\n"
     );
+    git(&["commit", "-qam", "second"]);
+    place.write("a.yml", "{{ if .x }}\na: 6\n{{ end }}\n");
+    git(&["add", "."]);
+    place.write("a.yml", "{{ if .x }}\na: 7\n{{ end }}\n");
+    place.write("b.yml", "\"x\": [\n");
+    assert_eq!(
+        git(&["diff"]),
+        "ymlio diff a.yml\n--- a.yml\n+++ a.yml (changed)\n@@ -1,3 +1,3 @@\n {{ if .x }}\n-a: 6\n+a: 7\n {{ end }}\n\
+         ymlio diff b.yml\n--- b.yml\n+++ b.yml (changed)\n@@ -1,1 +1,1 @@\n-\"x\": 1\n+\"x\": [\n"
+    );
+}
+
+/// The name of the temporary file would lead nowhere, because git removes it.
+#[test]
+fn a_message_for_git_names_the_real_file() {
+    let place = Workplace::new(&[("a.yml", "x: 1\n"), ("temporary_a.yml", "x: [\n")]);
+    std::fs::write(place.path("odd_a.yml"), b"x: \xff\n").unwrap();
+    let hash = "0123456789012345678901234567890123456789";
+    let run = |old| place.run(&["diff", "a.yml", old, hash, "100644", "a.yml", hash, "100644"]);
+    run("temporary_a.yml").says(0, &["note: a.yml:1: the [ that opens here is never closed"]);
+    run("odd_a.yml").expect(0, "ymlio diff a.yml\n", &["error: a.yml: this is not UTF-8 text"]);
 }
 
 #[cfg(unix)]

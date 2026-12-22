@@ -3,8 +3,9 @@
 use super::{Entry, Group, file_word, json_format, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source};
-use crate::output::{Colour, Ink, print_bytes, say};
+use crate::input::{STANDARD_INPUT, Source, decode, read};
+use crate::output::{Colour, Ink, print_bytes, say, say_note};
+use crate::preview::Changes;
 use clap::{Arg, Command};
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
 use ymlio_core::json;
@@ -57,7 +58,7 @@ fn run(call: &Call) -> Result<Answer> {
     if old == STANDARD_INPUT && new == STANDARD_INPUT {
         return Err(Failure::wrong_use("only one of the two files can be standard input"));
     }
-    let report = compare_files(call, &old, &new)?;
+    let report = compare_files(&Source::read(call, &old)?, &Source::read(call, &new)?)?;
     if has_json {
         print_bytes(
             format!(
@@ -87,21 +88,37 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
     let ink = Ink::for_data();
     let heading = format!("ymlio diff {name}");
     print_bytes(format!("{}\n", ink.paint(Colour::Heading, &visible(&heading))).as_bytes())?;
-    match compare_files(call, old, new) {
+    // the names from git are often those of temporary files
+    let read = |place: &str| -> Result<Source> {
+        Ok(Source {
+            name: name.to_string(),
+            text: decode(name, &read(call, place)?)?.to_string(),
+        })
+    };
+    let (old, new) = match read(old).and_then(|old| Ok((old, read(new)?))) {
+        Ok(sources) => sources,
+        // git has to go on with the next file
+        Err(failure) => {
+            failure.show(&call.command());
+            return Ok(Answer::Fine);
+        }
+    };
+    match compare_files(&old, &new) {
         Ok(report) if report.differences.is_empty() => print_bytes(b"  only the layout or comments are different\n")?,
         Ok(report) => print_report(&report)?,
-        // git has to go on with the next file
-        Err(failure) => failure.show(&call.command()),
+        Err(failure) => {
+            failure.messages.iter().for_each(|message| say_note(&message.text));
+            Changes::new(&old.text, &new.text).print_lines(name)?;
+        }
     }
     Ok(Answer::Fine)
 }
 
-fn compare_files(call: &Call, old: &str, new: &str) -> Result<Report> {
-    let sources = (Source::read(call, old)?, Source::read(call, new)?);
-    let trees = (sources.0.tree()?, sources.1.tree()?);
+fn compare_files(old: &Source, new: &Source) -> Result<Report> {
+    let trees = (old.tree()?, new.tree()?);
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
-    let (old, new) = (data(&sources.0, &trees.0)?, data(&sources.1, &trees.1)?);
+    let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
     Ok(compare(&old, &new))
 }
 
