@@ -166,17 +166,16 @@ impl<'p, 't> Cutter<'p, 't> {
         let leads_out = |target: NodeId| !span.contains(places.node(target).outer());
         let text = self.written_out(&with_aliases, value, leads_out, &expected, &mut written);
         let (text, checked) = text.map_err(|problem| self.explain(problem, value))?;
-        let place = places.tree.place_of(value);
-        let notes = written.into_iter().map(|(name, count)| {
-            let places = if count == 1 {
+        let notes = written.into_iter().map(|(name, (first, count))| {
+            let in_places = if count == 1 {
                 String::new()
             } else {
                 format!(" in {count} places")
             };
             Note::new(format!(
-                "the alias *{name} leads to another part, its value is written out in full{places}"
+                "the alias *{name} leads to another part, its value is written out in full{in_places}"
             ))
-            .at(place)
+            .at(places.tree.place_of(first))
         });
         Ok(Cut {
             value: Some(value),
@@ -204,7 +203,8 @@ impl<'p, 't> Cutter<'p, 't> {
         value: NodeId,
         is_wanted: impl Fn(NodeId) -> bool,
         expected: &Expected,
-        written: &mut BTreeMap<&'t str, usize>,
+        // the first alias with this name, and how many there are
+        written: &mut BTreeMap<&'t str, (NodeId, usize)>,
     ) -> Result<(String, Checked)> {
         let tree = parse_plain(text);
         let source = self.places.tree;
@@ -256,7 +256,7 @@ impl<'p, 't> Cutter<'p, 't> {
             match result {
                 Ok(result) => {
                     for (alias, ..) in &open {
-                        *written.entry(source.alias(*alias)).or_default() += 1;
+                        written.entry(source.alias(*alias)).or_insert((*alias, 0)).1 += 1;
                     }
                     return Ok(result);
                 }

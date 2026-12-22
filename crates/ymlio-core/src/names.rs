@@ -42,10 +42,11 @@ pub fn is_yaml_name(name: &str) -> bool {
     matches!(ending(name).to_lowercase().as_str(), ".yml" | ".yaml")
 }
 
-/// The file name for a key: `.yml` is added unless the key is a dotfile, has that ending or holds text.
+/// The file name for a key: `.yml` is added unless the key has that ending, holds text or starts with `./`.
 pub fn file_name(key: &str, is_text: bool) -> String {
     let name = clean(key);
-    if key.starts_with('.') || is_yaml_name(&name) || is_text {
+    let is_exact = key.starts_with("./") || matches!(key, "." | "..");
+    if is_exact || is_text || is_yaml_name(&name) {
         name
     } else {
         name + ".yml"
@@ -239,6 +240,8 @@ mod tests {
             "a.yml.yml",
             ".yml",
             ".a.yml",
+            "a/.b.yml",
+            "..a.yml",
             "a/.yml",
             "b.YML",
         ] {
@@ -249,7 +252,9 @@ mod tests {
             }
         }
         assert_eq!(file_name("example.com", false), "example.com.yml");
-        for name in ["notes.txt", "Dockerfile", "1.10"] {
+        assert_eq!(file_name(".base", false), ".base.yml");
+        assert_eq!(short_key(".base.yml", false), ".base");
+        for name in ["notes.txt", "Dockerfile", "1.10", ".env"] {
             assert_eq!((file_name(name, true), key_for(name, true)), (name.into(), name.into()));
         }
     }

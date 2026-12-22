@@ -10,9 +10,9 @@ use crate::input::{
 };
 use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
-use crate::search::find_files;
+use crate::search::{FoundFile, files_in, find_files};
 use clap::Command;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
@@ -274,6 +274,36 @@ impl PartFiles {
         } else {
             format!("files that are not YAML have no place in {name} and are left out: {names}")
         });
+    }
+}
+
+/// Says which files in the folder have no entry any more. A split does not delete them.
+pub(super) fn say_old_parts(call: &Call, plan: &Plan, source: &Source, folder: &str) {
+    const MOST_SHOWN: usize = 5;
+    let others = files_in(call, folder).unwrap_or_default();
+    let is_source = |other: &FoundFile| source.name != STANDARD_INPUT && is_same_file(&other.place, &source.name);
+    if others.iter().any(is_source) {
+        return;
+    }
+    let known: HashSet<String> = plan.files().iter().map(|file| folded(&file.name)).collect();
+    let is_old = |other: &FoundFile| {
+        let is_text = !is_yaml_name(&other.name);
+        let part = File {
+            is_text,
+            ..File::yaml(&other.name, "")
+        };
+        !known.contains(&folded(&other.name)) && plan.takes(&part)
+    };
+    let old: Vec<String> = others.into_iter().filter(is_old).map(|other| other.place).collect();
+    let (names, name) = (some_of(&old, MOST_SHOWN), source.shown_name());
+    match old.len() {
+        0 => {}
+        1 => say_note(format!(
+            "{names} has no entry in {name}. If it is an old part, remove it, because combine takes it too"
+        )),
+        _ => say_note(format!(
+            "{names} have no entry in {name}. If they are old parts, remove them, because combine takes them too"
+        )),
     }
 }
 
