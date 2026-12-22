@@ -322,6 +322,37 @@ fn new_actions_are_refused() {
 }
 
 #[test]
+fn a_change_never_starts_an_action() {
+    let delete = |text: &str, path: &str| -> Result<String> {
+        let tree = parse(text).valid()?;
+        let mut editor = Editor::new(&tree)?;
+        editor.delete(0, &path.parse()?)?;
+        Ok(editor.finish()?.text)
+    };
+    for (text, expected) in [
+        (
+            "{a: 1, {% if x %}b: 2{% endif %}, c: 3}\n",
+            "{ {% if x %}b: 2{% endif %}, c: 3}\n",
+        ),
+        ("{a: 1, {{ x }}: 2, b: 3}\n", "{ {{ x }}: 2, b: 3}\n"),
+    ] {
+        assert_eq!(delete(text, "a"), Ok(expected.into()));
+    }
+    let text = "a: {{ x }}y\nb: [1]\n";
+    assert_eq!(
+        set(text, 0, "b[0]", "? {c: 1}\n: 2"),
+        Ok(text.replace("[1]", "[{ {c: 1}: 2}]"))
+    );
+}
+
+#[test]
+fn a_parser_without_templates_does_not_judge_them() {
+    let text = "a: 1\n---\nb{{\n---\n\t: c}}\n";
+    let changed = set(text, 0, "a", "2").unwrap_or_else(|problem| panic!("{problem}"));
+    assert_eq!(changed, text.replace('1', "2"));
+}
+
+#[test]
 fn a_template_can_be_edited_but_not_taken_apart() {
     let tree = parse(HELM).valid().unwrap_or_else(|problem| panic!("{problem}"));
     let path = "spec.template.spec.containers[0].command".parse().unwrap_or_default();

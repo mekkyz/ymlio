@@ -376,13 +376,23 @@ fn count(sorted: &[&str], wanted: &str) -> usize {
     sorted.partition_point(|text| *text <= wanted) - sorted.partition_point(|text| *text < wanted)
 }
 
-/// The template actions must be the same in the same order.
+/// The template actions must be the same in the same order, and nothing else may look like the start of one.
 fn has_same_actions(before: &str, after: &str) -> bool {
-    let [old, new] = [before, after].map(|text| {
-        let actions = find_actions(text.as_bytes()).into_iter();
-        actions.map(|action| text.get(action.range()).unwrap_or_default())
-    });
-    old.eq(new)
+    let is_jinja = before.contains("{%");
+    let read = |text| {
+        let actions = find_actions(str::as_bytes(text));
+        let is_mark = |pair: &[u8]| pair == b"{{" || is_jinja && (pair == b"{%" || pair == b"{#");
+        let is_open = |at: usize| {
+            let next = actions.partition_point(|action| action.end as usize <= at);
+            actions.get(next).is_none_or(|action| action.start as usize > at)
+        };
+        let pairs = text.as_bytes().windows(2).enumerate();
+        let open = pairs.filter(|(at, pair)| is_mark(pair) && is_open(*at)).count();
+        let actions = actions.iter().map(|action| text.get(action.range()));
+        (actions.collect::<Vec<_>>(), open)
+    };
+    let ((old, old_open), (new, new_open)) = (read(before), read(after));
+    old == new && new_open <= old_open
 }
 
 fn is_block_header(tree: &Tree, span: Span) -> bool {
@@ -744,6 +754,22 @@ mod tests {
     }
 
     const TEXT: &str = "# top\na: 1   # one\nb:\n  - x\n  - \"no\"\nc:   'z' # two\nd: 5\n";
+
+    #[test]
+    fn two_marks_that_meet_are_a_new_action() {
+        for (before, after, is_same) in [
+            ("[a, {{ x }}]", "[{{ x }}]", true),
+            ("{a, {% x %}, b}", "{ {% x %}, b}", true),
+            ("{a, {% x %}, b}", "{{% x %}, b}", false),
+            ("{{ x }} {a}", "{{ x }} {{a}", false),
+            ("{{ x }} {a}", "{{ x }} {#a}", true),
+            ("{% x %} {a}", "{% x %} {#a}", false),
+            ("{{ x }} {{a", "{{ x }} a", true),
+            ("{{ x }} {{a", "{{ x }} {{a}}", false),
+        ] {
+            assert_eq!(has_same_actions(before, after), is_same, "{before} to {after}");
+        }
+    }
 
     #[test]
     fn a_right_change_is_accepted() {
