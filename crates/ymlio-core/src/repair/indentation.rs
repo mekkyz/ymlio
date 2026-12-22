@@ -1,6 +1,6 @@
 //! Attempts that change the indentation.
 
-use super::attempt::{Attempt, Attempts, Move};
+use super::attempt::{Attempt, Attempts, LINE, Move};
 use super::page::{Line, Page};
 use crate::find::plural;
 use crate::lines::spaces;
@@ -122,15 +122,13 @@ fn move_lines(page: &Page, lines: RangeInclusive<usize>, first: &Line, wanted: u
     let hint = if below == 0 {
         format!("write {} before it", plural(wanted, "space"))
     } else if wanted > own {
-        format!("add {} to each line down to line {}", plural(count, "space"), last + 1)
+        format!("add {} to each line down to line {LINE}", plural(count, "space"))
     } else {
-        format!(
-            "remove {} from each line down to line {}",
-            plural(count, "space"),
-            last + 1
-        )
+        format!("remove {} from each line down to line {LINE}", plural(count, "space"))
     };
-    Attempt::new(first.at(), "wrong-indentation", cost, message, hint).move_lines(Move {
+    let end = page.line(last).map_or(first.start, |line| line.start);
+    let attempt = Attempt::new(first.at(), "wrong-indentation", cost, message, hint).name_line(end);
+    attempt.move_lines(Move {
         first: *lines.start(),
         last,
         from: own,
@@ -362,9 +360,8 @@ fn beside_dash(attempts: &mut Attempts, number: usize, line: &Line) {
 fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
     let message = "a tab is used for the indentation, but YAML allows only spaces there";
     let page = attempts.page;
-    let margin = |line: &Line| line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
     let width = move |line: &Line, tab: usize| {
-        let before = line.text.get(..margin(line)).unwrap_or_default();
+        let before = line.text.get(..line.margin()).unwrap_or_default();
         before
             .bytes()
             .map(|byte| if byte == b'\t' { tab } else { 1 })
@@ -375,7 +372,7 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
         attempts.add_everywhere(number, move |line| {
             let attempt = Attempt::new(line.at(), "tab", cost, message, "write spaces and no tab");
             line.has_tab()
-                .then(|| attempt.replace(line.start, line.start + margin(line), spaces(width(line, tab))))
+                .then(|| attempt.replace(line.start, line.content_at(), spaces(width(line, tab))))
         });
     }
     // a tab can mean any column, most likely that of the line above
@@ -383,6 +380,6 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
         let hint = format!("write {} and no tab", plural(column, "space"));
         let cost = 57 + 4 * u32::try_from(place).unwrap_or(0);
         let attempt = Attempt::new(line.at(), "tab", cost, message, hint);
-        attempts.add(attempt.replace(line.start, line.start + margin(line), spaces(column)));
+        attempts.add(attempt.replace(line.start, line.content_at(), spaces(column)));
     }
 }

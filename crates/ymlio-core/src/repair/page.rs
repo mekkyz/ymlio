@@ -39,6 +39,21 @@ impl<'text> Line<'text> {
         self.start + self.column
     }
 
+    /// The offset of the content, which is behind `at` if there are tabs in front.
+    pub(super) fn content_at(&self) -> usize {
+        self.start + self.margin()
+    }
+
+    /// The offset of the text after all leading dashes.
+    pub(super) fn body_at(&self) -> usize {
+        self.content_at() + self.body().0 - self.column
+    }
+
+    /// The number of spaces and tabs in front.
+    pub(super) fn margin(&self) -> usize {
+        self.text.len() - self.text.trim_start_matches([' ', '\t']).len()
+    }
+
     /// The offset after the last character that is not a blank.
     pub(super) fn end(&self) -> usize {
         self.start + self.text.trim_end_matches([' ', '\t']).len()
@@ -58,8 +73,9 @@ impl<'text> Line<'text> {
     }
 
     pub(super) fn has_tab(&self) -> bool {
-        let margin = self.text.len() - self.text.trim_start_matches([' ', '\t']).len();
-        self.text.get(..margin).is_some_and(|margin| margin.contains('\t'))
+        self.text
+            .get(..self.margin())
+            .is_some_and(|margin| margin.contains('\t'))
     }
 
     /// The column after all leading dashes, and the text from there.
@@ -76,12 +92,12 @@ impl<'text> Line<'text> {
 
     /// The key and the value, also after a dash.
     pub(super) fn pair(&self) -> Option<Pair<'text>> {
-        let (column, body) = self.body();
+        let (_, body) = self.body();
         let length = key_length(body)?;
         let key = body.get(..length)?;
         let behind = body.get(length + 1..)?;
         let value = behind.trim_start_matches([' ', '\t']);
-        let colon = self.start + column + length;
+        let colon = self.body_at() + length;
         Some(Pair {
             key,
             colon,
@@ -106,14 +122,14 @@ impl<'text> Line<'text> {
 
     /// Like [`Line::value`], but with tag and anchor.
     pub(super) fn whole_value(&self) -> Option<(usize, &'text str)> {
-        let (column, body) = self.body();
+        let (_, body) = self.body();
         match self.pair() {
             Some(pair) if !pair.key.contains(['"', '{', '(', '=']) || is_quoted(pair.key) => {
                 (!pair.value.is_empty()).then_some((pair.value_at, pair.value))
             }
             None if !self.is_item() => None,
             // such as `- A={"b": 1}`, where the colon belongs to the text
-            _ => (!body.is_empty()).then_some((self.start + column, body)),
+            _ => (!body.is_empty()).then_some((self.body_at(), body)),
         }
     }
 
@@ -334,6 +350,16 @@ mod tests {
         assert_eq!(shown("- run it\n"), (2, None, Some(2)));
         assert_eq!(shown("web:\n"), (0, pair("web", ""), None));
         assert_eq!(shown("http://x\n"), (0, None, None));
+    }
+
+    #[test]
+    fn places_count_the_tabs_in_front() {
+        let tree = parse("  \t\t- port: @80\n");
+        let line = Page::new(&tree).line(0).unwrap();
+        assert_eq!((line.column, line.at()), (2, 2));
+        assert_eq!((line.content_at(), line.body_at()), (4, 6));
+        assert_eq!(line.pair().map(|pair| (pair.colon, pair.value_at)), Some((10, 12)));
+        assert_eq!(line.value(), Some((12, "@80")));
     }
 
     #[test]
