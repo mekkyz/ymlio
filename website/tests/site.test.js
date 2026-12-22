@@ -1,0 +1,190 @@
+// The built site: what search engines read, and how it behaves in a browser.
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { axe, launch, serve } from "../../playground/tests/browser.js";
+
+const folder = process.env.SITE ?? fileURLToPath(new URL("../dist", import.meta.url));
+const read = (name) => readFileSync(join(folder, name), "utf8");
+const first = (text, pattern) => text.match(pattern)?.[1].replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+const canonicalOf = (text) => first(text, /<link rel="canonical" href="([^"]+)"/);
+
+const site = canonicalOf(read("index.html"));
+const { origin, pathname: base } = new URL(site);
+const pages = readdirSync(folder, { recursive: true })
+  .filter((name) => name.endsWith(".html") && name !== "404.html")
+  .map((name) => ({ path: name.replace(/index\.html$/, ""), text: read(name) }));
+const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+const docs = pages.filter(({ path }) => path.startsWith("docs/"));
+
+describe("for search engines", () => {
+  test("each page has its own title, description and address", () => {
+    assert.equal(site, process.env.ADDRESS ?? JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).homepage);
+    assert.ok(pages.length > 30, `${pages.length} pages`);
+    for (const pattern of [/<title>([^<]+)<\/title>/, /<meta name="description" content="([^"]+)"/]) {
+      const found = pages.map(({ path, text }) => first(text, pattern) ?? assert.fail(`${path} has no ${pattern}`));
+      assert.deepEqual(found.filter((value, index) => found.indexOf(value) !== index), []);
+      assert.deepEqual(found.filter((value) => value.length > 165), []);
+    }
+    for (const { path, text } of pages) assert.equal(canonicalOf(text), site + path);
+  });
+
+  test("the list of all addresses is complete, and robots.txt names it", () => {
+    const listed = [...read("sitemap-0.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, address]) => address);
+    assert.deepEqual(listed.sort(), pages.map(({ path }) => site + path).sort());
+    assert.equal(read("robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${site}sitemap-index.xml\n`);
+  });
+
+  test("the facts about the program are the ones of Cargo.toml", () => {
+    const facts = JSON.parse(first(read("index.html"), /<script type="application\/ld\+json">(.+?)<\/script>/));
+    const version = first(readFileSync(new URL("../../Cargo.toml", import.meta.url), "utf8"), /^version = "(.+)"$/m);
+    assert.deepEqual([facts["@type"], facts.name, facts.url, facts.softwareVersion], ["SoftwareApplication", "ymlio", site, version]);
+  });
+
+  test("the picture for links is there in the usual size", () => {
+    for (const { path, text } of pages) {
+      const address = first(text, /<meta property="og:image" content="([^"]+)"/);
+      assert.equal(address, `${site}preview.png`, path);
+    }
+    const picture = readFileSync(join(folder, "preview.png"));
+    assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [1200, 630]);
+  });
+
+  test("each page of the docs is there as Markdown, and llms.txt lists it", () => {
+    const list = read("llms.txt");
+    for (const { path, text } of docs) {
+      const name = path.replace(/\/$/, ".md");
+      assert.ok(text.includes(`<link rel="alternate" type="text/markdown" href="${site}${name}"`), path);
+      const markdown = read(name);
+      assert.match(markdown, /^# .+\n\n/);
+      assert.ok(!markdown.includes("<!--"), name);
+      const outside = markdown.replace(/^```[\s\S]*?^```$/gm, "").replace(/`[^`\n]*`/g, "");
+      assert.deepEqual([...outside.matchAll(/\]\((?!https:\/\/)[^)]*\)/g)].map(([link]) => link), [], name);
+      for (const [, address] of outside.matchAll(/\]\(([^)#]+)/g)) {
+        if (address.startsWith(site)) assert.ok(existsSync(join(folder, address.slice(site.length))), `${name}: ${address}`);
+      }
+      if (name !== "docs.md") assert.ok(list.includes(`](${site}${name}): `), name);
+    }
+  });
+});
+
+describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () => {
+  let server, browser, stop;
+  before(async () => {
+    server = await serve(folder, base);
+    ({ browser, stop } = await launch());
+  });
+  after(async () => {
+    await stop();
+    server.stop();
+  });
+
+  const open = async (path, { scheme = "light", width = 1300, height = 900, isPhone = false, motion = "no-preference", waitUntil = "networkidle0" } = {}) => {
+    // each one has its own storage and its own clipboard rights
+    const context = await browser.createBrowserContext();
+    const tab = await context.newPage();
+    tab.mistakes = [];
+    tab.asked = [];
+    tab.on("request", (request) => tab.asked.push(request.url()));
+    tab.on("pageerror", (error) => tab.mistakes.push(String(error)));
+    tab.on("console", (message) => message.type() === "error" && tab.mistakes.push(message.text()));
+    await tab.setViewport({ width, height, isMobile: isPhone, hasTouch: isPhone });
+    await tab.emulateMediaFeatures([
+      { name: "prefers-color-scheme", value: scheme },
+      { name: "prefers-reduced-motion", value: motion },
+    ]);
+    await tab.goto(server.address + path, { waitUntil });
+    return tab;
+  };
+  const isPlaying = (tab) => tab.$eval(".recording video", (video) => !video.paused);
+  const label = (tab) => tab.$eval(".recording button", (button) => button.textContent);
+
+  test("the recording plays and stops with the button", async () => {
+    const tab = await open("");
+    await tab.waitForFunction(() => document.querySelector(".recording video").currentTime > 0, { polling: 100 });
+    assert.equal(await label(tab), "Pause");
+    await tab.click(".recording button");
+    assert.deepEqual([await isPlaying(tab), await label(tab)], [false, "Play"]);
+    await tab.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await tab.evaluate(() => scrollTo(0, 0));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(await isPlaying(tab), false);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("the recording waits for people who want less motion", async () => {
+    const tab = await open("", { motion: "reduce" });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual([await isPlaying(tab), await label(tab)], [false, "Play"]);
+    assert.ok(!tab.asked.some((address) => address.endsWith(".mp4")));
+    await tab.click(".recording button");
+    await tab.waitForFunction(() => document.querySelector(".recording video").currentTime > 0, { polling: 100 });
+  });
+
+  test("the copy buttons take the command, without the $ and the output", async () => {
+    const tab = await open("");
+    await tab.browserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+    const copied = async (selector) => {
+      await tab.hover(selector);
+      await tab.click(`${selector} .copy button`);
+      return tab.evaluate(() => navigator.clipboard.readText());
+    };
+    assert.match(await copied(".install .frame"), /^curl .*install\.sh \| sh$/);
+    assert.equal(
+      await copied("#example ~ .expressive-code ~ .expressive-code .frame"),
+      "ymlio split compose.yml --at services -o services\ncat services/db.yml",
+    );
+  });
+
+  test("the search finds a page, and nothing comes from another server", async () => {
+    const tab = await open("docs/");
+    await tab.click("button[data-open-modal]");
+    await tab.waitForSelector("#starlight__search input", { visible: true });
+    await tab.type("#starlight__search input", "kubernetes");
+    const result = await tab.waitForSelector(".pagefind-ui__result-link", { visible: true });
+    await tab.evaluate(await axe());
+    const { violations } = await tab.evaluate((values) => axe.run("dialog[open]", { runOnly: { type: "tag", values } }), wcag);
+    assert.deepEqual(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), []);
+    await Promise.all([tab.waitForNavigation(), result.click()]);
+    assert.match(tab.url(), /\/docs\/documents\/|\/docs\/commands\/split\//);
+    assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("data:")), []);
+    assert.deepEqual(await tab.browserContext().cookies(), []);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("a wrong address leads to a page with a way out", async () => {
+    const tab = await open("nothing/here/");
+    const links = await tab.$$eval("main a", (all) => all.map((link) => link.pathname));
+    assert.deepEqual(links, [`${base}docs/`, base]);
+  });
+
+  test("the playground works below the site and leads back", async () => {
+    const tab = await open("playground/");
+    await tab.waitForSelector("#names [role=tab]");
+    await Promise.all([tab.waitForNavigation(), tab.click("header a")]);
+    assert.equal(tab.url(), server.address);
+  });
+
+  for (const scheme of ["light", "dark"]) {
+    for (const isPhone of [false, true]) {
+      const size = isPhone ? { width: 390, height: 844, isPhone } : {};
+      test(`axe finds nothing on any page, ${scheme}, ${isPhone ? "phone" : "desktop"}`, async () => {
+        const found = [];
+        const source = await axe();
+        for (const { path } of [...pages.filter(({ path }) => path !== "playground/"), { path: "404.html" }]) {
+          const tab = await open(path, { scheme, motion: "reduce", waitUntil: "load", ...size });
+          await tab.evaluate(source);
+          const { violations, passes } = await tab.evaluate((values) => axe.run(document, { runOnly: { type: "tag", values } }), [...wcag, "best-practice"]);
+          found.push(...violations.map(({ id, nodes }) => `${path}: ${id}, ${nodes.length}: ${nodes[0].html.slice(0, 200)}`));
+          assert.ok(passes.length > 20);
+          const wide = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          if (wide) found.push(`${path} is ${wide} pixels too wide`);
+          await tab.browserContext().close();
+        }
+        assert.equal(found.join("\n"), "");
+      });
+    }
+  }
+});
