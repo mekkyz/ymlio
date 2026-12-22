@@ -10,8 +10,13 @@ pub fn string(text: &str) -> String {
 
 /// For writing to a file: escapes only what JSON or YAML requires.
 pub(crate) fn string_for_file(text: &str) -> String {
-    let is_special =
-        |character: char| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}' | '\u{FEFF}');
+    let is_special = |character: char| {
+        character.is_control()
+            || matches!(
+                character,
+                '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}'
+            )
+    };
     with_escapes(text, is_special)
 }
 
@@ -49,8 +54,8 @@ mod tests {
             r#""a\"\\\n\r\t\u0000\u007f\u202e\udb40\udc41ü🎉""#
         );
         assert_eq!(
-            string_for_file("\"\0\u{85}\u{2028}\u{a0}"),
-            "\"\\\"\\u0000\\u0085\\u2028\u{a0}\""
+            string_for_file("\"\0\u{85}\u{2028}\u{a0}\u{fffe}"),
+            "\"\\\"\\u0000\\u0085\\u2028\u{a0}\\ufffe\""
         );
     }
 }

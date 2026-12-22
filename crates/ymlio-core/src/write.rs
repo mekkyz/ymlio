@@ -3,11 +3,12 @@
 use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_mark, lines, move_right, without_break};
-use crate::parser::{Options, Templates, parse_with};
-use crate::reader::{Meaning, read};
+use crate::parser::{LONGEST_KEY, Options, Templates, parse_with};
+use crate::reader::{Meaning, has_old_break, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use crate::value::expand_tag;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 /// The position of an unquoted word.
@@ -33,7 +34,8 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
 pub(crate) fn can_be_plain(text: &str, spot: Spot) -> bool {
     let is_refused = spot == Spot::Brackets && is_refused_in_brackets(text);
     let looks_like_mark = text.ends_with(':') || text.starts_with('?') || is_mark(text) || is_refused;
-    if text.is_empty() || text.contains(['\n', '\r']) || looks_like_mark || read(text).needs_quotes() {
+    // some programs refuse a tab in an unquoted word
+    if text.is_empty() || text.contains(['\n', '\r', '\t']) || looks_like_mark || read(text).needs_quotes() {
         return false;
     }
     let is_simple = |byte: u8| byte.is_ascii_alphanumeric() || b"_/.".contains(&byte);
@@ -97,6 +99,12 @@ fn push_escaped(written: &mut String, text: &str) {
             character => write!(written, "{character}"),
         };
     }
+}
+
+/// True for characters that some programs refuse or change even in quotes.
+pub(crate) fn wants_escapes(text: &str) -> bool {
+    let is_refused = |character| matches!(character, '\x7F'..='\u{9F}' | '\u{FFFE}' | '\u{FFFF}');
+    has_old_break(text) || text.contains(is_refused)
 }
 
 pub(crate) fn quoted_if_needed(text: &str, spot: Spot) -> String {
@@ -187,6 +195,10 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
                 }
             }
             written.push_str(separator);
+            if is_key && braces == Braces::Yaml && tree.node(id).outer().len() > LONGEST_KEY {
+                // other programs read such a key only after a question mark
+                written.push_str("? ");
+            }
             *count += 1;
         }
         let node = tree.node(id);
@@ -195,13 +207,9 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
                 return None;
             }
         } else {
-            for property in [node.anchor, node.tag].into_iter().flatten() {
-                let raw = tree.raw(property);
-                let tag = tree.explicit_tag(id).filter(|_| Some(property) == node.tag);
-                match tag.filter(|tag| !raw.starts_with("!<") && !is_known_handle(raw, tag)) {
-                    Some(tag) => written.push_str(&independent_tag(&tag)),
-                    None => written.push_str(raw),
-                }
+            let anchor = node.anchor.map(|anchor| Cow::Borrowed(tree.raw(anchor)));
+            for property in [anchor, written_tag(tree, id)].into_iter().flatten() {
+                written.push_str(&property);
                 written.push(' ');
             }
         }
@@ -217,6 +225,18 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
         }
     }
     Some(written)
+}
+
+/// Means the same in a text without `%TAG` lines.
+fn written_tag<'t>(tree: &Tree<'t>, id: NodeId) -> Option<Cow<'t, str>> {
+    let raw = tree.raw(tree.node(id).tag?);
+    let tag = tree.explicit_tag(id);
+    Some(
+        match tag.filter(|tag| !raw.starts_with("!<") && !is_known_handle(raw, tag)) {
+            Some(tag) => Cow::Owned(independent_tag(&tag)),
+            None => Cow::Borrowed(raw),
+        },
+    )
 }
 
 fn flow_scalar(tree: &Tree, id: NodeId) -> String {
@@ -259,18 +279,21 @@ fn is_known_handle(raw: &str, tag: &str) -> bool {
 }
 
 pub(crate) fn independent_tag(tag: &str) -> String {
-    let Some(name) = tag.strip_prefix('!') else {
-        return format!("!<{tag}>");
+    let (start, name, only_here, end): (_, _, &[u8], _) = match tag.strip_prefix('!') {
+        Some(name) => ("!", name, b"", ""),
+        None => ("!<", tag, b"!,[]", ">"),
     };
-    let mut written = String::from("!");
+    let mut written = String::from(start);
     for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_;/?:@&=+$.~*'()#".contains(&byte) {
+        let is_allowed = b"-_;/?:@&=+$.~*'()#".contains(&byte) || only_here.contains(&byte);
+        if byte.is_ascii_alphanumeric() || is_allowed {
             written.push(char::from(byte));
         } else {
             // writing to a String cannot fail
             let _ = write!(written, "%{byte:02X}");
         }
     }
+    written.push_str(end);
     written
 }
 
@@ -363,7 +386,7 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
                 written.push_str("- ");
                 is_on_dash_line = true;
             } else if starts_entry {
-                written.push_str(&quoted_if_needed(&tree.value(id), Spot::Key));
+                written.push_str(&key_in_lines(tree, id)?);
                 written.push(':');
                 continue;
             } else {
@@ -375,11 +398,19 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
                 return None;
             }
             is_on_dash_line &= !is_value;
+            if let Some(tag) = written_tag(tree, id) {
+                written.push_str(if is_value { " " } else { "" });
+                written.push_str(&tag);
+                is_on_dash_line = false;
+            }
             open.push((node.kind, 0));
             continue;
         }
         written.push_str(if is_value { " " } else { "" });
         is_on_dash_line = false;
+        if let Some(tag) = written_tag(tree, id).filter(|_| node.is_collection()) {
+            written.push_str(&format!("{tag} "));
+        }
         match node.kind {
             Kind::Map => written.push_str("{}"),
             Kind::List => written.push_str("[]"),
@@ -395,6 +426,16 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
     }
     written.push('\n');
     Some(written)
+}
+
+fn key_in_lines(tree: &Tree, id: NodeId) -> Option<String> {
+    if tree.node(id).kind != Kind::Scalar || tree.node(id).tag.is_some() {
+        return None;
+    }
+    if tree.is_tagged(id, "str") {
+        return Some(quoted_if_needed(&tree.value(id), Spot::Key));
+    }
+    json_scalar(tree, id)
 }
 
 /// The first line, shortened for a message.
@@ -447,7 +488,7 @@ mod tests {
             ("@x", ""),
             ("'x'", ""),
             ("{{ x }}", ""),
-            ("a\tb", "vkb"),
+            ("a\tb", ""),
         ] {
             let found: String = [(Spot::Value, 'v'), (Spot::Key, 'k'), (Spot::Brackets, 'b')]
                 .iter()
@@ -527,6 +568,10 @@ mod tests {
         assert_eq!(
             braces("%TAG !e! t:e,1:\n---\na: !e!b c\nd: !!str 1\n"),
             "{a: !<t:e,1:b> c, d: !!str 1}"
+        );
+        assert_eq!(
+            braces("%TAG !e! t:e,1:\n---\na: !e!%C3%A9 c\n"),
+            "{a: !<t:e,1:%C3%A9> c}"
         );
         let json = |text: &str| written(text, |tree, id| in_braces(tree, id, Braces::Json));
         assert_eq!(
