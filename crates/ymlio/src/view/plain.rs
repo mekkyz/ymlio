@@ -20,7 +20,7 @@ set VALUE changes the open value. text VALUE writes it as a text,
 yaml VALUE as a number, a list or another kind.
 add KEY: VALUE adds an entry, in a list add VALUE.
 delete removes the open entry.
-undo takes the last change back, redo makes it again.
+undo takes back the last change, redo makes it again.
 traps lists values that programs read differently than people.
 apart FOLDER takes the open map apart into files.
 history reads out the older values.
@@ -119,7 +119,7 @@ impl Plain<'_> {
             let text = format!("The file cannot be read from line {line}: {}. {hint}", problem.message);
             self.say(text.trim_end())?;
             if let Some(words) = self.session.looks_like {
-                return self.say(&format!("This is no YAML, it looks like {words}."));
+                return self.say(&format!("This is not YAML, it looks like {words}."));
             }
             if let Some(words) = repair {
                 let text = format!("Possible repair: {words}. Type repair to make it, nothing is written before save.");
@@ -248,7 +248,7 @@ impl Plain<'_> {
         // a full stop would sound like a part of the value
         let trap = self.session.trap(id).map(|trap| format!(", trap: {}", trap.message));
         let double = if entry.is_double {
-            ", this key is there twice"
+            ", this key appears twice"
         } else {
             ""
         };
@@ -439,6 +439,9 @@ impl Plain<'_> {
         self.read_changes()?;
         if !self.session.is_changed() {
             return Ok(());
+        }
+        if let Some(text) = self.session.what_is_unreadable() {
+            self.say(&format!("Line {text}."))?;
         }
         let answer = self.ask("Write the file? yes or no > ")?.unwrap_or_default();
         if !matches!(answer.trim(), "y" | "yes") {

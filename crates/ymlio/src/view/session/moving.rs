@@ -258,7 +258,7 @@ impl Session {
         let same = (0..self.outline.entries.len()).find(is_same);
         let line = same.map_or(1, |same| self.outline.lines_of(same).0 + 1);
         Some(format!(
-            "{} is in line {line} too, programs take only one of them, d removes this one",
+            "{} is on line {line} too, programs take only one of them, d removes this one",
             entry.name
         ))
     }

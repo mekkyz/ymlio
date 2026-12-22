@@ -1,4 +1,4 @@
-//! The history of one value from git. Versions are compared place by place, so sorting or indenting is no change.
+//! The history of one value from git. Versions are compared place by place, so sorting or indenting does not count as a change.
 
 mod address;
 mod git;
@@ -34,7 +34,7 @@ pub use walk::{ChangeKind, Piece};
 /// A question for [`history`].
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Request {
-    /// The file, or `FILE:LINE` or `FILE:LINE:COLUMN` for the value that stands there.
+    /// The file, or `FILE:LINE` or `FILE:LINE:COLUMN` for the value there.
     pub file: String,
     /// The path, such as `containers[name=web].image`. Without it and without a line every value is listed.
     pub path: Option<String>,
@@ -50,7 +50,6 @@ pub struct Request {
     pub has_lines: bool,
 }
 
-/// A place in a file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Place {
     /// The file, relative to the top of the repository.
@@ -64,24 +63,18 @@ pub struct Place {
 /// The other place of a renamed, moved or copied value, and the reason for the guess.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Guess {
-    /// The other place.
     pub place: Place,
-    /// How many values are the same there.
     pub matching: Match,
 }
 
-/// One change.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Change {
     /// The commit, `None` for a change that is not committed yet.
     pub commit: Option<Rc<Commit>>,
-    /// What happened.
     pub kind: ChangeKind,
     /// Where the value was in this commit.
     pub place: Place,
-    /// The value before.
     pub old: Option<Piece>,
-    /// The value after.
     pub new: Option<Piece>,
     /// Where a renamed, moved or copied value was before.
     pub from: Option<Guess>,
@@ -112,7 +105,6 @@ pub struct Report {
     pub removed: usize,
 }
 
-/// Finds the changes of a value.
 pub fn history(request: &Request) -> Result<Report> {
     let hasher = RandomState::new();
     let reading = Reading {
@@ -124,7 +116,7 @@ pub fn history(request: &Request) -> Result<Report> {
     if address.line.is_some() && request.path.is_some() {
         return Err(Problem::new(
             "two-places",
-            "there is a line and a path, only one of them can be meant",
+            "use a line or a path, not both",
             "leave the line or the path out",
         ));
     }
@@ -211,7 +203,7 @@ impl Question<'_> {
         if let Some((line, _)) = address.line
             && let Version::Unreadable(reason) = walk.version(file, start)?
         {
-            let message = format!("the value in line {line} is not known, because the file has a mistake: {reason}");
+            let message = format!("the value on line {line} is not known, because the file has a mistake: {reason}");
             return Err(Problem::new("unreadable", message, "repair it first, or give a path"));
         }
         let (versions, _) = walk.readable(file, vec![start])?;
@@ -387,7 +379,7 @@ fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Optio
     let keys: BTreeSet<_> = asked.map(|path| names.show(path).1).collect();
     let shown = list_some(keys.iter().cloned(), "keys")?;
     Some(format!(
-        "of a key that is there twice the last one counts, as for most programs: {shown}"
+        "of a key that appears twice, the last one counts, as for most programs: {shown}"
     ))
 }
 

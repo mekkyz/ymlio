@@ -88,7 +88,7 @@ impl Tree<'_> {
         for file in files {
             let name = clean(&file.name);
             if given.insert(name.clone(), file).is_some() {
-                return Err(Problem::new("same-file", format!("the file {name} is there twice"), ""));
+                return Err(Problem::new("same-file", format!("the file {name} appears twice"), ""));
             }
         }
         let mut work = Work {
@@ -108,7 +108,7 @@ impl Tree<'_> {
         if work.parts.is_empty() {
             work.checked = Expected::like(&places).check(self)?;
         }
-        let proof = Proof::of(work.checked, &[self, &parse_plain(&work.text)])?;
+        let proof = Proof::of(work.checked, &[self], &parse_plain(&work.text))?;
         let mut notes = work.notes;
         notes.extend(proof.note());
         let changed = Changed {
@@ -551,7 +551,7 @@ fn missing_parts(missing: &[PartChange], has_none: bool) -> Problem {
     let names: Vec<_> = missing.iter().map(|change| change.name.clone()).collect();
     let first = names.first().cloned().unwrap_or_default();
     if has_none {
-        let message = format!("not one of the parts is there, the first would be {first}");
+        let message = format!("none of the parts is there, the first would be {first}");
         return Problem::new(
             "no-parts",
             message,

@@ -313,21 +313,16 @@ fn what_cannot_be_compared_is_refused() {
     for (text, code, line, message) in [
         ("a: 1\nb: c: d\n", "second-colon", 2, "a second"),
         ("a: *x\n", "unknown-alias", 1, "*x"),
-        ("a: 1\nb: 2\na: 3\n", "double-key", 3, r#"the key "a" is there twice"#),
-        ("0x10: 1\n16: 3\n", "double-key", 2, r#"the key "16" is there twice"#),
+        ("a: 1\nb: 2\na: 3\n", "double-key", 3, r#"the key "a" appears twice"#),
+        ("0x10: 1\n16: 3\n", "double-key", 2, r#"the key "16" appears twice"#),
         ("a: &x [1, *x]\n", "endless-alias", 1, "contains itself"),
         ("a: &x {b: {<<: *x}}\n", "endless-alias", 1, "contains itself"),
-        (
-            "? [a]\n: 1\n? [a]\n: 2\n",
-            "double-key",
-            3,
-            "the key [a] is there twice",
-        ),
+        ("? [a]\n: 1\n? [a]\n: 2\n", "double-key", 3, "the key [a] appears twice"),
         (
             "a: 1\n---\nb: {c: 1, c: }",
             "double-key",
             3,
-            r#"the key "c" is there twice"#,
+            r#"the key "c" appears twice"#,
         ),
     ] {
         let problem = refused(text);

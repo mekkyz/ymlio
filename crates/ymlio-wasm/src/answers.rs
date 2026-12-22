@@ -399,7 +399,7 @@ mod tests {
         let text = "public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n";
         has(
             &look(text, "a.yml", ""),
-            r#""message":"this is no YAML, it looks like program code","hint":"""#,
+            r#""message":"this is not YAML, it looks like program code","hint":"""#,
         );
         assert_eq!(repairs(text), "[]");
     }
@@ -436,6 +436,19 @@ mod tests {
         has(&answer, r#"debug: yes\n  db:"#);
         let place = SHOP.find("debug").unwrap() - 1 + "debug: ".len();
         has(&answer, &format!(r#""changed":[[5,[[{place},{}]]]]"#, place + 3));
+    }
+
+    #[test]
+    fn a_part_with_an_alias_without_an_anchor_changes_nothing() {
+        let parts = [Given {
+            kind: "yaml",
+            name: "a.yml",
+            text: "*.example.com\n",
+        }];
+        let answer = put_back("a: 1\n", "", &parts);
+        has(&answer, r#"{"refused":{"message":""#);
+        has(&answer, r#"the alias \"*.example.com\" has no anchor before it"#);
+        assert!(!answer.contains("summary"));
     }
 
     #[test]

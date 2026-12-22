@@ -7,7 +7,7 @@ use std::fmt;
 const HEADER: &str = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this folder repairs it.\n\
      ymlio run 1\nstate ";
 
-/// Shows that a content is still the same, but is no protection against somebody who wants to fool it.
+/// Shows that a content is still the same, but does not protect against somebody who wants to fool it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Fingerprint {
     pub(super) length: u64,
@@ -55,7 +55,7 @@ pub(super) enum State {
 }
 
 impl State {
-    /// Where the state stands in the notes.
+    /// Where the state is in the notes.
     pub(super) const PLACE: u64 = HEADER.len() as u64;
     const ALL: [State; 5] = [State::Writing, State::Planned, State::Ready, State::Back, State::Done];
 

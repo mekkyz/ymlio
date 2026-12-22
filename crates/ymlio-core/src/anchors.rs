@@ -1,6 +1,6 @@
 //! Resolves aliases and works out how large a text gets if they are expanded.
 
-use crate::problem::Problem;
+use crate::problem::{Problem, Result};
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::collections::HashMap;
@@ -141,7 +141,28 @@ impl Sum {
     }
 }
 
+/// How often each alias without an anchor was there before a change.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct UnknownAliases<'text>(HashMap<&'text str, usize>);
+
+impl<'text> UnknownAliases<'text> {
+    pub(crate) fn of(texts: &[&Tree<'text>]) -> UnknownAliases<'text> {
+        let mut found = UnknownAliases::default();
+        for tree in texts {
+            for alias in tree.anchors().unknown() {
+                *found.0.entry(tree.alias(*alias)).or_default() += 1;
+            }
+        }
+        found
+    }
+}
+
 impl<'text> Tree<'text> {
+    pub(crate) fn anchor_names(&self) -> impl Iterator<Item = &'text str> + '_ {
+        let nodes = self.roots().flat_map(|root| self.below(root));
+        nodes.filter_map(|id| self.anchor(id))
+    }
+
     /// The anchor name of a node, without the `&`.
     pub fn anchor(&self, id: NodeId) -> Option<&'text str> {
         self.node(id).anchor.map(|span| {
@@ -150,6 +171,13 @@ impl<'text> Tree<'text> {
                 ..span
             })
         })
+    }
+
+    /// True if this new value needs the anchor of the node that it replaces. With that anchor it would contain itself.
+    pub(crate) fn wants_anchor_of(&self, tree: &Tree, old: NodeId) -> bool {
+        let unknown = self.anchors().unknown().iter();
+        tree.anchor(old)
+            .is_some_and(|name| unknown.clone().any(|alias| self.alias(*alias) == name))
     }
 
     /// The name of an alias without the `*`, empty for other nodes.
@@ -167,7 +195,33 @@ impl<'text> Tree<'text> {
 
     /// A problem for each alias without an anchor. Not part of [`Tree::problems`], a part may refer to another part.
     pub fn unknown_aliases(&self) -> Vec<Problem> {
-        let unknown = self.anchors().unknown();
+        let on_line = |anchor: NodeId| format!("on line {}", self.place(self.node(anchor).outer_start).line);
+        self.explain_unknown(self.anchors().unknown(), on_line)
+    }
+
+    /// Refuses this text if a program can read the one before, but not this one.
+    pub fn check_after(&self, before: &Tree) -> Result<()> {
+        if before.check().is_err() {
+            return Ok(());
+        }
+        self.check()?;
+        self.new_unknown_alias(&UnknownAliases::of(&[before]))
+            .map_or(Ok(()), Err)
+    }
+
+    /// The first alias without an anchor that is new.
+    pub(crate) fn new_unknown_alias(&self, before: &UnknownAliases) -> Option<Problem> {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        let new = self.anchors().unknown().iter().find(|alias| {
+            let name = self.alias(**alias);
+            let count = seen.entry(name).or_default();
+            *count += 1;
+            *count > before.0.get(name).copied().unwrap_or(0)
+        })?;
+        self.explain_unknown(&[*new], |_| "further down".into()).pop()
+    }
+
+    fn explain_unknown(&self, unknown: &[NodeId], where_it_is: impl Fn(NodeId) -> String) -> Vec<Problem> {
         let mut later = HashMap::new();
         for root in self.roots() {
             if unknown.is_empty() {
@@ -185,8 +239,8 @@ impl<'text> Tree<'text> {
             let (message, hint) = match later.get(self.alias(*id)) {
                 Some(anchor) if self.node(*anchor).document == alias.document => (
                     format!(
-                        "the alias {name} has no anchor before it, the anchor comes only on line {}",
-                        { self.place(self.node(*anchor).outer_start).line }
+                        "the alias {name} has no anchor before it, the anchor comes only {}",
+                        where_it_is(*anchor)
                     ),
                     "put the value with the anchor before its first alias",
                 ),
@@ -230,6 +284,22 @@ mod tests {
         };
         let found: Vec<_> = aliases(&tree).iter().map(value).collect();
         assert_eq!(found, [Some("1".into()), Some("2".into()), None, None]);
+    }
+
+    #[test]
+    fn a_text_that_can_be_read_stays_one() {
+        for (before, after, expected) in [
+            ("", "a: 1\n", None),
+            ("", "a: [1\n", Some("unclosed-bracket")),
+            ("", "a: *x\n", Some("unknown-alias")),
+            ("a: *x\n", "b: 1\na: *x\n", None),
+            ("a: *x\n", "a: [*x, *x]\n", Some("unknown-alias")),
+            ("a: [1\n", "a: [2\n", None),
+            ("a: [1\n", "a: *x\n", None),
+        ] {
+            let found = parse(after).check_after(&parse(before)).err();
+            assert_eq!(found.map(|problem| problem.code), expected, "{before:?} to {after:?}");
+        }
     }
 
     #[test]

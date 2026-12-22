@@ -31,7 +31,7 @@ pub(super) const ENTRY: Entry = Entry {
 The new file has one key for each file, and the key is its name. Comments stay.
 
 Files that do not end with .yml or .yaml are kept as a text below __RAW, and
-'ymlio split' gives them back byte for byte. A folder stands for all files in
+'ymlio split' gives them back byte for byte. A folder means all files in
 it, sorted by name, and its own name is not part of the keys. Patterns such as
 'conf/*.yml' work too, also in quotes.
 
@@ -85,7 +85,7 @@ fn define(command: Command) -> Command {
             "Write a stream with --- between the files,\nwithout their names",
         ))
         .arg(switch("short-keys", "Leave .yml out of the keys"))
-        .arg(force("Overwrite the file, also if it is not from ymlio"))
+        .arg(force("Overwrite the file, even if it is not from ymlio"))
         .arg(switch("delete", "With --into: remove the entries whose file is gone"))
         .arg(dry_run("Show the changed lines, write nothing"));
     PartOptions::flags(command)
@@ -183,7 +183,7 @@ fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
     }
     if let Some(output) = call.value("output") {
         if output.is_empty() {
-            return Err(Failure::wrong_use("the name behind -o is empty"));
+            return Err(Failure::wrong_use("the name after -o is empty"));
         }
         if output.ends_with('/') {
             return Err(Failure::new(format!("{output} is a folder, add a file name")));
@@ -324,7 +324,7 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
     for file in found {
         let is_text = !is_yaml_name(&file.name);
         if has_documents && is_text && !file.is_named {
-            say_note(format!("{} is not YAML and left out", file.place));
+            say_note(format!("{} is not YAML and is left out", file.place));
             continue;
         }
         let content = read_content(Path::new(&file.place)).map_err(|error| explain(call, &file.place, &error))?;

@@ -68,11 +68,11 @@ impl Address {
         };
         // a pipe or a device could keep the program waiting forever
         if !about.is_file() || about.len() > LARGEST {
-            let message = format!("{} is no file that can be read", self.typed);
+            let message = format!("{} is not a file that can be read", self.typed);
             return Err(Problem::new(
                 "wrong-file",
                 message,
-                "only usual files up to 64 MB are read",
+                "only regular files up to 64 MB are read",
             ));
         }
         let mut content = Vec::new();
@@ -85,7 +85,7 @@ impl Address {
     pub(super) fn unknown_to_git(&self, prefix: &str, similar: &[String]) -> Problem {
         if self.file.exists() {
             let message = format!("git has no version of {} yet", self.typed);
-            return Problem::new("not-in-git", message, "there is a history after the first commit of it");
+            return Problem::new("not-in-git", message, "there is a history after its first commit");
         }
         let message = format!("there is no file {}, and git has never had one", self.typed);
         let folder = existing_folder(&self.file);
@@ -293,7 +293,7 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
     Problem::new("no-such-key", missing, hint)
 }
 
-/// The path with the closest key or name, and as much behind it as there is.
+/// The path with the closest key or name, and as much after it as there is.
 fn mistyped_path(
     snapshot: &Snapshot,
     wanted: &[Wanted],
@@ -384,7 +384,7 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
             ));
         }
     }
-    // a key whose values stand below it
+    // a key whose values are below it
     let mut starts: Vec<_> = snapshot
         .entries()
         .iter()
@@ -395,7 +395,7 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
     if let Some(entry) = starts.last() {
         return Ok(entry.path);
     }
-    let message = format!("there is no value in line {line}");
+    let message = format!("there is no value on line {line}");
     Err(Problem::new(
         "no-such-line",
         message,

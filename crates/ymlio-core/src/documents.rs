@@ -119,7 +119,7 @@ impl Tree<'_> {
             )),
             _ => {
                 let message = format!(
-                    "{wanted} is there {} times, choose by number:\n{}",
+                    "{wanted} appears {} times, choose by number:\n{}",
                     found.len(),
                     self.list_documents(&found)
                 );

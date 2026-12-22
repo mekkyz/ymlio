@@ -366,7 +366,7 @@ fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
     if outline.problem.is_some() {
         return Err(Problem::new(
             "unreadable",
-            "first the file has to be readable",
+            "the file has to be readable first",
             "i or e opens the line with the mistake",
         ));
     }

@@ -22,13 +22,13 @@ number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 ways for all values.
 
 If only the last key of PATH is missing, it is added at the end of its map. A new
-key that looks like a typing mistake needs --create. [+] adds an item at the end
-of a list, and [name=web] is the item with this name.
+key that looks like a typo needs --create. [+] adds an item at the end of a list,
+and [name=web] is the item with this name.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
 in all files, or none, and the list of them is shown. --where chooses documents.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value in this line.",
+With - as FILE, the changed text is printed. FILE:LINE is the value on this line.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
@@ -57,7 +57,7 @@ fn define(command: Command) -> Command {
         .arg(switch("yaml", "Read every VALUE as YAML, also in place of a text"))
         .arg(switch(
             "create",
-            "Add all maps and lists that are missing, and keys\nthat look like a typing mistake",
+            "Add all maps and lists that are missing, and keys\nthat look like a typo",
         ));
     Choice::flags_for_changes(command)
 }

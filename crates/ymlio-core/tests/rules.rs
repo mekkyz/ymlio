@@ -41,9 +41,9 @@ fn events_of(text: &str) -> String {
 #[test]
 fn rules_for_maps_and_lists() {
     for (rule, text, expected) in [
-        ("a value can stand alone", "a b", "=VAL :a b"),
+        ("a value can be alone", "a b", "=VAL :a b"),
         (
-            "a list may stand in the column of its key",
+            "a list may start in the column of its key",
             "a:\n- b\n- c\nd: e",
             "+MAP =VAL :a +SEQ =VAL :b =VAL :c -SEQ =VAL :d =VAL :e -MAP",
         ),
@@ -74,7 +74,7 @@ fn rules_for_maps_and_lists() {
             "+MAP +SEQ [] =VAL :a =VAL :b -SEQ =VAL :c -MAP",
         ),
         (
-            "blanks may stand before a colon",
+            "blanks may come before a colon",
             "a  : b\n\"c\"\t: d",
             "+MAP =VAL :a =VAL :b =VAL \"c =VAL :d -MAP",
         ),
@@ -94,7 +94,7 @@ fn rules_for_maps_and_lists() {
             "+MAP =VAL :a =VAL :b =VAL :c =VAL :d =VAL :e =VAL :f -MAP",
         ),
         (
-            "tabs may stand where they are no indentation",
+            "tabs are allowed where they are not indentation",
             "a:\tb\t# c\nd\t:\te",
             "+MAP =VAL :a =VAL :b =VAL :d =VAL :e -MAP",
         ),
@@ -112,7 +112,7 @@ fn rules_for_brackets() {
             "+SEQ [] +SEQ [] -SEQ +MAP {} -MAP -SEQ",
         ),
         (
-            "a comma may stand at the end",
+            "a comma may be at the end",
             "[a, {b: c, }, ]",
             "+SEQ [] =VAL :a +MAP {} =VAL :b =VAL :c -MAP -SEQ",
         ),
@@ -147,7 +147,7 @@ fn rules_for_brackets() {
             "+SEQ [] =VAL :a =VAL :b +MAP {} =VAL :c =VAL :d -MAP -SEQ",
         ),
         (
-            "comments may stand inside",
+            "comments may be inside",
             "[ # a\n b, # c\n d]",
             "+SEQ [] =VAL :b =VAL :d -SEQ",
         ),
@@ -167,12 +167,12 @@ fn rules_for_single_values() {
         ("lines of a plain text are joined", "a\n b\n\n c", "=VAL :a b\\nc"),
         ("a # needs a blank before it", "a#b #c", "=VAL :a#b"),
         (
-            "a colon needs a blank behind it",
+            "a colon needs a blank after it",
             "a: b:c:d",
             "+MAP =VAL :a =VAL :b:c:d -MAP",
         ),
         (
-            "marks may stand inside of a text",
+            "marks may be inside a text",
             "a: b - c ? d | e > f & g * h ! i % j @ k",
             "+MAP =VAL :a =VAL :b - c ? d | e > f & g * h ! i % j @ k -MAP",
         ),
@@ -189,7 +189,7 @@ fn rules_for_single_values() {
             "=VAL \"ABC\\t\"/\\\\",
         ),
         ("a backslash at the end joins two lines", "\"a\\\n  b\"", "=VAL \"ab"),
-        ("a # in quotes is no comment", "'a #b'", "=VAL 'a #b"),
+        ("a # in quotes is not a comment", "'a #b'", "=VAL 'a #b"),
         (
             "text below a bar keeps its lines",
             "|\n a\n  b\n\n c\n",
@@ -209,7 +209,7 @@ fn rules_for_single_values() {
             "a: | # b\n c\n",
             "+MAP =VAL :a =VAL |c\\n -MAP",
         ),
-        ("a # in the text is no comment", "|\n # a\n b\n", "=VAL |# a\\nb\\n"),
+        ("a # in the text is not a comment", "|\n # a\n b\n", "=VAL |# a\\nb\\n"),
         (
             "less indentation ends the text",
             "a: |\n  b\n # c\nd: e",
@@ -259,7 +259,7 @@ fn rules_for_names_tags_and_documents() {
             "+SEQ =VAL <!a> :b =VAL <tag:c> :d =VAL <!> :e -SEQ",
         ),
         (
-            "names and tags may stand before nothing",
+            "names and tags may come before nothing",
             "a: !!null\nb: &c",
             "+MAP =VAL :a =VAL <tag:yaml.org,2002:null> : =VAL :b =VAL &c : -MAP",
         ),
@@ -274,7 +274,7 @@ fn rules_for_names_tags_and_documents() {
             "+DOC =VAL :a -DOC +DOC --- =VAL :b -DOC ... +DOC --- =VAL : -DOC",
         ),
         (
-            "a value may stand behind the three dashes",
+            "a value may follow the three dashes",
             "--- a\n--- |\n b\n",
             "+DOC --- =VAL :a -DOC +DOC --- =VAL |b\\n -DOC",
         ),

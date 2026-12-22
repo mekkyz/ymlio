@@ -260,7 +260,7 @@ fn a_part_of_a_file_that_stayed_is_a_copy() {
             "Alice added services.web.image: nginx:1.27",
         ],
     );
-    // one value is no proof for a copy
+    // one value does not prove a copy
     expect(
         &repository,
         "compose/other.yml",

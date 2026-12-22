@@ -109,15 +109,15 @@ pub(super) struct Session {
 
     done: Vec<Done>,
     undone: Vec<Done>,
-    /// How many changes are in the file already. `None` if they were taken back after that.
+    /// How many changes are in the file already. `None` if they were undone after that.
     written: Option<usize>,
 
     pub(super) traps: Vec<Trap>,
-    /// The entries with a trap or with a key that is there twice.
+    /// The entries with a trap or with a key that appears twice.
     pub(super) trapped: Vec<EntryId>,
     /// The best one first.
     pub(super) repairs: Vec<Repair>,
-    /// What a broken text looks like if it is no YAML.
+    /// What a broken text looks like if it is not YAML.
     pub(super) looks_like: Option<&'static str>,
     /// The broken text that was repaired, and with which repair. The next time another one is made.
     tried: Option<(String, usize)>,

@@ -171,7 +171,7 @@ impl Bytes<'_> {
     }
 }
 
-/// A text that can be read stays one, what is written is what is shown, and everything goes back.
+/// A text that can be read stays one, what is written is what is shown, and everything can be undone.
 pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
@@ -183,6 +183,7 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     view.draw().unwrap();
     // these two are edited as a whole, and that can stay broken
     let was_broken = view.session.outline.problem.is_some() || text.is_empty();
+    let is_readable = |text: &str| parse(text).problems().is_empty() && parse(text).unknown_aliases().is_empty();
     let mut written = text.to_string();
     let mut bytes = Bytes(keys.iter());
     while bytes.0.len() > 0 {
@@ -196,13 +197,17 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
         let on_disk = std::fs::read_to_string(file).unwrap();
         if on_disk != written {
             assert_eq!(on_disk, *now, "something else was written, {text:?} {keys:?}");
+            assert!(
+                is_readable(&on_disk) || !is_readable(&written),
+                "no program can read what was written: {on_disk:?}\n{text:?} {keys:?}"
+            );
             written = on_disk;
         }
         let buffer = view.surface.terminal.backend().buffer();
-        let is_readable =
+        let is_visible =
             |cell: &ratatui_core::buffer::Cell| !cell.symbol().contains(|letter: char| letter.is_control());
         assert!(
-            buffer.content().iter().all(is_readable),
+            buffer.content().iter().all(is_visible),
             "a control character, {text:?} {keys:?}"
         );
     }
@@ -210,10 +215,10 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     while view.session.has_steps() {
         view.session.undo().unwrap();
     }
-    assert_eq!(view.session.outline.text, text, "not everything goes back, {keys:?}");
+    assert_eq!(view.session.outline.text, text, "not everything was undone, {keys:?}");
 }
 
-/// Divides an input into the keys and the text behind a line with four equal signs.
+/// Divides an input into the keys and the text after a line with four equal signs.
 pub(super) fn play_input(input: &[u8], play: impl FnOnce(&str, &[u8])) {
     const DIVIDER: &[u8] = b"\n====\n";
     let Some(at) = input.windows(DIVIDER.len()).position(|part| part == DIVIDER) else {

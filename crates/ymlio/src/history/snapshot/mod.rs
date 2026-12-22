@@ -15,7 +15,7 @@ use ymlio_core::reader::{Form, read};
 use ymlio_core::text::{Lines, decode, line_start};
 use ymlio_core::{Problem, Result, Span, parse};
 
-/// What stands at a place. Two of them are equal if every program reads the same.
+/// What is at a place. Two of them are equal if every program reads the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct Content {
     pub(super) shape: Shape,
@@ -53,7 +53,7 @@ pub(super) struct Entry {
     pub(super) origin: Option<PathId>,
     /// It comes through a merge key, which has its own entry.
     pub(super) is_merged: bool,
-    /// A hash of what is behind a merge key. Another name for the same values is no change.
+    /// A hash of what is behind a merge key. Another name for the same values is not a change.
     target: u64,
 }
 

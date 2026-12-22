@@ -139,7 +139,7 @@ impl Source {
 pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'content str> {
     text::decode(content).map_err(|problem| {
         let what = match problem.place {
-            Some(place) => format!("this is not UTF-8 text, {} in line {}", problem.message, place.line),
+            Some(place) => format!("this is not UTF-8 text, {} on line {}", problem.message, place.line),
             None => "this text is UTF-16, only UTF-8 is read".to_string(),
         };
         Failure::new(format!("{}: {what}", shown_name(name))).tip("save the file as UTF-8")
@@ -218,7 +218,7 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
     let place = fs::canonicalize(folder.join(name))?;
     // a pipe or a device could keep the program waiting forever
     if !fs::metadata(&place)?.is_file() {
-        return Err(Error::other("this is no normal file"));
+        return Err(Error::other("this is not a regular file"));
     }
     if place.starts_with(fs::canonicalize(folder)?) {
         fs::read(place).map(Some)

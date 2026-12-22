@@ -1,6 +1,6 @@
 # ymlio completion
 
-Print a script that teaches your shell the tab key.
+Print a script for tab completion in your shell.
 
 ```text
 ymlio completion SHELL

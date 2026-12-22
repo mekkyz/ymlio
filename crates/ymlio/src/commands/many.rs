@@ -1,6 +1,6 @@
 //! The same change in many files, in all of them or in none.
 
-use super::changes::{ChangedValue, Request, Work, check_value, delete_all, similar_key};
+use super::changes::{ChangedValue, Request, Work, about_star, check_value, delete_all, similar_key};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
@@ -13,7 +13,7 @@ use std::path::Path as Folder;
 use ymlio_core::text::visible;
 use ymlio_core::{Address, Editor, NodeId, Note, Path, Step, Tree, parse};
 
-/// True if the word stands for several files.
+/// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
     let place = Folder::new(word);
     place.is_dir() || is_pattern(word) && !place.exists()
@@ -80,7 +80,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     for file in &files {
         if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
             say_note(format!(
-                "{} is a symbolic link and left out, name it alone to change it",
+                "{} is a symbolic link and is left out, name it alone to change it",
                 file.place
             ));
             continue;
@@ -120,8 +120,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
 fn say_templates(templates: &[String]) {
     match templates {
         [] => {}
-        [template] => say_note(format!("{template} is a template and left out")),
-        _ => say_note(format!("{} are templates and left out", some_of(templates, 3))),
+        [template] => say_note(format!("{template} is a template and is left out")),
+        _ => say_note(format!("{} are templates and are left out", some_of(templates, 3))),
     }
 }
 
@@ -157,7 +157,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         let Wanted::Path { typed, address } = work.wanted() else {
             continue;
         };
-        // an earlier step may have added the place of this one, but paths to delete are the ones of the old text
+        // an earlier step may have added the place of this one, but paths to delete belong to the old text
         let text = editor.text().to_string();
         let again = (number > 0 && matches!(work, Work::Set { .. })).then(|| parse(&text));
         let now = again.as_ref().unwrap_or(&tree);
@@ -196,7 +196,8 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                 continue;
             };
             check_value(call, &source, now, (document, &path), wanted, value, request.options)?;
-            editor.set(document, &path, value, request.options).map_err(in_file)?;
+            let result = editor.set(document, &path, value, request.options).map(drop);
+            result.map_err(|problem| in_file(about_star(problem, value, request.options.read_as)))?;
             let after = editor.text().to_string();
             let after = parse(&after);
             let path = new_path(&after, document, &path);

@@ -9,6 +9,7 @@ use crate::lines::{lines, move_right, next_line, slice, spaces};
 use crate::names::{clean, key_for};
 use crate::parser::parse;
 use crate::path::{Path, Step};
+use crate::plan::{Plan, PlannedFile};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::{MISTAKE, Proof, same_value};
 use crate::put::{Site, Way, first_possible, starts_at_first_column, with_value};
@@ -17,7 +18,7 @@ use crate::template;
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{double_quoted_lines, literal, parse_plain};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A file to combine or to put back.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -67,6 +68,7 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
         newline,
         column,
         names: HashMap::new(),
+        anchors: tree.anchor_names().map(str::to_string).collect(),
         notes: Vec::new(),
     };
     let old = base.root(0).filter(|root| !base.is_absent(*root));
@@ -97,7 +99,7 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     }
     let after = parse_plain(&text);
     let checked = check_combined(&base, old, &added, &after)?;
-    let mut proof = Proof::of(checked, &[&tree, &after])?;
+    let mut proof = Proof::of(checked, &[&tree], &after)?;
     for new in added.iter().filter(|new| !new.is_text) {
         proof = proof.with(&parse_plain(&new.value))?;
     }
@@ -161,8 +163,10 @@ fn check_base(base: &Places) -> Result<usize> {
 struct Combiner<'n> {
     newline: &'n str,
     column: usize,
-    /// The file name behind each used key.
+    /// The file name of each used key.
     names: HashMap<String, String>,
+    /// A file may use the anchors above it.
+    anchors: HashSet<String>,
     notes: Vec<Note>,
 }
 
@@ -229,6 +233,7 @@ impl Combiner<'_> {
             self.notes.push(Note::new(message));
             return Ok((raw_value(&file.text)?, true));
         }
+        self.check_aliases(&tree)?;
         if tree.documents().len() > filled.len().max(1) {
             self.notes
                 .push(Note::new(format!("an empty document of {} is left out", file.name)));
@@ -238,16 +243,22 @@ impl Combiner<'_> {
             .map(|token| tree.raw(token.span))
             .any(|line| line.starts_with("%YAML"))
         {
-            let message = format!(
-                "the line %YAML of {} is left out, it cannot stand inside a map",
-                file.name
-            );
+            let message = format!("the line %YAML of {} is left out, it cannot be inside a map", file.name);
             self.notes.push(Note::new(message));
         }
         let Some(number) = filled.first() else {
             return Ok((String::new(), false));
         };
         Ok((Cutter::new(&places).value_of_document(*number)?.text, false))
+    }
+
+    fn check_aliases(&mut self, tree: &Tree) -> Result<()> {
+        let mut unknown = tree.anchors().unknown().iter().zip(tree.unknown_aliases());
+        if let Some((_, problem)) = unknown.find(|(alias, _)| !self.anchors.contains(tree.alias(**alias))) {
+            return Err(problem);
+        }
+        self.anchors.extend(tree.anchor_names().map(str::to_string));
+        Ok(())
     }
 
     /// Uses the nicest way in which the entry stays separate from what follows.
@@ -375,6 +386,26 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
 
 /// Combines files into one stream of documents, separated by `---`.
 pub fn combine_documents(files: &[File]) -> Result<Changed> {
+    stream(files, false)
+}
+
+impl Plan {
+    /// All files as one stream of documents, each with its name in a comment. They must all be YAML.
+    pub fn stream(&self) -> Result<Changed> {
+        let with_name = |file: &PlannedFile| {
+            let text = file.part.text.trim_start_matches(BYTE_ORDER_MARK);
+            let text = format!("# {}\n{text}", file.name);
+            File {
+                is_text: file.mark.is_some(),
+                ..File::yaml(&file.name, text)
+            }
+        };
+        stream(&self.files().iter().map(with_name).collect::<Vec<_>>(), true)
+    }
+}
+
+/// The files of a split may have an alias without an anchor, because the source has it too.
+fn stream(files: &[File], is_split: bool) -> Result<Changed> {
     let newline = common_break("", files.iter().map(|file| file.text.as_str()));
     let mut values: Vec<(String, &File)> = Vec::new();
     let mut proofs = Checked::default();
@@ -392,6 +423,9 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
             );
         }
         tree.check().map_err(|problem| problem.during(&file.name))?;
+        if let Some(problem) = tree.unknown_aliases().into_iter().next().filter(|_| !is_split) {
+            return Err(problem.during(&file.name));
+        }
         let places = Places::new(&tree);
         let mut cutter = Cutter::new(&places);
         for number in filled_documents(&places) {
@@ -410,10 +444,7 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
     expected.comments = trees.iter().flat_map(|tree| tree.comment_texts()).collect();
     let after = parse_plain(&text);
     proofs += expected.check(&after)?;
-    let mut proof = Proof::of(proofs, &[&after])?;
-    for tree in &trees {
-        proof = proof.with(tree)?;
-    }
+    let proof = Proof::of(proofs, &trees.iter().collect::<Vec<_>>(), &after)?;
     let changes = values.iter().enumerate().map(|(document, (value, _))| Change {
         document,
         path: Path::default(),
@@ -494,6 +525,39 @@ mod tests {
             .iter()
             .map(|file| (file.name.clone(), file.part.text.clone()))
             .collect()
+    }
+
+    #[test]
+    fn an_alias_needs_an_anchor_in_its_file_or_above_it() {
+        let (alias, anchor) = (File::yaml("b.yml", "k: *x\n"), File::yaml("a.yml", "&x 1\n"));
+        let expected = "b.yml: the alias \"*x\" has no anchor before it";
+        for (existing, files) in [
+            ("", vec![alias.clone()]),
+            ("", vec![alias.clone(), anchor.clone()]),
+            ("c: 1\n", vec![alias.clone()]),
+            ("c: *x\n", vec![alias.clone()]),
+        ] {
+            let problem = extend(existing, &files).unwrap_err();
+            assert_eq!((problem.code, problem.message.as_str()), ("unknown-alias", expected));
+        }
+        let combined = combine(&[anchor.clone(), alias.clone()]).unwrap().text;
+        assert_eq!(combined, "a.yml: &x 1\nb.yml:\n  k: *x\n");
+        let extended = extend("c: &x 1\n", std::slice::from_ref(&alias)).unwrap().text;
+        assert_eq!(extended, "c: &x 1\nb.yml:\n  k: *x\n");
+        let extended = extend("c: *x\n", std::slice::from_ref(&anchor)).unwrap().text;
+        assert_eq!(extended, "c: *x\na.yml: &x 1\n");
+        for files in [vec![alias.clone()], vec![anchor, alias]] {
+            let problem = combine_documents(&files).unwrap_err();
+            assert_eq!(problem.code, "unknown-alias");
+            assert!(problem.message.starts_with(expected), "{problem}");
+        }
+    }
+
+    #[test]
+    fn a_split_keeps_an_old_alias_without_an_anchor() {
+        let tree = parse("a: *x\nb: 1\n").valid().unwrap();
+        let plan = tree.plan_split(&SplitOptions::default()).unwrap();
+        assert_eq!(plan.stream().unwrap().text, "# a.yml\n*x\n---\n# b.yml\n1\n");
     }
 
     #[test]

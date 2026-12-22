@@ -23,7 +23,7 @@ impl Page<'_, '_> {
         let part = session.here.map(|here| session.outline.lines_of(here));
         match part.filter(|_| session.focus == Focus::Tree) {
             Some((first, last)) if first >= layout.text_top && last < layout.text_top + height => {}
-            // a long part starts near the top, a short one stands in the upper third
+            // a long part starts near the top, a short one is in the upper third
             Some((first, last)) if last + 1 - first >= height => layout.text_top = first.saturating_sub(2),
             Some((first, last)) => {
                 let above = (height - (last + 1 - first)) / 3;
@@ -111,7 +111,7 @@ impl Page<'_, '_> {
                 let hint = hint.map(|hint| format!(", {hint}")).unwrap_or_default();
                 let text = clean(&format!("{}{hint}", problem.message));
                 if let Some(words) = session.looks_like {
-                    let text = format!("this is no YAML, it looks like {words}");
+                    let text = format!("this is not YAML, it looks like {words}");
                     return self.below(x, y + 1, end, layout.text.end, &text, theme.error);
                 }
                 let y = self.below(x, y + 1, end, layout.text.end, &text, theme.error);

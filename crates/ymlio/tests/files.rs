@@ -205,6 +205,53 @@ fn combine_overwrites_only_its_own_results() {
 }
 
 #[test]
+fn combine_never_makes_a_file_that_no_program_can_read() {
+    let place = Workplace::new(&[
+        ("parts/a.yml", "1\n"),
+        ("parts/k.yml", "*x\n"),
+        ("old.yml", "a: 1\n"),
+        ("anchor.yml", "z: &x 1\n"),
+    ]);
+    let before = place.all();
+    for arguments in [
+        ["-o", "new.yml"].as_slice(),
+        &["-o", "new.yml", "--dry-run"],
+        &["-o", "new.yml", "--documents"],
+        &["-o", "old.yml", "--extend"],
+        &["--stdout"],
+        &["--into", "old.yml"],
+    ] {
+        place.run(&[&["combine", "parts"], arguments].concat()).expect(
+            2,
+            "",
+            &[
+                "k.yml",
+                "the alias \"*x\" has no anchor before it",
+                "put the text in quotes if the * belongs to it",
+            ],
+        );
+    }
+    assert_eq!(place.all(), before);
+    place
+        .run(&["combine", "parts", "-o", "anchor.yml", "--extend", "--short-keys"])
+        .expect(0, "", &["changed anchor.yml"]);
+    assert_eq!(place.read("anchor.yml"), "z: &x 1\na: 1\nk: *x\n");
+}
+
+/// The mistake was there before, so it is still possible to work with the file.
+#[test]
+fn split_keeps_an_old_alias_without_an_anchor() {
+    let place = Workplace::new(&[("a.yml", "a: *x\nb: 1\n")]);
+    place
+        .run(&["split", "a.yml", "--stdout"])
+        .expect(0, "# a.yml\n*x\n---\n# b.yml\n1\n", &[]);
+    place.run(&["split", "a.yml", "-o", "parts"]).expect(0, "", &[]);
+    place.write("parts/b.yml", "2\n");
+    place.run(&["combine", "parts", "--into", "a.yml"]).expect(0, "", &[]);
+    assert_eq!(place.read("a.yml"), "a: *x\nb: 2\n");
+}
+
+#[test]
 fn combine_with_one_input_says_how_to_name_the_output() {
     let place = Workplace::new(&[("k8s/a.yml", "a: 1\n")]);
     place.run(&["combine", "k8s", "all.yml", "--short-keys"]).expect(
@@ -295,10 +342,10 @@ fn nothing_outside_is_read_or_written() {
     );
     place
         .run(&["set", "parts", "s", "2"])
-        .expect(2, "", &["parts/a.yml is a symbolic link and left out"]);
+        .expect(2, "", &["parts/a.yml is a symbolic link and is left out"]);
     place
         .run(&["set", "parts/*.yml", "s", "2"])
-        .expect(2, "", &["parts/a.yml is a symbolic link and left out"]);
+        .expect(2, "", &["parts/a.yml is a symbolic link and is left out"]);
     assert_eq!(place.read("outside.yml"), "s: 1\n");
     assert!(!place.path("out").exists());
     place
@@ -411,7 +458,7 @@ fn lint_says_each_cause_once() {
     tab.expect(1, finding, &[]);
     assert_eq!(tab.messages, repair);
     let log = place.run(&["lint", "server.log.yml"]);
-    let finding = "server.log.yml:1:1: This is no YAML, it looks like a log or the output of a program. Check the name of the file, or \
+    let finding = "server.log.yml:1:1: This is not YAML, it looks like a log or the output of a program. Check the name of the file, or \
                    leave it out. (syntax)\n";
     log.expect(1, finding, &[]);
     assert_eq!(log.messages, "1 finding in 1 file\n");
@@ -483,9 +530,11 @@ fn a_pipe_in_place_of_a_part_does_not_block() {
         .status()
         .unwrap();
     assert!(made.success());
-    place
-        .run(&["check", "all.yml", "parts"])
-        .expect(2, "", &["parts/a.yml cannot be read: this is no normal file"]);
+    place.run(&["check", "all.yml", "parts"]).expect(
+        2,
+        "",
+        &["parts/a.yml cannot be read: this is not a regular file"],
+    );
 }
 
 #[test]

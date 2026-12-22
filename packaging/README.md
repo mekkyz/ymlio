@@ -6,7 +6,7 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-2. Write the date into `CHANGELOG.md`.
+2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. Tag this commit on `main` and push the tag.
 
 If a job fails, press "Re-run failed jobs". It skips what is already public.
@@ -35,7 +35,8 @@ this order:
 6. Make the container image public, under "Packages". This cannot be undone.
 7. For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
    `manifests/m/mekkyz/ymlio/VERSION`, for each version.
-8. Add the new ways to `README.md` and `docs/installation.md`.
+8. Add the new ways to `README.md` and `docs/installation.md`. The hook of this repository for pre-commit works from then on, because it
+   takes the program from PyPI, so show it in `docs/programs.md`.
 
 ## Record the view again
 

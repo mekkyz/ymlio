@@ -154,6 +154,32 @@ fn one_wrong_file_stops_all_changes() {
 }
 
 #[test]
+fn an_alias_needs_its_anchor_in_every_file() {
+    let files = [
+        ("k/a.yml", "a: &x 1\nb: 2\n"),
+        ("k/b.yml", "b: 2\n"),
+        ("k/c.yml", "b: text\n"),
+    ];
+    let place = Workplace::new(&files);
+    let before = place.all();
+    place.run(&["set", "k", "b", "*x"]).expect(
+        2,
+        "",
+        &[
+            "nothing was written, because of 1 file",
+            "k/b.yml: b cannot be set: the alias \"*x\" has no anchor before it",
+            "use --text if the * belongs to it",
+        ],
+    );
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "k/[ac].yml", "b", "*x"])
+        .expect(0, "", &["2 values in 2 files changed"]);
+    assert_eq!(place.read("k/a.yml"), "a: &x 1\nb: *x\n");
+    assert_eq!(place.read("k/c.yml"), "b: \"*x\"\n");
+}
+
+#[test]
 fn a_change_of_many_files_is_never_a_guess() {
     let place = kubernetes();
     place.write(
@@ -203,7 +229,7 @@ fn a_change_of_many_files_is_never_a_guess() {
         ),
         (
             vec!["set", "k8s/*.x", "a", "1"],
-            vec!["no file fits the pattern k8s/*.x"],
+            vec!["no file matches the pattern k8s/*.x"],
         ),
         (
             vec!["set", "k8s", "kind", "Pod", "--document", "1"],
@@ -225,7 +251,7 @@ fn a_change_of_many_files_is_never_a_guess() {
         .expect(
             0,
             "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
-            &["k8s/chart.yaml is a template and left out"],
+            &["k8s/chart.yaml is a template and is left out"],
         );
     place
         .run(&[
@@ -249,7 +275,7 @@ fn a_wrong_file_among_many_is_never_called_empty() {
     let before = place.all();
     let said = [
         "nothing was written, because of 1 file",
-        "error: k/b.yml: the key spec is there twice, on line 2 and on line 4",
+        "error: k/b.yml: the key spec appears twice, on line 2 and on line 4",
     ];
     place
         .run(&["set", "k/*.yml", "spec.replicas", "3"])
@@ -261,7 +287,7 @@ fn a_wrong_file_among_many_is_never_called_empty() {
         .expect(
             2,
             "",
-            &["error: k/b.yml: the key kind is there twice, on line 1 and on line 2"],
+            &["error: k/b.yml: the key kind appears twice, on line 1 and on line 2"],
         );
     place.write("k/b.yml", twice);
     assert_eq!(place.all(), before);

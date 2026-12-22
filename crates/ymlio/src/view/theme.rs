@@ -5,15 +5,12 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::style::{Color, Modifier, Style};
 use std::collections::HashMap;
 
-/// Which colours the view has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Colours {
     /// The ones that fit the background of the terminal.
     #[default]
     Automatic,
-    /// For a dark background.
     Dark,
-    /// For a light background.
     Light,
     /// Only the 16 colours of the terminal.
     Terminal,
@@ -162,7 +159,7 @@ fn readable(colour: Rgb, background: Rgb, wanted: f64) -> Rgb {
 
 const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
-/// `None` for a colour that the person has chosen for the terminal.
+/// `None` for a colour that the user has chosen for the terminal.
 fn rgb_of(colour: Color) -> Option<Rgb> {
     let step = |number: u8| STEPS.get(usize::from(number % 6)).copied().unwrap_or(0);
     match colour {

@@ -103,7 +103,7 @@ If more is missing, it could be a typo, so `set` stops. `--create` adds all of i
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2
-error: compose.yml: there is nothing at services.web.deploy: the keys are image, ports, environment, and 1 step after it is missing too, use --create to add them
+error: compose.yml: there is nothing at services.web.deploy: the keys are image, ports, environment. The rest of the path is missing too, --create adds all of it
 $ ymlio set compose.yml services.web.deploy.replicas 2 --create
 note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
@@ -137,7 +137,7 @@ With `-` as the file, both commands read standard input and print the changed te
 ## Permissions, links and stopped commands
 
 - A changed file keeps its owner, permissions and extended attributes. Its access list (ACL) is only kept on Linux.
-- A symbolic link stays a link, and the file behind it is changed. If that file is outside of the current folder, a note says where.
+- A symbolic link stays a link, and the file it leads to is changed. If that file is outside of the current folder, a note says where.
 - The other names of a hard link keep the old content, and a note says so.
 - If a command is killed while it writes many files, every later command says so, and the next change in this folder undoes the
   unfinished one first. To recognise its own notes about this, ymlio keeps a random key in `~/.local/state/ymlio`, on macOS in

@@ -1,4 +1,4 @@
-//! Changing values, entries and whole texts, and taking changes back.
+//! Changing values, entries and whole texts, and undoing changes.
 
 use super::{Done, Focus, Session, Tone};
 use crate::view::area::{Area, Place, find_place};
@@ -13,11 +13,11 @@ impl Session {
     pub(crate) fn check_can_change(&self, entry: EntryId) -> Result<(usize, Path)> {
         if self.outline.problem.is_some() {
             let hint = "i or e opens the line with the mistake";
-            return Err(Problem::new("unreadable", "first the file has to be readable", hint));
+            return Err(Problem::new("unreadable", "the file has to be readable first", hint));
         }
         let found = self.outline.entry(entry);
         if found.is_double {
-            let message = format!("{} is there twice", self.outline.path_for_people(entry));
+            let message = format!("{} appears twice", self.outline.path_for_people(entry));
             let hint = "d removes this one, then the other one can be changed";
             return Err(Problem::new("double-key", message, hint));
         }
@@ -111,13 +111,13 @@ impl Session {
         Some(causes.collect::<Vec<_>>().join(", then "))
     }
 
-    /// The repair that was made and taken back is not offered again before all others.
+    /// The repair that was made and undone is not offered again before all others.
     fn next_repair(&self) -> usize {
         let tried = self.tried.as_ref().filter(|(text, _)| *text == self.outline.text);
         tried.map_or(0, |(_, number)| (number + 1) % self.repairs.len().max(1))
     }
 
-    /// It can be taken back like every change, and only `s` writes it.
+    /// It can be undone like every change, and only `s` writes it.
     pub(crate) fn repair(&mut self) -> Result<()> {
         if self.outline.problem.is_none() {
             self.say(Tone::Information, "the file can be read, there is nothing to repair");
@@ -405,15 +405,17 @@ impl Session {
         Ok(())
     }
 
+    /// The first line that programs cannot read, also because of an alias without an anchor.
+    pub(crate) fn what_is_unreadable(&self) -> Option<String> {
+        let first_alias = || parse(&self.outline.text).unknown_aliases().into_iter().next();
+        let problem = self.outline.problem.clone().or_else(first_alias)?;
+        let line = problem.place.map_or(1, |place| place.line);
+        Some(format!("{line} still cannot be read: {}", problem.message))
+    }
+
     pub(crate) fn say_state(&mut self, is_new: bool) {
-        match self.outline.problem.clone() {
-            Some(problem) => {
-                let line = problem.place.map_or(1, |place| place.line);
-                self.say(
-                    Tone::Bad,
-                    format!("line {line} still cannot be read: {}", problem.message),
-                );
-            }
+        match self.what_is_unreadable() {
+            Some(text) => self.say(Tone::Bad, format!("line {text}")),
             None if is_new => self.say(Tone::Good, "the file can be read"),
             None => self.say(Tone::Information, "nothing changed"),
         }
@@ -421,7 +423,7 @@ impl Session {
 
     pub(crate) fn undo(&mut self) -> Result<()> {
         let Some(step) = self.done.pop() else {
-            self.say(Tone::Information, "there is nothing to take back");
+            self.say(Tone::Information, "there is nothing to undo");
             return Ok(());
         };
         let text = exchange(&self.outline.text, step.at, &step.new, &step.old);
@@ -439,7 +441,7 @@ impl Session {
 
     pub(crate) fn redo(&mut self) -> Result<()> {
         let Some(step) = self.undone.pop() else {
-            self.say(Tone::Information, "there is nothing to make again");
+            self.say(Tone::Information, "there is nothing to redo");
             return Ok(());
         };
         let text = exchange(&self.outline.text, step.at, &step.old, &step.new);

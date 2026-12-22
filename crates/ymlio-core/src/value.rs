@@ -311,7 +311,7 @@ fn read_block(body: &str, indent: usize, is_folded: bool, ending: Ending) -> Str
         let end = start + line.len();
         let length = break_length(bytes, end);
         if line.is_empty() {
-            // blanks at the end of the file are no line of their own, unless they are the only one
+            // blanks at the end of the file are not a line of their own, unless there is no other
             blank_lines += usize::from(length > 0 || !has_text && blank_lines == 0);
         } else {
             let is_deeper = line.starts_with(BLANKS);

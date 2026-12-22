@@ -99,7 +99,7 @@ impl Rule {
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
             Rule::TemplateBraces => "{{ }} without quotes",
-            Rule::InvisibleCharacter => "A character that nobody sees",
+            Rule::InvisibleCharacter => "An invisible character",
             Rule::Syntax => "This is not valid YAML",
         }
     }
@@ -291,7 +291,7 @@ fn unreadable(problem: &Problem) -> Finding {
 
 /// For text that was never YAML, where any other advice would be wrong.
 fn foreign(words: &str) -> Finding {
-    let message = format!("This is no YAML, it looks like {words}.");
+    let message = format!("This is not YAML, it looks like {words}.");
     about_the_file(START, message, "Check the name of the file, or leave it out.")
 }
 
@@ -528,7 +528,7 @@ impl<'tree> Linter<'tree, '_> {
             let key = tree.resolve(second).map(|key| tree.value(key)).unwrap_or_default();
             let line = self.lines.line(tree.node(first).span.start as usize);
             let message = format!(
-                "The key {} is already in line {line}, so one of the two values is lost or the file is refused.",
+                "The key {} is already on line {line}, so one of the two values is lost or the file is refused.",
                 shorten(&key)
             );
             self.add(Rule::DuplicateKey, span, message, "Remove one of them or rename it.");

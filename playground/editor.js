@@ -1,4 +1,4 @@
-// A normal text field with transparent letters, so that phones and screen readers know it. The coloured text lies behind it.
+// A normal text field with transparent letters, so that phones and screen readers know it. The coloured text is behind it.
 
 const classes = ["is-key", "is-text", "is-number", "is-word", "is-alias", "is-comment", "is-template"];
 const linesAround = 40;

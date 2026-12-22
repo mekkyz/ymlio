@@ -18,13 +18,13 @@ number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 ways for all values.
 
 If only the last key of PATH is missing, it is added at the end of its map. A new
-key that looks like a typing mistake needs --create. [+] adds an item at the end
-of a list, and [name=web] is the item with this name.
+key that looks like a typo needs --create. [+] adds an item at the end of a list,
+and [name=web] is the item with this name.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
 in all files, or none, and the list of them is shown. --where chooses documents.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value in this line.
+With - as FILE, the changed text is printed. FILE:LINE is the value on this line.
 ```
 
 ## Examples
@@ -46,7 +46,7 @@ ymlio set - metadata.name test < deployment.yml | kubectl apply -f -
       --text                    Write every VALUE as a text, exactly as given
       --yaml                    Read every VALUE as YAML, also in place of a text
       --create                  Add all maps and lists that are missing, and keys
-                                that look like a typing mistake
+                                that look like a typo
       --document <NUMBER|NAME>  One of several documents: a number, or a
                                 name such as Deployment/web
       --where <PATH=VALUE>      All documents with this value, such as

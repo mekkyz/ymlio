@@ -118,11 +118,11 @@ fn mistakes_come_with_the_whole_corrected_command() {
         ),
         (
             vec!["get", "compose.yml:0"],
-            vec!["compose.yml:0 is no line, the first one is 1"],
+            vec!["compose.yml:0 is not a line, the first one is 1"],
         ),
         (
             vec!["get", "compose.yml:abc"],
-            vec!["abc is no line of compose.yml", "such as compose.yml:14"],
+            vec!["abc is not a line of compose.yml", "such as compose.yml:14"],
         ),
         (
             vec!["get", "compose.yml:abc:14"],
@@ -247,7 +247,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
         (
             vec!["split", "compose.yml", "services"],
             vec![
-                "names of parts go behind --only",
+                "names of parts go after --only",
                 "--at services takes apart what is below it",
             ],
         ),
@@ -466,7 +466,7 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
             "{files}"
         );
     }
-    // pre-commit puts the arguments and then the names behind the entry
+    // pre-commit puts the arguments and then the names after the entry
     let hook = std::fs::read_to_string(project.join(".pre-commit-hooks.yaml")).unwrap();
     assert!(hook.contains("\n  entry: ymlio lint\n  args: [--]\n"), "{hook}");
     place.run(&["lint", "--", "-h.yml", "a.yml"]).expect(1, "a.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write \"no\" in quotes if it is a text, or false if it is a switch. (boolean-word)\n", &[]);
@@ -486,18 +486,18 @@ fn devices_and_pipes_never_block() {
     let made = std::process::Command::new("mkfifo").arg(place.path("x.yml")).status();
     assert!(made.unwrap().success());
     let notes = [
-        "b.yml is no usual file and left out",
-        "x.yml is no usual file and left out",
+        "b.yml is not a regular file and is left out",
+        "x.yml is not a regular file and is left out",
     ];
     place.run(&["lint", "*.yml"]).expect(0, "", &notes);
     place
         .run(&["get", "b.yml", "a"])
-        .expect(2, "", &["b.yml cannot be read: this is a device and no file"]);
+        .expect(2, "", &["b.yml cannot be read: this is a device and not a file"]);
     let ran = place.run(&["lint", "."]);
     ran.expect(
         0,
         "",
-        &["note: b.yml, folder, q.yml, r.yml are symbolic links and left out"],
+        &["note: b.yml, folder, q.yml, r.yml are symbolic links and are left out"],
     );
     place.run(&["set", "*.yml", "a", "2"]).expect(0, "", &notes);
     place
@@ -506,7 +506,7 @@ fn devices_and_pipes_never_block() {
     place.run(&["combine", "b.yml", "a.yml", "--stdout"]).expect(
         2,
         "",
-        &["b.yml cannot be read: this is a device and no file"],
+        &["b.yml cannot be read: this is a device and not a file"],
     );
 }
 
@@ -517,7 +517,7 @@ fn many_templates_are_named_in_one_line() {
         .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (name.as_str(), *text)).collect();
     let place = Workplace::new(&files);
-    let note = "20 templates are not checked, because they are no YAML before they have run: \
+    let note = "20 templates are not checked, because they are not YAML before they have run: \
                 t/00.yaml, t/01.yaml, t/02.yaml and 17 more";
     let ran = place.run(&["lint", "t"]);
     ran.expect(0, "", &[note, "no findings in 0 files"]);
@@ -606,7 +606,7 @@ fn every_example_of_the_help_works() {
     for name in COMMANDS.iter().chain(&["docs"]) {
         let help = place.run(&[name, "--help"]).output;
         for line in help.split("\nExamples:\n").nth(1).unwrap().lines() {
-            // an explanation stands behind at least three spaces
+            // an explanation comes after at least three spaces
             let example = line.trim().split("   ").next().unwrap();
             let place = Workplace::new(&files);
             place.run(&["split", "all.yml", "-o", "parts"]).expect(0, "", &[]);

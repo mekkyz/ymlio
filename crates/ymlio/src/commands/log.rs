@@ -84,7 +84,7 @@ fn run(call: &Call) -> Result<Answer> {
         let tree = source.tree()?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
-            // the key is there twice, so only the line is exact
+            // the key appears twice, so only the line is exact
             request.file = word.clone();
         } else {
             request.path = Some(path.to_string());

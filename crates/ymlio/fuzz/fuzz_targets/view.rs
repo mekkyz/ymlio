@@ -1,5 +1,5 @@
 #![cfg_attr(fuzzing, no_main)]
-//! Any keys in any text: nothing breaks, a text that can be read stays one, and everything goes back.
+//! Any keys in any text: nothing breaks, a text that can be read stays one, and everything can be undone.
 
 #[cfg(fuzzing)]
 mod target {

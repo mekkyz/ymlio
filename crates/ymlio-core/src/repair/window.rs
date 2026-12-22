@@ -88,7 +88,7 @@ fn lines_before(text: &str, mut line: usize, count: usize) -> usize {
     line
 }
 
-/// Ends some lines further down, at a line that is no deeper than the others around it.
+/// Ends some lines further down, at a line that is not deeper than the others around it.
 fn end_behind(text: &str, last: usize) -> usize {
     let mut line = line_start(text, last.min(text.len()));
     for _ in 0..LINES {

@@ -87,7 +87,7 @@ impl Linter<'_, '_> {
                 )
             } else if broken.contains(&self.lines.line(hidden.at)) {
                 (
-                    "is not a space for YAML, which can be the reason for the error in this line",
+                    "is not a space for YAML, which can be the reason for the error on this line",
                     "Delete it or type a normal space.",
                 )
             } else {
@@ -135,7 +135,7 @@ impl Linter<'_, '_> {
             let (code, name) = (u32::from(letter), name(letter).unwrap_or_default());
             let message = match count {
                 1 => format!("The invisible character U+{code:04X} ({name}) {effect}."),
-                _ => format!("The invisible character U+{code:04X} ({name}) {effect}. It is there {count} times."),
+                _ => format!("The invisible character U+{code:04X} ({name}) {effect}. It appears {count} times."),
             };
             self.add(Rule::InvisibleCharacter, span, message, fix);
         }

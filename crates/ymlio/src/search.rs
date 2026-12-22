@@ -25,7 +25,7 @@ pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
 }
 
-/// The files of all words in their order, the ones of a folder or a pattern sorted by name.
+/// The files of all words in their order. Those of a folder or a pattern are sorted by name.
 pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>> {
     let mut left_out = LeftOut::default();
     let found = find(call, words, &mut left_out)?;
@@ -46,15 +46,15 @@ impl LeftOut {
         match links.as_slice() {
             [] => {}
             [link] => say_note(format!(
-                "{link} is a symbolic link and left out, name it directly to add it"
+                "{link} is a symbolic link and is left out, name it directly to add it"
             )),
             _ => say_note(format!(
-                "{} are symbolic links and left out, name them directly to add them",
+                "{} are symbolic links and are left out, name them directly to add them",
                 some_of(&links, 3)
             )),
         }
         for place in self.others.iter().filter(|place| is_wanted(place)) {
-            say_note(format!("{place} is no usual file and left out"));
+            say_note(format!("{place} is not a regular file and is left out"));
         }
     }
 }
@@ -67,7 +67,7 @@ fn find(call: &Call, words: &[String], left_out: &mut LeftOut) -> Result<Vec<Fou
             Err(_) if is_pattern(word) => {
                 let matches = matches(word);
                 if matches.is_empty() {
-                    return Err(Failure::new(format!("no file fits the pattern {word}")));
+                    return Err(Failure::new(format!("no file matches the pattern {word}")));
                 }
                 for place in matches {
                     add_place(call, &mut found, left_out, &place, false)?;

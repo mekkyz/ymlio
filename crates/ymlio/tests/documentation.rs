@@ -83,7 +83,7 @@ fn pieces(page: &str) -> Vec<Piece> {
     pieces
 }
 
-/// What stands between `<!-- KEY: ` and ` -->`.
+/// What is between `<!-- KEY: ` and ` -->`.
 fn marked<'mark>(mark: &'mark str, key: &str) -> Option<&'mark str> {
     mark.strip_prefix("<!-- ")?
         .strip_suffix(" -->")?

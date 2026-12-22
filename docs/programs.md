@@ -134,18 +134,20 @@ image: nginx:1.27
 
 ## pre-commit and GitHub Actions
 
-With [pre-commit](https://pre-commit.com), lint runs before each commit:
+With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:
 
 ```yaml
 repos:
-  - repo: https://github.com/mekkyz/ymlio
-    rev: v1.0.0
+  - repo: local
     hooks:
       - id: ymlio-lint
-        # args: [--ignore=boolean-word, --]
+        name: ymlio lint
+        entry: ymlio lint --
+        language: system
+        types: [yaml]
 ```
 
-Keep the `--` at the end of `args`, or a file named `-h.yml` is read as a flag.
+Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
 
 In GitHub Actions, the findings appear next to the lines of the pull request:
 

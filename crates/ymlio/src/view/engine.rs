@@ -16,7 +16,7 @@ pub(super) enum Action {
     Set {
         value: String,
         read_as: ReadAs,
-        /// The key is new and looks like a typing mistake, so a command needs --create.
+        /// The key is new and looks like a typo, so a command needs --create.
         is_odd_key: bool,
     },
     Delete,
@@ -99,7 +99,7 @@ pub(super) enum Answer {
     Read(Result<Box<Reading>>),
     /// All traps, and the places of the keys that are there twice.
     Traps(Vec<Finding>, Vec<usize>),
-    /// What the text looks like if it is no YAML, and its possible repairs.
+    /// What the text looks like if it is not YAML, and its possible repairs.
     Repairs(Option<&'static str>, Vec<Repair>),
     Draft(u64, Result<Draft>),
     Check(u64, Box<Outline>),
@@ -421,7 +421,7 @@ fn describe(new: &str, change: &Change) -> Description {
     let outline = Outline::new(&tree);
     let entry = outline.entry(1);
     let words = match entry.holds {
-        _ if entry.is_quoted && !entry.text.contains('\n') => "a text, it stands in quotes",
+        _ if entry.is_quoted && !entry.text.contains('\n') => "a text in quotes",
         Holds::Text => "a text",
         Holds::Number => "a number",
         Holds::Date => "a date",
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn a_draft_says_what_the_value_is() {
         for (path, value, words, is_trap) in [
-            ("text", "no", "a text, it stands in quotes", false),
+            ("text", "no", "a text in quotes", false),
             ("number", "8", "a number", false),
             ("number", "true", "true or false", false),
             (

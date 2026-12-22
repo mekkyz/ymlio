@@ -336,7 +336,7 @@ fn keys(tree: &Tree, map: NodeId) -> String {
     let line = place(tree, *first).line;
     let more = names.len().saturating_sub(own.len());
     format!(
-        "a map with {}, {more} of them through << in line {line}",
+        "a map with {}, {more} of them through << on line {line}",
         plural(names.len(), "key")
     )
 }
@@ -456,20 +456,20 @@ impl fmt::Display for Why {
             let (way, line) = (if hop.way == Way::Merge { "<<" } else { "the alias" }, hop.place.line);
             let target = hop.target.line;
             lines.push(match &hop.anchor {
-                Some(anchor) => format!("  comes from &{anchor} in line {target}, through {way} in line {line}"),
-                None => format!("  comes from the map in line {target}, through {way} in line {line}"),
+                Some(anchor) => format!("  comes from &{anchor} on line {target}, through {way} on line {line}"),
+                None => format!("  comes from the map on line {target}, through {way} on line {line}"),
             });
         }
         if !self.hidden.is_empty() {
             lines.push(format!(
-                "  counts in place of the same key in {}",
+                "  counts in place of the same key on {}",
                 show_lines(&self.hidden)
             ));
         }
         for shared in &self.shared {
             let (anchor, places) = (&shared.anchor, show_lines(&shared.places));
             lines.push(format!(
-                "  &{anchor} is used in {places} too, so a change here changes it there"
+                "  &{anchor} is used on {places} too, so a change here changes it there"
             ));
         }
         lines.extend(self.advice.iter().map(|(_, fix)| format!("  {fix}")));

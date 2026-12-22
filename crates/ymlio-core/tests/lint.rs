@@ -233,7 +233,7 @@ fn hidden_characters_are_found_where_they_do_harm() {
         "2:5 invisible-character",
     ];
     assert_eq!(places(&many), expected);
-    assert!(many[0].message.ends_with("It is there 3 times.") && !many[1].message.contains("times"));
+    assert!(many[0].message.ends_with("It appears 3 times.") && !many[1].message.contains("times"));
     let broken = findings("x: 1\ny:\u{a0}b\n");
     assert!(places(&broken).contains(&"2:3 invisible-character".to_string()));
     assert!(
@@ -294,7 +294,7 @@ fn messages_say_what_happens_and_what_helps() {
         ),
         (
             "a: 1\na: 2\n",
-            "The key a is already in line 1, so one of the two values is lost or the file is refused.",
+            "The key a is already on line 1, so one of the two values is lost or the file is refused.",
             "Remove one of them or rename it.",
         ),
         (

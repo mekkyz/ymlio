@@ -57,7 +57,7 @@ impl StoppedRuns {
         Some(Note::new(if run.is_own {
             format!(
                 "a run of ymlio was stopped in the middle of writing into {}, so some files there are new and others are \
-                 old. The next change there takes the new ones back",
+                 old. The next change there undoes the new ones",
                 in_folder(&place, "")
             )
         } else {
@@ -66,7 +66,7 @@ impl StoppedRuns {
         }))
     }
 
-    /// For somebody who is about to change this file: takes back what stopped runs did to it.
+    /// For somebody who is about to change this file: undoes what stopped runs did to it.
     pub fn take_back(&mut self, file: &Path, options: &Options) -> Result<Vec<Note>, Problems> {
         let mut notes = Vec::new();
         for folder in self.around(file) {

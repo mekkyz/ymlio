@@ -48,7 +48,7 @@ fn foreign_quotes(line: &Line) -> Option<Attempt> {
         .chars()
         .map(|character| plain(character).unwrap_or(character))
         .collect();
-    let message = format!("the quote {foreign} is not the one of the keyboard");
+    let message = format!("the quote {foreign} is not the one on the keyboard");
     let attempt = Attempt::new(at, "foreign-quote", 60, message, "write \" or '");
     Some(attempt.replace(at, at + value.len(), new))
 }
@@ -335,7 +335,7 @@ fn text_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line) {
             continue;
         }
         let text = page.text.get(at..end).unwrap_or_default();
-        let message = "this text goes over several lines and has signs in it that YAML reads in its own way";
+        let message = "this text goes over several lines and has characters in it that mean something in YAML";
         let attempt = Attempt::new(
             at,
             "needs-quotes",
@@ -383,7 +383,7 @@ fn command_of_several_lines(attempts: &mut Attempts, number: usize, line: &Line)
     }
     let newline = first_break(page.text);
     let message = "this command goes over several lines, so it has to be a block of text";
-    let hint = "write | behind the colon and start the command on the next line";
+    let hint = "write | after the colon and start the command on the next line";
     let attempt = Attempt::new(at, "needs-block-text", 62, message, hint);
     attempts.add(attempt.insert(at, format!("|{newline}{}", spaces(column))));
 }
@@ -400,7 +400,7 @@ pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
     if !behind.is_empty() && !behind.starts_with('#') {
         let place = at + value.len() - behind.len();
         let message = format!(
-            "nothing may stand behind {} on its line",
+            "nothing may come after {} on its line",
             excerpt(value.get(..1).unwrap_or_default())
         );
         let newline = first_break(page.text);

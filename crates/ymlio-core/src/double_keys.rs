@@ -65,7 +65,7 @@ impl Tree<'_> {
     pub(crate) fn double_key_problem(&self, what: &str, first: NodeId, second: NodeId) -> Problem {
         let [first, second] = [first, second].map(|key| self.place_of(key));
         let message = format!(
-            "{what} is there twice, on line {} and on line {}",
+            "{what} appears twice, on line {} and on line {}",
             first.line, second.line
         );
         if self.is_template() {
@@ -115,9 +115,9 @@ mod tests {
         assert_eq!(
             doubles("a: 1\nb: {c: 1, d: 2, c: 3}\n'a': 2\na: 3\n---\na: 4\n"),
             [
-                "line 2, column 17: the key \"c\" is there twice, on line 2 and on line 2",
-                "line 3, column 1: the key \"a\" is there twice, on line 1 and on line 3",
-                "line 4, column 1: the key \"a\" is there twice, on line 1 and on line 4",
+                "line 2, column 17: the key \"c\" appears twice, on line 2 and on line 2",
+                "line 3, column 1: the key \"a\" appears twice, on line 1 and on line 3",
+                "line 4, column 1: the key \"a\" appears twice, on line 1 and on line 4",
             ]
         );
         assert_eq!(doubles("a: 1\nb: 2\nc: [{a: 1}, {a: 1}]\n"), [""; 0]);
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(
             doubles(text),
             [
-                "line 4, column 1: the key \"a\" is there twice, on line 2 and on line 4, and only the template decides which one counts"
+                "line 4, column 1: the key \"a\" appears twice, on line 2 and on line 4, and only the template decides which one counts"
             ]
         );
     }

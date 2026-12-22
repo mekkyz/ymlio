@@ -13,7 +13,7 @@ ymlio combine FILE... -o OUTPUT [OPTIONS]
 The new file has one key for each file, and the key is its name. Comments stay.
 
 Files that do not end with .yml or .yaml are kept as a text below __RAW, and
-'ymlio split' gives them back byte for byte. A folder stands for all files in
+'ymlio split' gives them back byte for byte. A folder means all files in
 it, sorted by name, and its own name is not part of the keys. Patterns such as
 'conf/*.yml' work too, also in quotes.
 
@@ -52,7 +52,7 @@ ymlio combine k8s --documents --stdout | kubectl apply -f -
       --documents          Write a stream with --- between the files,
                            without their names
       --short-keys         Leave .yml out of the keys
-  -f, --force              Overwrite the file, also if it is not from ymlio
+  -f, --force              Overwrite the file, even if it is not from ymlio
       --delete             With --into: remove the entries whose file is gone
   -n, --dry-run            Show the changed lines, write nothing
       --at <PATH>          Take apart the map or the list at this path,

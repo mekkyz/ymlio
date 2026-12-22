@@ -180,14 +180,14 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.equal(await tab.$eval("#place", (label) => label.hidden), true);
   });
 
-  page("an empty field, a single value and a text that is no YAML are explained", async (tab, browser) => {
+  page("an empty field, a single value and a text that is not YAML are explained", async (tab, browser) => {
     await browser.defaultBrowserContext().overridePermissions(server.address, []);
     await tab.click("#empty");
     await until(tab, "#parts-message", "As soon as there is a file");
     await tab.keyboard.type("only words");
     await until(tab, "#parts-message", "this is a single value");
     await drop(tab, [["a.yml", 'public void start() {\n  log("web: " + port);\n  run("a: b");\n}\n']]);
-    await until(tab, "#whole-broken", "this is no YAML, it looks like program code");
+    await until(tab, "#whole-broken", "this is not YAML, it looks like program code");
   });
 
   page("the copy buttons fill the clipboard", async (tab, browser) => {
@@ -227,7 +227,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(time / letters.length < 250, `a letter takes ${time / letters.length} ms`);
   });
 
-  page("the coloured letters stand exactly where the cursor is", async (tab) => {
+  page("the coloured letters are exactly where the cursor is", async (tab) => {
     const text = "a: 1\nwide: 漢字漢字 x # ü\n\ttab: no\nemoji: 🎉🎉 end\n" + `long: ${"word ".repeat(60)}end\n`;
     await drop(tab, [["a.yml", text]]);
     await until(tab, "#whole .paint", "emoji");
@@ -382,7 +382,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   }, { width: 320, height: 640, isPhone: true });
 });
 
-/** The coloured letters stand behind the field, where axe does not look. WCAG asks for 4.5. */
+/** The coloured letters are behind the field, where axe does not look. WCAG asks for 4.5. */
 const lowContrast = (tab) =>
   tab.evaluate(() => {
     const read = (colour) => colour.match(/[\d.]+/g).map(Number);

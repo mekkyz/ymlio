@@ -37,7 +37,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Follows links, because the person named this folder.
+    /// Follows links, because the user named this folder.
     pub(crate) fn open(path: &Path) -> Result<Folder> {
         let handle = Rc::new(openat(CWD, path, FOLDER, Mode::empty())?);
         Ok(Folder {
@@ -79,7 +79,7 @@ impl Folder {
         let (folder, last) = self.at(name)?;
         let mut file = File::from(openat(&*folder, last, OFlags::RDONLY | EXISTING, Mode::empty())?);
         if !file.metadata()?.is_file() {
-            return Err(Error::new(ErrorKind::InvalidInput, "this is no normal file"));
+            return Err(Error::new(ErrorKind::InvalidInput, "this is not a regular file"));
         }
         let mut content = Vec::new();
         file.read_to_end(&mut content)?;
@@ -274,7 +274,7 @@ pub(crate) fn has_same_owner(first: &File, second: &File) -> bool {
     matches!((fstat(first), fstat(second)), (Ok(first), Ok(second)) if first.st_uid == second.st_uid)
 }
 
-/// True if a link or a file stands where a folder should be.
+/// True if a link or a file is where a folder should be.
 pub(crate) fn is_in_the_way(error: &Error) -> bool {
     error.kind() == ErrorKind::NotADirectory || error.raw_os_error() == Some(Errno::LOOP.raw_os_error())
 }

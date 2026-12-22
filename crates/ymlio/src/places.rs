@@ -99,8 +99,8 @@ impl Wanted {
                     .rsplit_once(':')
                     .filter(|(file, _)| std::path::Path::new(file).is_file())
                 {
-                    Some((_, "0")) => Failure::wrong_use(format!("{word} is no line, the first one is 1")),
-                    Some((file, end)) => Failure::wrong_use(format!("{end} is no line of {file}"))
+                    Some((_, "0")) => Failure::wrong_use(format!("{word} is not a line, the first one is 1")),
+                    Some((file, end)) => Failure::wrong_use(format!("{end} is not a line of {file}"))
                         .tip(format!("a line is a number, such as {file}:14")),
                     None => Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")),
                 },
@@ -123,7 +123,7 @@ pub(crate) fn wrong_path(problem: Problem) -> Failure {
     Failure::wrong_use(problem.message).tip(problem.hint)
 }
 
-/// An error if it is not clear, such as for a key that is there twice.
+/// An error if it is not clear, such as for a key that appears twice.
 pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymlio_core::Result<bool> {
     match tree
         .locate(document, address)

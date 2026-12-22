@@ -183,7 +183,7 @@ fn uneven_keys(attempts: &mut Attempts, number: usize, line: &Line) {
     }
     let message = "the keys of this item start in different columns";
     let hint = format!(
-        "start each key of the item in column {}, below the first letter behind the dash",
+        "start each key of the item in column {}, below the first letter after the dash",
         wanted + 1
     );
     let attempt = Attempt::new(first.at(), "wrong-indentation", COST + 15, message, hint);
@@ -220,7 +220,7 @@ fn keys_of_each_item(attempts: &mut Attempts, number: usize, line: &Line) {
     let count = plural(wanted.abs_diff(line.column), "space");
     let others = plural(places.len() - 1, "more item");
     let message = format!("the keys below this item have {count} too {way} at the start, here and in {others}");
-    let hint = "start each key of an item below the first letter behind its dash";
+    let hint = "start each key of an item below the first letter after its dash";
     let attempt = Attempt::new(first.at(), "wrong-indentation", COST + 5, message, hint);
     let moves = places.iter().map(|place| Move {
         first: *place,
@@ -342,10 +342,10 @@ fn beside_dash(attempts: &mut Attempts, number: usize, line: &Line) {
     );
     let count = moves.len();
     let hint = if count == 1 {
-        "start it below the first letter behind the dash".to_string()
+        "start it below the first letter after the dash".to_string()
     } else {
         format!(
-            "start it and {} below the first letter behind the dash",
+            "start it and {} below the first letter after the dash",
             plural(count - 1, "more line")
         )
     };
@@ -378,7 +378,7 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
                 .then(|| attempt.replace(line.start, line.start + margin(line), spaces(width(line, tab))))
         });
     }
-    // a tab can mean any column, most likely the one of the line above
+    // a tab can mean any column, most likely that of the line above
     for (place, column) in columns_near(page, number).into_iter().enumerate() {
         let hint = format!("write {} and no tab", plural(column, "space"));
         let cost = 57 + 4 * u32::try_from(place).unwrap_or(0);

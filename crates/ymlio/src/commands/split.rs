@@ -12,7 +12,7 @@ use crate::writing::{past, private_mode, write_all};
 use clap::{Arg, ArgAction, Command, ValueHint};
 use std::path::Path;
 use ymlio_core::text::visible;
-use ymlio_core::{File, Plan, combine_documents, json};
+use ymlio_core::{Plan, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "split",
@@ -32,7 +32,7 @@ and Kubernetes objects are called kind-name.yml.
                          of FILE
 
 Files with other content are only overwritten with --force. Everything is
-checked before the first file is written. With one name behind --only, the part
+checked before the first file is written. With one name after --only, the part
 is also printed.
 
 'ymlio combine DIR --into FILE' puts changed parts back, and
@@ -71,7 +71,7 @@ fn run(call: &Call) -> Result<Answer> {
     let mut only = call.values("only");
     let more_names = call.values("names");
     if let (Some(name), true) = (more_names.first(), only.is_empty()) {
-        let message = "only one file can be split at a time, and names of parts go behind --only";
+        let message = "only one file can be split at a time, and names of parts go after --only";
         let tip = format!("--only {name} writes only this part, --at {name} takes apart what is below it");
         return Err(Failure::wrong_use(message).tip(tip));
     }
@@ -218,11 +218,6 @@ fn print_parts(plan: &Plan) -> Result<Answer> {
         );
         return Err(Failure::new(message).tip("print it alone with --only"));
     }
-    let with_name = |file: &ymlio_core::PlannedFile| {
-        let text = file.part.text.trim_start_matches('\u{FEFF}');
-        File::yaml(&file.name, format!("# {}\n{text}", file.name))
-    };
-    let parts: Vec<File> = plan.files().iter().map(with_name).collect();
-    print_text(&combine_documents(&parts)?.text)?;
+    print_text(&plan.stream()?.text)?;
     Ok(Answer::Fine)
 }

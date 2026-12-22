@@ -171,7 +171,7 @@ fn a_broken_and_an_empty_file_say_what_to_do() {
     let (said, _) = talk("a: 1\nb: \"x\n", &["1", "set 2"]);
     assert!(said.contains("The file cannot be read from line 2: "), "{said}");
     assert!(
-        said.contains("Not possible: first the file has to be readable"),
+        said.contains("Not possible: the file has to be readable first"),
         "{said}"
     );
     assert!(
@@ -184,6 +184,18 @@ fn a_broken_and_an_empty_file_say_what_to_do() {
         "{said}"
     );
     assert_eq!(written, "a: 1\nb: \"x\"\n");
+    let left = "Line 2 still cannot be read: the alias \"*foo\" has no anchor before it.\nWrite the file?";
+    let (said, written) = talk("a: \"x\nb: *foo\n", &["repair", "save", "y"]);
+    assert!(said.contains(left), "{said}");
+    assert_eq!(written, "a: \"x\"\nb: *foo\n");
+    for text in ["", "a: 1\n"] {
+        let (said, written) = talk(text, &["add host: *.example.com", "save", "y"]);
+        assert!(
+            said.contains("the alias \"*.example.com\" has no anchor before it"),
+            "{said}"
+        );
+        assert_eq!(written, text);
+    }
     let (said, written) = talk("", &["add name: shop", "save", "y"]);
     assert!(said.contains("There is no entry here."), "{said}");
     assert_eq!(written, "name: shop\n");

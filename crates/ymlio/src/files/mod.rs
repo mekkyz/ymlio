@@ -34,7 +34,7 @@ pub struct Planned {
     name: String,
     what: What,
     expected: Expected,
-    /// The person typed this name, so it may be an unusual one.
+    /// The user typed this name, so it may be an unusual one.
     is_named: bool,
 }
 
@@ -72,7 +72,6 @@ impl Planned {
     }
 }
 
-/// How a plan is written.
 #[derive(Clone, Copy, Debug)]
 pub struct Options<'a> {
     /// Overwrite files with other content.
@@ -83,7 +82,7 @@ pub struct Options<'a> {
     pub new_mode: u32,
     /// How long to wait for another run in the same folder.
     pub wait: Duration,
-    /// Becomes true if the person wants to stop. Then nothing is changed.
+    /// Becomes true if the user stops the program. Then nothing is changed.
     pub stop: Option<&'a AtomicBool>,
 }
 
@@ -105,32 +104,25 @@ impl Options<'_> {
     }
 }
 
-/// What happens to one file or folder.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// It is new.
     Create,
-    /// Its content changes.
     Overwrite,
     /// It is already right and is not touched.
     Unchanged,
 }
 
-/// What happened to one planned file or folder.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Written {
-    /// The name below the target folder, the one of a folder ends with `/`.
+    /// The name below the target folder. A folder ends with `/`.
     pub name: String,
-    /// What happened.
     pub action: Action,
 }
 
-/// What was written.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Outcome {
     /// Everything in the order of the plan.
     pub files: Vec<Written>,
-    /// What is worth knowing.
     pub notes: Vec<Note>,
 }
 
@@ -242,7 +234,7 @@ pub fn read_content(place: &Path) -> std::io::Result<Vec<u8>> {
         // git passes /dev/null for a file that is not there
         return match file.read(&mut [0])? {
             0 => Ok(content),
-            _ => Err(Error::other("this is a device and no file")),
+            _ => Err(Error::other("this is a device and not a file")),
         };
     }
     file.read_to_end(&mut content)?;
@@ -338,10 +330,7 @@ fn explain(name: &str, error: Error) -> Problem {
             format!("no permission for {name}"),
             "change its permissions or choose another place",
         ),
-        ErrorKind::ReadOnlyFilesystem => (
-            format!("{name} is on a disk that can only be read"),
-            "choose another place",
-        ),
+        ErrorKind::ReadOnlyFilesystem => (format!("{name} is on a read-only disk"), "choose another place"),
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => (
             format!("there is no space left for {name}"),
             "free some space and run the command again",

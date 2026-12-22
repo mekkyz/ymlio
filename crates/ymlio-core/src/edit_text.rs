@@ -48,7 +48,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
     if let Some(action) = actions.iter().find(is_inside) {
         let place = places.tree.place(action.start);
         let message = format!(
-            "{path}: the template action {} on line {} stands in a comment of this value",
+            "{path}: the template action {} on line {} is in a comment of this value",
             places.tree.raw(*action),
             place.line
         );
@@ -252,7 +252,7 @@ mod tests {
                 "x: &x 1\na:\n  b: *x\n",
             ),
             (
-                "value behind an alias",
+                "value of an alias",
                 "a: &a\n  b: 1\nc: *a\n",
                 "a",
                 "&a\nb: 2\n",

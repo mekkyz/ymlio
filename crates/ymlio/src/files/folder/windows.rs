@@ -22,7 +22,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Follows links, because the person named this folder.
+    /// Follows links, because the user named this folder.
     pub(crate) fn open(path: &Path) -> Result<Folder> {
         let path = fs::canonicalize(path)?;
         let handle = Some(hold(&path)?);
@@ -64,7 +64,7 @@ impl Folder {
             .custom_flags(OPEN_LINK_ITSELF)
             .open(self.at(name)?)?;
         if !file.metadata()?.is_file() {
-            return Err(Error::new(ErrorKind::InvalidInput, "this is no normal file"));
+            return Err(Error::new(ErrorKind::InvalidInput, "this is not a regular file"));
         }
         let mut content = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut content)?;
@@ -184,7 +184,7 @@ pub(crate) fn has_same_owner(_first: &File, _second: &File) -> bool {
     true
 }
 
-/// True if a link or a file stands where a folder should be.
+/// True if a link or a file is where a folder should be.
 pub(crate) fn is_in_the_way(error: &Error) -> bool {
     error.kind() == ErrorKind::NotADirectory
 }

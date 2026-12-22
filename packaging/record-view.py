@@ -80,7 +80,7 @@ def main():
         events = record(program, folder)
         with open(compose) as file:
             if file.read() != FILE.replace("1.27", "1.29"):
-                sys.exit("the change was not saved, so this is no good recording")
+                sys.exit("the change was not saved, so this recording is not good")
     header = {"version": 2, "width": WIDTH, "height": HEIGHT, "theme": THEME}
     with open(session, "w") as file:
         file.writelines(json.dumps(line) + "\n" for line in [header, *events])

@@ -406,7 +406,7 @@ impl Parser<'_> {
                 return fault(
                     margin,
                     "tab",
-                    "a tab stands on an empty line after a block of text",
+                    "there is a tab on an empty line after a block of text",
                     "remove it",
                 );
             }

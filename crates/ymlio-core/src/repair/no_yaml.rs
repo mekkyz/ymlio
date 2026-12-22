@@ -43,7 +43,7 @@ fn placeholder(line: &Line) -> Option<Attempt> {
         return None;
     }
     let message = format!(
-        "{} is no YAML, it seems to stand for something that was left out",
+        "{} is not YAML, it seems to mark something that was left out",
         excerpt(content)
     );
     Some(clear(
@@ -62,7 +62,7 @@ fn long_document_mark(line: &Line) -> Option<Attempt> {
 }
 
 fn markdown(line: &Line) -> Option<Attempt> {
-    let message = "this line is a mark of Markdown and no YAML";
+    let message = "this line is Markdown and not YAML";
     let attempt = Attempt::new(line.at(), "markdown", 20, message, "remove the lines with ```");
     line.content().starts_with("```").then(|| clear(attempt, line))
 }
@@ -106,7 +106,7 @@ fn arrow(line: &Line) -> Option<Attempt> {
         "<--", "<==", "<<<", "-->", "==>", "--->", "\u{2190}", "\u{2192}", "<- ", "^",
     ];
     let content = line.content();
-    let message = "this remark is no YAML";
+    let message = "this remark is not YAML";
     if content.starts_with("<<:") || content.starts_with("<<<<<<<") {
         return None;
     }
@@ -162,12 +162,12 @@ fn invisible(line: &Line) -> Option<Attempt> {
     let what = name(character).unwrap_or("control character");
     let message = if is_space {
         format!(
-            "there are characters that look like a space but are none (U+{:04X}, {what})",
+            "there are characters that only look like a space (U+{:04X}, {what})",
             u32::from(character)
         )
     } else {
         format!(
-            "there is a character that nobody sees (U+{:04X}, {what})",
+            "there is an invisible character (U+{:04X}, {what})",
             u32::from(character)
         )
     };
@@ -203,13 +203,13 @@ fn entities(line: &Line) -> Option<Attempt> {
     let new = ENTITIES
         .iter()
         .fold(line.text.to_string(), |text, (entity, sign)| text.replace(entity, sign));
-    let message = "there are signs from the source of a web page, such as &quot;";
+    let message = "there are characters from the source of a web page, such as &quot;";
     let attempt = Attempt::new(
         line.start + place,
         "web-page-signs",
         50,
         message,
-        "write the signs themselves",
+        "write the characters themselves",
     );
     Some(attempt.replace(line.start, line.start + line.text.len(), new))
 }
@@ -245,7 +245,7 @@ fn text_around(attempts: &mut Attempts, number: usize) {
             && !is_start(&first)
         {
             let message = format!(
-                "{} is no YAML, it does not belong to the file",
+                "{} is not YAML, it does not belong to the file",
                 excerpt(first.content())
             );
             let hint = if start == top + 1 {
@@ -279,7 +279,10 @@ fn text_around(attempts: &mut Attempts, number: usize) {
         .collect();
     let is_end = rest.len() < MOST_LINES && !rest.iter().any(is_start) && !line.is_like_key() && !line.is_item();
     if is_end && before > 0 {
-        let message = format!("{} is no YAML, it does not belong to the file", excerpt(line.content()));
+        let message = format!(
+            "{} is not YAML, it does not belong to the file",
+            excerpt(line.content())
+        );
         let hint = if rest.is_empty() {
             "remove this line"
         } else {

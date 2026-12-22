@@ -106,11 +106,12 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
                         if let Some(failure) = broken_value(source, value, &problem) {
                             return failure;
                         }
+                        let problem = about_star(problem, value, request.options.read_as);
                         explain(call, source, now, request, wanted, (found.len(), *document), problem)
                     })?;
                 }
             }
-            // paths to delete are the ones of the old text
+            // paths to delete belong to the old text
             Work::Delete { wanted } => {
                 let found = request.choice.several(call, source, tree, wanted, false)?;
                 for (document, path) in found {
@@ -152,7 +153,7 @@ fn explain(
     if problem.code == "missing-steps" {
         let similar = Problem {
             code: "no-such-key",
-            message: format!("{}, use --create to add them", problem.message),
+            message: format!("{}, --create adds all of it", problem.message),
             place: None,
             hint: String::new(),
         };
@@ -176,6 +177,21 @@ fn broken_value(source: &Source, value: &str, problem: &Problem) -> Option<Failu
     let is_it = problem.message.ends_with(first.message.as_str());
     let message = format!("the new value: this is not valid YAML: {first}");
     is_it.then(|| Failure::new(message).in_file(source.shown_name()).tip(&first.hint))
+}
+
+/// `*.txt` alone is often meant as a text.
+pub(super) fn about_star(problem: Problem, value: &str, read_as: ReadAs) -> Problem {
+    let is_in_question = problem.code == "unknown-alias" && problem.hint.contains("in quotes");
+    let tree = parse(value);
+    let root = tree.documents().first().and_then(|document| document.root);
+    let is_alone = root.is_some_and(|root| tree.node(root).kind == Kind::Alias);
+    if read_as != ReadAs::LikeBefore || !is_in_question || !is_alone {
+        return problem;
+    }
+    Problem {
+        hint: "put the text in quotes or use --text if the * belongs to it, otherwise check the name".into(),
+        ..problem
+    }
 }
 
 /// Refuses what is probably a mistake: a new key with a typo, or a single value in place of a whole map.
@@ -267,7 +283,7 @@ fn check_new_key(
         .split_last()
         .map(|(around, _)| around.join(Step::Key(similar.clone())));
     let right = right.map(|path| path.to_string()).unwrap_or_default();
-    let message = format!("there is no key {key}, and it looks like a typing mistake of {similar}");
+    let message = format!("there is no key {key}, and it looks like a typo of {similar}");
     Err(Failure::new(message)
         .in_file(name)
         .tip(call.did_you_mean(typed, &right))

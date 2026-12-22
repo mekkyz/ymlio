@@ -302,7 +302,7 @@ mod tests {
             (
                 "twice",
                 "double-key",
-                "line 9, column 1: the key twice is there twice, on line 8 and on line 9",
+                "line 9, column 1: the key twice appears twice, on line 8 and on line 9",
             ),
             (
                 "lost.x",

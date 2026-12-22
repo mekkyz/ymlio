@@ -70,7 +70,7 @@ impl PartOptions {
         let at = match call.value("at").filter(|at| !at.is_empty()) {
             Some(_) if line.is_some() => {
                 return Err(Failure::wrong_use(format!(
-                    "{word} already names a place, so --at is too much"
+                    "{word} already names a place, so --at is not needed"
                 )));
             }
             Some(at) => Some(Wanted::path(call, &at)?),
@@ -186,7 +186,7 @@ fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::resu
         _ => error.to_string(),
     })?;
     if !found.is_file() {
-        return Err("it is not a normal file".into());
+        return Err("it is not a regular file".into());
     }
     let content = if may_be_outside {
         fs::read(&place).map(Some)

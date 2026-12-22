@@ -9,12 +9,10 @@ use crate::output::plural;
 use std::fmt::Write as _;
 use ymlio_core::text::visible;
 
-/// How the table looks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Layout {
     /// The number of columns. Without it, as in a pipe, nothing is cut and each change is on one line.
     pub width: Option<usize>,
-    /// Colours for a terminal.
     pub has_colour: bool,
     /// Show the lines of each change below it.
     pub has_lines: bool,
@@ -538,7 +536,7 @@ fn show_place(guess: &Guess, change: &Change) -> String {
     }
 }
 
-/// A place as somebody types it behind `ymlio log`.
+/// A place as somebody types it after `ymlio log`.
 fn file_and_path(place: &Place) -> String {
     let file = clean(&place.file);
     if place.path.is_empty() && place.document.is_none() {

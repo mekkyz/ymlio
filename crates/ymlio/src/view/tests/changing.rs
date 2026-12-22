@@ -20,7 +20,7 @@ fn a_value_is_shown_in_its_line_while_it_is_typed() {
     player
         .press("<enter><ctrl-u>no")
         .has("image: \"no\"")
-        .has("a text, it stands in quotes");
+        .has("a text in quotes");
     player
         .press("<tab>")
         .has("image: no ")
@@ -132,18 +132,16 @@ fn changes_go_back_and_come_again() {
         .has("1 change is left")
         .press("<ctrl-z>")
         .has("no change is left");
-    player.press("u").has("there is nothing to take back");
+    player.press("u").has("there is nothing to undo");
     assert_eq!(player.text(), SHOP);
     player
         .press("U<ctrl-r>U")
         .has("volumes.z is changed again")
         .press("U")
-        .has("there is nothing to make again");
+        .has("there is nothing to redo");
     assert_eq!(player.text(), last);
     // a new change ends what could be made again
-    player
-        .press("uu<esc>g<enter>3<enter>U")
-        .has("there is nothing to make again");
+    player.press("uu<esc>g<enter>3<enter>U").has("there is nothing to redo");
 }
 
 #[test]
@@ -244,7 +242,7 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
     let text = "name: shop\nweb:\n  image: x\n  ports:\n    - \"80:80\n    - 443:443\n";
     let mut player = Player::new(text);
     player
-        .has("mistake in line 5")
+        .has("mistake on line 5")
         .has("×  5 ┃     - \"80:80")
         .has("▲ ")
         .has("image  x")
@@ -253,11 +251,11 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
         .has("i edit here");
     player
         .press("d")
-        .has("first the file has to be readable")
+        .has("the file has to be readable first")
         .press("a")
-        .has("first the file")
+        .has("the file has to be")
         .press("p");
-    player.has("first the file").press("t").has("first the file");
+    player.has("the file has to be").press("t").has("the file has to be");
     player
         .press("i")
         .has("line 5:")
@@ -276,17 +274,17 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
 }
 
 #[test]
-fn a_possible_repair_is_made_by_a_key_and_taken_back() {
+fn a_possible_repair_is_made_by_a_key_and_undone() {
     let text = "name: shop\nweb: a: b\ndb:\n  image: x\n";
     let mut player = Player::new(text);
     player
-        .has("mistake in line 2")
+        .has("mistake on line 2")
         .press("r")
         .has("the possible repair is made")
         .has("u undo");
     assert_eq!(player.text(), text.replace("a: b", "\"a: b\""));
     assert_eq!(player.file(), text, "nothing is written before s");
-    player.press("u").has("mistake in line 2");
+    player.press("u").has("mistake on line 2");
     assert_eq!(player.text(), text);
     // the next time it is another one
     player.press("r");
@@ -302,7 +300,7 @@ fn a_possible_repair_is_made_by_a_key_and_taken_back() {
     assert_eq!(player.file(), player.text());
 
     let mut player = Player::new("public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n");
-    player.has("this is no YAML, it looks like").has_not("possible repair");
+    player.has("this is not YAML, it looks like").has_not("possible repair");
     player
         .press("r")
         .has("there is no repair, because this looks like program code");
@@ -316,6 +314,43 @@ fn a_text_that_is_still_broken_says_so_before_it_is_written() {
         .has("still cannot be read")
         .press("s")
         .has("still cannot be read");
+}
+
+#[test]
+fn an_alias_without_an_anchor_is_never_written() {
+    let no_anchor = "the alias \"*x\" has no anchor before it";
+    let wide = |text: &str| Player::with(text, (160, 24), Options::default());
+    let mut player = wide("a: 1\nb: [1]\n");
+    player.press("<enter><ctrl-u>*x<enter>").has(no_anchor).press("<esc>");
+    player.press("ac: *x<enter>").has(no_anchor).press("<esc>");
+    player.press("i<back>*x<ctrl-s>").has(no_anchor);
+    assert_eq!(player.text(), "a: 1\nb: [1]\n");
+
+    for text in ["", "# c\n"] {
+        let mut player = wide(text);
+        player.press("aa: *x<enter>").has(no_anchor).press("<esc>");
+        assert_eq!(player.text(), text);
+        player
+            .press("i<home>a: *x<enter><ctrl-s>")
+            .has("cannot be read")
+            .has(no_anchor);
+        player.press("s").has("this cannot be written").press("<enter>");
+        assert_eq!(player.file(), text);
+        assert!(player.view.session.save().is_err());
+        assert_eq!(player.file(), text);
+    }
+    let mut player = wide("");
+    player.press("ia: [1<ctrl-s>").press("s").has("this cannot be written");
+    assert_eq!(player.file(), "");
+
+    // the mistake was there before
+    let mut player = wide("a: *x\nb: 1\n");
+    player
+        .press("jj<enter><ctrl-u>2<enter>")
+        .press("s")
+        .has("still cannot be read")
+        .press("<enter>");
+    assert_eq!(player.file(), "a: *x\nb: 2\n");
 }
 
 #[test]
@@ -351,15 +386,15 @@ fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
     player.has("image  twice").has("2 traps").has("p take apart");
     player
         .press("w")
-        .has("trap 1 of 2: image is in line 5 too, programs take only one of them");
+        .has("trap 1 of 2: image is on line 5 too, programs take only one of them");
     player
         .press("w")
-        .has("trap 2 of 2: image is in line 2 too")
+        .has("trap 2 of 2: image is on line 2 too")
         .press("<enter>")
-        .has("web.image is there twice");
+        .has("web.image appears twice");
     player
         .press("t")
-        .has("is there twice")
+        .has("appears twice")
         .press("d")
         .has("web.image is gone")
         .has_not("twice");

@@ -36,7 +36,7 @@ const MOST_LINES: usize = 2;
 pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
-        let what = format!("this is no YAML, it looks like {words}");
+        let what = format!("this is not YAML, it looks like {words}");
         return Some(broken(name, problem, &what, Vec::new()));
     }
     if tree.needs_to_run() {
@@ -60,7 +60,13 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     }
     show_changes(&mut rows, tree.text(), best);
     rows.push(text(""));
-    rows.push(text("With this change the file can be read. Nothing was written."));
+    rows.push(text(match parse(&best.text).unknown_aliases().first() {
+        None => "With this change the file can be read. Nothing was written.".into(),
+        Some(next) => format!(
+            "After this change one thing is left: {}. Nothing was written.",
+            sentence(next)
+        ),
+    }));
     let line = |problem: &Problem| problem.place.map_or(1, |place| place.line);
     if best.causes.iter().all(|cause| line(cause) != line(problem)) {
         let stop = format!("Reading stopped at line {}: {}.", line(problem), problem.message);
@@ -126,7 +132,7 @@ fn broken(name: &str, problem: &Problem, what: &str, rows: Vec<Row>) -> Broken {
 /// No repair is shown, because it could break what the template produces.
 fn template(name: &str, tree: &Tree, problem: &Problem) -> Broken {
     if first_ruby_action(tree.text()).is_some() {
-        let what = "this template with <% %> is no YAML before it has run";
+        let what = "this template with <% %> is not YAML before it has run";
         return broken(name, problem, what, Vec::new());
     }
     let what = format!("this template cannot be read: {}", problem.message);
@@ -317,7 +323,7 @@ mod tests {
     #[test]
     fn a_foreign_text_gets_one_sentence() {
         let said = said("import yaml\nx = {'a': 1}\nprint(x[\n");
-        assert!(said.ends_with("this is no YAML, it looks like program code"), "{said}");
+        assert!(said.ends_with("this is not YAML, it looks like program code"), "{said}");
         assert_eq!(said.lines().count(), 1);
     }
 

@@ -135,7 +135,7 @@ port: 8080
 
 ```console
 $ ymlio lint duplicate-key.yml
-duplicate-key.yml:3:1: The key port is already in line 1, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
+duplicate-key.yml:3:1: The key port is already on line 1, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
 1 finding in 1 file
 ```
 
@@ -206,7 +206,7 @@ syntax.yml:1: possible repair: write "Note: read this"
   + 1 | title: "Note: read this"
 
   With this change the file can be read. Nothing was written.
-  Another possible repair, line 1, two keys cannot stand on the same line: start the second key on the next line
+  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file
 ```
@@ -215,7 +215,7 @@ The repair is a guess, so ymlio never writes it on its own. With broken files fr
 in about 8 of 10 cases and exactly what was meant in about 6 of 10. In the [interactive view](view.md), `r` puts it in and `u` takes it
 back.
 
-There is no repair for templates, for files above 8 MB and for a text that is no YAML at all, such as a log.
+There is no repair for templates, for files above 8 MB and for a text that is not YAML at all, such as a log.
 
 ## Exceptions
 

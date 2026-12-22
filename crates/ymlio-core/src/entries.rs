@@ -117,7 +117,7 @@ impl<'text> Places<'text> {
         self.node(id).outer().is_empty()
     }
 
-    /// True for a tag without a value. Many programs read it in brackets only with a space behind it.
+    /// True for a tag without a value. Many programs read it in brackets only with a space after it.
     pub(crate) fn is_only_tag(&self, id: NodeId) -> bool {
         let node = self.node(id);
         node.style == Style::Empty && node.tag.is_some()
@@ -304,7 +304,7 @@ impl<'text> Places<'text> {
     }
 
     pub(crate) fn has_blank_line(&self, start: usize, end: usize) -> bool {
-        // block text already ends behind its line break
+        // block text already ends after its line break
         let needed = if start > 0 && slice(self.text, start - 1, start) == "\n" {
             1
         } else {

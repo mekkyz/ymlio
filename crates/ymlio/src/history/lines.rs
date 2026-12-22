@@ -37,7 +37,7 @@ fn compare_middle<'text>(old: &[&'text str], new: &[&'text str]) -> Vec<Line<'te
     if old.is_empty() || new.is_empty() || old.len().saturating_mul(new.len()) > MOST_PAIRS {
         return all_old.chain(all_new).collect();
     }
-    // lengths[i][j] is the number of common lines behind i and j
+    // lengths[i][j] is the number of common lines after i and j
     let mut lengths = vec![vec![0_u32; new.len() + 1]; old.len() + 1];
     let length = |lengths: &[Vec<u32>], i: usize, j: usize| {
         let row = lengths.get(i);

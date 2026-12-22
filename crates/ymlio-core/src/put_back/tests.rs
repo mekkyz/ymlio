@@ -590,13 +590,13 @@ fn untouched_aliases_stay() {
             "p: *z\nq: 1\n",
         ),
         (
-            "blanks behind",
+            "blanks at the end",
             "p: *x  \nq: *t \nr: 1\n",
             vec![("r: 1", "r: 2")],
             "p: *x  \nq: *t \nr: 2\n",
         ),
         (
-            "blanks behind a word",
+            "blanks after a word",
             "p: *s  \nq: 1\n",
             vec![("q: 1", "q: 2")],
             "p: *s  \nq: 2\n",
@@ -813,7 +813,7 @@ fn what_cannot_go_back_is_explained() {
             "a: 1\nb: 2\n",
             whole,
             vec![("a.yml", "gone"), ("b.yml", "gone"), ("c.yml", "1\n")],
-            "not one of the parts is there, the first would be a.yml",
+            "none of the parts is there, the first would be a.yml",
         ),
         ("no YAML", "a: 1\n", whole, vec![("a.yml", "b: c: d\n")], "a.yml: "),
         (
@@ -907,7 +907,7 @@ fn what_cannot_go_back_is_explained() {
             "{a: 1}\n",
             whole,
             vec![("a.yml", "# c\n1\n")],
-            "a comment cannot stand around a value inside",
+            "a comment cannot be written around a value inside",
         ),
     ] {
         let problem = back(
@@ -922,4 +922,20 @@ fn what_cannot_go_back_is_explained() {
         .to_string();
         assert!(problem.contains(expected), "{name}: {problem}");
     }
+}
+
+#[test]
+fn a_part_with_a_new_alias_needs_its_anchor() {
+    let options = PutBackOptions::default();
+    let back = |text: &str, part: &str| back(text, &options, &[("b.yml", part)]);
+    for text in ["a: 1\nb: 1\n", "a: *x\nb: 1\n", "a: 1\nb: 1\nc: &x 2\n"] {
+        let problem = back(text, "k: [*x]\n").unwrap_err();
+        assert_eq!(problem.code, "unknown-alias", "{text:?}: {problem}");
+        assert!(
+            problem.message.starts_with("b.yml: the alias \"*x\" has no anchor"),
+            "{problem}"
+        );
+    }
+    let changed = back("a: *x\nb: 1\n", "2\n").unwrap().changed;
+    assert_eq!(changed.text, "a: *x\nb: 2\n");
 }

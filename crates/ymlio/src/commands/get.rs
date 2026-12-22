@@ -14,14 +14,14 @@ pub(super) const ENTRY: Entry = Entry {
     line: "print one value",
     summary: "Print one value",
     text: "
-A single value is printed without its quotes, a map or a list as it stands in the
-file. Values behind aliases and merge keys (<<) are found too.
+A single value is printed without its quotes, a map or a list as it is in the
+file. Values that come from aliases and merge keys (<<) are found too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0] or
 ports.0, or containers[name=web] for the item with this name. Keys with dots need
 double quotes. A path that starts with / is a JSON Pointer.
 
-FILE:LINE is the value in this line, and --path prints the path that leads there.
+FILE:LINE is the value on this line, and --path prints the path that leads there.
 If several documents (---) have the path, --document chooses one. In a template
 (Helm, Jinja), only values without a template action can be printed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",

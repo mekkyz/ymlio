@@ -20,10 +20,10 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 Finds traps: words such as no and on without quotes, versions such as 1.10 that
 become 1.1, numbers with a zero at the start, times that become numbers, keys
-that are there twice, aliases without an anchor and invisible characters.
+that appear twice, aliases without an anchor and invisible characters.
 
 Each finding has its line and column, says what happens and how to fix it.
-Nothing is changed. A folder stands for all .yml and .yaml files in it. The exit
+Nothing is changed. A folder means all .yml and .yaml files in it. The exit
 code is 1 if there is a finding.
 
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
@@ -173,7 +173,7 @@ fn say_templates(templates: &[(String, usize)]) {
     }
     let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
     say_note(format!(
-        "{} templates are not checked, because they are no YAML before they have run: {}",
+        "{} templates are not checked, because they are not YAML before they have run: {}",
         templates.len(),
         some_of(&names, MOST_SHOWN)
     ));

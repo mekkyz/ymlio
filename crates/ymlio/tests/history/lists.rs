@@ -88,6 +88,28 @@ fn options_of_a_program_are_known_by_their_name() {
     assert_eq!(overview(&repository, "a.yml"), expected);
 }
 
+/// So a path that is copied from the log works in get, set and delete.
+#[test]
+fn every_path_of_the_log_leads_to_its_value() {
+    let repository = Repository::new("copied-paths");
+    let text = "command: [run, -c=/etc/a.conf, --verbose, 'C:\\x=1', 80:80, A=1]\nenv:\n  - name: 'a]b=\"c\"'\n    value: x\n  \
+                - id: 7\n    value: y\n\"a.b\": [HOST, PORT=80]\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    let tree = ymlio_core::parse(text).valid().unwrap();
+    let lines = overview(&repository, "a.yml");
+    assert!(
+        lines.contains(&"Alice added command[-c=]: -c=/etc/a.conf".to_string()),
+        "{lines:?}"
+    );
+    assert!(lines.len() >= 10, "{lines:?}");
+    for line in lines {
+        let (path, value) = line.strip_prefix("Alice added ").unwrap().rsplit_once(": ").unwrap();
+        let path = tree.locate(0, &path.parse().unwrap()).unwrap();
+        let found = tree.find(0, &path).unwrap().value;
+        assert_eq!(tree.raw(tree.node(found).span), value, "{line}");
+    }
+}
+
 #[test]
 fn entries_keep_their_names_under_a_renamed_key_and_behind_an_alias() {
     let repository = Repository::new("renamed-list");
@@ -175,7 +197,7 @@ fn an_entry_without_a_name_that_changes_is_known_by_its_place() {
     let make = "    - run: make\n      shell: bash\n";
     let test = "    - run: make test\n      shell: bash\n      if: always\n";
     repository.commit("Alice", "first", &[("a.yml", &steps(&[checkout, make, test]))]);
-    // one more at the start, and the one behind it changes at the same time
+    // one more at the start, and the one after it changes at the same time
     let cache = "    - uses: cache@v1\n";
     let newer = checkout.replace("v3", "v4");
     repository.commit("Bob", "cache", &[("a.yml", &steps(&[cache, &newer, make, test]))]);

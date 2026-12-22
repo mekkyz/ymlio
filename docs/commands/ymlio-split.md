@@ -21,7 +21,7 @@ and Kubernetes objects are called kind-name.yml.
                          of FILE
 
 Files with other content are only overwritten with --force. Everything is
-checked before the first file is written. With one name behind --only, the part
+checked before the first file is written. With one name after --only, the part
 is also printed.
 
 'ymlio combine DIR --into FILE' puts changed parts back, and

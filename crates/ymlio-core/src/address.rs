@@ -9,7 +9,8 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
-/// A path as typed: also `ports.0` for a list item and `containers[name=web]`. [`Tree::locate`] makes a [`Path`] of it.
+/// A path as typed: also `ports.0` for a list item, `containers[name=web]`, and `env[PORT=]` for a text such as `PORT=80`.
+/// [`Tree::locate`] makes a [`Path`] of it.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Address(Vec<Typed>);
 
@@ -47,17 +48,27 @@ impl fmt::Display for Address {
                 Typed::Step(step) => steps.push(step.clone()),
                 Typed::Item { key, value } => {
                     show(&mut steps, formatter)?;
-                    if value.contains([']', '"', '\\']) {
-                        let value = value.replace('\\', "\\\\").replace('"', "\\\"");
-                        write!(formatter, "[{key}=\"{value}\"]")?;
-                    } else {
-                        write!(formatter, "[{key}={value}]")?;
-                    }
+                    formatter.write_str(&item(key, value))?;
                 }
             }
         }
         show(&mut steps, formatter)
     }
+}
+
+fn item(key: &str, value: &str) -> String {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let key = if key.contains([']', '[', '=', '"', '\\']) {
+        quoted(key)
+    } else {
+        key.to_string()
+    };
+    let value = if value.contains([']', '"', '\\']) {
+        quoted(value)
+    } else {
+        value.to_string()
+    };
+    format!("[{key}={value}]")
 }
 
 impl Address {
@@ -107,7 +118,7 @@ impl Tree<'_> {
         let wrong = |code, message: String| {
             Problem::new(
                 code,
-                format!("there is nothing at {around}[{key}={wanted}]: {message}"),
+                format!("there is nothing at {around}{}: {message}", item(key, wanted)),
                 "",
             )
             .at(place)
@@ -129,24 +140,36 @@ impl Tree<'_> {
             };
             Ok((self.node(value).kind == Kind::Scalar).then(|| self.value(value)))
         };
+        let is_text_of = |item: NodeId| {
+            let text = self.resolve(item).ok().filter(|id| self.node(*id).kind == Kind::Scalar);
+            text.is_some_and(|id| self.value(id).split('=').next() == Some(key))
+        };
         let values: Vec<_> = self.children(list).map(value_of).collect::<Result<_>>()?;
         let mut found = values
             .iter()
+            .zip(self.children(list))
             .enumerate()
-            .filter(|(_, value)| value.as_deref() == Some(wanted))
+            .filter(|(_, (value, item))| value.as_deref() == Some(wanted) || wanted.is_empty() && is_text_of(*item))
             .map(|(number, _)| number);
         match (found.next(), found.count()) {
             (Some(number), 0) => Ok(number),
             (Some(first), others) => {
-                let message = format!("{} items have this {key}, the first is [{first}]", others + 1);
+                let verb = if wanted.is_empty() {
+                    "fit".into()
+                } else {
+                    format!("have this {key}")
+                };
+                let message = format!("{} items {verb}, the first is [{first}]", others + 1);
                 Err(wrong("several-items", message))
             }
             (None, _) => {
                 let known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
-                let message = if known.is_empty() {
-                    format!("no item of the list has the key {key}")
-                } else {
+                let message = if !known.is_empty() {
                     format!("the items have the {key} {}", listed(&known, MOST_SHOWN))
+                } else if wanted.is_empty() {
+                    format!("no item of the list is the text {key} or starts with {key}=")
+                } else {
+                    format!("no item of the list has the key {key}")
                 };
                 Err(wrong("no-such-item", message))
             }
@@ -199,11 +222,11 @@ impl Tree<'_> {
             }
         };
         let Some(entry) = entry else {
-            let message = format!("there is no value in line {line}");
+            let message = format!("there is no value on line {line}");
             return Err(Problem::new("no-value", message, "name a line with a key or a value"));
         };
         if self.has_key_without_name(entry.value) {
-            let message = format!("the key in line {line} is a map or a list, so no path leads there");
+            let message = format!("the key on line {line} is a map or a list, so no path leads there");
             return Err(Problem::new("no-value", message, ""));
         }
         Ok((self.node(entry.value).document as usize, path_of(self, entry.value)))
@@ -375,6 +398,41 @@ mod tests {
     }
 
     #[test]
+    fn a_text_is_found_by_the_part_before_its_equals_sign() {
+        let text = "port: &port PORT=80\nenv: [*port, HOST, 'C:\\x=1', A=1, A=2, {name: ''}, {id: }, PORTS=1]\nnames: [{name: web}]\n";
+        for (typed, expected) in [
+            ("env[PORT=]", "env[0]"),
+            ("env[HOST=]", "env[1]"),
+            (r"env[C:\x=]", "env[2]"),
+            (r#"env["C:\\x"=]"#, "env[2]"),
+            ("env[name=]", "env[5]"),
+            ("env[id=]", "env[6]"),
+        ] {
+            assert_eq!(locate(text, typed).as_deref(), Ok(expected), "{typed}");
+        }
+        for (typed, expected) in [
+            (
+                "env[A=]",
+                "several-items: there is nothing at env[A=]: 2 items fit, the first is [3]",
+            ),
+            (
+                "env[POR=]",
+                "no-such-item: there is nothing at env[POR=]: no item of the list is the text POR or starts with POR=",
+            ),
+            (
+                "env[PORT=80]",
+                "no-such-item: there is nothing at env[PORT=80]: no item of the list has the key PORT",
+            ),
+            (
+                "names[name=]",
+                "no-such-item: there is nothing at names[name=]: the items have the name \"web\"",
+            ),
+        ] {
+            assert_eq!(locate(text, typed), Err(expected.to_string()), "{typed}");
+        }
+    }
+
+    #[test]
     fn items_that_are_not_clear_are_explained() {
         for (typed, expected) in [
             (
@@ -401,12 +459,10 @@ mod tests {
         ] {
             assert_eq!(locate(DEPLOYMENT, typed), Err(expected.to_string()), "{typed}");
         }
-        assert!(locate("a: 1", "a[=web]").unwrap_err().contains("needs a number"));
-        assert!(
-            locate("a: 1", r#"a[name="web]"#)
-                .unwrap_err()
-                .contains("needs a number")
-        );
+        for typed in ["a[=web]", r#"a[""=web]"#, r#"a[name="web]"#, r#"a["name=web]"#] {
+            let problem = locate("a: 1", typed).unwrap_err();
+            assert!(problem.contains("needs a number"), "{typed}: {problem}");
+        }
     }
 
     #[test]
@@ -419,6 +475,9 @@ mod tests {
             "/a/0",
             "",
             r#""a.b"[k=v].c[0].d"#,
+            "command[-c=]",
+            r#"env["a]b\\"=]"#,
+            r#"["a=b"=c].d"#,
         ] {
             let address: Address = text.parse().unwrap();
             assert_eq!(address.to_string(), text);
@@ -493,14 +552,14 @@ mod tests {
             assert_eq!(found.as_deref(), Ok(expected), "{line} {column:?}");
         }
         for (line, code, expected) in [
-            (1, "no-value", "there is no value in line 1"),
+            (1, "no-value", "there is no value on line 1"),
             (
                 10,
                 "several-values",
                 "line 10 has 2 values: services.web.ports[0] (column 13), services.web.ports[1] (column 17)",
             ),
-            (16, "no-value", "there is no value in line 16"),
-            (20, "no-value", "there is no value in line 20"),
+            (16, "no-value", "there is no value on line 16"),
+            (20, "no-value", "there is no value on line 20"),
             (22, "no-such-line", "there is no line 22, the last one is 21"),
             (0, "no-such-line", "there is no line 0, the last one is 21"),
         ] {
