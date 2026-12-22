@@ -29,18 +29,18 @@ fluent-bit:3.1
 
 All commands take the same forms:
 
-| Form | What it finds | In this file |
-|---|---|---|
-| `name` | a key at the top | `shop` |
-| `web.image` | a key inside of `web` | `nginx:1.27` |
-| `web.ports[0]` | the first item of a list | `8080:80` |
-| `web.ports.0` | the same, and the shell leaves it alone | `8080:80` |
-| `containers[name=log].image` | a key in the item with this `name` | `fluent-bit:3.1` |
-| `web.env[PORT=]` | the item that starts with `PORT=` | `PORT=80` |
-| `containers[+]` | a new item at the end, only for `set` | |
-| `''` | the whole document | |
+| Form | What it finds |
+|---|---|
+| `name` | a key at the top, here `shop` |
+| `web.image` | a key inside of `web` |
+| `web.ports[0]` | the first item of a list, here `8080:80` |
+| `web.ports.0` | the same, and the shell leaves it alone |
+| `containers[name=log].image` | a key in the item with this `name` |
+| `web.env[PORT=]` | the item that starts with `PORT=`, here `PORT=80` |
+| `containers[+]` | a new item at the end, only for `set` |
+| `''` | the whole document |
 
-Any key can stand in front of the `=`, but only one item may have this value. If two have it, ymlio stops and names the position of the
+In front of the `=` you can use any key, but only one item may have this value. If two have it, ymlio stops and names the position of the
 first one.
 
 Put a path with brackets in single quotes, because shells such as zsh give `[ ]` a meaning of their own. In `cmd.exe`, use double quotes.
