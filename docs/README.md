@@ -2,15 +2,15 @@
 
 ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
 
-If you are new here, do [your first split](first-steps.md), it takes ten minutes. If a file does not load, go to the
-[error messages](problems.md). If you want to know first whether it is safe, read [how it works](how-it-works.md). And if you only want to
-try it, there is a [playground](https://ymlio.com/playground/) that runs in your browser.
+New here? Start with [your first split](first-steps.md), or try it in the [playground](https://ymlio.com/playground/).
 
 ## Start
 
 - [Install ymlio](installation.md): on Linux, macOS or Windows
-- [Your first split in ten minutes](first-steps.md): you have never used it
-- [How ymlio keeps your file as it is](how-it-works.md): the file matters to you
+- [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
+- [How ymlio keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
+
+<!-- the page comparison.md comes here -->
 
 ## Guides
 
@@ -40,6 +40,6 @@ Every command with its flags, the same text as in `--help`.
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
 - [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio
-- [What stays stable](stability.md): you ask what an update can break
+- [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
-- [Changelog](../CHANGELOG.md): there is a new version
+- [Changelog](../CHANGELOG.md): what is new in each version
