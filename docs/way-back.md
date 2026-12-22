@@ -259,3 +259,7 @@ motd.txt:
 
 A file that is not YAML becomes a text below `__RAW`, and `split` writes it back as it was. `--short-keys` turns the key `app.yml` into
 `app`. If you run it again, the result is replaced. `combine` stops if an entry has no file any more, and `--extend` only adds new files.
+
+---
+
+Next: [let GitHub or a commit hook check that the file and its parts match](github-actions.md)

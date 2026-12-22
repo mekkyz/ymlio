@@ -96,3 +96,7 @@ For `.yaml` files add a second line.
 
 `git diff --no-ext-diff` shows the lines again. `git log -p` always shows lines, unless you add `--ext-diff`. `git diff` itself never passes
 on the exit code of `ymlio diff`, so in a script call `ymlio diff` directly.
+
+---
+
+Next: [check your files on every push](github-actions.md)

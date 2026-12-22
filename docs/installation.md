@@ -1,8 +1,9 @@
 # Install ymlio
 
-One line installs ymlio on Linux, macOS or Windows, and `ymlio version` shows whether it worked.
+One line installs ymlio on Linux, macOS or Windows: with the script, Homebrew, Scoop, npm or Cargo.
 
-It is a single program for Linux, macOS 11 or newer and Windows 10 or newer, on x86_64 and ARM processors. `ymlio log` also needs `git`.
+Afterwards, `ymlio version` shows whether it worked. ymlio is a single file, for Linux, macOS (11 or newer) and Windows (10 or newer), on
+x86_64 and ARM processors. `ymlio log` also needs `git`.
 
 ## Linux and macOS
 
@@ -113,8 +114,7 @@ It also completes the keys of a file: press tab after `ymlio get compose.yml ser
 
 ## Check a download
 
-`install.sh` compares the checksum for you. For a file that you downloaded yourself, put `checksums.txt` of the
-release next to it:
+`install.sh` compares the checksum for you. For a file that you downloaded yourself, put `checksums.txt` of the release next to it:
 
 <!-- not run: needs the files of a release -->
 ```sh
@@ -132,3 +132,7 @@ gh attestation verify ymlio-1.0.0-linux-x86_64.tar.gz --repo mekkyz/ymlio
 
 Two builds of one commit give the same bytes, so you can also build a file yourself and compare. The list of all crates is in the
 `.sbom.json` file next to each archive and in the program itself: `cargo audit bin ymlio` looks for known vulnerabilities.
+
+---
+
+Next: [your first split in ten minutes](first-steps.md)

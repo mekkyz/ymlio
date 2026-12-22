@@ -124,6 +124,7 @@ ghcr.io/shop/web:1.11.0
 You start this one by hand, or your build starts it with `gh workflow run` when the image is ready. It writes the version into the
 manifests and pushes a commit. The step `mekkyz/ymlio` only installs the program here:
 
+<!-- file: .github/workflows/new-version.yml -->
 ```yaml
 name: new version
 on:
@@ -178,3 +179,7 @@ $ ymlio get chart/values.yaml image.version || echo "exit code $?"
 error: chart/values.yaml: there is nothing at image.version: the keys are repository, tag (line 2)
 exit code 2
 ```
+
+---
+
+Next: [check your files on every push](github-actions.md)

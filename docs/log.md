@@ -1,6 +1,6 @@
 # Find out who changed a YAML value in git
 
-`ymlio log` shows who changed one value of a YAML file, when and why.
+`ymlio log` shows who changed one value of a YAML file, when and why, also after somebody formatted, renamed or split the file.
 
 `git blame` cannot always tell you that, because it follows lines. After somebody sorted or formatted a file, it shows that commit for
 every line. Here it only knows the last two commits, and `ymlio log` goes back to the first one:
@@ -87,3 +87,7 @@ the newest commit, and then the history ends there. In GitHub Actions, `fetch-de
 
 If nobody ever sorted, formatted, renamed or split the file, `git blame` gives the same answer and is faster. To look for a text in the
 history of all files, use `git log -S TEXT`.
+
+---
+
+Next: [see the changed values and not the changed lines in `git diff`](diff.md#in-git-diff)

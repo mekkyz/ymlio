@@ -72,3 +72,7 @@ But a command for a folder and one for a folder below it do not see each other, 
 
 ymlio never connects to the internet and has no settings file. It makes no backup either, so git is your way back. To check it on your own
 file, look at `git diff` after a change, or [ask Docker Compose before and after](way-back.md#check-it-yourself).
+
+---
+
+Next: [split a Docker Compose file and put it back](way-back.md)

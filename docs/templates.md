@@ -84,4 +84,6 @@ can be another one. Templates with `<% %>` cannot be read at all.
 helm template . | ymlio lint -
 ```
 
-In the same way you can [compare the results of two versions](diff.md#two-versions-of-a-chart) of a chart.
+---
+
+Next: [compare what two versions of a chart produce](diff.md#two-versions-of-a-chart)

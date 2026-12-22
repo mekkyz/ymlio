@@ -4,6 +4,7 @@ A workflow with ymlio finds broken files and values that programs read different
 
 Save this as `.github/workflows/yaml.yml`:
 
+<!-- file: .github/workflows/yaml.yml -->
 ```yaml
 name: yaml
 on: [push, pull_request]
@@ -39,7 +40,7 @@ services:
 ```console
 $ ymlio lint --exclude vendor,node_modules . || echo "exit code $?"
 compose.yml:4:26: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
-1 finding in 1 file
+1 finding in 1 of 2 files
 exit code 1
 ```
 
@@ -76,6 +77,7 @@ on their own computer.
 If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`. It runs the ymlio that you have
 installed:
 
+<!-- file: .pre-commit-config.yaml -->
 ```yaml
 repos:
   - repo: local
@@ -93,3 +95,7 @@ repos:
 ```
 
 Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
+
+---
+
+Next: [what each finding means, and how to allow a value](lint.md)
