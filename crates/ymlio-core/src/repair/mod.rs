@@ -34,7 +34,8 @@ pub const LARGEST_FOR_REPAIRS: usize = 8 << 20;
 impl Tree<'_> {
     /// The kind of a broken text that was probably never YAML, such as "program code".
     pub fn looks_like(&self) -> Option<&'static str> {
-        if self.problems().is_empty() {
+        // the code between <% and %> says nothing about the rest
+        if self.problems().is_empty() || first_ruby_action(self.text()).is_some() {
             return None;
         }
         foreign::looks_like(&Page::new(self))

@@ -181,7 +181,7 @@ fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     if !is_key && has(AMOUNTS) {
         return false;
     }
-    if has(&["tag", "tags", "release", "releases"]) {
+    if has(RELEASES) {
         return true;
     }
     let is_percentage = whole.parse().is_ok_and(|whole: u32| (90..=100).contains(&whole));
@@ -193,6 +193,12 @@ fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     is_key || is_usual
 }
 
+/// True for keys such as `minVersion` and `image_tag`.
+pub(super) fn is_about_versions(key: &str) -> bool {
+    let words = words(key);
+    is_version_key(&words) || words.iter().any(|word| RELEASES.contains(&word.as_str()))
+}
+
 /// True for a number such as `99.99` that is not a version.
 pub(super) fn is_amount(word: &str) -> bool {
     let Some((whole, part)) = unsigned(word).split_once('.') else {
@@ -201,6 +207,8 @@ pub(super) fn is_amount(word: &str) -> bool {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     is_number(whole) && is_number(part) && part.len() == 2 && whole.parse().is_ok_and(|whole: u64| whole > 40)
 }
+
+const RELEASES: &[&str] = &["tag", "tags", "release", "releases"];
 
 /// Keys of percentages such as `sla: 99.90`.
 const GOALS: &[&str] = &[
@@ -216,13 +224,14 @@ const GOALS: &[&str] = &[
 
 #[rustfmt::skip]
 const AMOUNTS: &[&str] = &[
-    "amount", "angle", "area", "balance", "budget", "capacity", "charge", "coefficient", "cost", "costs", "cpu", "cpus",
-    "current", "delay", "density", "depth", "diameter", "discount", "distance", "duration", "efficiency", "energy",
-    "factor", "fee", "flow", "frequency", "gain", "height", "hours", "interval", "lat", "latitude", "length", "lng", "lon",
-    "longitude", "mass", "max", "maximum", "mean", "mem", "memory", "min", "minimum", "minutes", "multiplier", "offset",
-    "opacity", "percent", "percentage", "position", "power", "pressure", "price", "prices", "quantity", "radius", "rate",
-    "ratio", "salary", "scale", "score", "seconds", "size", "speed", "step", "sum", "tax", "temperature", "thickness",
-    "threshold", "timeout", "tolerance", "total", "velocity", "voltage", "volume", "weight", "width", "x", "y", "z",
+    "amount", "angle", "area", "average", "avg", "balance", "budget", "capacity", "charge", "coefficient", "cost",
+    "costs", "cpu", "cpus", "current", "delay", "density", "depth", "diameter", "discount", "distance", "duration",
+    "efficiency", "energy", "factor", "fee", "flow", "frequency", "gain", "height", "hours", "interval", "lat",
+    "latency", "latitude", "length", "lng", "lon", "longitude", "mass", "max", "maximum", "mean", "median", "mem",
+    "memory", "min", "minimum", "minutes", "multiplier", "offset", "opacity", "p", "percent", "percentage",
+    "position", "power", "pressure", "price", "prices", "quantity", "radius", "rate", "ratio", "salary", "scale",
+    "score", "seconds", "size", "speed", "step", "sum", "tax", "temperature", "thickness", "threshold", "timeout",
+    "tolerance", "total", "velocity", "voltage", "volume", "weight", "width", "x", "y", "z",
 ];
 
 fn is_version_key(words: &[String]) -> bool {

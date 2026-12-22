@@ -2,7 +2,7 @@
 
 use crate::entries::{Places, is_gap};
 use crate::find::Found;
-use crate::lines::{is_line_start, line_end, lines};
+use crate::lines::{count_breaks, is_line_start, line_end, lines};
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
@@ -44,10 +44,10 @@ pub(crate) fn has_lines_with_actions(text: &str) -> bool {
     lines(text).any(|line| is_action(line.trim_start()))
 }
 
-/// The line of the first `<% %>`, as in Ruby on Rails.
+/// The line of the first `<% %>`, as in Ruby on Rails. It can go over several lines.
 pub fn first_ruby_action(text: &str) -> Option<usize> {
-    let has_action = |line: &str| line.split_once("<%").is_some_and(|(_, rest)| rest.contains("%>"));
-    Some(1 + lines(text).position(has_action)?)
+    let (before, _) = text.split_once("<%").filter(|(_, rest)| rest.contains("%>"))?;
+    Some(1 + count_breaks(before))
 }
 
 /// Refuses values behind an alias and values with an action.

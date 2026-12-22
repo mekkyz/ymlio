@@ -15,6 +15,8 @@ struct Hidden {
     line_start: usize,
     /// The line contains right-to-left letters.
     is_right_to_left: bool,
+    /// The line is in a language that shows the end of a word with a zero width space.
+    is_without_spaces: bool,
 }
 
 /// The same character several times in one value, or in one line outside of values.
@@ -31,10 +33,13 @@ const MOST_OPEN: usize = 8;
 fn find(text: &str) -> Vec<Hidden> {
     let mut found = Vec::new();
     let (mut far_before, mut before) = (None, None);
-    let (mut line_start, mut line_direction) = (0, None);
+    let (mut line_start, mut line_script) = (0, None);
     for (at, letter) in text.char_indices() {
         if !letter.is_ascii() && name(letter).is_some() && (at > 0 || letter != '\u{FEFF}') {
-            let line = || text.get(line_start..).unwrap_or_default();
+            let (is_right_to_left, is_without_spaces) = *line_script.get_or_insert_with(|| {
+                let line = text.get(line_start..).unwrap_or_default();
+                (is_right_to_left(line), is_without_spaces(line))
+            });
             found.push(Hidden {
                 at,
                 letter,
@@ -42,11 +47,12 @@ fn find(text: &str) -> Vec<Hidden> {
                 before,
                 after: text.get(at + letter.len_utf8()..).and_then(|rest| rest.chars().next()),
                 line_start,
-                is_right_to_left: *line_direction.get_or_insert_with(|| is_right_to_left(line())),
+                is_right_to_left,
+                is_without_spaces,
             });
         }
         if matches!(letter, '\n' | '\r') {
-            (line_start, line_direction) = (at + 1, None);
+            (line_start, line_script) = (at + 1, None);
         }
         far_before = before.replace(letter);
     }
@@ -62,6 +68,13 @@ fn is_right_to_left(text: &str) -> bool {
                 matches!(letter, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}');
             is_in_block && letter.is_alphabetic()
         })
+}
+
+/// Looks for Thai, Lao, Burmese and Khmer on the first line.
+fn is_without_spaces(text: &str) -> bool {
+    text.chars()
+        .take_while(|letter| !matches!(letter, '\n' | '\r'))
+        .any(|letter| matches!(letter, '\u{E01}'..='\u{EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'))
 }
 
 impl Linter<'_, '_> {
@@ -181,6 +194,7 @@ impl Hidden {
             letter if is_tag(letter) => self.before.is_some_and(|before| before == BLACK_FLAG || is_tag(before)),
             // in Malayalam and other Indic scripts it joins letters, also at the end of a word
             '\u{200C}' | '\u{200D}' if self.before.is_some_and(is_virama) => true,
+            '\u{200B}' if self.is_without_spaces && !is_key => true,
             '\u{200B}'..='\u{200D}' => is_between_other_letters,
             // prevents a line break
             '\u{2060}' => !is_key && [self.before, self.after].into_iter().flatten().any(is_hyphen),
