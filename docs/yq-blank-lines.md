@@ -83,8 +83,8 @@ People often use a short form, `yq … compose.yml | diff -Bw compose.yml - | pa
 ## Accept the layout of yq once
 
 If everybody who changes the file uses yq, run `yq -i . compose.yml` once and commit that alone. After it, yq only touches the lines that
-you change. `-c` is for lists that are not indented, as above, and `-I4` for files with four spaces. The blank lines are gone for good, but
-with [`git blame --ignore-rev`](log.md#after-a-commit-that-only-formatted) git still shows who wrote a line.
+you change. `-c` is for lists that are not indented, as above, and `-I4` for files with four spaces. Use the same flags each time. The blank
+lines are gone for good, but with [`git blame --ignore-rev`](log.md#after-a-commit-that-only-formatted) git still shows who wrote a line.
 
 ## Use a tool that does not write the file again
 
