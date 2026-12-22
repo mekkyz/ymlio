@@ -1,8 +1,8 @@
-# YAML error messages and what to do
+# YAML errors: mapping values are not allowed, and others
 
-Look for the message of Docker Compose, kubectl, PyYAML or ymlio. Below it is the usual mistake and how to repair it.
+Look for the message of Docker Compose, kubectl, Helm, PyYAML or VS Code. Below it is the usual mistake and how to repair it.
 
-## Find the mistake
+## Check a file from the command line
 
 Many programs name a line, but often the mistake is further up. `ymlio lint` looks for the real place, says what is wrong and shows a
 possible repair:
@@ -31,9 +31,19 @@ Docker Compose names line 4 here. You can also type `ymlio compose.yml`, which o
 and `s` and enter save it. The repair is a guess, so read it first. With broken files from questions on the web, it was exactly what the
 person had meant in about 6 of 10 cases.
 
+Without ymlio, `yamllint compose.yml` or `yq . compose.yml` also tell you if a file can be read, with the messages below.
+
 ## What Docker Compose, kubectl and PyYAML say
 
-kubectl and Helm often write `error converting YAML to JSON` in front of these messages.
+### error converting YAML to JSON
+
+kubectl and Helm write this in front of the real message, such as `did not find expected key`. So look for the part after it on this page.
+
+With Helm, the line number is the one in the finished text and not in your template. `helm template . --debug` prints this text, although it
+is broken.
+
+If the part after it is `invalid map key`, there is a `{{ }}` without quotes in the file. Then kubectl got a template that Helm has to fill in
+first: `helm template . | kubectl apply -f -`.
 
 ### mapping values are not allowed in this context
 
@@ -342,7 +352,24 @@ In VS Code, click on the encoding at the bottom right and choose "Reopen with En
 right, click there again and choose "Save with Encoding" and "UTF-8". If you save without the first step, the letters are lost. In Notepad,
 choose UTF-8 in the window of "Save as".
 
+### What VS Code, Prettier and other JavaScript programs say
+
+They have other words for the same mistakes. The first message in a row is from the package `js-yaml`, which Serverless uses, and the second
+from `yaml`, which Prettier and the YAML extension of VS Code use:
+
+| `js-yaml` | `yaml` | Look at |
+|---|---|---|
+| `bad indentation of a mapping entry` | `Nested mappings are not allowed in compact mappings` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) |
+| `bad indentation of a mapping entry` | `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) |
+| `can not read a block mapping entry; a multiline key may not be an implicit key` | `Implicit keys need to be on a single line` | [could not find expected ':'](#could-not-find-expected-) |
+| `deficient indentation` | `Missing closing "quote` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `tab characters must not be used in indentation` | `Tabs are not allowed as indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `duplicated mapping key` | `Map keys must be unique` | [mapping key already defined](#mapping-key-image-already-defined) |
+
 ## What ymlio does not check
+
+If the message is `cannot unmarshal number into Go struct field`, the YAML is fine and
+[a value needs quotes](surprising-values.md#cannot-unmarshal-number-into-go-struct-field).
 
 If `ymlio lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
 of `ports:`. ymlio does not know which keys a program wants. These tools do:
