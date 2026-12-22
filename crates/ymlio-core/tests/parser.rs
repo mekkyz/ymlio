@@ -364,3 +364,19 @@ fn an_action_above_an_item_is_not_in_it() {
     let found: Vec<_> = tree.children(list).map(|item| tree.node(item).has_action).collect();
     assert_eq!(found, [false, true, false]);
 }
+
+#[test]
+fn an_action_before_a_colon_or_a_comma_is_not_in_the_next_value() {
+    for text in [
+        "!x\n{{ a }}\n: b\n",
+        "!x\n{{ a }}\n[]: b\n",
+        "? a\n{{ x }}\n: b\n",
+        "{\"a\" {{ x }}\n: b}\n",
+        "[\"a\" {{ x }}\n, b]\n",
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let last = tree.below(root(&tree)).last().unwrap();
+        assert!(tree.is_template() && tree.value(last) == "b", "{text}");
+        assert!(!tree.node(last).has_action, "{text}");
+    }
+}
