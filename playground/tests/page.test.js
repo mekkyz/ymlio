@@ -102,6 +102,7 @@ const workOf = async (tab, work, ...given) => {
   await tab.evaluate(work, ...given);
   return (await now()) - start;
 };
+const long = Array.from({ length: 1000 }, (_, number) => `key-${number}:\n  type: string\n  size: ${number}\n`).join("");
 const drop = (tab, files) =>
   tab.evaluate((files) => {
     const dataTransfer = new DataTransfer();
@@ -213,6 +214,27 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await untilText(tab, "#cause", /^line 3 .*Repair it$/);
     assert.match(await value(tab, "part"), /- "80:80\n/);
   });
+
+  for (const [width, height] of [[390, 440], [360, 740], [1300, 900]]) {
+    page(`a mistake does not make the page higher than ${width} x ${height}`, async (tab) => {
+      const sizes = () => tab.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.querySelector("#part").getBoundingClientRect().top]);
+      const before = await sizes();
+      assert.equal(before[0], 0);
+      await mark(tab, "part", "- app\n");
+      await tab.keyboard.press("ArrowRight");
+      await tab.keyboard.type("x");
+      await untilText(tab, "#cause", /^line 8 .*Repair it$/);
+      assert.deepEqual(await sizes(), before);
+      await drop(tab, [["long.yml", `${long}last: 'open\nend: 1\n`]]);
+      await untilText(tab, "#cause", /^line 3001 .*Repair it$/);
+      assert.equal((await sizes())[0], 0);
+      const isSeen = await tab.evaluate(() => {
+        const [mistake, box, cause] = ["#whole .mistake", "#whole", "#cause button"].map((name) => document.querySelector(name).getBoundingClientRect());
+        return mistake.top >= box.top && mistake.bottom <= box.bottom && cause.bottom <= innerHeight;
+      });
+      assert.ok(isSeen);
+    }, { width, height, isPhone: width < 500 });
+  }
 
   page("traps are marked, counted and explained at their line", async (tab) => {
     assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["no"], "1 trap"]);

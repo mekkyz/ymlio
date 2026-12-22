@@ -73,8 +73,8 @@ header .label-icon svg { width: 100%; height: 100%; }
 
 /* two sheets, and a bar above each */
 
-main { display: grid; flex: 1 0 auto; grid-template: 1fr / 11fr 9fr; }
-section { display: flex; position: relative; flex-direction: column; min-width: 0; background: var(--sheet); }
+main { display: grid; flex: 1 1 0; grid-template: 1fr / 11fr 9fr; min-height: 16rem; }
+section { display: flex; position: relative; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet); }
 #left { --sheet: var(--ground); }
 #right { --sheet: var(--back); }
 #left .bar { box-shadow: inset -1px 0 var(--line); }
@@ -162,7 +162,7 @@ textarea::selection { background: var(--selected); color: transparent; }
 
 /* what is wrong, instead of the part or below it */
 
-#cause { flex: none; max-height: 60%; overflow: auto; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+#cause { flex: 0 1 auto; max-height: 60%; overflow: auto; padding: 0.5rem 0; border-top: 1px solid var(--line); }
 [hidden] + #cause { flex: 1; max-height: none; border: 0; }
 #cause > p { padding: 0 var(--side); }
 #cause p button { color: var(--bad); font: 600 var(--size) var(--mono); }
@@ -209,6 +209,7 @@ textarea::selection { background: var(--selected); color: transparent; }
 @media (max-width: 18rem) {
   header { display: block; }
   header, header div, .bar, #path { flex-wrap: wrap; height: auto; }
+  main { flex: none; grid-template-rows: auto auto; }
 }
 
 /* iPhones zoom into fields with letters below 16px */
