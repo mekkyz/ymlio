@@ -4,7 +4,7 @@ use super::event::Before;
 use super::strand::{Choice, Strand};
 use super::{MOST_FILES, Scene, Side, Walk};
 use crate::history::names::{Names, PathId, WHOLE_FILE};
-use crate::history::origin::{Origin, Search, Source, may_be_yaml};
+use crate::history::origin::{FEWEST_INSIDE_NEW, Origin, Search, Source, may_be_yaml};
 use crate::history::repository::{CommitId, FileId, NOT_COMMITTED, Texts, distance};
 use crate::history::snapshot::{Entry, Snapshot, differences};
 use std::collections::{HashMap, HashSet};
@@ -70,7 +70,8 @@ impl<'run> Walk<'run> {
             };
             let gone = places.into_iter().filter(|(place, _)| !new.has(*place));
             for (place, old_place) in gone {
-                let Some(entry) = origin.old.get(old_place) else {
+                let entry = origin.old.get(old_place);
+                let Some(entry) = entry.filter(|_| !origin.stays(old_place, self.names)) else {
                     continue;
                 };
                 lost.push(Lost {
@@ -217,7 +218,9 @@ impl<'run> Walk<'run> {
             None => self.search_after(scene, side, old, *parent)?,
         };
         let is_left = |path| path == WHOLE_FILE || scene.new.as_ref().is_some_and(|new| new.has(path));
-        let gone: Vec<_> = self.names.upwards(path).take_while(|above| !is_left(*above)).collect();
+        let mut gone: Vec<_> = self.names.upwards(path).take_while(|above| !is_left(*above)).collect();
+        let around = gone.last().and_then(|outermost| self.names.parent(*outermost));
+        gone.extend(around.filter(|around| self.is_emptied(old, scene.new.as_deref(), *around)));
         let mut found = None;
         for above in gone.into_iter().rev() {
             let Some(origin) = search.find(above, above == path, self.names) else {
@@ -239,6 +242,19 @@ impl<'run> Walk<'run> {
         }
         self.places_after = Some(search);
         Ok(found)
+    }
+
+    fn is_emptied(&mut self, old: &Snapshot, new: Option<&Snapshot>, part: PathId) -> bool {
+        if part == WHOLE_FILE || self.names.is_document(part) {
+            return false;
+        }
+        let names = &self.names;
+        *self.emptied.entry(part).or_insert_with(|| {
+            let is_gone = |entry: &Entry| new.is_none_or(|new| !new.has(entry.path));
+            let values: Vec<_> = old.values(part, names).map(is_gone).collect();
+            let gone = values.iter().filter(|is_gone| **is_gone).count();
+            gone >= FEWEST_INSIDE_NEW && gone * 2 >= values.len()
+        })
     }
 
     /// Like `search`, with old and new exchanged.
