@@ -314,6 +314,7 @@ fn check_new_key(
         .split_last()
         .map(|(around, _)| around.join(Step::Key(similar.clone())));
     let right = right.map(|path| path.to_string()).unwrap_or_default();
+    let key = Path::from_iter([Step::Key(key)]);
     let message = format!("there is no key {key}, and it looks like a typo of {similar}");
     Err(Failure::new(message)
         .in_file(name)
