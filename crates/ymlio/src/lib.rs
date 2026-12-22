@@ -10,6 +10,7 @@ mod failure;
 pub mod files;
 pub mod history;
 mod input;
+mod merging;
 mod output;
 mod places;
 mod preview;

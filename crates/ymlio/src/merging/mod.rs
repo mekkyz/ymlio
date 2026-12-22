@@ -1,0 +1,220 @@
+//! Merges three versions of a file. git answers first, and ymlio solves and checks what it can prove.
+
+mod git;
+mod setup;
+
+pub(crate) use setup::{Report, Scope, install, is_installed, uninstall};
+
+use crate::editor::PrivateFile;
+use crate::output::one_line;
+use git::Git;
+use std::path::PathBuf;
+use ymlio_core::text::decode;
+use ymlio_core::three_way::{Change, Side, find_mistake, merge};
+use ymlio_core::{Problem, Result};
+
+/// One of the three versions.
+pub(crate) struct Version {
+    pub(crate) content: Vec<u8>,
+    /// Where git can read it once more, `None` for a pipe.
+    pub(crate) file: Option<PathBuf>,
+    /// Its name behind the marks of a conflict.
+    pub(crate) label: String,
+}
+
+pub(crate) struct Merged {
+    pub(crate) content: Vec<u8>,
+    pub(crate) outcome: Outcome,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Outcome {
+    /// At most one side changed the file, or both did the same.
+    OneSide(Option<Side>),
+    /// git has a conflict, and the entries fit together.
+    Entries(Vec<Change>),
+    /// git joined the lines, and each value is from one of the sides.
+    Lines,
+    /// git joined the lines, and nobody checked them for this reason.
+    Unchecked(String),
+    /// git joined the lines into something that neither side wrote.
+    Mistake(String),
+    /// The marks of git are in the text, for this reason.
+    Conflict(String),
+    Binary,
+}
+
+impl Outcome {
+    pub(crate) fn is_fine(&self) -> bool {
+        !matches!(self, Outcome::Mistake(_) | Outcome::Conflict(_) | Outcome::Binary)
+    }
+}
+
+/// Merges `[base, ours, theirs]`. `size` is the length of the marks around a conflict.
+pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Result<Merged> {
+    let [base, ours, theirs] = versions;
+    let one_side = |version: &Version, side| {
+        Ok(Merged {
+            content: version.content.clone(),
+            outcome: Outcome::OneSide(side),
+        })
+    };
+    match (ours.content == base.content, theirs.content == base.content) {
+        (true, true) => return one_side(ours, None),
+        (true, false) => return one_side(theirs, Some(Side::Theirs)),
+        (false, true) => return one_side(ours, Some(Side::Ours)),
+        (false, false) if ours.content == theirs.content => return one_side(ours, Some(Side::Both)),
+        (false, false) => {}
+    }
+    let Some(joined) = join_lines(versions, size)? else {
+        return Ok(Merged {
+            content: ours.content.clone(),
+            outcome: Outcome::Binary,
+        });
+    };
+    let texts = read_texts([&base.content, &ours.content, &theirs.content, &joined.content]);
+    let outcome = match texts {
+        Ok([base, ours, theirs, _]) if joined.has_conflict => match merge(base, ours, theirs) {
+            Ok(merged) => {
+                return Ok(Merged {
+                    content: merged.text.into_bytes(),
+                    outcome: Outcome::Entries(merged.changes),
+                });
+            }
+            Err(problem) => Outcome::Conflict(problem.message),
+        },
+        Ok([base, ours, theirs, text]) => match find_mistake(base, ours, theirs, text) {
+            Ok(None) => Outcome::Lines,
+            Ok(Some(mistake)) => Outcome::Mistake(mistake),
+            Err(problem) => Outcome::Unchecked(problem.message),
+        },
+        Err(_) if joined.has_conflict => Outcome::Conflict(NOT_UTF8.into()),
+        Err(_) => Outcome::Unchecked(NOT_UTF8.into()),
+    };
+    Ok(Merged {
+        content: joined.content,
+        outcome,
+    })
+}
+
+const NOT_UTF8: &str = "it is not UTF-8 text";
+
+fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
+    let [base, ours, theirs, joined] = contents;
+    Ok([decode(base)?, decode(ours)?, decode(theirs)?, decode(joined)?])
+}
+
+struct Lines {
+    content: Vec<u8>,
+    has_conflict: bool,
+}
+
+/// The merge of git itself. `None` if git finds no lines in it.
+fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lines>> {
+    const WRONG_USE: i32 = 129;
+    /// Higher ones are errors.
+    const MOST_CONFLICTS: i32 = 127;
+    let git = Git::new()?;
+    let mut copies = Vec::new();
+    let mut files = Vec::new();
+    for version in versions {
+        if let Some(file) = &version.file {
+            files.push(file.clone());
+            continue;
+        }
+        let copy = PrivateFile::new("version.yml", &version.content)
+            .map_err(|error| Problem::new("file-access", format!("no temporary file can be written: {error}"), ""))?;
+        files.push(copy.path().to_path_buf());
+        copies.push(copy);
+    }
+    let run = |options: &[&str]| {
+        let mut command = git.command();
+        command.args(["merge-file", "-p"]).args(options);
+        if let Some(size) = size {
+            command.arg(format!("--marker-size={size}"));
+        }
+        // git wants ours first
+        for place in [1, 0, 2] {
+            command
+                .arg("-L")
+                .args(versions.get(place).map(|version| &version.label));
+        }
+        command.arg("--");
+        command.args([1, 0, 2].into_iter().filter_map(|place| files.get(place)));
+        git::output_of(command)
+    };
+    // `git merge` compares with histogram, and `git merge-file` only does so if it is told to, since 2.44
+    let mut output = run(&["--diff-algorithm=histogram"])?;
+    if output.status.code() == Some(WRONG_USE) {
+        output = run(&[])?;
+    }
+    match output.status.code() {
+        Some(code @ 0..=MOST_CONFLICTS) => Ok(Some(Lines {
+            content: output.stdout,
+            has_conflict: code > 0,
+        })),
+        _ if versions.iter().any(|version| is_binary(&version.content)) => Ok(None),
+        _ => Err(git::explain(&output.stderr)),
+    }
+}
+
+/// As git sees it.
+fn is_binary(content: &[u8]) -> bool {
+    const LOOKED_AT: usize = 8000;
+    content.iter().take(LOOKED_AT).any(|byte| *byte == 0)
+}
+
+/// Such as `image.tag (theirs), replicas (ours) and 3 more`. What both sides changed is always named.
+pub(crate) fn show_changes(changes: &[Change]) -> String {
+    const MOST: usize = 6;
+    const LONGEST: usize = 100;
+    let by_both = changes.iter().filter(|change| change.by == Side::Both).count();
+    let mut left = MOST.saturating_sub(by_both);
+    let hidden = (changes.len() - by_both).saturating_sub(left);
+    if hidden == 1 {
+        left += 1;
+    }
+    let mut names = Vec::new();
+    for change in changes {
+        let side = match change.by {
+            Side::Both => "both",
+            _ if left == 0 => continue,
+            Side::Ours => "ours",
+            Side::Theirs => "theirs",
+        };
+        if change.by != Side::Both {
+            left -= 1;
+        }
+        names.push(format!("{} ({side})", one_line(&change.place, LONGEST)));
+    }
+    let names = names.join(", ");
+    if hidden > 1 {
+        format!("{names} and {hidden} more")
+    } else {
+        names
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_changes_are_cut_but_not_those_of_both() {
+        let change = |place: usize| Change {
+            place: format!("k{place}"),
+            by: if place == 8 { Side::Both } else { Side::Ours },
+        };
+        let changes: Vec<Change> = (1..=9).map(change).collect();
+        let shown = |changes: &[Change]| show_changes(changes);
+        assert_eq!(shown(&changes[..2]), "k1 (ours), k2 (ours)");
+        assert_eq!(
+            shown(&changes[..7]),
+            "k1 (ours), k2 (ours), k3 (ours), k4 (ours), k5 (ours), k6 (ours), k7 (ours)"
+        );
+        assert_eq!(
+            shown(&changes),
+            "k1 (ours), k2 (ours), k3 (ours), k4 (ours), k5 (ours), k8 (both) and 3 more"
+        );
+    }
+}
