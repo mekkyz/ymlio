@@ -66,6 +66,8 @@ nfpms:
     section: utils
     priority: optional
     mtime: "{{ .CommitDate }}"
+    # the name of the building machine would make every package different
+    rpm: { buildhost: ymlio }
     # for "ymlio log" and the older values in the view
     suggests: [git]
     contents:
