@@ -214,8 +214,12 @@ fn action_end(
     let open = if close == *b"}}" { *b"{{" } else { *b"{%" };
     while at + 1 < limit {
         let pair = [*bytes.get(at)?, *bytes.get(at + 1)?];
+        let text_end = |quote| {
+            let end = quote_end(bytes, at, limit, quote);
+            end.or_else(|| long_text_end(bytes, at, limit, quote, [open, close]))
+        };
         match pair {
-            [quote @ (b'"' | b'`' | b'\''), _] => match quote_end(bytes, at, limit, quote) {
+            [quote @ (b'"' | b'`' | b'\''), _] => match text_end(quote) {
                 Some(end) => at = end,
                 // a lone quote is an apostrophe, as in {{ it's }}
                 None => {
@@ -243,6 +247,20 @@ fn quote_end(bytes: &[u8], start: usize, limit: usize, quote: u8) -> Option<usiz
             byte if *byte == quote => return Some(at + 1),
             b'\n' if quote != b'`' => return None,
             b'\\' if quote != b'`' => at += 2,
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// The end of a Jinja text over several lines. `None` with a mark in it, because the quotes can be two apostrophes then.
+fn long_text_end(bytes: &[u8], start: usize, limit: usize, quote: u8, marks: [[u8; 2]; 2]) -> Option<usize> {
+    let mut at = start + 1;
+    while at < limit {
+        match *bytes.get(at)? {
+            byte if byte == quote => return Some(at + 1),
+            b'\\' => at += 2,
+            byte if marks.contains(&[byte, *bytes.get(at + 1)?]) => return None,
             _ => at += 1,
         }
     }
@@ -326,6 +344,23 @@ mod tests {
         for text in ["{{ '{{' ~ 'a\nb' }}", "{{ '}}' ~ 'a\nb' }}"] {
             assert_eq!(actions(text), [text]);
         }
+    }
+
+    #[test]
+    fn a_text_over_several_lines_can_stand_before_a_mark_in_quotes() {
+        for text in [
+            "{{ \"a\nb\" ~ \"}}\" }}",
+            "{{ 'a\n\\'b' ~ '{{' ~ \"\n\" ~ '}}' }}",
+            "{% set a = \"a\n\nb\" ~ \"%}\" %}",
+            "{{ \"it's\nb\" ~ '}}' }}",
+        ] {
+            assert_eq!(actions(text), [text]);
+        }
+        assert_eq!(
+            actions("a: {{ it's }}\nb: {{ that's }}"),
+            ["{{ it's }}", "{{ that's }}"]
+        );
+        assert_eq!(actions("{{ it's\nthat's }} \"}}\""), ["{{ it's\nthat's }}"]);
     }
 
     #[test]

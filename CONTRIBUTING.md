@@ -1,7 +1,8 @@
 # Contributing
 
-Bugs and ideas are welcome as an [issue](https://github.com/mekkyz/ymlio/issues). Please ask in an issue before you start on a larger
-change.
+Bugs and ideas are welcome as an [issue](https://github.com/mekkyz/ymlio/issues), questions in the
+[discussions](https://github.com/mekkyz/ymlio/discussions). Please ask in an issue before you start on a larger change. The
+[code of conduct](CODE_OF_CONDUCT.md) applies everywhere here.
 
 ## Build and test
 

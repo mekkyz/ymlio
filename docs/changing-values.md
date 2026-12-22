@@ -85,6 +85,8 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line.
+
 ## Add a key or a list item
 
 If only the last key of the path is missing, it is added below the others. `[+]` adds an item at the end of a list:
