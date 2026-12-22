@@ -857,6 +857,24 @@ fn the_first_text_of_a_file_keeps_its_blank_lines() {
 }
 
 #[test]
+fn marks_of_a_document_do_not_go_behind_an_anchor() {
+    for (value, expected) in [
+        ("---\n5\n", "a: &x 5\nb: *x\n"),
+        ("--- 5\n", "a: &x 5\nb: *x\n"),
+        ("...\n5\n", "a: &x 5\nb: *x\n"),
+        ("5\n...\n", "a: &x 5\nb: *x\n"),
+        ("\u{FEFF}5\n", "a: &x 5\nb: *x\n"),
+        ("\u{FEFF}---\n  c: 5\n  d: 6\n", "a: &x\n  c: 5\n  d: 6\nb: *x\n"),
+        ("# c\n---\n5\n", "a: &x # c\n  5\nb: *x\n"),
+        ("--- # c\n5\n", "a: &x # c\n  5\nb: *x\n"),
+        ("--- |\n  c\n", "a: &x |\n  c\nb: *x\n"),
+        ("--- !t\nc: 5\n", "a: &x !t\n  c: 5\nb: *x\n"),
+    ] {
+        assert_eq!(set("a: &x 1\nb: *x\n", "a", value, ReadAs::Yaml), expected, "{value:?}");
+    }
+}
+
+#[test]
 fn other_programs_read_the_same_text() {
     for (text, path, value, expected) in [
         ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),
