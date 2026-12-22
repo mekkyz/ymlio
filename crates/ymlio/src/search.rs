@@ -46,10 +46,10 @@ impl LeftOut {
         match links.as_slice() {
             [] => {}
             [link] => say_note(format!(
-                "{link} is a symbolic link and left out, name it directly to add it"
+                "{link} is a symbolic link and is left out, name it directly to add it"
             )),
             _ => say_note(format!(
-                "{} are symbolic links and left out, name them directly to add them",
+                "{} are symbolic links and are left out, name them directly to add them",
                 some_of(&links, 3)
             )),
         }

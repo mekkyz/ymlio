@@ -330,10 +330,7 @@ fn explain(name: &str, error: Error) -> Problem {
             format!("no permission for {name}"),
             "change its permissions or choose another place",
         ),
-        ErrorKind::ReadOnlyFilesystem => (
-            format!("{name} is on a disk that can only be read"),
-            "choose another place",
-        ),
+        ErrorKind::ReadOnlyFilesystem => (format!("{name} is on a read-only disk"), "choose another place"),
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => (
             format!("there is no space left for {name}"),
             "free some space and run the command again",

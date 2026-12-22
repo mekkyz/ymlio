@@ -295,10 +295,10 @@ fn nothing_outside_is_read_or_written() {
     );
     place
         .run(&["set", "parts", "s", "2"])
-        .expect(2, "", &["parts/a.yml is a symbolic link and left out"]);
+        .expect(2, "", &["parts/a.yml is a symbolic link and is left out"]);
     place
         .run(&["set", "parts/*.yml", "s", "2"])
-        .expect(2, "", &["parts/a.yml is a symbolic link and left out"]);
+        .expect(2, "", &["parts/a.yml is a symbolic link and is left out"]);
     assert_eq!(place.read("outside.yml"), "s: 1\n");
     assert!(!place.path("out").exists());
     place

@@ -52,10 +52,7 @@ impl Page<'_, '_> {
                 None
             }
             Mode::Outside => {
-                let text = format!(
-                    "{} is not the same any more as when you opened it. Nothing was written.",
-                    session.name
-                );
+                let text = format!("{} has changed since you opened it. Nothing was written.", session.name);
                 self.ask("changed by another program", &text);
                 None
             }

@@ -150,7 +150,7 @@ fn explain(message: &str) -> Problem {
     if message.contains("not a git repository") {
         return Problem::new(
             "no-repository",
-            "the file is in no git repository",
+            "the file is not in a git repository",
             "the history of a value comes from git",
         );
     }

@@ -116,7 +116,7 @@ pub fn history(request: &Request) -> Result<Report> {
     if address.line.is_some() && request.path.is_some() {
         return Err(Problem::new(
             "two-places",
-            "there is a line and a path, only one of them can be meant",
+            "use a line or a path, not both",
             "leave the line or the path out",
         ));
     }

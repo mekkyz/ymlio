@@ -85,7 +85,7 @@ impl Address {
     pub(super) fn unknown_to_git(&self, prefix: &str, similar: &[String]) -> Problem {
         if self.file.exists() {
             let message = format!("git has no version of {} yet", self.typed);
-            return Problem::new("not-in-git", message, "there is a history after the first commit of it");
+            return Problem::new("not-in-git", message, "there is a history after its first commit");
         }
         let message = format!("there is no file {}, and git has never had one", self.typed);
         let folder = existing_folder(&self.file);
