@@ -183,7 +183,7 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         }
         for (document, path) in found {
             let old = now.find(document, &path).ok().map(|found| found.value);
-            let old = old.map(|value| (line_of(now, value), short(now, document, &path)));
+            let old = old.map(|value| (line_of(now, value), text_of(now, document, &path)));
             let (line, old) = old.map_or((None, None), |(line, text)| (Some(line), Some(text)));
             let Work::Set { wanted, value } = work else {
                 values.push(ChangedValue {
@@ -196,16 +196,17 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                 continue;
             };
             check_value(call, &source, now, (document, &path), wanted, value, request.options)?;
+            let before = editor.text().to_string();
             let result = editor.set(document, &path, value, request.options).map(drop);
             result.map_err(|problem| in_file(about_star(problem, value, request.options.read_as)))?;
             let after = editor.text().to_string();
-            let after = parse(&after);
-            let path = new_path(&after, document, &path);
-            let new = short(&after, document, &path);
-            if old.as_ref() == Some(&new) {
+            if after == before {
                 count.same += 1;
                 continue;
             }
+            let after = parse(&after);
+            let path = new_path(&after, document, &path);
+            let new = text_of(&after, document, &path);
             let added = || after.find(document, &path).map(|found| line_of(&after, found.value));
             values.push(ChangedValue {
                 line: line.or_else(|| added().ok()).unwrap_or(1),
@@ -270,10 +271,8 @@ fn line_of(tree: &Tree, value: NodeId) -> usize {
     tree.place(tree.node(value).outer_start).line
 }
 
-fn short(tree: &Tree, document: usize, path: &Path) -> String {
-    const LONGEST: usize = 60;
-    let text = tree.get(document, path).map(|shown| shown.text).unwrap_or_default();
-    one_line(&text, LONGEST)
+fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
+    tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 
 fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) -> Failure {
@@ -337,13 +336,38 @@ fn as_list(changes: &[FileChange]) -> String {
     rows.iter().map(line).collect()
 }
 
+const LONGEST: usize = 60;
+
 fn what_changed(value: &ChangedValue) -> String {
     match (&value.old, &value.new) {
-        (Some(old), Some(new)) => format!("{old} -> {new}"),
-        (None, Some(new)) => format!("new: {new}"),
-        (Some(old), None) => format!("removed: {old}"),
+        (Some(old), Some(new)) => old_and_new(old, new),
+        (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),
+        (Some(old), None) => format!("removed: {}", one_line(old, LONGEST)),
         (None, None) => String::new(),
     }
+}
+
+/// A long beginning that both values have is left out if the difference would be cut off.
+fn old_and_new(old: &str, new: &str) -> String {
+    const BEFORE_DIFFERENCE: usize = 20;
+    let (short_old, short_new) = (one_line(old, LONGEST), one_line(new, LONGEST));
+    if short_old != short_new {
+        return format!("{short_old} -> {short_new}");
+    }
+    // such as a value instead of its alias
+    if old == new {
+        return format!("{short_old}, written in another way");
+    }
+    let (old, new) = (one_line(old, usize::MAX), one_line(new, usize::MAX));
+    if old == new {
+        return format!("{short_old}, with other blanks");
+    }
+    let same = old.chars().zip(new.chars()).take_while(|(old, new)| old == new).count();
+    let end = |text: &str| {
+        let end: String = text.chars().skip(same.saturating_sub(BEFORE_DIFFERENCE)).collect();
+        format!("…{}", one_line(&end, LONGEST))
+    };
+    format!("{} -> {}", end(&old), end(&new))
 }
 
 fn summary(changes: &[FileChange], count: &Count, request: &Request) -> String {
