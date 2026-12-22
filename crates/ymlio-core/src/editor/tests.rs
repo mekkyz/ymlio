@@ -957,6 +957,33 @@ fn comments_behind_an_anchor_stay() {
     }
 }
 
+/// libyaml and PyYAML take such a tab as indentation, also in brackets.
+#[test]
+fn a_word_never_stands_before_a_tab_that_programs_refuse() {
+    let nested = "a: {\n\t\"b\": 1,\n\t\"c\": \"x\"\n\t}\n";
+    for (text, path, value, expected) in [
+        (nested, "a.c", "7", "a: {\n\t\"b\": 1,\n\t\"c\": 7,\n\t}\n"),
+        (nested, "a.c", "\"7\"", "a: {\n\t\"b\": 1,\n\t\"c\": \"7\"\n\t}\n"),
+        (nested, "a.d", "7", "a: {\n\t\"b\": 1,\n\t\"c\": \"x\",\n\td: 7,\n\t}\n"),
+        ("a: [\n\t# c\n\t]\n", "a[+]", "7", "a: [\n\t# c\n\t7,\n\t]\n"),
+        ("- {a: b}\n", "[0].a", "x\n\ty", "- {a: x\n  y}\n"),
+        ("- {a: b}\n", "[0].c", "[x\n\t]", "- {a: b, c: [x\n  ]}\n"),
+        // outside of a block the tab is no indentation
+        ("{\n\t\"b\": \"x\"\n\t}\n", "b", "7", "{\n\t\"b\": 7\n\t}\n"),
+        (
+            "a: {\n\t\"b\": \"x\"\n\t, c: 1}\n",
+            "a.b",
+            "7",
+            "a.b cannot be set: after \"7\" many programs refuse the tab on the next line",
+        ),
+        ("- a\t# c\n- b\n", "[0]", "x: 1", "- # c\n  x: 1\n- b\n"),
+        ("? a\n: b\t# c\n", "a", "x: 1", "? a\n: # c\n  x: 1\n"),
+        ("a: b\t# c\n", "a", "x: 1", "a:\t# c\n  x: 1\n"),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?} {value:?}");
+    }
+}
+
 #[test]
 fn other_programs_read_the_same_text() {
     for (text, path, value, expected) in [

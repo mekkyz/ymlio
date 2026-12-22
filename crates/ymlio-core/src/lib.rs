@@ -54,6 +54,7 @@ pub mod second_opinion;
 mod sequence;
 mod split;
 pub mod suggest;
+mod tabs;
 mod template;
 pub mod text;
 mod tree;

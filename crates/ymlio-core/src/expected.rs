@@ -8,6 +8,7 @@ use crate::parser::template::find_actions;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
+use crate::tabs::words_before_tabs;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::collections::{HashMap, HashSet};
@@ -254,6 +255,19 @@ impl<'a> Expected<'a> {
         };
         let tree = parse_with(after, options);
         let checked = self.check(&tree)?;
+        let words = words_before_tabs(&tree);
+        if let Some(word) = words
+            .last()
+            .filter(|_| words.len() > words_before_tabs(places.tree).len())
+        {
+            let word = excerpt(tree.raw(tree.node(*word).span));
+            let message = format!("after {word} many programs refuse the tab on the next line");
+            return Err(Problem::new(
+                "tab-in-brackets",
+                message,
+                "indent the lines in these brackets with spaces first",
+            ));
+        }
         if places.tree.is_template() && !has_same_actions(places.text, after) {
             return Err(Problem::new(
                 "other-action",

@@ -390,8 +390,9 @@ impl<'t> Put<'t> {
         let places = self.places;
         let text = text_in_brackets(value)?;
         let columns = count_spaces(places.text, places.line_start(entry.start));
-        let text = move_right(&text, columns, false);
+        let text = move_right(&places.without_tabs(entry.owner, &text), columns, false);
         let (start, end) = (places.start(self.old), places.end(self.old));
+        let text = format!("{text}{}", places.comma_before_tab(entry.owner, &text, end));
         if !places.is_absent(self.old) {
             return Ok(self.change(start, end, text));
         }
@@ -521,6 +522,12 @@ impl<'t> Put<'t> {
         }
     }
 
+    /// True for `key: value`, false for an item and for a key with a question mark.
+    fn is_behind_key(&self) -> bool {
+        let entry = self.places.entry_of(self.old);
+        entry.is_some_and(|entry| entry.key.is_some_and(|key| self.places.start(key) == entry.start))
+    }
+
     /// Moves a comment after the old value to the line of the key if the new value needs more lines.
     fn with_key_comment(&self, end: usize, value: &Value, site: &mut Site) -> usize {
         if !value.has_block_style() && value.places.comments.is_empty() {
@@ -529,9 +536,16 @@ impl<'t> Put<'t> {
         let text = self.places.text;
         match self.places.comments_between(end, line_end(text, end)).first() {
             Some(comment) => {
-                let comment_end = comment.span.end as usize;
-                site.key_comment = slice(text, end, comment_end).to_string();
-                comment_end
+                let start = comment.span.start as usize;
+                let gap = slice(text, end, start);
+                // libyaml refuses a tab directly behind a dash or a question mark
+                let gap = if self.is_behind_key() {
+                    gap.into()
+                } else {
+                    gap.replace('\t', " ")
+                };
+                site.key_comment = gap + self.places.tree.raw(comment.span);
+                comment.span.end as usize
             }
             // blanks after the old value would join the last line
             None if is_blank_line(text, end) => skip_blanks(text, end),
