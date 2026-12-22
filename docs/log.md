@@ -83,10 +83,41 @@ If both sides of a merge had the value, `log` follows the main line, and a merge
 are those of the commits on your branch, so after a rebase they are newer than the ones that `git log` shows. Build servers often fetch only
 the newest commit, and then the history ends there. In GitHub Actions, `fetch-depth: 0` for `actions/checkout` fetches everything.
 
-## When git blame is enough
+## When git is enough
 
 If nobody ever sorted, formatted, renamed or split the file, `git blame` gives the same answer and is faster. To look for a text in the
 history of all files, use `git log -S TEXT`.
+
+### After a commit that only formatted
+
+If one commit formatted the file, `git blame` can leave it out. Here the last commit only wrote the quotes and the spaces in another way:
+
+<!-- run
+mkdir formatted && cd formatted && git init -q
+commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
+printf 'the shop\n' > readme.txt
+git add -A && commit Ada 2026-01-11 "a first line"
+printf 'web:\n    image: nginx:1.25\n    restart: always\n' > web.yml
+git add -A && commit Ada 2026-01-12 "start the shop"
+printf 'web:\n    image: nginx:1.27\n    restart: always\n' > web.yml
+git add -A && commit Sam 2026-02-03 "fix the security hole in nginx"
+printf 'web:\n  image: "nginx:1.27"\n  restart: "always"\n' > web.yml
+git add -A && commit Sam 2026-03-20 "format"
+-->
+```console
+$ cd formatted && git blame -s web.yml
+003b01bd 1) web:
+9be42cc7 2)   image: "nginx:1.27"
+9be42cc7 3)   restart: "always"
+$ cd formatted && git blame -s --ignore-rev HEAD web.yml
+003b01bd 1) web:
+934159ce 2)   image: "nginx:1.27"
+003b01bd 3)   restart: "always"
+```
+
+In a real repository, write the ids of such commits into a file `.git-blame-ignore-revs`, one on each line, and run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs`. GitHub and GitLab read this file too. If the commit also sorted the file, git often
+does not find the older line.
 
 ---
 
