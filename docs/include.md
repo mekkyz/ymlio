@@ -8,19 +8,19 @@ An anchor does not help, because an alias such as `*name` only finds `&name` in 
 
 | Program | What to write |
 |---|---|
-| Docker Compose | [`include`](https://docs.docker.com/reference/compose-file/include/) with the paths of other Compose files |
-| GitLab CI | [`include`](https://docs.gitlab.com/ci/yaml/includes/), also with a pattern such as `configs/*.yml` |
-| GitHub Actions | no include, but [`uses`](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) starts another workflow as a job |
-| Azure Pipelines | [`template`](https://learn.microsoft.com/en-us/azure/devops/pipelines/process/templates) |
-| Home Assistant | [`!include`](https://www.home-assistant.io/docs/configuration/splitting_configuration/) for a file, `!include_dir_named` and others for a folder |
-| ESPHome | [`!include`](https://esphome.io/components/packages.html), and `packages` to merge several files |
-| Ansible | [`import_tasks` and `include_tasks`](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html), `include_vars` for values |
-| OpenAPI | [`$ref`](https://swagger.io/docs/specification/v3_0/using-ref/) with the path of a file. [`redocly split`](https://redocly.com/docs/cli/commands/split) takes a large description apart, and [`redocly bundle`](https://redocly.com/docs/cli/commands/bundle) puts it together |
-| Kustomize | [`resources`](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/resource/) |
-| Prometheus | [`scrape_config_files` and `rule_files`](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) |
-| Spring Boot | [`spring.config.import`](https://docs.spring.io/spring-boot/reference/features/external-config.html) |
-| Symfony | [`imports`](https://symfony.com/doc/current/configuration.html) |
-| Traefik | [`directory`](https://doc.traefik.io/traefik/providers/file/) of the file provider |
+| [Docker Compose](https://docs.docker.com/reference/compose-file/include/) | `include` with the paths of other Compose files |
+| [GitLab CI](https://docs.gitlab.com/ci/yaml/includes/) | `include`, also with a pattern such as `configs/*.yml` |
+| [GitHub Actions](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) | no include, but `uses` starts another workflow as a job |
+| [Azure Pipelines](https://learn.microsoft.com/en-us/azure/devops/pipelines/process/templates) | `template` |
+| [Home Assistant](https://www.home-assistant.io/docs/configuration/splitting_configuration/) | `!include` for a file, `!include_dir_named` and others for a folder |
+| [ESPHome](https://esphome.io/components/packages.html) | `!include`, and `packages` to merge several files |
+| [Ansible](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse.html) | `import_tasks` and `include_tasks`, `include_vars` for values |
+| [OpenAPI](https://swagger.io/docs/specification/v3_0/using-ref/) | `$ref` with the path of a file. [`redocly split`](https://redocly.com/docs/cli/commands/split) takes a large description apart, and [`redocly bundle`](https://redocly.com/docs/cli/commands/bundle) puts it together |
+| [Kustomize](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/resource/) | `resources` |
+| [Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) | `scrape_config_files` and `rule_files` |
+| [Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html) | `spring.config.import` |
+| [Symfony](https://symfony.com/doc/current/configuration.html) | `imports` |
+| [Traefik](https://doc.traefik.io/traefik/providers/file/) | `directory` of the file provider |
 
 `kubectl` needs no include, because `kubectl apply -f k8s/` reads all files in a folder.
 
