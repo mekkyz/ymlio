@@ -17,7 +17,7 @@ use crate::put::{Put, Value, WAYS, comment_in_brackets, edit, no_way, text_in_br
 use crate::split::{SplitOptions, filled_documents, path_of_text, plan};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{Kind, NodeId, Style, Tree};
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{Spot, double_quoted, double_quoted_lines, literal, parse_plain, quoted_if_needed, single_quoted};
 use std::collections::{HashMap, HashSet};
 
@@ -66,6 +66,9 @@ pub(super) fn changed_part<'p, 't>(
             }));
         }
         None => {}
+    }
+    if adapted_breaks(given, places.newline) == source.text {
+        return Ok(None);
     }
     let keeps_directives = source.path.is_empty() && places.has_directives(source.document);
     let wanted = with_same_end(
@@ -138,10 +141,8 @@ pub(super) fn normal_part(places: &Places, text: &str, is_document: bool, keeps_
     if let Some(problem) = tree.unknown_aliases().into_iter().next() {
         return Err(problem);
     }
-    let has_marks = tree
-        .documents()
-        .iter()
-        .any(|document| document.has_start_mark || document.has_end_mark);
+    let is_mark = |kind: TokenKind| matches!(kind, TokenKind::DocumentStart | TokenKind::DocumentEnd);
+    let has_marks = tree.tokens().iter().any(|token| is_mark(token.kind));
     let is_plain = !has_marks && tree.documents().len() <= 1;
     let value = match filled.first() {
         Some(number) if !is_plain && !keeps_directives => Cutter::new(&part).value_of_document(*number)?.text,
