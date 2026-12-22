@@ -15,40 +15,54 @@ test("the library cannot reach anything outside", async () => {
 });
 
 test("unchanged parts give the same file", async () => {
-  for (const [name, at, count] of [["compose", "services", 3], ["compose", "", 4], ["kubernetes", "", 3]]) {
+  for (const [name, wanted, at, count] of [["compose", undefined, "services", 4], ["compose", "", "", 3], ["kubernetes", undefined, "", 3]]) {
     const text = await example(name);
-    const { files, broken } = library.look(text, `${name}.yml`, at);
-    assert.equal(broken, null);
-    assert.equal(files.length, count);
-    const back = library.putBack(text, at, files);
-    assert.equal(back.text, text);
-    assert.deepEqual(back.changed, []);
+    const { files, broken, at: found } = library.look(text, `${name}.yml`, text, wanted);
+    assert.deepEqual([broken, found, files.length], [null, at, count]);
+    const back = library.putBack(text, text, at, files);
+    assert.deepEqual([back.text, back.change], [text, null]);
   }
 });
 
 test("a changed part changes one line, and the places in it are right", async () => {
   const text = await example("compose");
-  const { files } = library.look(text, "compose.yml", "services");
-  files[1].text = files[1].text.replace("3.9", "4.0 🎉").replace("at 9.", "at 10.");
-  const back = library.putBack(text, "services", files);
-  assert.equal(back.text, text.replace("3.9", "4.0 🎉").replace("at 9.", "at 10."));
-  assert.equal(back.summary, "2 lines changed, 42 stay exactly as they are");
-  const pieces = back.changed.flatMap(([, pieces]) => pieces.map(([start, end]) => back.text.slice(start, end)));
-  assert.deepEqual(pieces, ["4.0 🎉", "10"]);
-  assert.deepEqual(back.findings.map(({ start, end }) => back.text.slice(start, end)), ["no", "3.10"]);
+  const { files } = library.look(text, "compose.yml", text);
+  files[1].text = files[1].text.replace("@db/shop", "@db/🎉");
+  files[3].text = files[3].text.replace("postgres:17", "postgres:18");
+  const back = library.putBack(text, text, "services", files);
+  assert.equal(back.text, text.replace("@db/shop", "@db/🎉").replace("postgres:17", "postgres:18"));
+  assert.equal(back.change.summary, "2 lines changed, 32 stay exactly as they are");
+  const pieces = back.change.new.flatMap(([, pieces]) => pieces.map(([start, end]) => back.text.slice(start, end)));
+  assert.deepEqual(pieces, ["🎉", "18"]);
+  assert.deepEqual(back.change.new.map(([line, , was]) => [line, was]), [[16, "postgres://shop:shop@db/shop"], [26, "postgres:17"]]);
+  assert.deepEqual(back.findings.map(({ start, end }) => back.text.slice(start, end)), ["no"]);
+});
+
+test("the lines of each part are the ones it was made of", async () => {
+  for (const name of ["compose", "kubernetes"]) {
+    const text = await example(name);
+    const all = text.split("\n");
+    for (const { lines: [first, last], text: part } of library.look(text, "a.yml", text).files) {
+      const words = (lines) => lines.map((line) => line.trim()).filter(Boolean);
+      const [found, expected] = [words(all.slice(first - 1, last)), words(part.split("\n"))];
+      assert.deepEqual(found.slice(-expected.length), expected);
+      assert.ok(found.length - expected.length <= 1);
+    }
+  }
 });
 
 test("the broken example has a repair that can be read", async () => {
   const text = await example("broken");
-  assert.equal(library.look(text, "release.yml", "").broken.line, 13);
+  assert.equal(library.look(text, "release.yml", text).broken.line, 11);
   const [best] = library.repairs(text);
-  assert.equal(best.causes[0].line, 13);
-  assert.equal(library.look(best.text, "release.yml", "").broken, null);
+  assert.equal(best.causes[0].line, 11);
+  assert.equal(library.look(best.text, "release.yml", text).broken, null);
 });
 
 test("colours cover every letter only once and in order", async () => {
   for (const name of ["compose", "kubernetes", "broken"]) {
-    const { colours } = library.look(await example(name), "a.yml", "");
+    const text = await example(name);
+    const { colours } = library.look(text, "a.yml", text);
     for (let i = 0; i < colours.length; i += 3) {
       assert.ok(colours[i] < colours[i + 1]);
       assert.ok(i === 0 || colours[i] >= colours[i - 2]);

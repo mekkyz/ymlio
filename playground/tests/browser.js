@@ -66,7 +66,7 @@ export const launch = async (more = []) => {
   return { browser, stop };
 };
 
-/** Opens the page and waits until it has taken the first example apart. */
+/** Opens the page and waits until it has split the first file. */
 export const open = async (browser, address, { scheme = "light", width = 1280, height = 900, isPhone = false } = {}) => {
   const tab = await browser.newPage();
   tab.mistakes = [];
@@ -77,6 +77,6 @@ export const open = async (browser, address, { scheme = "light", width = 1280, h
   await tab.setViewport({ width, height, isMobile: isPhone, hasTouch: isPhone, deviceScaleFactor: isPhone ? 2 : 1 });
   await tab.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
   await tab.goto(address);
-  await tab.waitForSelector("#names [role=tab]", { timeout: 20_000 });
+  await tab.waitForSelector("#part .is-key", { timeout: 20_000 });
   return tab;
 };

@@ -9,9 +9,9 @@ after(() => server.stop());
 
 const page = (name, work, options) =>
   test(name, async () => {
-    const { browser, stop } = await launch();
+    const { browser, stop } = await launch(options?.browser);
     try {
-      const tab = await open(browser, server.address, options);
+      const tab = await open(browser, server.address + (options?.hash ?? ""), options);
       await work(tab, browser);
       assert.deepEqual(tab.mistakes.filter((mistake) => !options?.expected?.test(mistake)), []);
     } finally {
@@ -20,30 +20,38 @@ const page = (name, work, options) =>
   });
 
 const text = (tab, selector) => tab.$eval(selector, (found) => found.textContent.replace(/\s+/g, " ").trim());
+const all = (tab, selector) => tab.$$eval(selector, (found) => found.map((one) => one.textContent));
 const value = (tab, editor) => tab.$eval(`#${editor} textarea`, (field) => field.value);
-const until = (tab, selector, words) =>
-  tab.waitForFunction((selector, words) => document.querySelector(selector)?.textContent.replace(/\s+/g, " ").includes(words), {}, selector, words);
-const untilExactly = (tab, selector, words) =>
-  tab.waitForFunction((selector, words) => document.querySelector(selector).textContent.replace(/\s+/g, " ").trim() === words, {}, selector, words);
-/** The page answers after every letter, so only the finished text tells that the last one is read. */
-const untilValue = (tab, editor, expected) =>
-  tab
-    .waitForFunction((selector, expected) => document.querySelector(selector).value === expected, {}, `#${editor} textarea`, expected)
-    .catch(async () => assert.equal(await value(tab, editor), expected));
-const names = (tab) => tab.$$eval("#names [role=tab]", (tabs) => tabs.map((one) => one.textContent));
-/** While somebody types, the page shows half a name for a moment. */
-const untilNames = (tab, expected) =>
-  tab.waitForFunction(
-    (expected) => JSON.stringify([...document.querySelectorAll("#names [role=tab]")].map((one) => one.textContent)) === expected,
-    {},
-    JSON.stringify(expected),
-  );
+const isHidden = (tab, selector) => tab.$eval(selector, (found) => !found.checkVisibility({ visibilityProperty: true }));
+/** The page answers after every letter, so only the finished state tells that the last one is read. */
+const until = async (tab, read, expected) => {
+  let found;
+  for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    found = await read(tab);
+    if (expected instanceof RegExp ? expected.test(found) : JSON.stringify(found) === JSON.stringify(expected)) return;
+  }
+  if (expected instanceof RegExp) assert.match(found, expected);
+  else assert.deepEqual(found, expected);
+};
+const untilText = (tab, selector, expected) => until(tab, () => text(tab, selector), expected);
+const untilValue = (tab, editor, expected) => until(tab, () => value(tab, editor), expected);
+/** The names beside the file, and in the list. */
+const names = (tab) => all(tab, "#whole .name span");
+const listed = (tab) => all(tab, "#names option");
+const untilPart = (tab, expected) => untilText(tab, "#path > :last-child > b", expected);
+/** The numbers of the lines with a mark, first of the file and then of the part. */
+const changed = async (tab) => [await all(tab, "#whole .number.changed"), await all(tab, "#part .number.changed")].map((lines) => lines.join(" "));
+const band = async (tab) => {
+  const lines = await all(tab, "#whole .number.open");
+  return [lines[0], lines.at(-1)].join("-");
+};
 
 const mark = (tab, editor, piece) =>
   tab.$eval(
     `#${editor} textarea`,
     (field, piece) => {
       const at = field.value.indexOf(piece);
+      if (at < 0) throw new Error(`there is no ${piece}`);
       field.focus();
       field.setSelectionRange(at, at + piece.length);
     },
@@ -52,6 +60,32 @@ const mark = (tab, editor, piece) =>
 const type = async (tab, editor, piece, words) => {
   await mark(tab, editor, piece);
   await tab.keyboard.type(words);
+};
+const showFile = (tab, name) =>
+  tab.$eval(
+    "#file select",
+    (list, name) => {
+      list.value = [...list.options].find((one) => one.textContent === name).value;
+      list.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    name,
+  );
+const withControl = async (tab, key) => {
+  await tab.keyboard.down("Control");
+  await tab.keyboard.press(key);
+  await tab.keyboard.up("Control");
+};
+const paste = async (tab, words) => {
+  await tab.browserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+  await tab.evaluate((words) => navigator.clipboard.writeText(words), words);
+  await tab.keyboard.down("Control");
+  await tab.keyboard.press("v", { commands: ["Paste"] });
+  await tab.keyboard.up("Control");
+};
+const clickLine = async (tab, line) => {
+  const { x, y } = await tab.$eval("#whole textarea", (field) => field.getBoundingClientRect().toJSON());
+  const height = await tab.$eval("#whole .line", (one) => one.offsetHeight);
+  await tab.mouse.click(x + 200, y + (line - 0.5) * height);
 };
 /** The milliseconds that the page computes for this. Waiting for a busy computer does not count. */
 const workOf = async (tab, work, ...given) => {
@@ -72,151 +106,253 @@ const drop = (tab, files) =>
     document.querySelector("#whole textarea").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
   }, files.map(([name, content]) => [name, [...Buffer.from(content)]]));
 
+const start = "1 line changed, 33 stay exactly as they are";
+const services = ["web.yml", "app.yml", "migrate.yml", "db.yml"];
+
 describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () => {
-  page("a changed part comes back into the file, and only this change", async (tab) => {
-    assert.deepEqual(await names(tab), ["web.yml", "api.yml", "db.yml"]);
-    const before = await value(tab, "whole");
-    const once = before.replace("1.27", "1.29");
-    await type(tab, "part", "1.27", "1.29");
-    await untilValue(tab, "whole", once);
-    assert.equal(await text(tab, "#summary"), "1 line changed, 43 stay exactly as they are.");
-    assert.equal(await text(tab, "#whole .line.changed"), "image: nginx:1.29 # keep in step with staging");
-    assert.deepEqual(await names(tab), ["web.yml changed", "api.yml", "db.yml"]);
-    assert.match(await text(tab, "#changes"), /10- image: nginx:1\.27 .*10\+ image: nginx:1\.29 /);
-    await until(tab, "#status", "compose.yml: 1 line changed");
-    // a second part, and then the way back with the keys for undo
-    await tab.click("#name-2");
-    await type(tab, "part", "17", "18");
-    await untilValue(tab, "whole", once.replace("postgres:17", "postgres:18"));
-    assert.match(await text(tab, "#summary"), /^2 lines changed, /);
-    for (let i = 0; i < 4; i++) {
-      await tab.keyboard.down("Control");
-      await tab.keyboard.press("z");
-      await tab.keyboard.up("Control");
-    }
-    await untilValue(tab, "whole", once);
-    assert.match(await text(tab, "#summary"), /^1 line changed, /);
+  page("the page starts with one changed line in the file and in its part", async (tab) => {
+    assert.deepEqual([await names(tab), await listed(tab)], [services, services]);
+    assert.deepEqual(await changed(tab), ["5", "1"]);
+    assert.equal(await text(tab, "#whole .line.changed"), "image: nginx:1.29nginx:1.27");
+    assert.equal(await text(tab, "#whole .line.changed .words"), "29");
+    assert.equal(await isHidden(tab, "#part .line.changed del"), true);
+    assert.equal(await text(tab, "#changes"), start);
+    assert.equal(await band(tab), "4-11");
+    assert.equal(await text(tab, "#command button"), "ymlio combine services --into compose.yml --at services");
+    assert.equal(await tab.evaluate(() => document.activeElement === document.body), true);
   });
 
-  page("typing in the file changes the parts", async (tab) => {
+  page("a changed part comes back into the file, and only this change", async (tab) => {
+    const before = await value(tab, "whole");
+    const once = before.replace("80:80", "8080:80");
+    await type(tab, "part", "80:80", "8080:80");
+    await untilValue(tab, "whole", once);
+    await untilText(tab, "#changes", "2 lines changed, 32 stay exactly as they are");
+    await untilText(tab, "#status", "compose.yml: 2 lines changed, 32 stay exactly as they are.");
+    assert.deepEqual(await changed(tab), ["5 7", "1 3"]);
+    // a second part, and then the way back with the keys for undo
+    await tab.select("#names select", "db.yml");
+    await untilPart(tab, "db.yml");
+    await type(tab, "part", "17", "18");
+    await untilValue(tab, "whole", once.replace("postgres:17", "postgres:18"));
+    await until(tab, changed, ["5 7 26", "1"]);
+    for (let i = 0; i < 4; i++) await withControl(tab, "z");
+    await untilValue(tab, "whole", once);
+    await until(tab, changed, ["5 7", ""]);
+  });
+
+  page("added and removed lines move the rest of the file", async (tab) => {
+    await type(tab, "part", "  - app\n", "  - app\n  - db\nrestart: always\n");
+    await untilText(tab, "#changes", "1 line changed, 2 added, 33 stay exactly as they are");
+    assert.deepEqual(await changed(tab), ["5 12 13", "1 8 9"]);
+    assert.equal(await band(tab), "4-13");
+    await tab.select("#names select", "db.yml");
+    await until(tab, band, "27-33");
+    await mark(tab, "part", "environment:\n  POSTGRES_USER: shop\n  POSTGRES_PASSWORD: shop\n");
+    await tab.keyboard.press("Backspace");
+    await untilText(tab, "#changes", "1 line changed, 2 added, 3 removed, 30 stay exactly as they are");
+    assert.equal(await band(tab), "27-30");
+    // the old lines stand at the line that has taken their place
+    for (let i = 0; i < 4; i++) await tab.click("#changes");
+    assert.deepEqual(await all(tab, "#whole .number.gone"), ["29"]);
+    assert.equal(await text(tab, "#whole .note"), "environment: POSTGRES_USER: shop POSTGRES_PASSWORD: shop");
+  });
+
+  page("each line of the file opens its part", async (tab) => {
+    await clickLine(tab, 17);
+    await untilPart(tab, "app.yml");
+    assert.equal(await band(tab), "13-18");
+    await clickLine(tab, 33);
+    assert.equal(await text(tab, "#names b"), "app.yml");
+    for (let i = 0; i < 8; i++) await tab.keyboard.press("ArrowUp");
+    await untilPart(tab, "db.yml");
+    assert.equal(await value(tab, "part"), (await value(tab, "whole")).split("\n").slice(25, 31).map((line) => `${line.slice(4)}\n`).join(""));
+  });
+
+  page("typing in the file changes the parts and keeps the marks", async (tab) => {
     await type(tab, "whole", "  db:", "  cache:\n    image: redis:8\n\n  db:");
-    await untilNames(tab, ["web.yml", "api.yml", "cache.yml", "db.yml"]);
-    await tab.select("#place select", "");
-    await until(tab, "#names", "volumes.yml");
-    assert.equal(await text(tab, "#apart"), "ymlio split compose.yml -o parts");
+    await until(tab, names, ["web.yml", "app.yml", "migrate.yml", "cache.yml", "db.yml"]);
+    await untilText(tab, "#changes", "1 line changed, 3 added, 33 stay exactly as they are");
+    assert.equal((await changed(tab))[0].split(" ").length, 4);
+  });
+
+  page("a pasted file starts anew, and the keys for undo bring the old one back", async (tab) => {
+    await tab.focus("#whole textarea");
+    await withControl(tab, "a");
+    await paste(tab, "paths:\n  /a:\n    get: {}\n  /b:\n    get:\n      deprecated: no\n");
+    await untilPart(tab, "a.yml");
+    assert.deepEqual([await isHidden(tab, "#changes"), await changed(tab)], [true, ["", ""]]);
+    assert.equal(await text(tab, "#command button"), "ymlio split compose.yml --at paths -o paths");
+    await withControl(tab, "z");
+    await untilText(tab, "#changes", start);
+    await untilPart(tab, "web.yml");
   });
 
   page("a broken part leaves the file as it is", async (tab) => {
     const before = await value(tab, "whole");
-    await type(tab, "part", '"8080:80"', '"8080:80');
-    // a repair of the text after an earlier letter goes away again
-    await until(tab, "#part-broken .repair .minus", '"8080:80');
-    assert.match(await text(tab, "#summary"), /so the file stays as it is\.$/);
+    await type(tab, "part", '"80:80"', '"80:80');
+    await untilText(tab, "#cause", /^line 3 The quote " that opens here is never closed\..*- - "80:80\+ - "80:80".*Repair it$/);
+    assert.equal(await text(tab, "#part .mistake"), '"80:80');
     assert.equal(await value(tab, "whole"), before);
-    assert.equal(await tab.$eval("#part textarea", (field) => field.getAttribute("aria-invalid")), "true");
-    await tab.click("#part-broken .repair button");
-    await until(tab, "#summary", "Nothing yet");
-    assert.equal(await value(tab, "whole"), before);
-    // another part is open while the first one is broken
-    await type(tab, "part", '"8080:80"', '"8080:80');
-    await until(tab, "#summary", "so the file stays as it is");
-    await tab.click("#name-1");
-    await until(tab, "#summary", "web.yml");
+    assert.deepEqual([await tab.$eval("#part textarea", (field) => field.ariaInvalid), await isHidden(tab, "#command")], ["true", true]);
+    await tab.click("#cause > button");
+    await until(tab, () => isHidden(tab, "#cause"), true);
+    assert.deepEqual([await value(tab, "whole"), await isHidden(tab, "#command")], [before, false]);
+    // it stays broken while other places change
+    await withControl(tab, "z");
+    await untilText(tab, "#cause", /Repair it$/);
+    await tab.select("#names select", "db.yml");
+    await untilText(tab, "#cause", /^web\.yml, line 3 /);
+    await type(tab, "whole", "name: shop", "name: store");
+    await untilText(tab, "#changes", "2 lines changed, 32 stay exactly as they are");
+    await until(tab, () => isHidden(tab, "#cause"), false);
+    await tab.click("#cause p button");
+    await untilText(tab, "#cause", /^line 3 .*Repair it$/);
+    assert.match(await value(tab, "part"), /- "80:80\n/);
   });
 
-  page("traps are marked in the text and listed below it", async (tab) => {
-    assert.deepEqual(await tab.$$eval("#whole .line .trap", (marks) => marks.map((one) => one.textContent)), ["no", "3.10"]);
-    assert.deepEqual(await tab.$$eval("#whole .number.trap", (lines) => lines.map((one) => one.textContent)), ["16", "24"]);
-    await tab.click("#traps li:nth-child(2) button");
-    const selected = () => tab.$eval("#whole textarea", (field) => field.value.slice(field.selectionStart, field.selectionEnd));
-    assert.equal(await selected(), "3.10");
-    await tab.keyboard.type('"3.10"');
-    await until(tab, "#traps h3", "1 trap");
-    // until the last letters are read, the page reports a mistake
-    await untilExactly(tab, "#whole-counts", "1 trap 44 lines");
+  page("traps are marked, counted and explained at their line", async (tab) => {
+    assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["no"], "1 trap"]);
+    await tab.click("#traps");
+    await untilPart(tab, "migrate.yml");
+    assert.match(await text(tab, "#whole .note"), /^Programs with YAML 1\.1 read no as false/);
+    await untilText(tab, "#status", /^Programs with YAML 1\.1 read no as false/);
+    await until(tab, () => all(tab, "#part .trap"), ["no"]);
+    await tab.keyboard.type('"no"');
+    await until(tab, () => isHidden(tab, "#traps"), true);
+    assert.equal(await isHidden(tab, "#whole .note"), true);
   });
 
   page("a broken file shows the cause and a repair that can be taken back", async (tab) => {
-    await tab.click("[data-example=broken]");
-    await tab.waitForSelector("#whole-broken .repair", { visible: true });
-    assert.match(await text(tab, "#whole-broken h3"), /^line 13 ?this value has a colon/);
-    await until(tab, "#status", "possible repair");
+    await showFile(tab, "broken.yml");
+    await untilText(tab, "#cause", /^line 11 This value has a colon and a space in it, so it needs quotes\..*Repair it$/);
+    assert.deepEqual([(await all(tab, "#whole .mistake")).join(""), await band(tab), await isHidden(tab, "#path")], ['echo "version: $GITHUB_REF_NAME"', "11-11", true]);
     const before = await value(tab, "whole");
-    await tab.click("#whole-broken .repair button");
-    await until(tab, "#names", "jobs.yml");
-    assert.notEqual(await value(tab, "whole"), before);
-    await tab.click("#notice button");
-    await tab.waitForSelector("#whole-broken .repair", { visible: true });
+    await tab.click("#cause > button");
+    await untilText(tab, "#changes", "1 line changed, 14 stay exactly as they are");
+    assert.deepEqual([await isHidden(tab, "#cause"), await changed(tab)], [true, ["11", ""]]);
+    await withControl(tab, "z");
+    await untilText(tab, "#cause", /Repair it$/);
     assert.equal(await value(tab, "whole"), before);
   });
 
-  page("parts from before a mistake stay, but cannot be changed", async (tab) => {
+  page("the same part is open again after a mistake in the file", async (tab) => {
+    await tab.select("#names select", "app.yml");
+    await untilPart(tab, "app.yml");
     await type(tab, "whole", "name: shop", "name: 'shop");
-    await until(tab, "#parts-message", "from before the mistake");
-    assert.equal(await tab.$eval("#part textarea", (field) => field.readOnly), true);
+    await untilText(tab, "#cause", /never closed/);
     await type(tab, "whole", "name: 'shop", "name: shop");
-    await untilExactly(tab, "#whole-counts", "2 traps 44 lines");
+    await untilPart(tab, "app.yml");
+    await untilText(tab, "#changes", start);
     assert.equal(await tab.$eval("#part textarea", (field) => field.readOnly), false);
-    assert.equal(await tab.$eval("#whole-broken", (box) => box.hidden), true);
   });
 
-  page("files can be dropped and opened", async (tab) => {
-    const before = await value(tab, "whole");
-    await drop(tab, [["my file.yml", "\ufeffa:\r\n  x: ü\r\nb: 2\r\n"], ["other.yml", "c: 1\n"]]);
-    await untilNames(tab, ["a.yml", "b.yml"]);
+  page("a file is split where most of it is, or where somebody wants it", async (tab) => {
+    const place = () => text(tab, "#place span");
+    for (const [name, content, expected] of [
+      ["docker-compose.yml", "volumes:\n  a:\nservices:\n  a: {image: a}\n  db:\n    image: b\n    tty: true\n", ["services", "db.yml", "4 5"]],
+      ["ci.yml", "on: push\njobs:\n  test:\n    runs-on: x\n    steps:\n      - run: a\n  lint:\n    runs-on: x\n", ["jobs", "test.yml", "3 7"]],
+      ["all.yml", "apiVersion: 1\nkind: A\nmetadata: {name: x}\n---\napiVersion: 1\nkind: B\nmetadata: {name: x}\n", ["parts", "a-x.yml", "1 5"]],
+      ["values.yml", "a: 1\nb:\n  c: 1\n  d: 1\ne: 1\n", ["parts", "b.yml", "1 2 5"]],
+    ]) {
+      await drop(tab, [[name, content]]);
+      await untilPart(tab, expected[1]);
+      const lines = await tab.$$eval("#whole .name", (all) => all.flatMap((one, line) => (one.firstChild ? [line + 1] : [])).join(" "));
+      assert.deepEqual([await place(), await text(tab, "#names b"), lines], expected);
+    }
+    await showFile(tab, "compose.yml");
+    await untilText(tab, "#changes", start);
+    await tab.select("#place select", "");
+    await until(tab, names, ["name.yml", "services.yml", "volumes.yml"]);
+    assert.deepEqual([await place(), await text(tab, "#command button")], ["parts", "ymlio combine parts --into compose.yml"]);
+    await tab.select("#place select", "services.web");
+    await until(tab, names, ["image.yml", "ports.yml", "volumes.yml", "depends_on.yml"]);
+  });
+
+  page("files can be dropped and opened, and each one stays in the list", async (tab) => {
+    await drop(tab, [["other.yml", "c: 1\n"], ["my file.yml", "\ufeffa:\r\n  x: ü\r\nb: 2\r\n"]]);
+    await until(tab, listed, ["a.yml", "b.yml"]);
+    const files = () => all(tab, "#file option");
+    assert.deepEqual(await files(), ["compose.yml", "kubernetes.yml", "broken.yml", "other.yml", "my file.yml", "New file"]);
     assert.equal(await value(tab, "whole"), "\ufeffa:\n  x: ü\nb: 2\n");
-    assert.match(await text(tab, "#notice"), /Only my file\.yml was taken.* Windows line endings/);
-    assert.equal(await text(tab, "#apart"), "ymlio split 'my file.yml' -o parts");
-    await tab.click("#notice button");
-    assert.equal(await value(tab, "whole"), before);
+    assert.match(await text(tab, "#notice"), /^The Windows line endings are left out here/);
+    assert.equal(await text(tab, "#command button"), "ymlio split 'my file.yml' -o parts");
+    await type(tab, "part", "ü", "ö");
+    await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
     await drop(tab, [["latin.yml", Buffer.from([0x61, 0x3a, 0x20, 0xfc, 0x0a])]]);
-    await until(tab, "#notice", "latin.yml is not UTF-8 text");
+    await untilText(tab, "#notice", /^latin\.yml is not UTF-8 text/);
     await drop(tab, [["big.yml", Buffer.alloc(1_100_000, "a")]]);
-    await until(tab, "#notice", "big.yml has 1.1 MB");
-    assert.equal(await value(tab, "whole"), before);
+    await untilText(tab, "#notice", /^big\.yml has 1\.1 MB/);
     const [chooser] = await Promise.all([tab.waitForFileChooser(), tab.click("#open")]);
     await chooser.accept([new URL("../examples/kubernetes.yml", import.meta.url).pathname]);
-    await until(tab, "#names", "deployment-shop.yml");
-    assert.equal(await tab.$eval("#place", (label) => label.hidden), true);
+    await until(tab, listed, ["configmap-shop.yml", "deployment-shop.yml", "service-shop.yml"]);
+    assert.equal(await isHidden(tab, "#notice"), true);
+    // the change in the earlier file is still there
+    await showFile(tab, "my file.yml");
+    await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
+    assert.equal(await value(tab, "whole"), "\ufeffa:\n  x: ö\nb: 2\n");
   });
 
-  page("an empty field, a single value and a text that is not YAML are explained", async (tab, browser) => {
-    await browser.defaultBrowserContext().overridePermissions(server.address, []);
-    await tab.click("#empty");
-    await until(tab, "#parts-message", "As soon as there is a file");
+  page("an empty file, a single value, a template and a text that is not YAML", async (tab) => {
+    await showFile(tab, "New file");
+    assert.match(await tab.$eval("#whole textarea", (field) => field === document.activeElement && field.placeholder), /It stays in your browser\.$/);
+    await until(tab, () => isHidden(tab, "#path"), true);
     await tab.keyboard.type("only words");
-    await until(tab, "#parts-message", "this is a single value");
+    await untilText(tab, "#cause", /this is a single value/);
+    await drop(tab, [["chart.yaml", "a: {{ .Values.a }}\n{{- if .Values.b }}\nb: 1\n{{- end }}\n"]]);
+    await untilText(tab, "#cause", /^This is a template and stays in one piece/);
+    assert.deepEqual([(await all(tab, "#whole .is-template")).length, await text(tab, "#traps"), await isHidden(tab, "#path")], [3, "template", true]);
     await drop(tab, [["a.yml", 'public void start() {\n  log("web: " + port);\n  run("a: b");\n}\n']]);
-    await until(tab, "#whole-broken", "this is not YAML, it looks like program code");
+    await untilText(tab, "#cause", /This is not YAML, it looks like program code/);
   });
 
-  page("the copy buttons fill the clipboard", async (tab, browser) => {
+  page("the file, the command and a link can be copied", async (tab, browser) => {
     await browser.defaultBrowserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
     const copied = () => tab.evaluate(() => navigator.clipboard.readText());
-    await tab.click("#copy-whole");
-    await until(tab, "#status", "Copied.");
+    await tab.click("#copy");
+    await untilText(tab, "#copy", "Copied");
     assert.equal(await copied(), await value(tab, "whole"));
-    for (const command of ["apart", "back"]) {
-      await tab.click(`[data-copy=${command}]`);
-      await tab.waitForFunction((words) => navigator.clipboard.readText().then((found) => found === words), {}, await text(tab, `#${command}`));
-    }
+    const command = await text(tab, "#command button");
+    await tab.click("#command button");
+    await until(tab, copied, command);
+    await untilText(tab, "#command button", command);
+    await tab.select("#place select", "");
+    await until(tab, names, ["name.yml", "services.yml", "volumes.yml"]);
+    await tab.click("#link");
+    await until(tab, copied, /#[\w-]+$/);
+    const [link, asked] = [await copied(), server.asked.length];
+
+    // somebody else opens it
+    const other = await open(browser, link);
+    assert.deepEqual([await value(other, "whole"), await text(other, "#changes"), await text(other, "#names b")], [await value(tab, "whole"), start, "services.yml"]);
+    assert.deepEqual([await changed(other), await names(other)], [["5", "2"], ["name.yml", "services.yml", "volumes.yml"]]);
+    assert.ok(server.asked.slice(asked).every(({ path }) => !path.includes(link.split("#")[1].slice(0, 20))));
+    await tab.bringToFront();
+    await drop(tab, [["long.yml", Array.from({ length: 9000 }, (_, i) => `k${(i * 7919 * 7919) % 99991}: ${(i * 104729) % 1299709}\n`).join("")]]);
+    await untilPart(tab, "k0.yml");
+    await tab.click("#link");
+    await untilText(tab, "#notice", "This file is too long for a link.");
   });
+
+  page("a damaged link opens the example", async (tab) => {
+    assert.equal(await text(tab, "#changes"), start);
+  }, { hash: "#damaged" });
 
   page("nothing from a file becomes a part of the page", async (tab) => {
     const evil = `"<img src=x onerror=alert(1)>": no\n"a\u202eb": |\n  <script>alert(2)</script>\n`;
     await drop(tab, [["<b>x</b>.yml", evil]]);
-    await until(tab, "#names", "img");
-    assert.equal(await tab.$$eval("img, main script, b", (found) => found.length), 0);
-    assert.ok(!(await text(tab, "#names")).includes("\u202e"));
+    await until(tab, async () => (await listed(tab)).join(), /img/);
+    assert.equal(await tab.$$eval("img, main script, b b, option *", (found) => found.length), 0);
+    assert.ok(!(await listed(tab)).join().includes("\u202e"));
   });
 
   page("a large file stays quick, and only the lines on the screen are drawn", async (tab) => {
     const lines = Array.from({ length: 5000 }, (_, number) => `key-${number}: {port: ${number}, name: "web ${number}"}`);
     await drop(tab, [["large.yml", lines.join("\n") + "\n"]]);
-    await until(tab, "#names", "and 4,700 more files");
+    await until(tab, async () => (await listed(tab)).length, 5000);
     assert.ok((await tab.$$eval("#whole .line", (found) => found.length)) < 300);
     await tab.$eval("#whole", (box) => box.scrollTo(0, box.scrollHeight));
-    await until(tab, "#whole .paint", "key-4999: ");
+    await untilText(tab, "#whole .paint", /key-4999: /);
     const letters = "# abc";
     const time = await workOf(tab, (letters) => {
       const field = document.querySelector("#whole textarea");
@@ -227,10 +363,22 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(time / letters.length < 250, `a letter takes ${time / letters.length} ms`);
   });
 
+  page("a change is in the file before another file is shown", async (tab) => {
+    const lines = Array.from({ length: 1500 }, (_, number) => `key-${number}: {port: ${number}}\n`);
+    await drop(tab, [["long.yml", lines.join("")]]);
+    await untilPart(tab, "key-0.yml");
+    await type(tab, "part", "port: 0", "port: 7");
+    await showFile(tab, "compose.yml");
+    await untilText(tab, "#changes", start);
+    await showFile(tab, "long.yml");
+    await untilText(tab, "#changes", /^1 line changed/);
+    assert.equal(await value(tab, "whole"), lines.join("").replace("port: 0", "port: 7"));
+  });
+
   page("the coloured letters are exactly where the cursor is", async (tab) => {
     const text = "a: 1\nwide: 漢字漢字 x # ü\n\ttab: no\nemoji: 🎉🎉 end\n" + `long: ${"word ".repeat(60)}end\n`;
     await drop(tab, [["a.yml", text]]);
-    await until(tab, "#whole .paint", "emoji");
+    await untilText(tab, "#whole .paint", /emoji/);
     const difference = await tab.evaluate(() => {
       const field = document.querySelector("#whole textarea");
       const lines = document.querySelector("#whole .paint .lines");
@@ -262,11 +410,15 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       await tab.waitForNetworkIdle();
       const requests = [];
       tab.on("request", (request) => requests.push(request.url()));
-      const changed = (await value(tab, "whole")).replace("1.27", "1.29");
-      await type(tab, "part", "1.27", "1.29");
-      await untilValue(tab, "whole", changed);
-      for (const name of ["broken", "kubernetes"]) await tab.click(`[data-example=${name}]`);
-      await until(tab, "#names", "service-shop.yml");
+      const next = (await value(tab, "whole")).replace("1.29", "1.30");
+      await type(tab, "part", "1.29", "1.30");
+      await untilValue(tab, "whole", next);
+      await showFile(tab, "broken.yml");
+      await untilText(tab, "#cause", /Repair it$/);
+      await showFile(tab, "kubernetes.yml");
+      await untilPart(tab, "configmap-shop.yml");
+      await tab.click("#link");
+      await tab.waitForFunction(() => location.hash);
       assert.deepEqual(requests, []);
       const reach = (address) => fetch(address).then(() => "reached", () => "refused");
       assert.equal(await tab.workers()[0].evaluate(reach, address), "refused");
@@ -295,47 +447,47 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       const stop = await tab.evaluate(() => {
         const now = document.activeElement;
         if (now === document.body) return "";
-        const box = now.closest(".editor") ?? now;
-        const { outlineStyle, outlineWidth } = getComputedStyle(box);
-        return `${now.getAttribute("aria-label") ?? now.textContent.trim().replace(/\s+/g, " ").slice(0, 60)} (${outlineStyle} ${outlineWidth})`;
+        const { outlineStyle, outlineWidth } = getComputedStyle(now.closest(".pick") ?? (now.localName === "textarea" ? now.closest("section") : now));
+        return `${now.ariaLabel ?? now.textContent.trim()} (${outlineStyle} ${outlineWidth})`;
       });
       if (!stop) break;
       stops.push(stop);
     }
-    assert.ok(stops.every((stop) => stop.endsWith("(solid 2px)")), stops.join("\n"));
-    const order = ["More about ymlio", "Compose", "Kubernetes", "A broken file", "Paste", "Open a file", "Copy the file", "compose.yml, the whole file", "line 16", "line 24"];
-    assert.deepEqual(stops.slice(0, order.length).map((stop) => stop.replace(/ \(solid 2px\)$/, "")), order);
-    assert.ok(stops.some((stop) => stop.startsWith("web.yml")) && !stops.some((stop) => stop.startsWith("db.yml (")), stops.join("\n"));
-    await tab.focus("#name-0");
-    await tab.keyboard.press("ArrowRight");
-    await until(tab, "#names [aria-selected=true]", "api.yml");
-    await tab.keyboard.press("End");
-    await until(tab, "#names [aria-selected=true]", "db.yml");
-    await tab.keyboard.press("ArrowRight");
-    await until(tab, "#names [aria-selected=true]", "web.yml");
-    assert.equal(await tab.evaluate(() => document.activeElement.id), "name-0");
+    assert.ok(stops.every((stop) => stop.endsWith(" (solid 2px)")), stops.join("\n"));
+    // the header of the website has more links
+    const own = stops.findIndex((stop) => stop.startsWith("File"));
+    assert.deepEqual(stops.slice(own).map((stop) => stop.replace(/ \(solid 2px\)$/, "")), [
+      "File", "Open a file", "Copy", start, "1 trap", "compose.yml, the whole file",
+      "Split at", "Part", "Copy link", "web.yml, a part of compose.yml", "ymlio combine services --into compose.yml --at services", "Install",
+    ]);
+    await tab.focus("#names select");
+    await tab.keyboard.press("ArrowDown");
+    await untilPart(tab, "app.yml");
+    // the arrow keys in the file open its parts, and Tab leaves the field
+    await mark(tab, "whole", "image: postgres");
+    await tab.keyboard.press("ArrowDown");
+    await untilPart(tab, "db.yml");
     await tab.keyboard.press("Tab");
-    await tab.keyboard.press("Tab");
-    assert.notEqual(await tab.evaluate(() => document.activeElement.ariaLabel), "web.yml");
+    assert.equal(await tab.evaluate(() => document.activeElement.ariaLabel), "Split at");
+    // somebody with a mouse sees no frame around the whole field
+    await clickLine(tab, 5);
+    assert.equal(await tab.$eval("#left", (section) => getComputedStyle(section).outlineStyle), "none");
   });
 
   page("a screen reader hears names, states and changes", async (tab) => {
-    const read = async () => {
-      const session = await tab.createCDPSession();
-      const { nodes } = await session.send("Accessibility.getFullAXTree");
-      return nodes.filter((node) => !node.ignored).map((node) => `${node.role?.value} "${node.name?.value ?? ""}"`);
-    };
-    const heard = await read();
+    const session = await tab.createCDPSession();
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    const heard = nodes.filter((node) => !node.ignored).map((node) => `${node.role?.value} "${node.name?.value ?? ""}"`);
     for (const expected of [
-      'heading "ymlio playground"', 'heading "compose.yml , the whole file"', 'textbox "compose.yml, the whole file"', 'tablist "Its parts"', 'tab "web.yml"',
-      'tabpanel "web.yml"', 'textbox "web.yml"', 'button "Copy the command that takes the file apart"', 'combobox "taken apart at"', 'group "Examples"',
+      'heading "ymlio playground"', 'region "The whole file"', 'region "A part of it"', 'textbox "compose.yml, the whole file"', 'textbox "web.yml, a part of compose.yml"',
+      'combobox "File"', 'combobox "Split at"', 'combobox "Part"', `button "${start}"`,
     ]) {
       assert.ok(heard.includes(expected), `${expected} is missing in\n${heard.filter((line) => !/Text|generic|none/.test(line)).join("\n")}`);
     }
     // the coloured copy of the text is not read a second time
-    assert.ok(!heard.some((line) => line === 'StaticText "x-logging"'));
-    await type(tab, "part", "1.27", "1.29");
-    await until(tab, "#status", "compose.yml: 1 line changed, 43 stay exactly as they are.");
+    assert.ok(!heard.some((line) => line === 'StaticText "services"'));
+    await type(tab, "part", "1.29", "1.30");
+    await untilText(tab, "#status", `compose.yml: ${start}.`);
     assert.equal(await tab.$eval("#status", (status) => status.getAttribute("role")), "status");
   });
 
@@ -352,21 +504,21 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
           const words = found.violations.map(({ id, nodes }) => `${state}: ${id}, ${nodes.length}: ${nodes[0].html.slice(0, 200)} ${nodes[0].failureSummary}`);
           assert.deepEqual(words, []);
           assert.ok(found.passes.length > 20);
+          assert.deepEqual(await lowContrast(tab), [], state);
         };
         await check("start");
-        const changed = (await value(tab, "whole")).replace("1.27", "1.29");
-        await type(tab, "part", "1.27", "1.29");
-        await untilValue(tab, "whole", changed);
-        await check("changed");
-        assert.deepEqual(await lowContrast(tab), []);
-        await tab.click("[data-example=broken]");
-        await tab.waitForSelector("#whole-broken .repair", { visible: true });
+        await tab.click("#traps");
+        await untilPart(tab, "migrate.yml");
+        await check("trap");
+        await type(tab, "part", "build: .", "build: '.");
+        await untilText(tab, "#cause", /Repair it$/);
+        await check("broken part");
+        await showFile(tab, "broken.yml");
+        await untilText(tab, "#cause", /^line 11 .*Repair it$/);
         await check("broken");
-        assert.deepEqual(await lowContrast(tab), []);
-        const wide = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-        assert.equal(wide, 0);
+        assert.deepEqual(await outside(tab), []);
         if (isPhone) {
-          const small = await tab.$$eval("button, select", (all) => all.filter((one) => one.offsetHeight > 0 && one.offsetHeight < 44).map((one) => one.textContent));
+          const small = await tab.$$eval("button, select, header a", (all) => all.filter((one) => one.checkVisibility() && one.offsetHeight < 44).map((one) => one.textContent));
           assert.deepEqual(small, []);
           assert.equal(await tab.$eval("#whole textarea", (field) => getComputedStyle(field).fontSize), "16px");
         }
@@ -374,13 +526,84 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     }
   }
 
-  page("the page fits on the smallest phone and with large letters", async (tab) => {
-    const tooWide = () => tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    assert.equal(await tooWide(), 0);
-    await tab.evaluate(() => (document.documentElement.style.fontSize = "200%"));
-    assert.equal(await tooWide(), 0);
-  }, { width: 320, height: 640, isPhone: true });
+  for (const [name, letters] of [["", 16], [", with large letters", 32]]) {
+    page(`the page fits on the smallest phone${name}`, async (tab) => {
+      assert.deepEqual(await outside(tab), []);
+      const long = "services:\n  elasticsearch:\n    image: a\n    tty: true\n  kibana:\n    image: b\n";
+      await drop(tab, [["docker-compose.production.yml", long]]);
+      await untilPart(tab, "elasticsearch.yml");
+      await type(tab, "part", "image: a", "image: b");
+      await untilText(tab, "#changes", /^1 line changed/);
+      assert.deepEqual(await outside(tab), []);
+      assert.ok((await tab.$$eval(".editor", (all) => all.map((one) => one.clientHeight / one.querySelector(".line").offsetHeight))).every((lines) => lines >= 3));
+    }, { width: 320, height: 640, isPhone: true, browser: [`--blink-settings=defaultFontSize=${letters}`] });
+  }
+
+  page("above the keyboard of a phone, the changed line can be seen in both texts", async (tab) => {
+    const isSeen = (selector) =>
+      tab.$eval(selector, (line) => {
+        const [one, box] = [line, line.closest(".editor")].map((found) => found.getBoundingClientRect());
+        return one.top >= box.top && one.bottom <= Math.min(box.bottom, innerHeight);
+      });
+    await tab.select("#names select", "db.yml");
+    await untilPart(tab, "db.yml");
+    await mark(tab, "part", "17");
+    await tab.setViewport({ width: 390, height: 420, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await tab.keyboard.type("18");
+    await until(tab, async () => (await changed(tab))[0], /26/);
+    await until(tab, async () => [await isSeen("#whole .line.changed:not(:nth-child(5))"), await isSeen("#part .line.changed")], [true, true]);
+    // a finger on another part opens it without the keyboard
+    await tab.evaluate(() => document.activeElement.blur());
+    await tab.$eval("#whole", (box) => box.scrollTo(0, 0));
+    const { x, y } = await tab.$eval("#whole textarea", (field) => field.getBoundingClientRect().toJSON());
+    await tab.touchscreen.tap(x + 100, y + 24 * 3.5);
+    await untilPart(tab, "web.yml");
+    assert.equal(await tab.evaluate(() => document.activeElement === document.body), true);
+  }, { width: 390, height: 844, isPhone: true });
+
+  page("the choice of the website between light and dark counts here too", async (tab) => {
+    const ground = () => tab.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert.equal(await ground(), "rgb(255, 255, 255)");
+    await tab.evaluate(() => localStorage.setItem("starlight-theme", "dark"));
+    await tab.reload();
+    assert.equal(await ground(), "rgb(29, 31, 33)");
+  });
+
+  test("the text can be read before the library is there, and without JavaScript", async () => {
+    const { browser, stop } = await launch();
+    try {
+      const tab = await browser.newPage();
+      await tab.setRequestInterception(true);
+      let held;
+      tab.on("request", (request) => (request.url().endsWith(".wasm") ? (held = request) : request.continue()));
+      await tab.goto(server.address, { waitUntil: "domcontentloaded" });
+      await untilValue(tab, "whole", /^name: shop/);
+      await until(tab, () => isHidden(tab, "#busy"), false);
+      await type(tab, "whole", "name: shop", "name: store");
+      await held.continue();
+      await untilText(tab, "#changes", "2 lines changed, 32 stay exactly as they are");
+      await until(tab, () => isHidden(tab, "#busy"), true);
+
+      const plain = await browser.newPage();
+      await plain.setJavaScriptEnabled(false);
+      await plain.goto(server.address);
+      assert.match(await plain.evaluate(() => document.body.innerText), /^ymlio\n[^]*ymlio playground\s+The playground needs JavaScript\. The docs show the same in a terminal\.\s*$/);
+      assert.equal(await isHidden(plain, "#open"), true);
+    } finally {
+      await stop();
+    }
+  });
 });
+
+/** What does not fit into the width of the screen, or lies on something else in its row. */
+const outside = (tab) =>
+  tab.evaluate((width) => {
+    const all = [...document.querySelectorAll("header a, .bar button, .bar .pick, #cause *")].filter((one) => one.checkVisibility());
+    const boxes = all.map((one) => one.getBoundingClientRect());
+    const covers = (one, two) => one.right > two.left + 1 && two.right > one.left + 1 && one.bottom > two.top + 1 && two.bottom > one.top + 1;
+    const isBad = (one, i) => boxes[i].right > width || (!one.closest("#cause") && boxes.some((box, j) => j !== i && !all[j].closest("#cause") && covers(box, boxes[i])));
+    return [...all.filter(isBad).map((one) => one.textContent), ...(document.documentElement.scrollWidth > width ? ["the page"] : [])];
+  }, tab.viewport().width);
 
 /** The coloured letters are behind the field, where axe does not look. WCAG asks for 4.5. */
 const lowContrast = (tab) =>
@@ -398,10 +621,10 @@ const lowContrast = (tab) =>
       return [255, 255, 255];
     };
     const low = new Set();
-    for (const found of document.querySelectorAll(".paint .line span, .paint .line, .number, .rows span, .rows mark")) {
+    for (const found of document.querySelectorAll(".line, .line *, .number, .name span, .note *, .bar *, #cause *, #command *")) {
       const [one, two] = [light(read(getComputedStyle(found).color).slice(0, 3)), light(behind(found))];
       const contrast = (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
-      if (contrast < 4.5) low.add(`${found.className || found.tagName} ${contrast.toFixed(2)}`);
+      if (contrast < 4.5) low.add(`${found.className || found.localName} ${contrast.toFixed(2)}`);
     }
     return [...low];
   });
