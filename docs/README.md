@@ -19,7 +19,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Include one YAML file in another](include.md): your program reads only one file, or has its own word for it
 - [Change a value and keep the comments](changing-values.md): one line should change and nothing else
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
-- [Update an image version from a script](image-versions.md): your build made a new image and the manifests have to follow
+- [Update an image tag from a script](image-versions.md): your build made a new image and the manifests have to follow
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
