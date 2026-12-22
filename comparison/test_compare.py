@@ -1,0 +1,286 @@
+"""Checks the counting with small files where the answer is known. Usage: python3 comparison/test_compare.py"""
+
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import compare
+
+
+def counted(before, after, own=(), **more):
+    return compare.count(before.encode(), after.encode(), own, **more)
+
+
+def judged(before, after):
+    return compare.compared(compare.expected(before.encode(), compare.nothing), after.encode())
+
+
+def case(text, seed="a", kind="compose"):
+    return compare.make_case(kind, "somebody/something", "file.yml", text.encode(), seed)
+
+
+class Lines(unittest.TestCase):
+    before = "a: 1\nb:\n  - x\n  - y\nc: 3\n"
+
+    def test_nothing_changed(self):
+        found = counted(self.before, self.before)
+        self.assertEqual((found["other lines"], found["same bytes"]), (0, True))
+
+    def test_the_wanted_line_does_not_count(self):
+        self.assertEqual(counted(self.before, self.before.replace("c: 3", "c: 4"), {4})["other lines"], 0)
+
+    def test_other_lines_count_once(self):
+        after = "a: 1\nb:\n- x\n- y\nc: 4\n"
+        self.assertEqual(counted(self.before, after, {4})["other lines"], 2)
+
+    def test_a_new_line_counts(self):
+        self.assertEqual(counted(self.before, "---\n" + self.before)["other lines"], 1)
+
+    def test_a_wanted_new_line_does_not_count(self):
+        self.assertEqual(counted(self.before, self.before + "d: 4\n", more=1)["other lines"], 0)
+
+    def test_moved_lines_count(self):
+        self.assertEqual(counted("a: 1\nb: 2\nc: 3\n", "c: 3\na: 1\nb: 2\n")["other lines"], 1)
+
+    def test_all_lines_gone(self):
+        self.assertEqual(counted(self.before, "")["other lines"], 5)
+
+    def test_the_end_of_a_line_does_not_count(self):
+        found = counted(self.before, self.before.replace("\n", "\r\n"))
+        self.assertEqual((found["other lines"], found["same bytes"]), (0, False))
+
+    def test_longest_common_part(self):
+        self.assertEqual(compare.common(list("abcbdab"), list("bdcaba")), 4)
+        self.assertEqual(compare.common([], ["a"]), 0)
+
+
+class Comments(unittest.TestCase):
+    before = "# top\na: 1 # one\n\nb: '# text' # two\nc: |  # three\n  # text\n\nd: x#y\n# end\n"
+
+    def test_only_real_comments_count(self):
+        self.assertEqual(
+            [text for text, *_ in compare.surroundings(self.before.encode())[0]], ["# top", "# one", "# two", "# three", "# end"]
+        )
+
+    def test_lost(self):
+        found = counted(self.before, self.before.replace(" # two", "").replace("# end\n", ""))
+        self.assertEqual((found["comments"], found["comments lost"], found["comments moved"]), (5, 2, 0))
+
+    def test_one_of_two_equal_comments_is_lost(self):
+        self.assertEqual(counted("a: 1 # x\nb: 2 # x\n", "a: 1 # x\nb: 2\n")["comments lost"], 1)
+
+    def test_moved(self):
+        found = counted("a: 1\n# about b\nb: 2\nc: 3\n", "a: 1\nb: 2\n# about b\nc: 3\n")
+        self.assertEqual((found["comments lost"], found["comments moved"]), (0, 1))
+
+    def test_other_spaces_are_no_move(self):
+        found = counted("a: 1   # x\nb:\n    - 2 # y\n", "a: 1 # x\nb:\n- 2 # y\n")
+        self.assertEqual((found["comments lost"], found["comments moved"]), (0, 0))
+
+    def test_null_and_nothing_are_the_same_neighbour(self):
+        found = counted("a: null\n# b\nb: ~ # c\nc: 1\n", "a:\n# b\nb: null # c\nc: 1\n")
+        self.assertEqual((found["comments lost"], found["comments moved"]), (0, 0))
+
+    def test_a_version_at_the_wrong_step(self):
+        """What yq (Python) 4.4.5 does with the workflows of several projects."""
+        before = "- uses: x # v1\n  with:\n    a: 1\n- uses: y # v2\n  with:\n    b: 1\n"
+        after = "- uses: x # v1\n  with: # v2\n    a: 1\n- uses: y\n  with:\n    b: 1\n"
+        found = counted(before, after)
+        self.assertEqual((found["comments lost"], found["comments moved"]), (0, 1))
+
+    def test_the_wanted_value_is_no_move(self):
+        found = counted("a: 1 # x\n", "a: 2 # x\n", {0}, renamed={"2": "1"})
+        self.assertEqual((found["comments lost"], found["comments moved"]), (0, 0))
+
+
+class BlankLines(unittest.TestCase):
+    def test_lost(self):
+        found = counted("a: 1\n\n\nb: 2\n  \nc: 3\n", "a: 1\n\nb: 2\nc: 3\n")
+        self.assertEqual((found["blank lines"], found["blank lines lost"]), (3, 2))
+
+    def test_inside_of_a_text_they_are_data(self):
+        text = "a: |\n  one\n\n  two\n\nb: 'x\n\n  y'\n"
+        self.assertEqual(compare.surroundings(text.encode())[1], 1)
+
+    def test_at_the_end_of_a_kept_text_they_are_data(self):
+        self.assertEqual(compare.surroundings(b"a: |+\n  one\n\nb: 1\n")[1], 0)
+
+    def test_first_and_last_line(self):
+        self.assertEqual(compare.surroundings(b"\na: 1\n\n")[1], 2)
+
+
+class Data(unittest.TestCase):
+    def test_another_layout_is_right(self):
+        self.assertEqual(judged("a:\n    - 'x' # c\nb: {c: 1}\n", "a:\n- x\nb:\n  c: 1\n"), "right")
+
+    def test_the_order_of_keys_is_no_data_but_the_order_of_a_list_is(self):
+        self.assertEqual(judged("a: 1\nb: 2\n", "b: 2\na: 1\n"), "right")
+        self.assertEqual(judged("- 1\n- 2\n", "- 2\n- 1\n"), "wrong")
+
+    def test_filled_in_aliases_are_right(self):
+        self.assertEqual(judged("a: &x {b: 1}\nc:\n  <<: *x\n  d: 2\ne: *x\n", "a: {b: 1}\nc: {b: 1, d: 2}\ne: {b: 1}\n"), "right")
+
+    def test_the_same_number_is_right(self):
+        self.assertEqual(judged("a: 4.10\nb: 0x10\n", "a: 4.1\nb: 16\n"), "right")
+        self.assertEqual(judged("a: '4.10'\n", "a: 4.10\n"), "wrong")
+
+    def test_no_without_quotes(self):
+        self.assertEqual(judged("a: 'no'\n", "a: no\n"), "right for YAML 1.2")
+        self.assertEqual(judged("a: no\n", "a: false\n"), "right for YAML 1.1")
+
+    def test_wrong(self):
+        self.assertEqual(judged("a: 1\nb: 2\n", "a: 1\n"), "wrong")
+        self.assertEqual(judged("a: 1\n---\nb: 2\n", "a: 1\n"), "wrong")
+        self.assertEqual(judged("a: !secret x\n", "a: x\n"), "wrong")
+        self.assertEqual(judged("a: '1'\n", "a: 1\n"), "wrong")
+
+    def test_unreadable(self):
+        self.assertEqual(judged("a: 1\n", "a: [1\n"), "unreadable")
+
+
+class Choice(unittest.TestCase):
+    text = "a: one\nb: 2\nc: [x, y, z]\nd: &d {e: five}\nf: *d\ng: |\n  text\nh: 1\nh: 2\ni: true\n"
+
+    def test_the_same_seed_gives_the_same_value(self):
+        self.assertEqual(case(self.text), case(self.text))
+        self.assertGreater(len({case(self.text, str(seed)).path for seed in range(50)}), 3)
+
+    def test_only_values_with_one_clear_place(self):
+        paths = {case(self.text, str(seed)).path for seed in range(200)}
+        self.assertEqual(paths, {("a",), ("b",), ("c", 0), ("c", 1), ("c", 2)})
+
+    def test_templates_are_left_out(self):
+        self.assertIsNone(case("a: {{ x }}\nb: 1\n"))
+
+
+class Tools(unittest.TestCase):
+    """Small scripts take the place of the programs. Every tool is judged in the same way, ymlio too."""
+
+    text = "# top\na: one\n\nb: [1, 2]\n"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(setattr, compare, "OUTPUT", compare.OUTPUT)
+        compare.OUTPUT = pathlib.Path(folder.name)
+        for name in ("programs", "work"):
+            (compare.OUTPUT / name).mkdir()
+        for name in [*compare.TOOLS, *compare.PYTHON_PROGRAMS]:
+            self.write_program(name, "exit 3")
+
+    def write_program(self, name, script):
+        program = compare.OUTPUT / "programs" / name
+        program.write_text(f"#!/bin/bash\n{script}\n")
+        program.chmod(0o755)
+
+    def judge(self, script):
+        self.write_program("ymlio", script)
+        found = compare.Case("file.yml", "compose", self.text.encode(), 1, 0, ("a",), "one", True, (1,), "one", (2, 0))
+        rows = list(compare.change_task(found))
+        return {row["task"]: row for row in rows if row["tool"] == "ymlio"}
+
+    def test_a_careful_ymlio(self):
+        found = self.judge('sed -i "s/^a: .*/a: $5/" f.yml')
+        self.assertEqual(
+            {task: (row["result"], row["other lines"]) for task, row in found.items()},
+            dict.fromkeys(["change", "same", "again"], ("right", 0)),
+        )
+        self.assertTrue(found["same"]["same bytes"])
+
+    def test_a_careless_ymlio(self):
+        found = self.judge('printf "a: %s\\nb:\\n  - 1\\n  - 2\\n" "$5" > f.yml')
+        self.assertEqual(found["change"]["result"], "right")
+        self.assertEqual((found["change"]["other lines"], found["change"]["comments lost"], found["change"]["blank lines lost"]), (3, 1, 1))
+        self.assertFalse(found["same"]["same bytes"])
+        self.assertEqual(found["again"]["other lines"], 0)
+
+    def test_an_ymlio_that_changes_something_else(self):
+        self.assertEqual(self.judge('sed -i "s/one/$5/; s/2/3/" f.yml')["change"]["result"], "wrong")
+
+    def test_what_can_go_wrong(self):
+        for script, result in (
+            ("echo no >&2; exit 2", "refused"),
+            ("echo x > f.yml; exit 1", "failed"),
+            ("echo x > f.yml; kill -SEGV $$", "failed"),
+            ("exit 0", "nothing done"),
+            ("rm f.yml", "wrong"),
+            ("echo 'a: [' > f.yml", "unreadable"),
+        ):
+            with self.subTest(script):
+                self.assertEqual(self.judge(script)["change"]["result"], result)
+
+    def test_the_time_limit(self):
+        with compare.fresh_folder() as folder:
+            outcome = compare.run(["sleep", "30"], folder, limit=0.2)
+        self.assertIsNone(outcome.code)
+        self.assertLess(outcome.seconds, 10)
+        self.assertEqual(compare.judge(b"", b"", outcome, {})["result"], "time limit")
+
+    def test_ymlio_joins_the_lines_of_a_text(self):
+        """What ymlio 1.0.0 did with: ymlio set f.yml a "one two"."""
+        found = counted("a: one\n  two # c\n", "a: one two # c\n")
+        self.assertEqual((found["other lines"], found["same bytes"], found["comments lost"]), (2, False, 0))
+
+
+class Tables(unittest.TestCase):
+    def row(self, tool, **more):
+        found = {
+            "file": "x",
+            "documents": 1,
+            "task": "change",
+            "tool": tool,
+            "result": "right",
+            "other lines": 0,
+            "comments": 1,
+            "comments lost": 0,
+            "comments moved": 0,
+        }
+        return {**found, "blank lines": 0, "blank lines lost": 0, **more}
+
+    def test_the_best_tool_comes_first(self):
+        rows = [self.row("ymlio", **{"other lines": 7, "comments lost": 1}), self.row("other"), self.row("ymlio", result="refused")]
+        first, second = compare.change_table(rows).splitlines()[2:]
+        self.assertEqual(first, "| other | 1 of 1 | 1 of 1 | 0 (0) | 0 of 1 | 0 of 0 | 0 of 0 |")
+        self.assertTrue(second.startswith("| ymlio | 1 of 2 | 0 of 2 | 0 (7) | 1 of 2 |"), second)
+
+    def test_middle_and_most(self):
+        self.assertEqual(compare.middle_and_most([{"other lines": value} for value in [0, 0, 0, 5, 1, 0, 9, 0, 100, 2]]), "0 (9)")
+
+    def test_right_for_one_kind_of_reader(self):
+        rows = [self.row("x"), self.row("x", result="right for YAML 1.2")]
+        self.assertEqual(compare.right_cell(rows), "1 of 2, 1 more for YAML 1.2 only")
+
+    def test_the_page_needs_its_marks(self):
+        results = {
+            "run": {"mode": "quick", "files": 1, "all files": 2, "date": "today", "machine": "a computer"},
+            "rows": [self.row("ymlio")],
+            "speed": [],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            page = pathlib.Path(folder, "page.md")
+            page.write_text("no marks\n")
+            self.assertRaises(SystemExit, compare.write_page, results, page)
+            page.write_text(
+                "first\n" + "".join(f"{compare.start_mark(name)}{compare.END_MARK}\n" for name in ("change", "more")) + "last\n"
+            )
+            compare.write_page(results, page)
+            once = page.read_text()
+            compare.write_page(results, page)
+            self.assertIn("| ymlio | 1 of 1 |", once)
+            self.assertTrue(once.startswith("first\n") and once.endswith("last\n"))
+            self.assertEqual(once, page.read_text())
+
+
+class Lists(unittest.TestCase):
+    def test_every_file_has_a_checksum(self):
+        for source in json.loads((compare.HERE / "files.json").read_text())["repositories"]:
+            self.assertRegex(source["commit"], "^[0-9a-f]{40}$")
+            for checksum in source["files"].values():
+                self.assertRegex(checksum, "^[0-9a-f]{40}$")
+
+
+if __name__ == "__main__":
+    unittest.main()

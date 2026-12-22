@@ -1,0 +1,1221 @@
+#!/usr/bin/env python3
+"""Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash and /usr/bin/time.
+
+compare.py                      a part of the files, about a minute after the first download
+compare.py --complete           all files, about half an hour
+compare.py --write-page FILE    puts the numbers of a results.json into docs/comparison.md
+compare.py --choose             picks the files of the repositories in files.json again by the rule
+"""
+
+import argparse
+import collections
+import concurrent.futures
+import dataclasses
+import datetime
+import hashlib
+import io
+import itertools
+import json
+import math
+import multiprocessing
+import os
+import pathlib
+import platform
+import re
+import resource
+import shlex
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+import zipfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+PAGE = HERE.parent / "docs/comparison.md"
+OUTPUT = HERE.parent / "target/comparison"
+TOOLS = json.loads((HERE / "tools.json").read_text())
+FILE = "f.yml"
+QUICK_FILES = 5  # of each kind
+
+
+# ---- downloads ----
+
+
+def git_checksum(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def ask(address):
+    headers = {"User-Agent": "comparison"}
+    if address.startswith("https://api.github.com/") and "GITHUB_TOKEN" in os.environ:
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(address, headers=headers), timeout=120) as answer:
+                return answer.read()
+        except OSError:
+            if attempt == 3:
+                raise
+            time.sleep(2**attempt)
+
+
+def download(address, checksum, algorithm):
+    """The bytes behind an address. They are kept, and only accepted with the right checksum."""
+    kept = OUTPUT / "downloads" / checksum
+    if not kept.exists():
+        data = ask(address)
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        part = kept.with_name(f"{checksum}.{os.getpid()}")
+        part.write_bytes(data)
+        part.replace(kept)
+    data = kept.read_bytes()
+    if algorithm(data) != checksum:
+        kept.unlink()
+        sys.exit(f"wrong checksum: {address}")
+    return data
+
+
+def unpack(name):
+    """The folder with a tool or a Python package from tools.json."""
+    tool = TOOLS[name]
+    folder = OUTPUT / "tools" / f"{name}-{tool['version']}"
+    if folder.exists():
+        return folder
+    data = download(tool["address"], tool["sha256"], sha256)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    part = pathlib.Path(tempfile.mkdtemp(dir=folder.parent))
+    file = tool["address"].rsplit("/", 1)[1]
+    if file.endswith(".whl"):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            archive.extractall(part)
+    elif ".tar." in file:
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            archive.extractall(part, filter="data")
+    else:
+        (part / file).write_bytes(data)
+    if "program" in tool:
+        (part / tool["program"]).chmod(0o755)
+    part.chmod(0o755)
+    part.rename(folder)
+    return folder
+
+
+sys.path.insert(0, str(unpack("PyYAML")))
+import yaml  # noqa: E402
+
+PYTHON_PROGRAMS = {
+    "python-yq": (["python-yq", "PyYAML", "tomlkit", "xmltodict", "argcomplete"], "from yq import cli; cli()"),
+    "ruamel_set.py": (["ruamel.yaml"], f"import runpy; runpy.run_path({str(HERE / 'ruamel_set.py')!r}, run_name='__main__')"),
+}
+
+
+def install():
+    """A folder with all programs under the names that the commands use."""
+    programs = OUTPUT / "programs"
+    shutil.rmtree(programs, ignore_errors=True)
+    programs.mkdir(parents=True)
+    for name, tool in TOOLS.items():
+        if "program" in tool:
+            (programs / name).symlink_to(unpack(name) / tool["program"])
+    for name, (packages, start) in PYTHON_PROGRAMS.items():
+        folders = [str(unpack(package)) for package in packages]
+        code = f"import sys; sys.path[:0] = {folders}; {start}"
+        (programs / name).write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -c {shlex.quote(code)} "$@"\n')
+        (programs / name).chmod(0o755)
+
+
+# ---- what a file means ----
+
+STANDARD = "tag:yaml.org,2002:"
+TEXT, NUMBER, MERGE = STANDARD + "str", STANDARD + "int", STANDARD + "merge"
+
+
+class Reader11(yaml.CSafeLoader):
+    """YAML 1.1 as in PyYAML: no is false."""
+
+
+class Reader12(yaml.CSafeLoader):
+    """The core schema of YAML 1.2: no is a text."""
+
+    yaml_implicit_resolvers = {}
+
+
+for kind, pattern, first_letters in (
+    ("null", r"~|null|Null|NULL|", ["~", "n", "N", ""]),
+    ("bool", r"true|True|TRUE|false|False|FALSE", list("tTfF")),
+    ("int", r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+", list("-+0123456789")),
+    ("float", r"[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?|[-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN)", list("-+.0123456789")),
+    ("merge", r"<<", ["<"]),
+):
+    Reader12.add_implicit_resolver(STANDARD + kind, re.compile(rf"(?:{pattern})\Z"), first_letters)
+
+READERS = {"1.1": Reader11, "1.2": Reader12}
+BUILDER = yaml.constructor.SafeConstructor()
+
+
+def compose(data, version):
+    return list(yaml.compose_all(data.decode("utf-8-sig"), Loader=READERS[version]))
+
+
+def scalar_meaning(node, version):
+    kind, text = node.tag.removeprefix(STANDARD), node.value
+    if version == "1.2" and kind == "int":
+        return kind, int(text, 0) if text[:2] in ("0o", "0x") else int(text)
+    if version == "1.2" and kind == "bool":
+        return kind, text.lower() == "true"
+    if kind in ("int", "float", "bool", "null", "timestamp"):
+        try:
+            return kind, repr(BUILDER.construct_object(node))
+        except (ValueError, KeyError, yaml.YAMLError):
+            pass
+    return node.tag, text
+
+
+def meaning(node, version, known):
+    """Equal for two nodes that mean the same: the order of keys does not count, << and aliases are filled in."""
+    if id(node) in known:
+        return known[id(node)]
+    if isinstance(node, yaml.ScalarNode):
+        result = scalar_meaning(node, version)
+    elif isinstance(node, yaml.SequenceNode):
+        result = (node.tag, tuple(meaning(value, version, known) for value in node.value))
+    else:
+        own, merged = {}, {}
+        for key, value in node.value:
+            if key.tag == MERGE:
+                for source in value.value if isinstance(value, yaml.SequenceNode) else [value]:
+                    for name, content in meaning(source, version, known)[1]:
+                        merged.setdefault(name, content)
+            else:
+                own[meaning(key, version, known)] = meaning(value, version, known)
+        result = (node.tag, frozenset({**merged, **own}.items()))
+    known[id(node)] = result
+    return result
+
+
+def meanings(documents, version):
+    known = {}
+    return [meaning(node, version, known) for node in documents]
+
+
+def find(documents, number, path):
+    node = documents[number]
+    for step in path:
+        node = node.value[step] if isinstance(step, int) else next(value for key, value in node.value if key.value == step)
+    return node
+
+
+def expected(data, change):
+    """What both kinds of readers should see after a change of the nodes."""
+    result = {}
+    for version in READERS:
+        documents = compose(data, version)
+        change(documents)
+        result[version] = meanings(documents, version)
+    return result
+
+
+def one_new_value(number, path, value, is_text):
+    def change(documents):
+        node = find(documents, number, path)
+        node.tag, node.value = TEXT if is_text else NUMBER, value
+
+    return change
+
+
+def nothing(_documents):
+    pass
+
+
+def compared(wanted, data):
+    """right, wrong, unreadable, or right for the readers of one version only."""
+    fits = []
+    try:
+        for version, content in wanted.items():
+            if meanings(compose(data, version), version) == content:
+                fits.append(version)
+    except (yaml.YAMLError, UnicodeDecodeError, RecursionError):
+        return "unreadable"
+    return "right" if len(fits) == 2 else f"right for YAML {fits[0]}" if fits else "wrong"
+
+
+# ---- counting ----
+
+COMMENT = re.compile(r"(?<![^ \t\n])#[^\n]*")
+
+
+def lines(data):
+    found = data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").split("\n")
+    return found[:-1] if found[-1] == "" else found
+
+
+def common(old, new):
+    """The length of the longest common subsequence. It is one fixed number, the output of a diff program is not."""
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    old, new = old[start : len(old) - end], new[start : len(new) - end]
+    places = collections.defaultdict(int)
+    for index, line in enumerate(old):
+        places[line] |= 1 << index
+    full = rest = (1 << len(old)) - 1
+    for line in new:
+        hit = rest & places.get(line, 0)
+        rest = ((rest + hit) | (rest - hit)) & full
+    return start + end + len(old) - rest.bit_count()
+
+
+def surroundings(data):
+    """Every comment with the values before and behind it, and the number of blank lines outside of values."""
+    text = data.decode("utf-8-sig").replace("\r\n", "\n")
+    comments, blank, position = [], 0, 0
+    # null, ~ and nothing are three ways to write the same, so they are no neighbours
+    names, waiting = [None], []
+
+    def look(start, end):
+        for match in COMMENT.finditer(text, start, end):
+            waiting.append(len(comments))
+            comments.append((match.group().rstrip(), names[-1]))
+
+    def pass_value(value):
+        for index in waiting:
+            comments[index] += (value,)
+        waiting.clear()
+        names.append(value)
+
+    for token in yaml.scan(text, Loader=yaml.CSafeLoader):
+        if not isinstance(token, yaml.ScalarToken):
+            continue
+        start, end = token.start_mark.index, token.end_mark.index
+        look(position, start)
+        blank += blank_lines(text, position, start)
+        if token.style in ("|", ">"):
+            header = text[start:end].partition("\n")[0]
+            look(start, start + len(header))
+            if "+" not in header.partition("#")[0]:
+                end = start + len(text[start:end].rstrip())
+        if token.style or token.value not in ("null", "Null", "NULL", "~"):
+            pass_value(token.value)
+        position = end
+    look(position, len(text))
+    pass_value(None)
+    return comments, blank + blank_lines(text, position, len(text))
+
+
+def blank_lines(text, start, end):
+    full = text[start:end] if start == 0 or text[start - 1] == "\n" else text[start:end].partition("\n")[2]
+    return sum(not line.strip() for line in full.split("\n")[:-1])
+
+
+def count(before, after, own=(), more=0, renamed=None):
+    """Lines, comments and blank lines that changed without need.
+
+    own: the lines on which the change was asked for. more: how many new lines were asked for. renamed: the new value and the old one.
+    """
+    old, new = lines(before), lines(after)
+    rest = [line for index, line in enumerate(old) if index not in own]
+    kept = common(rest, new)
+    removed, added = len(rest) - kept, max(0, len(new) - kept - (len(old) - len(rest)) - more)
+    old_comments, old_blank = surroundings(before)
+    new_comments, new_blank = surroundings(after)
+    texts = collections.Counter(text for text, *_ in old_comments)
+    lost = (texts - collections.Counter(text for text, *_ in new_comments)).total()
+    renamed = renamed or {}
+    placed = [
+        collections.Counter((text, *(renamed.get(value, value) for value in around)) for text, *around in found)
+        for found in (old_comments, new_comments)
+    ]
+    return {
+        "lines": len(old),
+        "other lines": max(removed, added),
+        "comments": len(old_comments),
+        "comments lost": lost,
+        "comments moved": (placed[0] - placed[1]).total() - lost,
+        "blank lines": old_blank,
+        "blank lines lost": max(0, old_blank - new_blank),
+        "same bytes": before == after,
+    }
+
+
+# ---- files and values ----
+
+
+@dataclasses.dataclass(frozen=True)
+class Case:
+    """A file and the value in it that is changed."""
+
+    name: str
+    kind: str
+    data: bytes
+    documents: int
+    number: int
+    path: tuple
+    old: str
+    is_text: bool
+    own: tuple
+    written: str
+    layout: tuple
+
+    @property
+    def new(self):
+        return self.old + "-new" if self.is_text else str(int(self.old) + 1)
+
+    @property
+    def lines(self):
+        return self.data.count(b"\n")
+
+
+def children(node):
+    if isinstance(node, yaml.MappingNode):
+        return [part for pair in node.value for part in pair]
+    return node.value if isinstance(node, yaml.SequenceNode) else []
+
+
+def visit(node, visits):
+    """Counts the ways to each node. More than one means an alias."""
+    visits[id(node)] += 1
+    if visits[id(node)] == 1:
+        for child in children(node):
+            visit(child, visits)
+
+
+def values(node, path, visits):
+    """All texts on one line with at most 100 characters and all whole numbers that have one clear place."""
+    if visits[id(node)] > 1:
+        return
+    if isinstance(node, yaml.MappingNode):
+        names = collections.Counter(key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode))
+        for key, value in node.value:
+            if key.tag == TEXT and key.value != "<<" and names[key.value] == 1:
+                yield from values(value, (*path, key.value), visits)
+    elif isinstance(node, yaml.SequenceNode):
+        for index, value in enumerate(node.value):
+            yield from values(value, (*path, index), visits)
+    elif path:
+        is_number = node.tag == NUMBER and not node.style and re.fullmatch(r"-?(0|[1-9][0-9]{0,14})", node.value)
+        is_text = node.tag == TEXT and node.style not in ("|", ">") and "\n" not in node.value and 0 < len(node.value) <= 100
+        if is_number or is_text:
+            yield path, node
+
+
+def is_template(node):
+    """{{ x }} without quotes is read as a map inside a key."""
+    if isinstance(node, yaml.MappingNode) and any(not isinstance(key, yaml.ScalarNode) for key, _ in node.value):
+        return True
+    return any(is_template(child) for child in children(node))
+
+
+def layout(documents):
+    """The most common indentation of maps and of lists below a key."""
+    found = {yaml.MappingNode: collections.Counter(), yaml.SequenceNode: collections.Counter()}
+    waiting = list(documents)
+    while waiting:
+        node = waiting.pop()
+        waiting += children(node)
+        if isinstance(node, yaml.MappingNode) and not node.flow_style:
+            for key, value in node.value:
+                if type(value) in found and not value.flow_style and value.start_mark.line > key.start_mark.line:
+                    found[type(value)][value.start_mark.column - key.start_mark.column] += 1
+    maps, lists = (counter.most_common(1) for counter in found.values())
+    return (maps[0][0] if maps else 2), (max(0, lists[0][0]) if lists else 0)
+
+
+def make_case(kind, repository, path, data, seed):
+    """The value with the smallest checksum is chosen, so everybody gets the same one."""
+    documents = compose(data, "1.1")
+    if any(is_template(document) for document in documents):
+        return None
+    visits = collections.Counter()
+    for document in documents:
+        visit(document, visits)
+    found = [(number, *value) for number, document in enumerate(documents) for value in values(document, (), visits)]
+    if kind == "large":
+        # these are only for the time, so every tool should be able to change the value
+        found = [value for value in found if value[2].start_mark.line == value[2].end_mark.line]
+    if not found:
+        return None
+    number, place, node = min(found, key=lambda value: sha256(f"{seed} {repository} {path} {value[0]} {json.dumps(value[1])}".encode()))
+    written = data.decode("utf-8-sig")[node.start_mark.index : node.end_mark.index]
+    return Case(
+        name=f"{repository}/{path}",
+        kind=kind,
+        data=data,
+        documents=len(documents),
+        number=number,
+        path=place,
+        old=node.value,
+        is_text=node.tag == TEXT,
+        own=tuple(range(node.start_mark.line, node.end_mark.line + 1)),
+        written=written[1:-1] if node.style else written,
+        layout=layout(documents),
+    )
+
+
+# ---- the commands ----
+
+YQ_LAYOUTS = (["-I2"], ["-I2", "-c"], ["-I4"], ["-I4", "-c"])
+CHOSEN = "NEW"  # yq reads the new text from this variable
+
+
+def dots(path):
+    return "." + "".join(f"[{json.dumps(step, ensure_ascii=False)}]" for step in path)
+
+
+def pointer(path):
+    return "".join("/" + str(step).replace("~", "~0").replace("/", "~1") for step in path)
+
+
+def in_yq(case):
+    return f"select(di == {case.number}) | {dots(case.path)}" if case.documents > 1 else dots(case.path)
+
+
+def for_sed(text):
+    return re.sub(r"([\\.*\[\]^$|&])", r"\\\1", text)
+
+
+def change_commands(case, value):
+    """The command of each tool. With several, the best result of each file counts. None: the tool cannot choose the document."""
+    place, alone = dots(case.path), case.documents == 1
+    literal = json.dumps(value, ensure_ascii=False) if case.is_text else value
+    in_ymlio = [] if alone else ["--document", str(case.number + 1)]
+    with_yq = f"({in_yq(case)}) = " + (f"strenv({CHOSEN})" if case.is_text else value)
+    new_written = case.written.replace(case.old, value, 1) if case.old in case.written else case.written + value.removeprefix(case.old)
+    line_change = shlex.quote(f"s|{for_sed(case.written)}|{for_sed(new_written)}|")
+    python_yq = ["python-yq", "-i", "-Y", "-w", "0", "--yml-out-ver", "1.2"]
+    in_jq = [f"{place} = {literal}"] if alone else ["-s", f"(.[{case.number}]{place[1:]} = {literal}) | .[]"]
+    ruamel = ["ruamel_set.py", FILE, str(case.number), json.dumps(case.path), json.dumps(value if case.is_text else int(value))]
+    return {
+        "ymlio": [["ymlio", "set", *in_ymlio, "--", FILE, pointer(case.path), value]],
+        "yq": [["yq", "-i", with_yq, FILE]],
+        "yq, best layout": [["yq", "-i", *flags, with_yq, FILE] for flags in YQ_LAYOUTS],
+        "yq for the line, then sed": [f'line=$(yq {shlex.quote(in_yq(case) + " | line")} {FILE}) && sed -i "$line"{line_change} {FILE}'],
+        "yqr": [["yqr", "-i", f"{place} = {literal}", FILE]] if alone else None,
+        "edikt": [["edikt", "-i", f"{'' if alone else f'^d{case.number}'}{place} = {literal}", FILE]],
+        "yq (Python)": [[*python_yq, *flags, *in_jq, FILE] for flags in ([], ["--indentless"])],
+        "ruamel.yaml": [ruamel],
+        "ruamel.yaml, best layout": [[*ruamel, *map(str, case.layout)]],
+        "dasel": [f"dasel -i yaml --root {shlex.quote('$root' + place[1:] + ' = ' + literal)} < {FILE} > new.yml && mv new.yml {FILE}"]
+        if alone
+        else None,
+    }
+
+
+def read_commands(case):
+    place, alone = dots(case.path), case.documents == 1
+    return {
+        "ymlio": ["ymlio", "get", *([] if alone else ["--document", str(case.number + 1)]), "--", FILE, pointer(case.path)],
+        "yq": ["yq", in_yq(case), FILE],
+        "yqr": ["yqr", "-r", place, FILE] if alone else None,
+        "edikt": ["edikt", "-r", ("" if alone else f"^d{case.number}") + place, FILE],
+        "yq (Python)": ["python-yq", "-r", *([place] if alone else ["-s", f".[{case.number}]{place[1:]}"]), FILE],
+        "dasel": f"dasel -i yaml -o yaml {shlex.quote('$root' + place[1:])} < {FILE}" if alone else None,
+    }
+
+
+def with_layouts(command):
+    return [command.replace("LAYOUT", " ".join(flags)) for flags in YQ_LAYOUTS]
+
+
+SERVICES_TO_PARTS = {
+    "ymlio": (2, [f"ymlio split {FILE} --at services -o parts && ymlio combine parts --into {FILE} --at services"]),
+    "yq": (
+        3,
+        with_layouts(
+            f"""mkdir parts && yq -s '"parts/" + (keys | .[0]) + ".yml"' 'explode(.) | .services | to_entries | .[] | {{.key: .value}}' {FILE} """
+            f"""&& yq ea '. as $part ireduce ({{}}; . * $part)' parts/*.yml > all.yml && yq -i LAYOUT '.services *= load("all.yml")' {FILE}"""
+        ),
+    ),
+}
+DOCUMENTS_TO_PARTS = {
+    "ymlio": (2, [f"ymlio split {FILE} -o parts && ymlio combine parts --into {FILE}"]),
+    "yq": (
+        2,
+        with_layouts(
+            f"""mkdir parts && yq LAYOUT -s '"parts/" + ($index + 1000 | tostring) + ".yml"' {FILE} && yq LAYOUT '.' parts/*.yml > new.yml && mv new.yml {FILE}"""
+        ),
+    ),
+    "csplit and cat": (2, [f"mkdir parts && csplit -s -z -n 4 -f parts/ {FILE} '/^---/' '{{*}}' && cat parts/* > {FILE}"]),
+}
+OBJECTS_TO_FILES = {
+    "ymlio": (1, [f"ymlio split {FILE} -o parts"]),
+    "yq": (1, with_layouts(f"""mkdir parts && cd parts && yq LAYOUT --no-doc -s '.kind + "-" + .metadata.name' ../{FILE}""")),
+    "kubectl-slice": (1, [f"kubectl-slice -f {FILE} -o parts"]),
+}
+WITHOUT_RESTART = {
+    "ymlio": None,
+    "yq": (1, f"yq '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"),
+    "yq (Python)": (1, f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"),
+    "edikt": (1, f"""edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""),
+}
+ALL_RESTART = {
+    "ymlio": (
+        7,
+        [
+            f"""ymlio paths {FILE} services | cut -f 1 | grep -oE '^services\\.("[^"]*"|[^.[]+)' | sort -u | sed 's/$/.restart/' """
+            f"""| xargs -d '\\n' printf '%s\\nunless-stopped\\n' | xargs -d '\\n' ymlio set {FILE}"""
+        ],
+    ),
+    "yq": (1, with_layouts(f"yq -i LAYOUT '.services[].restart = \"unless-stopped\"' {FILE}")),
+    "yq (Python)": (
+        1,
+        [
+            f'python-yq -i -Y -w 0 {flag}\'(.services[] | select(type == "object")).restart = "unless-stopped"\' {FILE}'
+            for flag in ("", "--indentless ")
+        ],
+    ),
+    "edikt": (1, [f"edikt -i '(.services | .[]).restart = \"unless-stopped\"' {FILE}"]),
+}
+
+
+# ---- running ----
+
+
+@dataclasses.dataclass
+class Outcome:
+    code: int | None  # None: stopped at the time limit
+    output: str
+    errors: str
+    seconds: float
+
+
+def words(command):
+    return ["bash", "-c", command] if isinstance(command, str) else command
+
+
+def shown(command):
+    text = command if isinstance(command, str) else shlex.join(command)
+    return f"{CHOSEN}=... {text}" if f"strenv({CHOSEN})" in text else text
+
+
+def run(command, folder, new="", limit=60):
+    environment = {"PATH": f"{OUTPUT / 'programs'}:/usr/bin:/bin", "HOME": str(folder), "LC_ALL": "C.UTF-8", CHOSEN: new}
+    start = time.perf_counter()
+    process = subprocess.Popen(
+        words(command),
+        cwd=folder,
+        env=environment,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        output, errors = process.communicate(timeout=limit)
+        code = process.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        (output, errors), code = process.communicate(), None
+    return Outcome(code, output.decode(errors="replace"), errors.decode(errors="replace"), time.perf_counter() - start)
+
+
+def fresh_folder():
+    return tempfile.TemporaryDirectory(dir=OUTPUT / "work", ignore_cleanup_errors=True)
+
+
+def judge(before, after, outcome, wanted, own=(), more=0, renamed=None):
+    """One word for what happened, and the counts if there is something to count."""
+    row = {"message": (outcome.errors or outcome.output).strip()[:300]} if outcome.code != 0 else {}
+    if outcome.code is None:
+        return {"result": "time limit", **row}
+    if outcome.code:
+        return {"result": "refused" if before == after else "failed", **row}
+    result = compared(wanted, after)
+    if before == after and result != "right":
+        return {"result": "nothing done"}
+    return {"result": result} if result == "unreadable" else {"result": result, **count(before, after, own, more, renamed)}
+
+
+def rank(row):
+    order = ("right", "right for YAML 1.2", "right for YAML 1.1")
+    return order.index(row["result"]) if row["result"] in order else 9, row.get("other lines", 0), row.get("comments lost", 0)
+
+
+def attempt(command, data, new, wanted, own=(), more=0, renamed=None):
+    with fresh_folder() as folder:
+        file = pathlib.Path(folder, FILE)
+        file.write_bytes(data)
+        outcome = run(command, folder, new)
+        after = file.read_bytes() if file.exists() else b""
+        return {"command": shown(command), **judge(data, after, outcome, wanted, own, more, renamed)}, after
+
+
+def best(attempts):
+    """The best of several attempts, and which one it was."""
+    index = min(range(len(attempts)), key=lambda index: rank(attempts[index][0]))
+    return index, *attempts[index]
+
+
+def change_task(case):
+    """Change a value, set it to what it already is, and change it in the file that the tool wrote itself."""
+    wanted = expected(case.data, one_new_value(case.number, case.path, case.new, case.is_text))
+    unchanged = expected(case.data, nothing)
+    same_commands = change_commands(case, case.old)
+    for tool, commands in change_commands(case, case.new).items():
+        if commands is None:
+            yield {"task": "change", "tool": tool, "result": "cannot"}
+            continue
+        index, row, _ = best(
+            [attempt(command, case.data, case.new, wanted, case.own, renamed={case.new: case.old}) for command in commands]
+        )
+        yield {"task": "change", "tool": tool, **row}
+        row, written = attempt(same_commands[tool][index], case.data, case.old, unchanged)
+        if row["result"] == "nothing done":
+            row = {**row, "result": "right"}
+        yield {"task": "same", "tool": tool, **row}
+        if not row["result"].startswith("right"):
+            continue
+        node = find(compose(written, "1.1"), case.number, case.path)
+        own = tuple(range(node.start_mark.line, node.end_mark.line + 1))
+        again = expected(written, one_new_value(case.number, case.path, case.new, case.is_text))
+        row, _ = attempt(commands[index], written, case.new, again, own, renamed={case.new: case.old})
+        yield {"task": "again", "tool": tool, **row}
+
+
+def read_task(case):
+    for tool, command in read_commands(case).items():
+        if command is None:
+            yield {"task": "read", "tool": tool, "result": "cannot"}
+            continue
+        with fresh_folder() as folder:
+            pathlib.Path(folder, FILE).write_bytes(case.data)
+            outcome = run(command, folder)
+        text = outcome.output.removesuffix("\n")
+        result = (
+            "refused"
+            if outcome.code != 0
+            else "right"
+            if text == case.old
+            else "right in quotes"
+            if text[1:-1] == case.old
+            else "other text"
+        )
+        yield {"task": "read", "tool": tool, "command": shown(command), "result": result, "output": outcome.output[:200]}
+
+
+def back_task(case, task, recipes):
+    """Take the file apart and put it back without a change."""
+    wanted = expected(case.data, nothing)
+    for tool, (programs, commands) in recipes.items():
+        _, row, _ = best([attempt(command, case.data, "", wanted) for command in commands])
+        yield {"task": task, "tool": tool, "programs": programs, **row}
+
+
+def objects_task(case):
+    """One file for each Kubernetes object. The names of the files are up to the tool."""
+    wanted = {version: collections.Counter(content) for version, content in expected(case.data, nothing).items()}
+    old = collections.Counter(line for line in lines(case.data) if line.strip() and line[:3] not in ("---", "..."))
+    for tool, (programs, commands) in OBJECTS_TO_FILES.items():
+        rows = []
+        for command in commands:
+            with fresh_folder() as folder:
+                pathlib.Path(folder, FILE).write_bytes(case.data)
+                outcome = run(command, folder)
+                parts = [part.read_bytes() for part in sorted(pathlib.Path(folder, "parts").rglob("*")) if part.is_file()]
+            row = {"task": "objects", "tool": tool, "programs": programs, "command": shown(command), "files": len(parts)}
+            if outcome.code != 0:
+                rows.append({**row, "result": "refused", "message": outcome.errors[:300]})
+                continue
+            found = {
+                version: collections.Counter(content for part in parts for content in meanings(compose(part, version), version))
+                for version in READERS
+            }
+            lost = old - collections.Counter(line for part in parts for line in lines(part))
+            rows.append({**row, "result": "right" if found == wanted else "wrong", "other lines": lost.total()})
+        yield min(rows, key=rank)
+
+
+def services(documents):
+    return next(value for key, value in documents[0].value if key.value == "services").value
+
+
+def list_tasks(case):
+    """A question over all services, and the same value at every service."""
+    documents = compose(case.data, "1.1")
+    known = [
+        (name.value, {key.value: value for key, value in node.value}, node)
+        for name, node in services(documents)
+        if isinstance(node, yaml.MappingNode)
+    ]
+    without = [name for name, keys, _ in known if "restart" not in keys]
+    for tool, recipe in WITHOUT_RESTART.items():
+        if recipe is None:
+            yield {"task": "question", "tool": tool, "result": "cannot"}
+            continue
+        with fresh_folder() as folder:
+            pathlib.Path(folder, FILE).write_bytes(case.data)
+            outcome = run(recipe[1], folder)
+        yield {
+            "task": "question",
+            "tool": tool,
+            "programs": 1,
+            "command": recipe[1],
+            "result": "right" if outcome.output.split() == without else "wrong",
+        }
+
+    def change(documents):
+        for _, node in services(documents):
+            if isinstance(node, yaml.MappingNode):
+                node.value = [pair for pair in node.value if pair[0].value != "restart"]
+                node.value.append((yaml.ScalarNode(TEXT, "restart"), yaml.ScalarNode(TEXT, "unless-stopped")))
+
+    wanted = expected(case.data, change)
+    own, more = set(), 0
+    for _, keys, node in known:
+        if "restart" in keys:
+            own.add(keys["restart"].start_mark.line)
+        elif node.flow_style:
+            own.add(node.start_mark.line)
+        else:
+            more += 1
+    for tool, (programs, commands) in ALL_RESTART.items():
+        _, row, _ = best([attempt(command, case.data, "", wanted, own, more) for command in commands])
+        yield {"task": "every service", "tool": tool, "programs": programs, **row}
+
+
+def examine(case):
+    """All tasks for one file."""
+    rows = [*change_task(case), *read_task(case)]
+    if case.kind == "compose":
+        rows += [*back_task(case, "services", SERVICES_TO_PARTS), *list_tasks(case)]
+    if case.documents > 1:
+        rows += back_task(case, "documents", DOCUMENTS_TO_PARTS)
+        rows += objects_task(case) if case.kind == "kubernetes" else []
+    return [{"file": case.name, "kind": case.kind, "documents": case.documents, **row} for row in rows]
+
+
+# ---- time and memory ----
+
+LONG = 20  # seconds, after which a call is not repeated
+LARGE = 1_000_000  # bytes
+
+
+def measure(case, repeats, limit):
+    """Wall time, computing time and memory of each tool, one after another and in another order each time."""
+    is_large = len(case.data) > LARGE
+    commands = {
+        ("change", tool): variants[0]
+        for tool, variants in change_commands(case, case.new).items()
+        if variants and tool not in ("yq, best layout", "ruamel.yaml")
+    }
+    commands |= {("read", tool): command for tool, command in read_commands(case).items() if command}
+    found = {key: {"seconds": [], "computing": [], "megabytes": []} for key in commands}
+    written, keys = {}, list(commands)
+    with fresh_folder() as folder:
+        file, note = pathlib.Path(folder, FILE), pathlib.Path(folder, "memory")
+        for turn in range(repeats + (not is_large)):
+            # starting time costs a millisecond, so small files get a turn of their own for the memory
+            with_memory, with_time = is_large or turn == repeats, turn < repeats
+            for task, tool in keys[turn % len(keys) :] + keys[: turn % len(keys)]:
+                row = found[task, tool]
+                if (
+                    "result" in row
+                    or max(row["seconds"], default=0) > LONG
+                    or task == "read"
+                    and max(found["change", tool]["seconds"], default=0) > LONG
+                ):
+                    continue
+                command = commands[task, tool]
+                if with_memory:
+                    command = ["/usr/bin/time", "-q", "-f", "%M", "-o", str(note), *words(command)]
+                file.write_bytes(case.data)
+                before = resource.getrusage(resource.RUSAGE_CHILDREN)
+                outcome = run(command, folder, case.new, limit)
+                after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                if outcome.code != 0:
+                    row["result"] = f"over {limit} s" if outcome.code is None else "refused"
+                    row["message"] = (outcome.errors or outcome.output).strip()[:300]
+                    continue
+                if with_memory:
+                    row["megabytes"].append(int(note.read_text().split()[-1]) / 1024)
+                if with_time:
+                    row["seconds"].append(outcome.seconds)
+                    row["computing"].append(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime)
+                if task == "change":
+                    written[tool] = file.read_bytes()
+    rows = [
+        {"file": case.name, "lines": case.lines, "bytes": len(case.data), "task": task, "tool": tool, **row}
+        for (task, tool), row in found.items()
+    ]
+    return rows, written
+
+
+def check(case, data):
+    """Fast is only worth something if the result is right."""
+    return compared(expected(case.data, one_new_value(case.number, case.path, case.new, case.is_text)), data)
+
+
+# ---- the choice of the files ----
+
+WANTED, MOST, FEWEST, SHORTEST = 40, 20, 10, 20
+LEFT_OUT = {"testdata", "vendor", "node_modules", "third_party"}
+
+
+def entries(node):
+    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)} if isinstance(node, yaml.MappingNode) else {}
+
+
+def is_kind(kind, path, documents):
+    first, (*folders, name) = entries(documents[0]), path.split("/")
+    if kind == "compose":
+        return any({"image", "build"} & entries(service).keys() for service in entries(first.get("services")).values())
+    if kind == "kubernetes":
+        return all({"apiVersion", "kind"} <= entries(document).keys() for document in documents)
+    if kind == "actions":
+        return path.startswith(".github/workflows/") and "jobs" in first
+    if kind == "openapi":
+        return bool({"openapi", "swagger"} & first.keys()) and "paths" in first
+    if kind == "helm":
+        return name in ("values.yaml", "values.yml")
+    if kind == "ansible":
+        plays = documents[0].value if isinstance(documents[0], yaml.SequenceNode) else []
+        in_folder = {"tasks", "handlers", "defaults", "vars", "group_vars", "host_vars", "playbooks"} & set(folders)
+        return bool(in_folder) or any("hosts" in entries(play) for play in plays)
+    return kind == "home-assistant" and not path.startswith(".github/")
+
+
+def raw_address(repository, commit, path):
+    return f"https://raw.githubusercontent.com/{repository}/{commit}/{urllib.parse.quote(path)}"
+
+
+def choose_files(source, seed, room):
+    """The rule: in the order of their checksums, files of the kind that can be read and have at least 20 lines."""
+    repository, commit = source["repository"], source["commit"]
+    tree = json.loads(ask(f"https://api.github.com/repos/{repository}/git/trees/{commit}?recursive=1"))
+    if tree["truncated"]:
+        sys.exit(f"{repository}: GitHub cuts the list of files")
+    pattern = {"helm": r"(.*/)?values\.ya?ml", "actions": r"\.github/workflows/.*\.ya?ml"}.get(source["kind"], r".*\.ya?ml")
+    files = {}
+    for entry in tree["tree"]:
+        is_file = entry["type"] == "blob" and entry["mode"] != "120000"
+        if is_file and re.fullmatch(pattern, entry["path"]) and not LEFT_OUT & set(entry["path"].split("/")[:-1]):
+            files.setdefault(entry["sha"], entry["path"])
+    taken = {}
+    for checksum, path in sorted(files.items(), key=lambda file: sha256(f"{seed} {repository} {file[1]}".encode())):
+        if len(taken) == room:
+            break
+        data = download(raw_address(repository, commit, path), checksum, git_checksum)
+        try:
+            documents = compose(data, "1.1")
+        except (yaml.YAMLError, UnicodeDecodeError):
+            continue
+        if data.count(b"\n") >= SHORTEST and documents and is_kind(source["kind"], path, documents):
+            taken[path] = checksum
+    return taken
+
+
+def choose(seed):
+    """Goes through the repositories of files.json and writes the files that the rule gives."""
+    listed = json.loads((HERE / "files.json").read_text())
+    seed = seed or listed["seed"]
+    chosen = collections.Counter()
+    for source in listed["repositories"]:
+        if source["kind"] == "large":
+            continue
+        kind, missing = source["kind"], WANTED - chosen[source["kind"]]
+        taken = choose_files(source, seed, max(FEWEST, min(MOST, missing)))
+        source["files"] = dict(itertools.islice(taken.items(), missing))
+        chosen[kind] += len(source["files"])
+        print(f"{kind}: {len(source['files'])} files of {source['repository']}", flush=True)
+    (HERE / "files.json").write_text(json.dumps({**listed, "seed": seed}, indent=2, ensure_ascii=False) + "\n")
+
+
+# ---- the tables ----
+
+
+def table(head, rows):
+    return "\n".join("| " + " | ".join(map(str, row)) + " |" for row in [head, ["---"] * len(head), *rows]) + "\n"
+
+
+def share(rows, fits):
+    return f"{sum(bool(fits(row)) for row in rows)} of {len(rows)}"
+
+
+def is_right(row):
+    return row["result"].startswith("right")
+
+
+def is_exact(row):
+    return is_right(row) and row["other lines"] == 0
+
+
+def by_tool(rows, **wanted):
+    found = {}
+    for row in rows:
+        if all(row[key] == value for key, value in wanted.items()):
+            found.setdefault(row["tool"], []).append(row)
+    return found
+
+
+def right_cell(rows):
+    only = collections.Counter(row["result"] for row in rows if is_right(row) and row["result"] != "right")
+    notes = [f"{number} more {result.removeprefix('right ')}{' only' if 'for' in result else ''}" for result, number in only.items()]
+    return ", ".join([share(rows, lambda row: row["result"] == "right"), *notes])
+
+
+def middle_and_most(rows):
+    """The middle value, and the one that 90 of 100 files do not exceed."""
+    found = sorted(row["other lines"] for row in rows if "other lines" in row)
+    return f"{found[(len(found) - 1) // 2]} ({found[math.ceil(len(found) * 0.9) - 1]})" if found else "-"
+
+
+def change_table(rows):
+    single = [row for row in rows if row["documents"] == 1]
+    again = by_tool(single, task="again")
+    result = []
+    for tool, found in by_tool(single, task="change").items():
+        found = [row for row in found if row["result"] != "cannot"]
+        with_comments = [row for row in found if row.get("comments")]
+        with_blank = [row for row in found if row.get("blank lines")]
+        result.append(
+            (
+                -sum(map(is_exact, found)),
+                tool.lower(),
+                [
+                    tool,
+                    right_cell(found),
+                    share(found, is_exact),
+                    middle_and_most(found),
+                    share(with_comments, lambda row: row["comments lost"] or row["comments moved"]),
+                    share(with_blank, lambda row: row["blank lines lost"]),
+                    share(again.get(tool, []), is_exact),
+                ],
+            )
+        )
+    head = [
+        "Tool",
+        "Data right",
+        "Only this line changed",
+        "Other lines changed: middle file (at most, in 9 of 10 files)",
+        "Files with comments lost or moved",
+        "Files with blank lines lost",
+        "Next change: only this line",
+    ]
+    return table(head, [cells for *_, cells in sorted(result)])
+
+
+def more_table(rows):
+    several = by_tool([row for row in rows if row["documents"] > 1], task="change")
+    same, read = by_tool(rows, task="same"), by_tool(rows, task="read")
+    result = []
+    for tool in dict.fromkeys(row["tool"] for row in rows if row["task"] == "change"):
+        cells = [
+            "cannot choose one" if several.get(tool, [{"result": ""}])[0]["result"] == "cannot" else share(several.get(tool, []), is_exact),
+            share(same.get(tool, []), lambda row: row.get("same bytes", row["result"] == "right")),
+            right_cell([row for row in read[tool] if row["result"] != "cannot"]) if tool in read else "-",
+        ]
+        result.append([tool, *cells])
+    return table(
+        ["Tool", "In one of several documents: only this line changed", "Set to the same value: same bytes", "Read a value"], result
+    )
+
+
+TASKS = {
+    "services": "Compose file into one file for each service, and back",
+    "documents": "File with several documents into one file for each, and back",
+    "objects": "One file for each Kubernetes object",
+    "question": "Which services have no `restart`?",
+    "every service": "Set `restart` at every service",
+}
+
+
+def task_table(rows):
+    result = []
+    for task, name in TASKS.items():
+        for tool, found in by_tool(rows, task=task).items():
+            if found[0]["result"] == "cannot":
+                result.append([name, tool, "no command for it", "-", "-"])
+            else:
+                exact = share(found, is_exact) if task != "question" else "-"
+                result.append([name, tool, share(found, is_right), exact, found[0]["programs"]])
+            name = ""
+    return table(["Task", "Tool", "Right", "No other line changed", "Programs to start"], result)
+
+
+def number(value):
+    return f"{value:.0f}" if value >= 9.95 else f"{value:.1f}" if value >= 1 else f"{value:.2f}"
+
+
+def amount(seconds):
+    return f"{number(seconds * 1000)} ms" if seconds < 1 else f"{number(seconds)} s"
+
+
+def time_cell(seconds):
+    spread = f"({amount(min(seconds))} to {amount(max(seconds))})" if len(seconds) > 1 else "(one run)"
+    return f"{amount(statistics.median(seconds))} {spread}"
+
+
+def speed_tables(rows, task):
+    files = dict.fromkeys((row["file"], row["lines"]) for row in rows)
+    head = [f"{size:,} lines" for _, size in files]
+    tools = dict.fromkeys(row["tool"] for row in rows if row["task"] == task)
+    times, used = [], []
+    for tool in tools:
+        found = {row["file"]: row for row in rows if row["task"] == task and row["tool"] == tool}
+        times.append([tool])
+        used.append([tool])
+        for file, _ in files:
+            row = found.get(file, {})
+            if not row.get("seconds"):
+                times[-1].append(row.get("result", "-"))
+                used[-1].append("-")
+                continue
+            wrong = "" if row.get("check", "right") == "right" else f", {row['check']}"
+            times[-1].append(time_cell(row["seconds"]) + wrong)
+            used[-1].append(f"{amount(statistics.median(row['computing']))}, {number(statistics.median(row['megabytes']))} MB")
+    return table(["Time to change one value", *head], times), table(["Computing time and memory", *head], used)
+
+
+def examples(rows):
+    """Each command once, so that everybody can check whether a tool was used well."""
+    found = {}
+    for row in rows:
+        if "command" in row and row["documents"] == (1 if row["task"] not in ("documents", "objects") else row["documents"]):
+            found.setdefault((row["task"], row["tool"]), row["command"])
+    parts = [f"# {TASKS.get(task, task)}: {tool}\n{command}" for (task, tool), command in found.items() if task not in ("same", "again")]
+    return "<details><summary>One example of every command</summary>\n\n```text\n" + "\n\n".join(parts) + "\n```\n\n</details>\n"
+
+
+def blocks(results):
+    about, rows, speed = results["run"], results["rows"], results["speed"]
+    single = len({row["file"] for row in rows if row["documents"] == 1})
+    kind = "The complete run" if about["mode"] == "complete" else f"A quick run with {about['files']} of the {about['all files']} files"
+    line = f"{kind}, {about['date']}, {about['machine']}. This table: {single} files with one document.\n"
+    task = "\n".join(speed_tables(speed, "change")) if speed else ""
+    return {"change": change_table(rows) + "\n" + line, "more": "\n".join([more_table(rows), task_table(rows), task, examples(rows)])}
+
+
+END_MARK = "<!-- end of numbers -->"
+
+
+def start_mark(name):
+    return f"<!-- numbers: {name}, written by comparison/compare.py -->\n"
+
+
+def write_page(results, page=PAGE):
+    """Puts the numbers between the marks. Everything else on the page stays."""
+    text = page.read_text(encoding="utf-8")
+    for name, block in blocks(results).items():
+        before, start, rest = text.partition(start_mark(name))
+        _, end, behind = rest.partition(END_MARK)
+        if not end:
+            sys.exit(f"{page}: the marks for the numbers of {name} are missing")
+        text = f"{before}{start}{block}{end}{behind}"
+    page.write_text(text, encoding="utf-8")
+
+
+# ---- the run ----
+
+
+def machine():
+    where = "a GitHub machine" if "GITHUB_ACTIONS" in os.environ else "a computer"
+    busy = " that was also busy with other work" if os.getloadavg()[0] > 2 else ""
+    return f"{where} with {os.cpu_count()} processors{busy}"
+
+
+def processor():
+    names = re.findall(r"model name\s*:\s*(.*)", pathlib.Path("/proc/cpuinfo").read_text())
+    return names[0] if names else platform.machine()
+
+
+def load(source, path, checksum, seed):
+    data = download(raw_address(source["repository"], source["commit"], path), checksum, git_checksum)
+    return make_case(source["kind"], source["repository"], path, data, seed)
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument("--complete", action="store_true")
+    options.add_argument("--write-page", metavar="FILE", type=pathlib.Path)
+    options.add_argument("--choose", action="store_true")
+    options.add_argument("--seed", help="with --choose: another text gives other files")
+    options.add_argument("--processes", type=int, default=min(4, os.cpu_count() or 1))
+    options = options.parse_args()
+    if options.write_page:
+        return write_page(json.loads(options.write_page.read_text()))
+    if options.choose:
+        return choose(options.seed)
+
+    started, about = (
+        time.monotonic(),
+        {"date": datetime.date.today().isoformat(), "machine": machine(), "processor": processor(), "load before": os.getloadavg()},
+    )
+    install()
+    shutil.rmtree(OUTPUT / "work", ignore_errors=True)
+    (OUTPUT / "work").mkdir()
+    listed = json.loads((HERE / "files.json").read_text())
+    seed = listed["seed"]
+    wanted = [
+        (source, path, checksum, seed)
+        for source in listed["repositories"]
+        for path, checksum in source["files"].items()
+        if options.complete or source["kind"] != "large"
+    ]
+    with concurrent.futures.ThreadPoolExecutor(8) as threads:
+        list(
+            threads.map(
+                lambda item: download(raw_address(item[0]["repository"], item[0]["commit"], item[1]), item[2], git_checksum), wanted
+            )
+        )
+    print(f"{len(wanted)} files are here after {time.monotonic() - started:.0f} s", flush=True)
+
+    with concurrent.futures.ProcessPoolExecutor(options.processes, multiprocessing.get_context("fork")) as pool:
+        cases = [case for case in pool.map(load, *zip(*wanted)) if case]
+        large = [case for case in cases if case.kind == "large"]
+        cases = [case for case in cases if case.kind != "large"]
+        in_order = sorted((case for case in cases if case.documents == 1), key=lambda case: (case.lines, case.name))
+        chosen = cases
+        if not options.complete:
+            ordered = sorted(cases, key=lambda case: sha256(f"{seed} {case.name}".encode()))
+            chosen = [
+                case
+                for kind in dict.fromkeys(case.kind for case in cases)
+                for case in [case for case in ordered if case.kind == kind][:QUICK_FILES]
+            ]
+        rows = [row for found in pool.map(examine, chosen) for row in found]
+        print(f"{len(chosen)} files are compared after {time.monotonic() - started:.0f} s", flush=True)
+
+        speed, results_of = [], {}
+        small, middle, very_large = (50, 10, 3) if options.complete else (10, 5, 0)
+        timed = [(in_order[len(in_order) // 2], small), (in_order[-1], middle), *((case, very_large) for case in large)]
+        for case, repeats in timed:
+            found, results_of[case.name] = measure(case, repeats, 120)
+            speed += found
+        # only now, so that nothing else runs while the time is taken; many tools write the same bytes
+        checks = {(case.name, data): pool.submit(check, case, data) for case, _ in timed for data in set(results_of[case.name].values())}
+        for row in speed:
+            data = results_of[row["file"]].get(row["tool"])
+            if row["task"] == "change" and data is not None:
+                row["check"] = checks[row["file"], data].result()
+
+    versions = {name: tool["version"] for name, tool in TOOLS.items()}
+    about |= {
+        "mode": "complete" if options.complete else "quick",
+        "seed": seed,
+        "files": len(chosen),
+        "all files": len(cases),
+        "versions": versions,
+    }
+    about |= {"python": platform.python_version(), "seconds": round(time.monotonic() - started)}
+    results = {"run": about, "rows": rows, "speed": speed}
+    (OUTPUT / "results.json").write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
+    (OUTPUT / "table.md").write_text("\n".join(blocks(results).values()))
+    shutil.rmtree(OUTPUT / "work")
+    print((OUTPUT / "table.md").read_text())
+    print(f"{about['seconds']} s, everything is in {OUTPUT}")
+
+
+if __name__ == "__main__":
+    main()

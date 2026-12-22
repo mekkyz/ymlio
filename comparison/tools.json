@@ -1,0 +1,74 @@
+{
+  "ymlio": {
+    "version": "1.0.0",
+    "address": "https://github.com/mekkyz/ymlio/releases/download/v1.0.0/ymlio-1.0.0-linux-x86_64.tar.gz",
+    "sha256": "baef0ad740415334ce9ab9a1ff1bc0919ffbee6f548dfa653d050203aff82098",
+    "program": "ymlio-1.0.0-linux-x86_64/ymlio"
+  },
+  "yq": {
+    "version": "4.55.1",
+    "address": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64",
+    "sha256": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+    "program": "yq_linux_amd64"
+  },
+  "yqr": {
+    "version": "0.15.2",
+    "address": "https://github.com/zoosky/yqr/releases/download/v0.15.2/yqr-x86_64-unknown-linux-musl.tar.xz",
+    "sha256": "0ea4f6d0c90f04db7af020d64c657d581b25013745001c17b888bd8aef553b8e",
+    "program": "yqr-x86_64-unknown-linux-musl/yqr"
+  },
+  "edikt": {
+    "version": "0.10.0",
+    "address": "https://github.com/jhheider/edikt/releases/download/v0.10.0/edikt-linux-x86_64.tar.gz",
+    "sha256": "703fe11f2afc267340d091a9b085759fcbd94147f5f0a2416c164f662eff2d6b",
+    "program": "edikt"
+  },
+  "dasel": {
+    "version": "3.12.1",
+    "address": "https://github.com/TomWright/dasel/releases/download/v3.12.1/dasel_linux_amd64",
+    "sha256": "faa0c23edcd91c400a9ce401a0b2ab0840a969b0c287fef6a79db498e0724001",
+    "program": "dasel_linux_amd64"
+  },
+  "kubectl-slice": {
+    "version": "1.4.2",
+    "address": "https://github.com/patrickdappollonio/kubectl-slice/releases/download/v1.4.2/kubectl-slice_linux_x86_64.tar.gz",
+    "sha256": "f5d99615ea4eafe4ff9e9258957753d3081e3f123d7c8818506b30c267060c22",
+    "program": "kubectl-slice"
+  },
+  "jq": {
+    "version": "1.8.2",
+    "address": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64",
+    "sha256": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+    "program": "jq-linux-amd64"
+  },
+  "python-yq": {
+    "version": "4.4.5",
+    "address": "https://files.pythonhosted.org/packages/fd/38/cca2b04f284c788ded19a9401e3049fd1f82d0467c1d6bd361915a77c063/yq-4.4.5-py3-none-any.whl",
+    "sha256": "4e8b4e54979b26554c72a7e669009017a7fdd3fb00bbae0b26f82a86636c289f"
+  },
+  "tomlkit": {
+    "version": "0.15.3",
+    "address": "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl",
+    "sha256": "a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1"
+  },
+  "xmltodict": {
+    "version": "1.1.1",
+    "address": "https://files.pythonhosted.org/packages/47/9d/7ebe9cb05267a65a8217f724aea0e50071a084402e6e0f76f51434d94c2e/xmltodict-1.1.1-py3-none-any.whl",
+    "sha256": "6bf5d7f787c3faa3d6925421162bc403bc8bc8294a915cbf710b23f3b7beed96"
+  },
+  "argcomplete": {
+    "version": "3.9.3",
+    "address": "https://files.pythonhosted.org/packages/9a/7a/e32fbe6c4ef02934fa1188035039d5bc9d5b8928c8e8d4f74ab78bd31e9c/argcomplete-3.9.3-py3-none-any.whl",
+    "sha256": "ef2964bcf8ec0b46015be696bf5fa2ad78e2f3b176163da58a0439f01a11cc3b"
+  },
+  "ruamel.yaml": {
+    "version": "0.19.1",
+    "address": "https://files.pythonhosted.org/packages/b8/0c/51f6841f1d84f404f92463fc2b1ba0da357ca1e3db6b7fbda26956c3b82a/ruamel_yaml-0.19.1-py3-none-any.whl",
+    "sha256": "27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93"
+  },
+  "PyYAML": {
+    "version": "6.0.5",
+    "address": "https://files.pythonhosted.org/packages/04/ab/fceba584a2f90d2a598200c932c94f1c2ce6f01290a0b0a4971097e46004/pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+    "sha256": "16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426"
+  }
+}
