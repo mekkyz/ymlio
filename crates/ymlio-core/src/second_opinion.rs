@@ -65,7 +65,10 @@ mod granit {
         // libyaml and the official test suite disagree on blanks at the very end of block text
         let is_disputed = tree.text().ends_with([' ', '\t']);
         compare_with(tree, true).or_else(|problem| {
-            if is_disputed {
+            if tree.is_template() {
+                // it takes an action for normal text
+                Ok(SecondOpinion::Refused("it does not know template actions".into()))
+            } else if is_disputed {
                 compare_with(tree, false)
             } else {
                 Err(problem)
