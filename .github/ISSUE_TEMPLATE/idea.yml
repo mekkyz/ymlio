@@ -1,6 +1,7 @@
 name: An idea
 description: Something that ymlio cannot do yet
 labels: [enhancement]
+type: feature
 body:
   - type: textarea
     id: task
