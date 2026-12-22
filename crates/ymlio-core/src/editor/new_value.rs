@@ -8,6 +8,7 @@ use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::reader::{Form, Meaning, Reading};
+use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::value::expand_tag;
 use crate::write::{
@@ -34,7 +35,7 @@ pub(super) fn new_value(
         }
         return text_value(places, old, text, read_as);
     }
-    let value = adapted_breaks(text, places.newline);
+    let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
         None => return Err(empty_value()),

@@ -38,6 +38,13 @@ fn values_are_changed_and_nothing_else() {
         ("empty value", "a: # c\nb: 1\n", "a", "5", "a: 5 # c\nb: 1\n"),
         ("lines at the end", "a: 1", "a", "|\n  x\n", "a: |\n  x\n"),
         (
+            "a file with a byte order mark",
+            "a: &x 1\n",
+            "a",
+            "\u{FEFF}b: 2\n",
+            "a: &x\n  b: 2\n",
+        ),
+        (
             "lines that end without a break",
             "a: 1\nb: 2\n",
             "a",
