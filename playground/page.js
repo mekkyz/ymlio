@@ -57,6 +57,7 @@ const unsent = () => [...(file.unsent ?? []), ...view.parts.filter(({ text, sent
 
 const state = (cursor) => ({
   text: whole.text,
+  isWindows: file.isWindows,
   before: file.before,
   at: file.at ?? (view.at || undefined),
   part: file.part,
@@ -287,7 +288,7 @@ part.onplace = (line, words) => {
 whole.onchange = (text, replacedBy) => {
   afterChange(whole);
   if (replacedBy) {
-    Object.assign(file, { before: replacedBy.startsWith("insertFrom") ? text : "", at: undefined, part: undefined, unsent: undefined });
+    Object.assign(file, { before: replacedBy.startsWith("insertFrom") ? text : "", at: undefined, part: undefined, isWindows: false, unsent: undefined });
     forget();
   }
   notify(text.length > largest ? tooLarge("This text", text.length) : "");
@@ -454,10 +455,14 @@ const show = (wanted) => {
   whole.box.scrollTo(0, 0);
 };
 
-const add = (made) => {
-  files.push({ steps: [], undone: [], ...made, before: made.before ?? made.text });
+/** The page works with simple line breaks, and `outside` gives a file its own ones back. */
+const add = ({ text: given, ...more }) => {
+  const text = given.replace(/\r\n?/g, "\n");
+  const isWindows = text !== given && text.replaceAll("\n", "\r\n") === given;
+  files.push({ steps: [], undone: [], ...more, before: more.before ?? text, text, isWindows, isMixed: text !== given && !isWindows });
   return files.at(-1);
 };
+const outside = () => (file.isWindows ? whole.text.replaceAll("\n", "\r\n") : whole.text);
 
 on("file", "change", ({ target: { value } }) => {
   show(files[value] ?? add({ name: "new.yml", text: "" }));
@@ -474,8 +479,8 @@ const takeFile = async (given) => {
   } catch {
     return notify(`${given.name} is not UTF-8 text, so it cannot be read. Save it as UTF-8.`);
   }
-  show(add({ name: given.name, text: text.replace(/\r\n?/g, "\n") }));
-  if (text.includes("\r")) notify("The Windows line endings are left out here, the program keeps them.");
+  show(add({ name: given.name, text }));
+  if (file.isMixed) notify("This file has two kinds of line endings. Here they are all the same, the program keeps them.");
 };
 
 on("open", "click", () => byId("chooser").click());
@@ -525,12 +530,12 @@ const copy = async ({ target: button }, make) => {
     notify(await text.then(() => "The browser does not allow copying. Select the text and copy it yourself.", ({ message }) => message));
   }
 };
-on("copy", "click", (event) => copy(event, () => whole.text));
+on("copy", "click", (event) => copy(event, outside));
 on("command", "click", (event) => event.target.localName === "button" && copy(event, (command) => command));
 on("link", "click", (event) =>
   copy(event, async () => {
     const { name, before, part } = file;
-    const packed = await pack({ name, text: whole.text, before, at: view.at, part });
+    const packed = await pack({ name, text: outside(), before, at: view.at, part });
     if (!packed) throw new Error("This file is too long for a link.");
     history.replaceState(null, "", `#${packed}`);
     return location.href;
