@@ -3,7 +3,7 @@
 What the exit codes mean, how to get JSON, `git diff` by meaning, and JSON Patch. For build servers and hooks see
 [GitHub Actions and pre-commit](github-actions.md).
 
-## Exit codes and output
+## Exit codes
 
 | Code | Meaning |
 |---|---|
@@ -34,6 +34,10 @@ services.db.image
 $ ymlio lint compose.yml > /dev/null 2>&1 || echo "exit code $?"
 exit code 1
 ```
+
+## Environment variables
+
+What changes the output.
 
 ## JSON
 
