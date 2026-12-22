@@ -4,7 +4,7 @@ ymlio is a command line tool that takes big YAML files apart and puts them toget
 changed them and finds values that programs read differently than people.
 
 New here? [Install ymlio](installation.md) and type `ymlio FILE` to [look around in a file](view.md), or
-[try it in your browser](https://mekkyz.github.io/ymlio/playground/).
+[try it in your browser](https://ymlio.com/playground/).
 
 ## Guides
 

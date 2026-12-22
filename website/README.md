@@ -1,6 +1,6 @@
 # The website
 
-<https://mekkyz.github.io/ymlio/> has a start page, the pages of [docs](../docs/README.md) and the [playground](../playground/README.md). It is
+<https://ymlio.com/> has a start page, the pages of [docs](../docs/README.md) and the [playground](../playground/README.md). It is
 made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build), loads nothing from other servers and has no cookies.
 
 - The files in `docs` stay as they are. While building, title and description are read from the heading and the first paragraph, and a link
@@ -33,9 +33,10 @@ npm test --prefix website
 ```
 
 Every push to `main` runs these tests and puts the site online ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has
-to be the source under "Pages" in the settings of the repository.
+to be the source under "Pages" in the settings of the repository, and `ymlio.com` the domain. The old address, `mekkyz.github.io/ymlio`,
+leads there.
 
 ## Another address
 
-`homepage` in `package.json` is the address of the site, and all pages follow it. Change it in the other files with a link to the site too:
-`grep -rl mekkyz.github.io/ymlio --include='*.md' .` lists them. A build with `ADDRESS=https://ymlio.dev/` in front tries another address.
+`homepage` in `package.json` is the address of the site, and all pages follow it. `git grep -l https://ymlio.com` lists the other files with
+a link to the site. A build with `ADDRESS=https://example.org/ymlio/` in front tries another address, also one below a folder.

@@ -97,12 +97,12 @@ jobs:
         env:
           PLAYGROUND: ${{ github.workspace }}/website/dist/playground
           YMLIO: ${{ github.workspace }}/target/debug/ymlio
-      - name: The website also works at the root of a domain
+      - name: The website also works below a folder of a domain
         run: |
           npm run build --prefix website -- --outDir "$SITE"
           node --test --test-skip-pattern=axe website/tests/*.test.js
         env:
-          ADDRESS: https://example.com/
+          ADDRESS: https://example.org/ymlio/
           SITE: ${{ runner.temp }}/website
 
   packages:

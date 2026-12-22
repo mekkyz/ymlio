@@ -1,7 +1,7 @@
 # The playground
 
-<https://mekkyz.github.io/ymlio/playground/> shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this
-change comes back into the file. It also marks traps and shows a possible repair for a broken file.
+<https://ymlio.com/playground/> shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this change
+comes back into the file. It also marks traps and shows a possible repair for a broken file.
 
 The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address.
 

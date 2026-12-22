@@ -28,8 +28,8 @@ const types = {
   ".wasm": "application/wasm",
 };
 
-/** Serves the files with gzip and below a place, like GitHub. */
-export const serve = async (files = folder, place = "/ymlio/playground/") => {
+/** Serves the files below a place, with gzip like GitHub. */
+export const serve = async (files = folder, place = "/playground/") => {
   const asked = [];
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
