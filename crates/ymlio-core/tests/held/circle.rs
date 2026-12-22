@@ -181,18 +181,14 @@ fn change_a_part(
             if read_all(&old).is_none() {
                 continue;
             }
-            let found = match new.as_slice() {
-                // only comments are left of the only document
-                [] if old.len() == 1 => Some("null".into()),
-                _ => read_all(&new).and_then(|all| data_at(&all, part.document, &place)),
-            };
+            let found = read_all(&new).and_then(|all| data_at(&all, part.document, &place));
             if back.parts.is_empty() {
                 let found = found.as_deref().map(without_idle_tags);
                 assert_eq!(found, Some(without_idle_tags(&wanted)), "nothing changed, {what}");
             } else {
                 assert_eq!(found, Some(wanted), "{what}");
             }
-            if !is_old_somewhere && !new.is_empty() {
+            if !is_old_somewhere {
                 rest_stays(&old, &new, part.document, &place, &what);
             }
         }
