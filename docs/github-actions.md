@@ -94,7 +94,8 @@ repos:
         pass_filenames: false
 ```
 
-Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
+Flags such as `--ignore boolean-word` go before the `--`. pre-commit only looks at what you added, so `ymlio check` also stops a commit in
+which you forgot `compose.yml`.
 
 ---
 
