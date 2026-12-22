@@ -159,6 +159,10 @@ pub(crate) fn first_proven(
     first_possible(|way| expected.prove(places, &edits(way)?))
 }
 
+fn is_only_blanks(line: &str) -> bool {
+    line.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
 /// Adds the line break that block text needs at the end of a file.
 pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
     let tree = parse_plain(value);
@@ -169,7 +173,7 @@ pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>
     if let Some(last) = edits.last_mut()
         && last.span.end as usize == places.text.len()
         && ends_with_text
-        && (value.ends_with(['\n', '\r']) || value_places.ends_with_open_line())
+        && is_only_blanks(value.rsplit(['\n', '\r']).next().unwrap_or_default())
     {
         last.text.push_str(places.newline);
     }
