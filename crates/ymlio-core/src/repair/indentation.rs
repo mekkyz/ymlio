@@ -376,7 +376,8 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
         });
     }
     // a tab can mean any column, most likely that of the line above
-    for (place, column) in columns_near(page, number).into_iter().enumerate() {
+    let own = Some(line.column).filter(|column| *column > 0 && is_usual_column(page, number, *column));
+    for (place, column) in own.into_iter().chain(columns_near(page, number)).enumerate() {
         let hint = format!("write {} and no tab", plural(column, "space"));
         let cost = 57 + 4 * u32::try_from(place).unwrap_or(0);
         let attempt = Attempt::new(line.at(), "tab", cost, message, hint);
