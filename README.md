@@ -189,6 +189,7 @@ compares by meaning, and `paths` lists every value for grep. [All commands](docs
 - Before it writes, it reads the new text with two independent parsers and checks that nothing else changed. If something did,
   it writes nothing.
 - A command writes all of its files or none. Files with other content are only overwritten with `--force`.
+  `combine` renews its own result without it, unless an entry or a comment between the entries would be lost.
 - ymlio never connects to the internet.
 
 ## Other tools
