@@ -196,6 +196,48 @@ fn set_refuses_what_is_probably_a_mistake() {
 }
 
 #[test]
+fn a_new_key_called_star_is_never_advised() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("cors.yml", "cors:\n  '*':\n    allow: no\n")]);
+    let before = place.all();
+    for arguments in [
+        vec!["compose.yml", "services.*.restart", "always"],
+        vec!["compose.yml", "/services/*/restart", "always"],
+        vec!["compose.yml", "services.*.deploy.replicas", "2"],
+        vec![
+            "compose.yml",
+            "services.*.restart",
+            "always",
+            "--where",
+            "services.db.image=postgres",
+        ],
+        vec![
+            ".",
+            "services.*.restart",
+            "always",
+            "--where",
+            "services.db.image=postgres",
+        ],
+    ] {
+        let ran = place.run(&[vec!["set"], arguments].concat());
+        ran.expect(2, "", &["error: "]);
+        assert!(!ran.messages.contains("--create"), "{}", ran.messages);
+    }
+    assert_eq!(place.all(), before);
+    // a key that is really called * is one of many
+    place
+        .run(&["set", "cors.yml", "cors.*.allow", "yes", "/cors/*/deny", "no"])
+        .expect(0, "", &["/cors/*/deny is a new key"]);
+    assert_eq!(place.read("cors.yml"), "cors:\n  '*':\n    allow: yes\n    deny: no\n");
+    place
+        .run(&["set", "cors.yml", "cors.*.max.age", "5"])
+        .expect(2, "", &["--create adds all of it"]);
+    place
+        .run(&["set", "compose.yml", "services.*.restart", "always", "--create"])
+        .expect(0, "", &["changed compose.yml"]);
+    assert!(place.read("compose.yml").ends_with("  \"*\":\n    restart: always\n"));
+}
+
+#[test]
 fn a_trial_shows_the_lines_and_writes_nothing() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let before = place.all();
