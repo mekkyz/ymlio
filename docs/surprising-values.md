@@ -1,9 +1,10 @@
 # Why YAML reads no as false and 3.10 as 3.1
 
-Without quotes, a YAML value gets its type from how it looks: `3.10` becomes a number and `no` becomes false. Quotes make it a text.
+Without quotes, a YAML value gets its type from how it looks: `3.10` becomes a number and `no` becomes false. Quotes make it a string.
 
-As a number, 3.10 is the same as 3.1. `no` is false for some programs and a text for others, because they follow different versions of YAML.
-That is how the country code of Norway turns into false, which people call the Norway problem.
+As a number, 3.10 is the same as 3.1. `no` is false for some programs and a string for others, because they follow different versions of
+YAML. That is how the country code of Norway turns into false, which people call the Norway problem. ymlio says "text" for a string, as in
+the flag `--text`.
 
 <!-- file: settings.yml -->
 ```yaml
@@ -37,16 +38,20 @@ python-version: 3.10
 | `yes`, `on` | true | a text |
 | `3.10` | the number 3.1 | the number 3.1 |
 | `01234` | the number 668 | the number 1234 |
-| `22:22` | the number 1342 | a text |
+| `22:22` | the number 1342, in Ruby 80520 | a text |
 | `1e3` | a text | the number 1000 |
 | `1_000` | the number 1000 | a text |
 | `0o17` | a text | the number 15 |
 | `2026-12-22` | a date | a text |
 | `y` | true for some programs, a text for others | a text |
 
-PyYAML, Ansible and Ruby read YAML 1.1. The package `yaml` of npm reads YAML 1.2, which is from 2009. Some programs are in between:
-[go-yaml](https://github.com/yaml/go-yaml/tree/v3#compatibility), which many programs in Go use, reads `no` as false only where the program
-expects a switch. A line `%YAML 1.2` at the top of the file does not help: PyYAML ignores it, and Docker Compose refuses the file.
+PyYAML, Ansible and Ruby read YAML 1.1. The package `yaml` of npm reads YAML 1.2, which is from 2009. Other programs mix the two:
+
+- kubectl and Helm read `no`, `off` and `n` as false everywhere, and `yes`, `on` and `y` as true. For a label with `country: no`, kubectl
+  stops with `cannot unmarshal bool into Go struct field`.
+- Docker Compose keeps `no` as a text in `environment` and `labels`, but `3.10` becomes 3.1 there.
+
+A line `%YAML 1.2` at the top of the file does not help: PyYAML ignores it, and Docker Compose refuses the file.
 
 ## Find and repair it
 
@@ -80,7 +85,8 @@ If a value was a text before, `ymlio set` [keeps it a text](changing-values.md#a
 There are more traps than the ones on this page, for example large numbers and a `#` in a colour. [The rules of lint](lint.md) has all of
 them, and says what is not reported. If a value such as `become: yes` is what you want, [allow it with a comment](lint.md#exceptions).
 
-[yamllint](https://yamllint.readthedocs.io) finds `no` and `01234` too, and it also checks the style of your files.
+[yamllint](https://yamllint.readthedocs.io) finds `no` too, and `01234` if you turn on its rule `octal-values`. It also checks the style of
+your files.
 
 ---
 
