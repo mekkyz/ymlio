@@ -6,7 +6,7 @@ Print the version of this program.
 ymlio version
 ```
 
-Prints the version. The system it was built for is printed as a message. `-V` and `--version` do the same.
+The system it was built for is printed as a message. `-V` and `--version` do the same.
 
 ## Examples
 
