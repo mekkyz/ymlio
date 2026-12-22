@@ -46,6 +46,8 @@ struct Area {
     end: usize,
     is_full_line: bool,
     column: usize,
+    /// See [`Places::tabs_before`].
+    tabs: Vec<Span>,
 }
 
 impl<'t> Places<'t> {
@@ -84,6 +86,7 @@ impl<'t> Places<'t> {
                     end: value_end,
                     is_full_line: false,
                     column,
+                    tabs: self.tabs_before(entry.value),
                 },
             );
             self.add_comments(&mut pieces, value_end, to, self.least_comment_column(value_end, to));
@@ -164,6 +167,7 @@ impl<'t> Places<'t> {
                     end: last,
                     is_full_line,
                     column: 0,
+                    tabs: Vec::new(),
                 },
             );
         }
@@ -196,6 +200,7 @@ impl<'t> Places<'t> {
                     end,
                     is_full_line: is_full_line && !has_tab,
                     column: 0,
+                    tabs: Vec::new(),
                 },
             );
             return (pieces, end);
@@ -210,6 +215,7 @@ impl<'t> Places<'t> {
                     end,
                     is_full_line: false,
                     column,
+                    tabs: self.tabs_before(value),
                 },
             );
             return (pieces, end);
@@ -253,7 +259,27 @@ impl<'t> Places<'t> {
             end,
             is_full_line,
             column: self.content_column(value, start, is_full_line, end),
+            tabs: self.tabs_before(value),
         }
+    }
+
+    /// The indentation with tabs between a tag or an anchor and its value. Many programs read it only in brackets.
+    pub(super) fn tabs_before(&self, id: NodeId) -> Vec<Span> {
+        let mut found = Vec::new();
+        if !self.has_properties(id) {
+            return found;
+        }
+        let end = self.node(id).span.start as usize;
+        let text = slice(self.text, 0, end);
+        let mut at = next_line(text, self.start(id));
+        while at < end {
+            let blanks = Span::new(at, skip_blanks(text, at));
+            if self.tree.raw(blanks).contains('\t') {
+                found.push(blanks);
+            }
+            at = next_line(text, at);
+        }
+        found
     }
 
     /// The column that becomes the first one in the part.
@@ -347,17 +373,18 @@ impl<'t> Places<'t> {
             let line = slice(text, at, next);
             let is_full = at > area.start || area.is_full_line;
             let after_return = at > area.start && slice(text, 0, at).ends_with('\r');
-            let indent = if is_full {
-                removable(line, area.column, after_return)
-            } else {
-                0
+            let tabs = area.tabs.iter().find(|tabs| tabs.start as usize == at);
+            let indent = match tabs {
+                Some(tabs) => tabs.len(),
+                None if is_full => removable(line, area.column, after_return),
+                None => 0,
             };
             let line = rewritten(
                 slice(text, at + indent, line_end(text, at).min(end)),
                 at + indent,
                 &tags,
             );
-            let needs_guard = pieces.list.is_empty() && is_mark(&line);
+            let needs_guard = (pieces.list.is_empty() || tabs.is_some()) && is_mark(&line);
             let is_guarded = needs_guard && self.is_in_value(at + indent);
             pieces.list.push(Piece {
                 source: Span::new(at, next),

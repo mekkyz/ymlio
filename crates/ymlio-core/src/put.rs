@@ -444,6 +444,12 @@ impl<'t> Put<'t> {
         if let Some(area_end) = self.area_end {
             let old_end = places.end_without_break(old);
             let end = if area_end > places.end(old) { area_end } else { old_end }.max(mark);
+            // blanks at the end of the line are in the part too
+            let end = if is_blank_line(text, end) {
+                skip_blanks(text, end)
+            } else {
+                end
+            };
             return self.change(mark, end, site.render(value));
         }
         let (start, end) = (places.start(old), places.end_without_break(old));
