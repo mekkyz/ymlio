@@ -7,6 +7,7 @@ mod colours;
 mod exchange;
 mod json;
 mod lines;
+mod names;
 mod units;
 
 pub use answers::{Given, look, part, put_back};

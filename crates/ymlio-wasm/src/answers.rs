@@ -1,6 +1,6 @@
 //! The answers to the requests of the page.
 
-use crate::broken::explain;
+use crate::broken::{explain, first_mistake};
 use crate::json::{list, object, optional, raw, shown};
 use crate::lines::{lines, lines_of};
 use crate::units::Units;
@@ -9,7 +9,8 @@ use ymlio_core::lint::{Rule, lint};
 use ymlio_core::preview::{Preview, Row, Side};
 use ymlio_core::text::Lines;
 use ymlio_core::{
-    File, NodeId, Note, Path, Plan, Problem, PutBackOptions, SplitOptions, Step, Tree, is_yaml_name, parse,
+    File, NodeId, Note, Path, Place, Plan, Problem, PutBackOptions, SplitOptions, Step, TokenKind, Tree, is_yaml_name,
+    parse,
 };
 
 /// A file or a folder from the page.
@@ -26,7 +27,7 @@ pub struct Given<'g> {
 /// Everything the page shows for a file. Without a path, the file is split where most of it is.
 pub fn look(text: &str, name: &str, before: &str, at: Option<&str>) -> String {
     let (tree, units) = (parse(text), Units::new(text));
-    let broken = explain(&tree, &units);
+    let broken = first_mistake(&tree, &units);
     let wanted = at.and_then(|at| at.parse().ok());
     let wanted = wanted.filter(|at| tree.find(0, at).is_ok() && !has_several_documents(&tree));
     let at = wanted.unwrap_or_else(|| usual_place(&tree));
@@ -41,7 +42,10 @@ pub fn look(text: &str, name: &str, before: &str, at: Option<&str>) -> String {
         ("findings", findings),
         ("remark", optional(remark)),
         ("broken", optional(broken)),
-        ("refused", optional(refused.map(problem_for_people))),
+        (
+            "refused",
+            optional(refused.map(|problem| explain(text, &units, problem))),
+        ),
         ("places", places(&tree)),
         ("at", raw(&at.to_string())),
         ("folder", raw(&folder)),
@@ -59,14 +63,14 @@ pub fn part(text: &str, before: &str) -> String {
     object(&[
         ("colours", crate::colours::numbers(&tree, &units)),
         ("findings", findings(text, &units).0),
-        ("broken", optional(explain(&tree, &units))),
+        ("broken", optional(first_mistake(&tree, &units))),
         ("change", optional(change(before, text, &units))),
     ])
 }
 
 /// Puts parts back into the text and compares the result with an earlier text.
 pub fn put_back(text: &str, before: &str, at: &str, parts: &[Given]) -> String {
-    let refuse = |problem: &Problem| object(&[("refused", problem_for_people(problem))]);
+    let refuse = |problem: &Problem| refused(problem, text, parts);
     let at: Path = match at.parse() {
         Ok(at) => at,
         Err(problem) => return refuse(&problem),
@@ -95,6 +99,44 @@ pub fn put_back(text: &str, before: &str, at: &str, parts: &[Given]) -> String {
     ])
 }
 
+/// With the part it is about, if the message starts with its name.
+fn refused(problem: &Problem, text: &str, parts: &[Given]) -> String {
+    let message = |part: &Given| {
+        problem
+            .message
+            .strip_prefix(part.name)?
+            .strip_prefix(": ")
+            .map(str::to_string)
+    };
+    let Some((part, message)) = parts.iter().find_map(|part| Some((part, message(part)?))) else {
+        return object(&[("refused", explain(text, &Units::new(text), problem))]);
+    };
+    let is_second = problem.code == "several-documents";
+    let place = problem
+        .place
+        .or_else(|| second_document(part.text).filter(|_| is_second));
+    let problem = Problem {
+        message,
+        place,
+        ..problem.clone()
+    };
+    let refused = explain(part.text, &Units::new(part.text), &problem);
+    object(&[("refused", refused), ("part", raw(part.name))])
+}
+
+/// The place of the `---` between the first two documents.
+fn second_document(text: &str) -> Option<Place> {
+    let tree = parse(text);
+    let end = tree.node(tree.documents().first()?.root?).outer().end;
+    let mut marks = tree
+        .tokens()
+        .iter()
+        .filter(|token| token.kind == TokenKind::DocumentStart);
+    marks
+        .find(|mark| mark.span.start >= end)
+        .map(|mark| tree.place(mark.span.start))
+}
+
 fn split_options(at: &Path) -> SplitOptions<'_> {
     SplitOptions {
         at: Some(at).filter(|at| !at.is_empty()),
@@ -112,11 +154,14 @@ fn has_several_documents(tree: &Tree) -> bool {
 }
 
 fn plan(tree: &Tree, at: &Path) -> Result<Plan, Problem> {
-    let plan = tree.plan_split(&split_options(at))?;
+    let plan = tree.plan_split(&split_options(at));
+    // the sentence says it all
+    let plan = plan.map_err(|problem| Problem { place: None, ..problem })?;
     if plan.files().is_empty() && plan.folders().is_empty() {
         let message = "there is nothing to split, the map or the list is empty";
         return Err(Problem::new("nothing-to-split", message, ""));
     }
+    crate::names::check(tree, &plan)?;
     Ok(plan)
 }
 
@@ -182,10 +227,6 @@ fn sentence(problem: &Problem) -> String {
     } else {
         format!("{problem}: {}", problem.hint)
     }
-}
-
-fn problem_for_people(problem: &Problem) -> String {
-    object(&[("message", shown(&problem.message)), ("hint", shown(&problem.hint))])
 }
 
 fn note(line: Option<usize>, message: &str) -> String {
@@ -511,7 +552,7 @@ mod tests {
     fn what_cannot_be_taken_apart_says_why() {
         has(
             &look_at("just a text\n", "a.yml", ""),
-            r#""refused":{"message":"there is nothing to take apart, this is a single value"#,
+            r#""refused":{"line":null,"start":null,"end":null,"message":"there is nothing to take apart, this is a single value"#,
         );
         has(&look_at("{}\n", "a.yml", ""), "the map or the list is empty");
         has(
@@ -540,16 +581,40 @@ mod tests {
     fn a_part_with_an_alias_without_an_anchor_changes_nothing() {
         let parts = [yaml("a.yml", "*.example.com\n")];
         let answer = put_back("a: 1\n", "a: 1\n", "", &parts);
-        has(&answer, r#"{"refused":{"message":""#);
-        has(&answer, r#"the alias \"*.example.com\" has no anchor before it"#);
+        has(
+            &answer,
+            r#"{"refused":{"line":1,"start":0,"end":13,"message":"the alias \"*.example.com\" has no anchor before it"#,
+        );
+        has(&answer, r#""part":"a.yml""#);
         assert!(!answer.contains("summary"));
+    }
+
+    #[test]
+    fn a_part_with_two_documents_says_where_the_second_one_starts() {
+        let parts = [yaml("a.yml", "---\n# ü\nx: 1\n---\ny: 2\n")];
+        let answer = put_back("a: 1\n", "a: 1\n", "", &parts);
+        has(
+            &answer,
+            r#"{"refused":{"line":4,"start":13,"end":16,"message":"the text has several documents"#,
+        );
+        has(&answer, r#""part":"a.yml""#);
+    }
+
+    #[test]
+    fn a_name_that_the_program_refuses_gives_no_parts() {
+        let answer = look_at("a: 1\n\"b\\\\c\":\n  d: 1\n", "a.yml", "");
+        has(
+            &answer,
+            r#""refused":{"line":2,"start":5,"end":12,"message":"the file name \"b\\c.yml\" contains a backslash""#,
+        );
+        has(&answer, r#""files":null"#);
     }
 
     #[test]
     fn a_broken_part_changes_nothing() {
         let parts = [yaml("web.yml", "image: \"nginx\n"), yaml("db.yml", "image: postgres\n")];
         let answer = put_back(SHOP, SHOP, "services", &parts);
-        has(&answer, r#"{"refused":{"message":""#);
+        has(&answer, r#"{"refused":{"line":1,"start":7,"#);
         assert!(!answer.contains("summary"));
         has(&part("image: \"nginx\n", ""), r#""broken":{"line":1"#);
     }
