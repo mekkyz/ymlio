@@ -15,6 +15,7 @@ const session = definePlugin({
       // the highlighter for console takes every # for a prompt
       codeBlock.language = "text";
       codeBlock.props.preserveIndent = true;
+      codeBlock.props.hangingIndent = 2;
       let isInChange = false;
       const changed = { "+": [], "-": [] };
       codeBlock.getLines().forEach(({ text }, index) => {
@@ -58,14 +59,26 @@ export default {
   defaultProps: { wrap: true, overridesByLang: { "sh,text": { frame: "none", preserveIndent: false } } },
   styleOverrides: {
     borderRadius: "0.25rem",
-    borderColor: "var(--sl-color-gray-5)",
+    borderColor: "var(--line)",
     codeFontFamily: "var(--__sl-font-mono)",
     codeFontSize: "0.875rem",
     codeLineHeight: "1.5",
     codePaddingInline: "0.75rem",
     codePaddingBlock: "0.625rem",
     uiFontFamily: "var(--__sl-font-mono)",
-    frames: { frameBoxShadowCssValue: "none", editorActiveTabIndicatorTopColor: "transparent" },
+    uiFontSize: "0.8125rem",
+    uiPaddingInline: "0.75rem",
+    uiPaddingBlock: "0.375rem",
+    frames: {
+      frameBoxShadowCssValue: "none",
+      editorTabBarBackground: "transparent",
+      editorTabBarBorderBottomColor: "var(--line)",
+      editorActiveTabBackground: "transparent",
+      editorActiveTabForeground: "var(--sl-color-gray-3)",
+      editorActiveTabIndicatorTopColor: "transparent",
+      editorActiveTabIndicatorBottomColor: "transparent",
+      inlineButtonBorderOpacity: "0",
+    },
     // the first colour is for the dark theme
     textMarkers: {
       insBackground: ["#2a362e", "#e0ebe3"],
