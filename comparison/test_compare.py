@@ -352,7 +352,10 @@ class Tasks(StandIns):
         self.assertEqual(self.result("yq", "echo web", rows(self.compose)), ("right", None, 1))
         self.assertEqual(self.result("yq", "echo web; echo db", rows(self.compose)), ("wrong", None, 1))
         self.assertEqual(self.result("yaml-rt", """echo '"/services/web": {}'""", rows(self.compose)), ("right", None, 2))
-        self.assertEqual(self.result("yq", "echo no >&2; exit 1", rows(case("services:\n  a:\n    restart: x\n"))), ("wrong", None, 1))
+        self.assertEqual(self.result("yq", "echo a warning >&2; echo web", rows(self.compose)), ("right", None, 1))
+        nobody = case("services:\n  a:\n    restart: x\n")
+        self.assertEqual(self.result("yq", "echo no >&2; exit 1", rows(nobody)), ("wrong", None, 1))
+        self.assertEqual(self.result("yaml-rt", "true", rows(nobody)), ("right", None, 2))
 
     def test_every_service(self):
         paths = "[[ $1 == paths ]] && exec printf 'services.web.image\\ta\\nservices.db.image\\tb\\nservices.db.restart\\talways\\n'\n"

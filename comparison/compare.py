@@ -905,7 +905,9 @@ def list_tasks(case):
             with fresh_folder() as folder:
                 pathlib.Path(folder, FILE).write_bytes(case.data)
                 outcome = run(command, folder, counted=True)
-            result = "right" if outcome.output.split() == without and not outcome.errors else "wrong"
+            # yq warns about << and is right, grep ends with 1 if there is no such service
+            failed = outcome.code != 0 and (outcome.errors or outcome.code is None)
+            result = "right" if outcome.output.split() == without and not failed else "wrong"
             yield {"task": "question", "tool": tool, "programs": outcome.programs, "command": command, "result": result}
 
     def change(documents):
@@ -1253,7 +1255,7 @@ def speed_tables(rows, quiet):
             row = found.get(file, {"result": "cannot choose the document"})
             if not row.get("seconds"):
                 times[-1].append(row.get("result", "-"))
-                used[-1].append("-")
+                used[-1].append(row.get("result", "-"))
                 continue
             wrong = "" if row.get("check", "right") == "right" else f", {row['check']}"
             times[-1].append(time_cell(row["seconds"]) + wrong)
