@@ -36,12 +36,12 @@ python-version: 3.10
 |---|---|---|
 | `no`, `off` | false | a text |
 | `yes`, `on` | true | a text |
-| `3.10` | the number 3.1 | the number 3.1 |
-| `01234` | the number 668 | the number 1234 |
-| `22:22` | the number 1342, in Ruby 80520 | a text |
-| `1e3` | a text | the number 1000 |
-| `1_000` | the number 1000 | a text |
-| `0o17` | a text | the number 15 |
+| `3.10` | 3.1 | 3.1 |
+| `01234` | 668 | 1234 |
+| `22:22` | 1342, in Ruby 80520 | a text |
+| `1e3` | a text | 1000 |
+| `1_000` | 1000 | a text |
+| `0o17` | a text | 15 |
 | `2026-12-22` | a date | a text |
 | `y` | true for some programs, a text for others | a text |
 
