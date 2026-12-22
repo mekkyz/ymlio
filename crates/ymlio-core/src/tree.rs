@@ -279,7 +279,7 @@ impl<'text> Tree<'text> {
         &self.problems
     }
 
-    /// What we accept although YAML 1.2.2 or some programs do not.
+    /// What we accept although YAML 1.2.2 or some programs do not, at most 100 remarks.
     pub fn remarks(&self) -> &[Problem] {
         &self.remarks
     }
