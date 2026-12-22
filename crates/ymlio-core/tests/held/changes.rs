@@ -256,15 +256,27 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
         .text;
     check_value(judges, text, tree, target, value, read_as, &after);
-    let node = tree.node(target.node);
-    let (before, behind) = lines_around(text, end_before(tree, target.node), node.span.end as usize);
+    other_lines_stay(tree, target.node, &after, &describe(0, text, target, value, &after));
+}
+
+/// A new value keeps the lines above and below the old one.
+pub fn other_lines_stay(tree: &Tree, old: NodeId, after: &str, what: &str) {
+    let node = tree.node(old);
+    let end = node.span.end as usize;
+    // an action can make a comment longer than its line
+    let comment = tree.comments().map(|comment| comment.span).find(|span| {
+        let gap = tree.text().get(end..span.start as usize);
+        gap.is_some_and(|gap| !gap.contains(['\n', '\r']))
+    });
+    let end = comment.map_or(end, |span| span.end as usize);
+    let (before, behind) = lines_around(tree.text(), end_before(tree, old), end);
     // a value for an empty one can go before or after the blank lines
     let behind = if node.outer().is_empty() {
         behind.trim_start_matches(['\n', '\r', ' ', '\t'])
     } else {
         behind
     };
-    Around { before, behind }.check(&after, &describe(0, text, target, value, &after));
+    Around { before, behind }.check(after, what);
 }
 
 fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs, after: &str) {
