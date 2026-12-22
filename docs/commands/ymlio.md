@@ -8,7 +8,7 @@ What you do not touch stays as it is.
 
   ymlio FILE            look around in a file and change it, with keys or the mouse
   ymlio FILE --plain    the same in questions and answers, line by line
-  ymlio FILE | grep x   every path with its value, if no person is there
+  ymlio FILE | grep x   every path with its value, one on each line
 
 Take apart and put together
   split       one file for each key or document
@@ -30,7 +30,7 @@ Find
   lint        values that programs read differently than people
 
 More
-  completion  the tab key for your shell, also for the keys in a file
+  completion  tab completion for your shell, also for the keys in a file
   version     the version of this program
   help        this page, or the help of a command
 
@@ -72,5 +72,5 @@ ymlio split compose.yml --at services -o services
 - [log](ymlio-log.md): who changed a value, when and why, from git
 - [diff](ymlio-diff.md): what is different in meaning
 - [lint](ymlio-lint.md): values that programs read differently than people
-- [completion](ymlio-completion.md): the tab key for your shell, also for the keys in a file
+- [completion](ymlio-completion.md): tab completion for your shell, also for the keys in a file
 - [version](ymlio-version.md): the version of this program
