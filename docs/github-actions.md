@@ -1,11 +1,8 @@
 # Check YAML files in GitHub Actions and pre-commit
 
-`ymlio lint` finds values that programs read differently than people, and `ymlio check` tells whether a file and its parts still match.
-Both end with exit code 1 if something is wrong, so a workflow or a commit stops there.
+A workflow with ymlio finds broken files and values that programs read differently, and shows them next to the lines of a pull request.
 
-## GitHub Actions
-
-This is a whole workflow, for example `.github/workflows/yaml.yml`:
+Save this as `.github/workflows/yaml.yml`:
 
 ```yaml
 name: yaml
@@ -22,13 +19,12 @@ jobs:
           exclude: vendor,node_modules
 ```
 
-The findings appear next to the lines of the pull request.
-
-- `files: .` checks all `.yml` and `.yaml` files, also in hidden folders such as `.github`.
+- `files: .` checks all `.yml` and `.yaml` files. You can also name several files and folders with spaces between them. Patterns such as
+  `**/*.yml` leave out hidden folders like `.github`, and `.` does not.
 - `ignore: boolean-word` turns a [rule](lint.md) off, and `version` chooses another version of ymlio.
-- Without `files`, the action only installs ymlio for the next steps.
+- Without `files`, the action only installs ymlio for the next steps, for example to [update an image version](image-versions.md).
 
-On another build server, install ymlio and run the same check there:
+On another build server, install ymlio and run the same check. It ends with exit code 1 if it finds something:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -47,6 +43,8 @@ compose.yml:4:26: Programs with YAML 1.1 read no as false, others read it as tex
 exit code 1
 ```
 
+ymlio does not know which keys a program allows in its file. [Other tools check that](problems.md#what-ymlio-does-not-check).
+
 ## Do a file and its parts still match?
 
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
@@ -56,11 +54,10 @@ If `compose.yml` and its [parts](way-back.md) are both in git, somebody will cha
       - run: ymlio check compose.yml services --at services
 ```
 
+It stops with a message like this one:
+
 ```console
-$ ymlio split compose.yml --at services -o services
-created services/web.yml
-created services/db.yml
-the way back: ymlio combine services --into compose.yml --at services
+$ ymlio split compose.yml --at services -o services 2> /dev/null
 $ ymlio set services/db.yml image postgres:18
 changed services/db.yml (1 line changed)
 $ ymlio check compose.yml services --at services || echo "exit code $?"
@@ -73,7 +70,11 @@ exit code 1
 
 ## Before a commit
 
-With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:
+The shortest way is a small hook of git, as [at the end of the first split](first-steps.md#let-git-watch-over-it). Everybody has to make it
+on their own computer.
+
+If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`. It runs the ymlio that you have
+installed:
 
 ```yaml
 repos:
@@ -84,21 +85,11 @@ repos:
         entry: ymlio lint --
         language: system
         types: [yaml]
+      - id: ymlio-check
+        name: ymlio check
+        entry: ymlio check compose.yml services --at services
+        language: system
+        pass_filenames: false
 ```
 
 Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
-
-The hook `ymlio-lint` of this repository does the same. It installs nothing, so its `rev` does not choose the version of ymlio.
-
-To check only the files that git tracks, without pre-commit:
-
-<!-- not run: needs a repository with such files -->
-```sh
-git ls-files -z '*.yml' '*.yaml' | xargs -0 ymlio lint --
-```
-
-## What ymlio does not check
-
-ymlio does not know what a program expects in its file. Use `docker compose config --quiet` for Compose,
-[actionlint](https://github.com/rhysd/actionlint) for GitHub workflows, [kubeconform](https://github.com/yannh/kubeconform) for Kubernetes
-and [yamllint](https://yamllint.readthedocs.io) for the style.
