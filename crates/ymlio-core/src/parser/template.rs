@@ -208,10 +208,15 @@ fn action_end(bytes: &[u8], start: usize, close: [u8; 2], first_close: usize) ->
             [quote @ (b'"' | b'`' | b'\''), _] => match quote_end(bytes, at, limit, quote) {
                 Some(end) => at = end,
                 // a lone quote is an apostrophe, as in {{ it's }}
-                None if first_close - start < LONGEST && find(bytes, start, first_close, open).is_none() => {
-                    return Some(first_close + 2);
+                None => {
+                    let next_close = if first_close < at {
+                        find(bytes, at, limit, close)?
+                    } else {
+                        first_close
+                    };
+                    let is_whole = next_close - start < LONGEST && find(bytes, at, next_close, open).is_none();
+                    return is_whole.then_some(next_close + 2);
                 }
-                None => return None,
             },
             _ if pair == close => return Some(at + 2),
             _ if pair == open => return None,
@@ -308,6 +313,9 @@ mod tests {
             ["{{-\n/* }} or it's {{ x */\n-}}", "{{-\t/* it's */ -}}"]
         );
         assert_eq!(actions("{{ it's }}"), ["{{ it's }}"]);
+        for text in ["{{ '{{' ~ 'a\nb' }}", "{{ '}}' ~ 'a\nb' }}"] {
+            assert_eq!(actions(text), [text]);
+        }
     }
 
     #[test]
