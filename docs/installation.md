@@ -3,7 +3,7 @@
 The commands for each system are in the [README](../README.md#install).
 
 ymlio is a single program without other files. It runs on x86_64 and aarch64, on Linux, macOS 11 or newer and Windows 10 or newer.
-`ymlio log` and the older values in the view need `git`.
+`ymlio log`, `ymlio merge` and the older values in the view need `git`.
 
 ## The script
 

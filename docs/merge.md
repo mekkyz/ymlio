@@ -1,0 +1,151 @@
+# Merge two changed versions of a file
+
+git merges lines. If two people change lines next to each other, it has a conflict. `ymlio merge` then looks at the entries.
+
+<!-- file: base.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    replicas: 1
+```
+
+<!-- file: ours.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    replicas: 3 # for the sale
+```
+
+<!-- file: theirs.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.29
+    replicas: 1
+  cache:
+    image: redis:7
+```
+
+The first file is the version that the other two come from:
+
+```console
+$ ymlio merge base.yml ours.yml theirs.yml
+ours.yml: joined by entries, git alone has a conflict: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
+services:
+  web:
+    image: nginx:1.29
+    replicas: 3 # for the sale
+  cache:
+    image: redis:7
+```
+
+The merged file goes to standard output and the line about it to standard error. `-o ours.yml` writes the result into your file.
+
+ymlio takes both changes only if it can prove that every line and every value of the result comes from one of the two files and stands
+at its own place. If one place in the file does not pass, you get what `git merge-file` gives, with its marks and the exit code 1:
+
+<!-- file: other.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.28
+    replicas: 1
+```
+
+```console
+$ ymlio merge base.yml other.yml theirs.yml
+other.yml: a conflict is left: both sides changed line 3 of the base
+services:
+  web:
+<<<<<<< other.yml
+    image: nginx:1.28
+=======
+    image: nginx:1.29
+>>>>>>> theirs.yml
+    replicas: 1
+  cache:
+    image: redis:7
+```
+
+## As the merge of git
+
+<!-- not run: changes the settings of git -->
+```sh
+ymlio merge --install
+```
+
+From then on, git calls ymlio for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash:
+
+<!-- run
+git init -q && git config user.name Ada && git config user.email ada@example.org
+ymlio merge --install > /dev/null 2>&1
+cp base.yml compose.yml && git add compose.yml && git commit -q -m "start the shop"
+git switch -q -c cache && cp theirs.yml compose.yml && git commit -q -a -m "add a cache"
+git switch -q main && cp ours.yml compose.yml && git commit -q -a -m "three for the sale"
+-->
+```console
+$ git merge cache
+compose.yml: joined by entries, git alone has a conflict: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
+Auto-merging compose.yml
+Merge made by the 'ort' strategy.
+ compose.yml | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+```
+
+- `--global` does it for all of your repositories, `--dry-run` only shows the lines that would change, and `--uninstall` takes them out.
+- It has to be set up on each computer. The merge button on a website such as GitHub does not use it.
+- The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` go into your own attributes file, mostly `~/.config/git/attributes`. A rule
+  about `merge` in the `.gitattributes` of a project counts more. In repositories without `--install`, the two lines do nothing.
+- If ymlio is missing later, git merges these files alone.
+- `-X ours` and `-X theirs` do nothing for these files, because git does not tell ymlio about them.
+
+## Files that git joined
+
+Sometimes git has no conflict, but the result is something that nobody wrote. Here both sides added the same key at different places:
+
+<!-- file: always.yml -->
+```yaml
+services:
+  web:
+    restart: always
+    image: nginx:1.27
+    replicas: 1
+```
+
+<!-- file: never.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    replicas: 1
+    restart: "no"
+```
+
+```console
+$ ymlio merge base.yml always.yml never.yml
+always.yml: git joined the lines, but the key restart is there twice (lines 3 and 6)
+services:
+  web:
+    restart: always
+    image: nginx:1.27
+    replicas: 1
+    restart: "no"
+```
+
+ymlio changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
+it. Repair the place and `git add` the file.
+
+This check is careful. If one side renamed an item and the other one changed something in it, ymlio stops too, although the result can
+be right.
+
+## What is left to git
+
+- Entries or items that both sides changed, and entries that one side moved, renamed or sorted.
+- Lists that both sides changed, unless every item has its own `name`. Everything in brackets counts as one value.
+- Templates, files over 5 MB, and files with a key that is there twice or with other mistakes. In these files, ymlio does not look at
+  what git joined either. By hand, it says why.
+
+ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
+result.

@@ -3,6 +3,7 @@
 **Split and combine**
 - [Split, change and put back](way-back.md)
 - [Files with several documents](documents.md)
+- [Merge two changed versions of a file](merge.md)
 
 **Read and change values**
 - [The interactive view](view.md)
