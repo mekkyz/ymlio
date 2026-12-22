@@ -156,6 +156,59 @@ fn a_part_with_its_key_and_a_rest_that_stays() {
 }
 
 #[test]
+fn a_similar_file_does_not_hide_where_the_content_was() {
+    let web = |image: &str, memory: &str| {
+        format!(
+            "services:\n  web:\n    image: {image}\n    restart: always\n    user: shop\n    memory: {memory}\n    \
+             network: inner\n    port: 8080\n"
+        )
+    };
+    let db = "  db:\n    image: postgres:16\n";
+    for (name, rest) in [("all-of-it", ""), ("one-service", db)] {
+        for memory in ["512m", "256m"] {
+            let repository = Repository::new(&format!("similar-{name}-{memory}"));
+            let old = web("shop:1", "512m") + rest;
+            repository.commit(
+                "Alice",
+                "first",
+                &[("compose.yml", &old), ("testing.yml", &web("shop:2", "512m"))],
+            );
+            repository.commit("Bob", "shop 2", &[("compose.yml", &(web("shop:2", "512m") + rest))]);
+            let services = if rest.is_empty() {
+                String::new()
+            } else {
+                format!("services:\n{rest}")
+            };
+            let files = [
+                ("compose.yml", format!("include: [core.yml]\n{services}")),
+                ("core.yml", web("shop:2", "512m")),
+                ("testing.yml", web("shop:2", memory)),
+            ];
+            let files = files.each_ref().map(|(file, text)| (*file, text.as_str()));
+            repository.commit("Carol", "split", &files);
+            let part = if rest.is_empty() { "services" } else { "services.web" };
+            expect(
+                &repository,
+                "core.yml",
+                "services.web.image",
+                &[
+                    &format!("Carol moved {part} from compose.yml {part} (6 of 6)"),
+                    "Bob changed services.web.image: shop:1 -> shop:2",
+                    "Alice added services.web.image: shop:1",
+                ],
+            );
+            // the old file says the same
+            let old = lines(&ask(&repository, "compose.yml", "services.web.image"));
+            assert_eq!(
+                old[0],
+                "Carol removed services.web.image: shop:2 to core.yml services.web.image"
+            );
+            assert_eq!(old[1], "Bob changed services.web.image: shop:1 -> shop:2");
+        }
+    }
+}
+
+#[test]
 fn a_value_is_followed_into_the_files_that_were_combined() {
     let repository = Repository::new("combine");
     repository.commit("Alice", "web", &[("services/web.yml", WEB)]);
