@@ -6,7 +6,7 @@ language for that, and ymlio has none. Use ymlio if you change files that people
 yq removes blank lines when it writes a file, and the indentation can change, because it writes the whole file again. ymlio leaves
 every other line as it is. So do [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
 [yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr). There are also ways to keep the blank lines
-with yq and a second program, they are in the table.
+with yq and a second program. Three of them are in the table.
 
 ## Change one value
 
@@ -346,7 +346,7 @@ This comparison is made by the project of ymlio. If a tool is not used well here
   counts.
 - **Times**: from the start of the program to its end, with the file already in memory. For ruamel.yaml and yq (Python) this includes
   the start of Python. yq uses several processors, so its computing time can be longer than the time you wait. The way with diff and
-  patch is timed with `diff -B`, because `-Bw` breaks the very large files. A difference of less than about 1.5 times means nothing.
+  patch is timed with `yq -I2 -c` and `diff -B`, because that is right for all timed files. A difference of less than about 1.5 times means nothing.
 - **Memory**: that of the largest single program. yq (Python) also starts jq, which is not in the number.
 - **Not measured**: Windows, macOS, files with Windows line ends, adding or deleting keys, and
   [yq-keep](https://github.com/Jwrede/yq-keep), a script for the way with yq twice that also checks the result.

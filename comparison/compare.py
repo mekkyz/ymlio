@@ -14,6 +14,7 @@ import contextlib
 import dataclasses
 import datetime
 import hashlib
+import http.client
 import io
 import itertools
 import json
@@ -64,9 +65,9 @@ def ask(address):
         try:
             with urllib.request.urlopen(urllib.request.Request(address, headers=headers), timeout=120) as answer:
                 return answer.read()
-        except OSError:
+        except (OSError, http.client.HTTPException) as error:
             if attempt == 3:
-                raise
+                sys.exit(f"cannot download {address}: {error}")
             time.sleep(2**attempt)
 
 
@@ -414,6 +415,8 @@ class Case:
         """The text of the file for another value, in the same quotes."""
         if self.old in self.written:
             return self.written.replace(self.old, value, 1)
+        if self.sort != BLOCK:
+            return self.written + value.removeprefix(self.old)
         text = self.written.rstrip()
         return text + value.rstrip("\n").removeprefix(self.old.rstrip("\n")) + self.written[len(text) :]
 
@@ -500,6 +503,15 @@ def told_by(documents, number):
     return ()
 
 
+def lines_of(node, data):
+    """The numbers of the lines on which a value stands."""
+    written = data.decode("utf-8-sig")[node.start_mark.index : node.end_mark.index]
+    # blank lines behind a block text are only a part of it with a plus sign
+    is_kept = node.style in ("|", ">") and "+" in written.partition("\n")[0].partition("#")[0]
+    start = node.start_mark.line
+    return tuple(range(start, start + len(lines((written if is_kept else written.rstrip()).encode()))))
+
+
 def make_case(kind, repository, path, data, seed, sort=SHORT):
     """The value with the smallest checksum is chosen, so everybody gets the same one."""
     documents = compose(data, "1.1")
@@ -517,9 +529,6 @@ def make_case(kind, repository, path, data, seed, sort=SHORT):
     number, place, node = min(found, key=lambda value: sha256(f"{seed} {repository} {path} {value[0]} {json.dumps(value[1])}".encode()))
     written = data.decode("utf-8-sig")[node.start_mark.index : node.end_mark.index]
     is_quoted = node.style in ("'", '"')
-    # blank lines behind a block text are only a part of it with a plus sign
-    is_kept = sort == BLOCK and "+" in written.partition("\n")[0].partition("#")[0]
-    own = lines((written if is_kept else written.rstrip()).encode())
     return Case(
         name=f"{repository}/{path}",
         kind=kind,
@@ -529,7 +538,7 @@ def make_case(kind, repository, path, data, seed, sort=SHORT):
         path=place,
         old=node.value,
         is_text=node.tag == TEXT,
-        own=tuple(range(node.start_mark.line, node.start_mark.line + len(own))),
+        own=lines_of(node, data),
         written=written[1:-1] if is_quoted else written,
         quote=node.style if is_quoted else "",
         layout=layout(documents),
@@ -828,15 +837,21 @@ def change_task(case):
 def hard_task(case):
     """Change a long text or a block text. Only its last line has to be different then."""
     wanted = expected(case.data, one_new_value(case.number, case.path, case.new, case.is_text))
+
+    def changed(command):
+        row, after = attempt(command, case.data, case.new, wanted, case.own, renamed={case.new: case.old})
+        if is_right(row):
+            # a tool may write the text on more lines than before, they are no other lines
+            text = lines_of(find(compose(after, "1.1"), case.number, case.path), after)
+            row |= count(case.data, after, case.own, max(0, len(text) - len(case.own)), {case.new: case.old})
+            row["only the last line"] = count(case.data, after, case.own[-1:])["other lines"] == 0
+        return row, after
+
     for tool, commands in change_commands(case, case.new).items():
         if commands is None:
             yield {"task": case.sort, "tool": tool, "result": "cannot"}
             continue
-        _, row, after = best(
-            [attempt(command, case.data, case.new, wanted, case.own, renamed={case.new: case.old}) for command in commands]
-        )
-        if is_right(row):
-            row["only the last line"] = count(case.data, after, case.own[-1:])["other lines"] == 0
+        _, row, _ = best([changed(command) for command in commands])
         yield {"task": case.sort, "tool": tool, **row}
 
 
@@ -974,8 +989,8 @@ def used_by_others(seconds=2):
 
 
 def timed(commands):
-    """The first command whose result is right for all files. diff -Bw breaks the very large ones."""
-    return next(command for command in commands if "diff -Bw" not in shown(command))
+    """For diff and patch the one that is right for all timed files, else the first."""
+    return next((command for command in commands if re.search(r"yq -I2 -c .*\| diff -B f\.yml", shown(command), re.DOTALL)), commands[0])
 
 
 def measure(case, repeats, limit):

@@ -1,5 +1,6 @@
 """Checks the counting with small files where the answer is known. Usage: python3 comparison/test_compare.py"""
 
+import http.client
 import json
 import pathlib
 import subprocess
@@ -159,6 +160,10 @@ class Choice(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(case(text).rewritten(case(text).new), new)
 
+    def test_a_line_break_at_the_end_stays_as_it_is_written(self):
+        found = case('a: "one\\ntwo\\n"\n', sort=compare.LONG_TEXT)
+        self.assertEqual(found.rewritten(found.new), "one\\ntwo\\n-new")
+
     def test_long_texts_and_block_texts_are_picked_apart(self):
         text = f"a: one\nb: |-  # c\n  two\n\n  three\n\nc: {'x' * 101}\nd: 'four\n\n  five'\ne: '{'x' * 100}'\n"
         picked = lambda sort: {case(text, str(seed), sort=sort).path for seed in range(50)}
@@ -315,6 +320,14 @@ class Tools(StandIns):
                 self.assertEqual((row["task"], row["result"], row["other lines"], row["lines of the text"]), ("long", "right", 0, 3))
                 self.assertEqual(row["only the last line"], only_the_last_line)
 
+    def test_more_lines_for_the_text_are_no_other_lines(self):
+        text = case('a: 1\nb: "one\\ntwo"\nc: 2\n', sort=compare.LONG_TEXT)
+        for last, other_lines in (("c: 2", 0), ("c: 2\\n# new", 1)):
+            with self.subTest(last):
+                self.write_program("yqr", f"printf 'a: 1\\nb: |-\\n  one\\n  two-new\\n{last}\\n' > f.yml")
+                (row,) = (row for row in compare.examine(text) if row["tool"] == "yqr")
+                self.assertEqual((row["result"], row.get("other lines")), ("right", other_lines))
+
     def test_ymlio_joins_the_lines_of_a_text(self):
         """What ymlio 1.0.0 did with: ymlio set f.yml a "one two"."""
         found = counted("a: one\n  two # c\n", "a: one two # c\n")
@@ -426,7 +439,7 @@ class Times(StandIns):
 
     def test_the_way_that_breaks_large_files_is_not_timed(self):
         commands = compare.change_commands(Tools.case, "one-new")
-        self.assertIn("yq -I2 ", compare.timed(commands["yq, then diff and patch"]))
+        self.assertIn("yq -I2 -c ", compare.timed(commands["yq, then diff and patch"]))
         self.assertIn("| diff -B f.yml - |", compare.timed(commands["yq, then diff and patch"]))
         self.assertEqual(compare.timed(commands["yq (Python)"]), commands["yq (Python)"][0])
 
@@ -446,6 +459,20 @@ class Times(StandIns):
             for process in busy:
                 process.kill()
                 process.wait()
+
+
+class Downloads(unittest.TestCase):
+    def test_a_cut_download_is_tried_again(self):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.side_effect = [http.client.IncompleteRead(b"a"), b"all"]
+        with mock.patch.object(compare.urllib.request, "urlopen", return_value=answer), mock.patch.object(compare.time, "sleep"):
+            self.assertEqual(compare.ask("https://example.com/f.yml"), b"all")
+
+    def test_the_address_that_fails_is_named(self):
+        with mock.patch.object(compare.urllib.request, "urlopen", side_effect=OSError("gone")), mock.patch.object(compare.time, "sleep"):
+            with self.assertRaises(SystemExit) as stop:
+                compare.ask("https://example.com/f.yml")
+        self.assertEqual(stop.exception.code, "cannot download https://example.com/f.yml: gone")
 
 
 class Start(unittest.TestCase):
