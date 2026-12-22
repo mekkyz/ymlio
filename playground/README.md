@@ -4,7 +4,7 @@
 file change. The page also marks traps and repairs broken files.
 
 The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address. A copied
-link has the text behind its `#`, a part of the address that stays in the browser.
+link has the text behind its `#`, a part of the address that stays in the browser. Words that were there before are not in the link.
 
 It is a part of the [website](../website/README.md), which takes the finished page from `playground/dist` and puts its own header on top.
 Every push to `main` tests both and puts them online ([pages.yml](../.github/workflows/pages.yml)).
@@ -19,7 +19,7 @@ playground/build.sh
 python3 -m http.server --directory playground/dist
 ```
 
-A visitor downloads about 380 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
+A visitor downloads about 420 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
 
 ## Test it
 
