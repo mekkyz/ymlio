@@ -27,7 +27,8 @@ pub(super) fn new_value(
     text: &str,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
-    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| is_text(places, old));
+    let stays_text = |old| is_text(places, old) && !(keeps_tag(places.tree, old) && has_tag(text));
+    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(stays_text);
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
             return Err(empty_value());
@@ -37,6 +38,10 @@ pub(super) fn new_value(
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
+        None if tree.comments().next().is_some() => {
+            let hint = "put it in quotes if the # belongs to it";
+            return Err(Problem::new("empty-value", "the new value is only a comment", hint));
+        }
         None => return Err(empty_value()),
         Some(_) => as_json(places, &tree).unwrap_or_else(|| value.clone()),
     };
@@ -115,6 +120,13 @@ fn keeps_tag(tree: &Tree, id: NodeId) -> bool {
         let name = tag.strip_prefix("tag:yaml.org,2002:");
         name.is_none_or(|name| matches!(name, "str" | "binary")) && tag != "!"
     })
+}
+
+/// True for `!Ref name`, but not for a tag alone.
+fn has_tag(text: &str) -> bool {
+    let tree = parse_plain(text);
+    let is_tagged = |root: NodeId| tree.node(root).tag.is_some() && tree.node(root).style != Style::Empty;
+    tree.problems().is_empty() && tree.first_root().is_some_and(is_tagged)
 }
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
@@ -224,6 +236,14 @@ fn misread_note(tree: &Tree, id: NodeId) -> Option<Note> {
     if !tree.node(id).is_plain() {
         return None;
     }
+    if let Some(comment) = tree
+        .comments()
+        .next()
+        .filter(|_| count_breaks(tree.text().trim_end()) == 0)
+    {
+        let message = format!("{} is read as a comment", shortened(tree.raw(comment.span)));
+        return Some(Note::new(message).advise(Advice::KeepAsText));
+    }
     let text = tree.value(id);
     let reading = tree.reading(id);
     let lost_zeros = reading.form == Form::Fraction && text.ends_with('0') && !text.contains(['e', 'E']);
@@ -270,12 +290,12 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     if before == after || before.is_empty() || after.is_empty() {
         return None;
     }
-    let advice = if before == "a text" {
-        ", put it in quotes to keep it a text"
+    let note = Note::new(format!("the value was {before} and is now {after}"));
+    Some(if before == "a text" {
+        note.advise(Advice::KeepAsText)
     } else {
-        ""
-    };
-    Some(Note::new(format!("the value was {before} and is now {after}{advice}")))
+        note
+    })
 }
 
 /// The value as JSON if the file is JSON.

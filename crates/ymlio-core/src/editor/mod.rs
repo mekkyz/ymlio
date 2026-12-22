@@ -28,7 +28,7 @@ use new_value::new_value;
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ReadAs {
-    /// As text if the old value is text, otherwise as YAML.
+    /// As text if the old value is text, otherwise as YAML. `!Ref b` in place of `!Ref a` is YAML too.
     #[default]
     LikeBefore,
     /// As text, every character counts.
