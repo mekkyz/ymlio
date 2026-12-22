@@ -57,23 +57,25 @@ $ ymlio check compose.yml services --at services
 compose.yml fits, 2 parts checked
 ```
 
-The parts win. If somebody else changed `compose.yml` after your split, `combine` brings the older text back, so run `check` before it
-([what to do then](docs/way-back.md#the-parts-win)).
+The parts win. If somebody else changed `compose.yml` after your split, `combine` brings the older text back, so look at it with `--dry-run`
+first ([what to do then](docs/way-back.md#the-parts-win)).
 
 ## What else it does
 
-- `ymlio compose.yml` opens the file as in the recording, to look around, search and change values ([all keys](docs/view.md)).
-- `ymlio set k8s spec.replicas 3 --where kind=Deployment` changes [many files at once](docs/changing-values.md#in-many-files-at-once).
+- `ymlio split k8s.yml -o k8s` writes [one file for each object](docs/documents.md) of a Kubernetes manifest.
+- `ymlio set k8s 'spec.template.spec.containers[name=web].image' shop/web:1.10.0` changes
+  [an image version in all manifests](docs/image-versions.md).
 - `ymlio log compose.yml services.web.image` shows [who changed a value](docs/log.md) in git, even if somebody formatted the file later.
-- `ymlio lint .` finds [values such as `no` and `3.10`](docs/surprising-values.md), which programs read differently than people.
-- If a file cannot be read, every command shows [the mistake](docs/problems.md), its line and a possible repair.
+- `ymlio lint .` finds [broken files](docs/problems.md) and [values such as `no` and `3.10`](docs/surprising-values.md), also
+  [in GitHub Actions](docs/github-actions.md).
+- `ymlio compose.yml` opens the file as in the recording ([all keys](docs/view.md)).
 
 For queries, and for JSON, XML or TOML, [yq](https://github.com/mikefarah/yq) is the better tool.
 
 ## Is it safe?
 
 ymlio changes only the characters it has to and does not write the whole file again. Before it saves, two independent parsers read the
-new text, and if anything else changed, nothing is written. It never connects to the internet.
+new text, in a template only one. If anything else changed, nothing is written. ymlio never connects to the internet.
 [How ymlio keeps your file as it is](docs/how-it-works.md) has the details and the limits.
 
 [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [report a vulnerability](SECURITY.md), licence: [MIT](LICENSE)
