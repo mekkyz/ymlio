@@ -1101,6 +1101,36 @@ fn comments_behind_an_anchor_stay() {
     }
 }
 
+#[test]
+fn a_new_comment_replaces_the_one_on_the_same_line() {
+    for (text, path, value, expected) in [
+        ("a: 80 # old\nb: 1\n", "a", "81 # new", "a: 81 # new\nb: 1\n"),
+        ("a: 80 # c\nb: 1\n", "a", "80 # c", "a: 80 # c\nb: 1\n"),
+        ("a: 80\nb: 1\n", "a", "80 # c", "a: 80 # c\nb: 1\n"),
+        (
+            "# x\na:   80   # old\n# y\n",
+            "a",
+            "9 # new",
+            "# x\na:   9   # new\n# y\n",
+        ),
+        ("- 1 # one\n- 2 # two\n", "[1]", "3 # three", "- 1 # one\n- 3 # three\n"),
+        ("a: # x\n  # y\n  1 # z\n", "a", "2 # c", "a: # x\n  # y\n  2 # c\n"),
+        ("a: &x 1 # one\nb: *x\n", "a", "2 # two", "a: &x 2 # two\nb: *x\n"),
+        ("a: [1, # in\n  2] # old\n", "a", "3 # new", "a: 3 # new\n"),
+        ("5 # old\n", "", "6 # new", "6 # new\n"),
+        // nothing to replace
+        ("a: # todo\nb: 1\n", "a", "5 # c", "a: # todo\n  5 # c\nb: 1\n"),
+        ("a:\n  b: 1 # one\n", "a", "5 # c", "a: # one\n  5 # c\n"),
+        ("a: 1 # one\n", "a", "# two\n5 # c", "a: # one\n  # two\n  5 # c\n"),
+    ] {
+        assert_eq!(
+            set(text, path, value, ReadAs::Yaml),
+            expected,
+            "{text:?} with {value:?}"
+        );
+    }
+}
+
 /// libyaml and PyYAML take such a tab as indentation, also in brackets.
 #[test]
 fn a_word_never_stands_before_a_tab_that_programs_refuse() {
