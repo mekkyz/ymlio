@@ -40,7 +40,7 @@ services:
       POSTGRES_PASSWORD: only-for-my-laptop
 ```
 
-The comments and the odd spaces are there on purpose, because you will want to see that they survive.
+The comments and the odd spaces are there on purpose. At the end you can see that they are still the same.
 
 ## Look at it and change a value
 
