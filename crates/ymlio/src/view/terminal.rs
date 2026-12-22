@@ -4,7 +4,8 @@ use super::theme::Rgb;
 use crate::editor::{self, PrivateFile};
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyModifiers,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode,
+    KeyModifiers,
 };
 use crossterm::style::{Attribute, Color as Ink, Print, SetAttribute, SetBackgroundColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, EnterAlternateScreen, LeaveAlternateScreen};
@@ -18,8 +19,9 @@ use std::io::{self, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
+use std::time::Duration;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use ymlio_core::{Problem, Result};
 
 /// The saved text, and why the editor ended if it ended with an error.
@@ -47,7 +49,9 @@ impl Screen {
     pub(super) fn open(has_mouse: bool) -> io::Result<Screen> {
         prepare_for_the_end();
         enter(has_mouse)?;
-        match Terminal::new(Painter::default()) {
+        // the first look begins to listen, so no new size of the window is missed from here on
+        let listening = event::poll(Duration::ZERO);
+        match listening.and_then(|_| Terminal::new(Painter::default())) {
             Ok(terminal) => Ok(Screen { terminal, has_mouse }),
             Err(error) => {
                 give_back();
