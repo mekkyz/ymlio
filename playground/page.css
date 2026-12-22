@@ -1,8 +1,8 @@
 /* The colours of website/src/site.css. The open part has the ground of the page in both sheets. */
 :root {
   --back: light-dark(#fff, #1d1f21);
-  --ground: light-dark(#eff1f2, #2a2c2e);
-  --over: light-dark(#e3e6e8, #34373a);
+  --ground: light-dark(#f0f0f0, #2a2c2e);
+  --over: light-dark(#e4e4e4, #34373a);
   --line: light-dark(#b9bbbd, #4b4e50);
   --letters: light-dark(#24292e, #d8dad8);
   --faint: light-dark(#5e6062, #9d9e9e);
@@ -47,7 +47,7 @@ body {
 }
 
 p { margin: 0; }
-a { color: var(--key); }
+a { color: var(--key); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
 button, select { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 option { background: var(--back); color: var(--letters); }
 button:hover, header a:hover { color: var(--key); text-decoration: underline; }
