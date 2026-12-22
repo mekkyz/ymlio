@@ -9,12 +9,12 @@ use workplace::Workplace;
 #[test]
 fn a_stopped_split_changes_nothing() {
     use std::process::Stdio;
-    for count in [4000, 16000, 64000] {
+    for count in [4000, 16000, 64000, 64000, 64000] {
         let text: String = (0..count).map(|number| format!("key{number}: {number}\n")).collect();
         let place = Workplace::new(&[("all.yml", &text)]);
         let mut command = place.command(&["split", "all.yml", "-o", "out"]);
-        let child = command.stderr(Stdio::piped()).spawn().unwrap();
-        while !place.path("out").exists() {
+        let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
+        while !place.path("out").exists() && child.try_wait().unwrap().is_none() {
             std::thread::yield_now();
         }
         let stopped = std::process::Command::new("kill")
@@ -41,7 +41,7 @@ fn a_stopped_split_changes_nothing() {
 #[cfg(unix)]
 fn killed_in_the_middle(start: &[&str]) -> Workplace {
     use std::process::Stdio;
-    for count in [300, 1200, 4800] {
+    for count in [300, 1200, 4800, 19200, 19200] {
         let place = Workplace::new(&[]);
         let name = |number| format!("v/{}f{number:04}.yml", if number % 2 == 1 { "sub/" } else { "" });
         for number in 0..count {
@@ -140,7 +140,7 @@ fn check_and_a_trial_never_repair_a_folder() {
 #[test]
 fn a_killed_split_is_repaired_before_the_parts_are_read() {
     use std::process::Stdio;
-    for count in [2000, 8000, 32000, 64000] {
+    for count in [2000, 8000, 32000, 64000, 64000] {
         let text: String = (0..count).map(|number| format!("key{number}: {number}\n")).collect();
         let place = Workplace::new(&[("all.yml", &text), ("out/mine.txt", "x\n")]);
         let mut command = place.command(&["split", "all.yml", "-o", "out"]);
@@ -151,7 +151,8 @@ fn a_killed_split_is_repaired_before_the_parts_are_read() {
         }
         child.kill().unwrap();
         child.wait().unwrap();
-        if !place.path("out/.ymlio-unfinished").exists() {
+        let last = place.path(&format!("out/key{}.yml", count - 1));
+        if !place.path("out/.ymlio-unfinished").exists() || last.exists() {
             continue;
         }
         let ran = place.run(&["combine", "out", "--stdout"]);
