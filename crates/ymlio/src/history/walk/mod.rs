@@ -125,6 +125,8 @@ pub(super) struct Walk<'run> {
     main_side: Option<(Vec<Option<CommitId>>, usize)>,
     pub(super) left_out: Vec<LeftOut>,
     places_after: Option<Search<'run>>,
+    /// Parts that are still there, and whether they lost most of their values in this commit.
+    emptied: HashMap<PathId, bool>,
     assumptions: Vec<Assumption>,
     read: HashSet<(FileId, CommitId)>,
     /// The commits whose new numbers are known, each with the file after and before it.
@@ -160,6 +162,7 @@ impl<'run> Walk<'run> {
             main_side: None,
             left_out: Vec::new(),
             places_after: None,
+            emptied: HashMap::new(),
             assumptions: Vec::new(),
             read: HashSet::new(),
             numbered: HashSet::new(),
@@ -470,6 +473,7 @@ impl<'run> Walk<'run> {
         self.bases.clear();
         self.main_side = None;
         self.places_after = None;
+        self.emptied.clear();
         for strand in strands {
             let (side, compared) = match (sides.as_slice(), compared.as_slice()) {
                 ([side], [compared]) => (side, compared),
@@ -624,6 +628,14 @@ impl<'run> Walk<'run> {
                     if is_covered && !is_around {
                         except.extend(moved_except);
                         continue;
+                    }
+                    // what stays at the old place has nothing to do with the new one
+                    if origin.stays(origin.old_path, self.names) {
+                        let old: Vec<_> = origin.old.below(origin.old_path, self.names).copied().collect();
+                        moved_except.extend(old.into_iter().map(|entry| entry.path).filter(|path| {
+                            let place = self.names.transfer(*path, origin.old_path, origin.path);
+                            !is_there(place) && origin.stays(*path, self.names)
+                        }));
                     }
                     let prefix = if is_around {
                         self.names.transfer(strand.prefix, origin.path, origin.old_path)

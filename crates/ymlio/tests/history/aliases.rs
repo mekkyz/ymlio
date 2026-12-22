@@ -62,6 +62,19 @@ fn a_new_merge_key_is_told_once() {
 }
 
 #[test]
+fn a_merge_key_with_its_tag_is_the_same_key() {
+    let repository = Repository::new("merge-tag");
+    let text = "common: &common {restart: always}\napp: &app\n  <<: *common\n  user: shop\nweb:\n  <<: *app\n  image: shop:1\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    let tagged = text.replace("<<", "!!merge <<").replace("shop:1", "shop:2");
+    repository.commit("Bob", "another program wrote it", &[("a.yml", &tagged)]);
+    expect(&repository, "a.yml", "web.<<", &["Alice added web.<<: *app"]);
+    let newest = overview(&repository, "a.yml");
+    let newest: Vec<_> = newest.iter().filter(|line| line.starts_with("Bob")).collect();
+    assert_eq!(newest, ["Bob changed web.image: shop:1 -> shop:2"]);
+}
+
+#[test]
 fn aliases_that_explode_are_not_followed() {
     let repository = Repository::new("bomb");
     let mut text = String::from("a0: &a0 [x, x]\n");

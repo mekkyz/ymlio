@@ -156,6 +156,59 @@ fn a_part_with_its_key_and_a_rest_that_stays() {
 }
 
 #[test]
+fn a_similar_file_does_not_hide_where_the_content_was() {
+    let web = |image: &str, memory: &str| {
+        format!(
+            "services:\n  web:\n    image: {image}\n    restart: always\n    user: shop\n    memory: {memory}\n    \
+             network: inner\n    port: 8080\n"
+        )
+    };
+    let db = "  db:\n    image: postgres:16\n";
+    for (name, rest) in [("all-of-it", ""), ("one-service", db)] {
+        for memory in ["512m", "256m"] {
+            let repository = Repository::new(&format!("similar-{name}-{memory}"));
+            let old = web("shop:1", "512m") + rest;
+            repository.commit(
+                "Alice",
+                "first",
+                &[("compose.yml", &old), ("testing.yml", &web("shop:2", "512m"))],
+            );
+            repository.commit("Bob", "shop 2", &[("compose.yml", &(web("shop:2", "512m") + rest))]);
+            let services = if rest.is_empty() {
+                String::new()
+            } else {
+                format!("services:\n{rest}")
+            };
+            let files = [
+                ("compose.yml", format!("include: [core.yml]\n{services}")),
+                ("core.yml", web("shop:2", "512m")),
+                ("testing.yml", web("shop:2", memory)),
+            ];
+            let files = files.each_ref().map(|(file, text)| (*file, text.as_str()));
+            repository.commit("Carol", "split", &files);
+            let part = if rest.is_empty() { "services" } else { "services.web" };
+            expect(
+                &repository,
+                "core.yml",
+                "services.web.image",
+                &[
+                    &format!("Carol moved {part} from compose.yml {part} (6 of 6)"),
+                    "Bob changed services.web.image: shop:1 -> shop:2",
+                    "Alice added services.web.image: shop:1",
+                ],
+            );
+            // the old file says the same
+            let old = lines(&ask(&repository, "compose.yml", "services.web.image"));
+            assert_eq!(
+                old[0],
+                "Carol removed services.web.image: shop:2 to core.yml services.web.image"
+            );
+            assert_eq!(old[1], "Bob changed services.web.image: shop:1 -> shop:2");
+        }
+    }
+}
+
+#[test]
 fn a_value_is_followed_into_the_files_that_were_combined() {
     let repository = Repository::new("combine");
     repository.commit("Alice", "web", &[("services/web.yml", WEB)]);
@@ -428,7 +481,6 @@ fn the_old_name_of_a_file_says_where_a_value_went() {
 #[cfg(unix)]
 #[test]
 fn a_commit_that_moved_many_files_is_read_once() {
-    use std::os::unix::fs::PermissionsExt;
     let repository = Repository::new("moved-many");
     let text = |number: usize| format!("name: role-{number}\nport: {}\nuser: user-{number}\n", 4000 + number);
     for number in 0..40 {
@@ -451,13 +503,8 @@ fn a_commit_that_moved_many_files_is_read_once() {
     let program = repository.git(&["--exec-path"]);
     let program = std::path::Path::new(program.trim()).join("git");
     let calls = repository.path("calls");
-    let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n",
-        program.display()
-    );
-    repository.write("bin/git", &script);
-    let file = repository.path("bin/git");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("echo \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n", program.display());
+    write_program(&repository.path("bin/git"), &script);
     let output = log_program()
         .arg(repository.path("custom/r7/main.yml"))
         .arg("port")
