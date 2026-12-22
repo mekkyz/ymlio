@@ -987,6 +987,9 @@ fn a_word_never_stands_before_a_tab_that_programs_refuse() {
 #[test]
 fn other_programs_read_the_same_text() {
     for (text, path, value, expected) in [
+        // a last line of blanks counts only for some programs
+        ("- a", "[+]", "b\n ", "- a\n- |-\n  b\n   \n"),
+        ("- a", "[+]", "b\nc", "- a\n- |-\n  b\n  c"),
         ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),
         ("a: 'x'\n", "a", "y\u{9F}", "a: \"y\\x9F\"\n"),
         ("{\"a\": \"x\"}\n", "a", "y\u{FFFE}", "{\"a\": \"y\\ufffe\"}\n"),
