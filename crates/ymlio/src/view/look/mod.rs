@@ -20,7 +20,7 @@ use std::time::Instant;
 
 const LEAST_TEXT: u16 = 24;
 pub(super) const LEAST_TREE: u16 = 16;
-/// A wider tree is mostly empty, so only the person makes it wider.
+/// A wider tree is mostly empty, so it only gets wider if the user makes it so.
 const USUAL_TREE: u16 = 48;
 const DETAILS: u16 = 12;
 

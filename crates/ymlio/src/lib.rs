@@ -1,5 +1,6 @@
 //! The parts of the program. The library for others is `ymlio-core`.
 #![forbid(unsafe_code)]
+#![allow(missing_docs, reason = "only the program and its tests use these parts")]
 
 mod broken;
 mod command_line;

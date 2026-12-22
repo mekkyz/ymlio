@@ -10,11 +10,8 @@ use std::rc::Rc;
 /// What a commit did to a value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ChangeKind {
-    /// It is new.
     Added,
-    /// It has another value.
     Changed,
-    /// It is gone.
     Removed,
     /// It is new, but it was there before and was removed in between.
     CameBack,
@@ -47,7 +44,7 @@ impl ChangeKind {
     }
 }
 
-/// What stood at a place.
+/// What was at a place.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Piece {
     /// The value as programs read it, `None` for a map or a list.

@@ -23,7 +23,6 @@ pub struct Commit {
     pub id: String,
     /// The name of the author, `None` if the commit has none that git can read.
     pub author: Option<String>,
-    /// The address of the author.
     pub email: Option<String>,
     /// When the change was written, with time and time zone, such as `2026-08-01T10:00:00+02:00`.
     pub date: Option<String>,

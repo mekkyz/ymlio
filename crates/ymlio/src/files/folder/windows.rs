@@ -22,7 +22,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Follows links, because the person named this folder.
+    /// Follows links, because the user named this folder.
     pub(crate) fn open(path: &Path) -> Result<Folder> {
         let path = fs::canonicalize(path)?;
         let handle = Some(hold(&path)?);
