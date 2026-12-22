@@ -41,7 +41,7 @@ fn get_takes_paths_lines_and_names_of_items() {
                 "ymlio get compose.yml:5:13 takes the first",
             ],
         ),
-        (vec!["compose.yml:1"], vec!["there is no value in line 1"]),
+        (vec!["compose.yml:1"], vec!["there is no value on line 1"]),
         (vec!["compose.yml:99"], vec!["there is no line 99, the last one is 10"]),
         (vec!["compose.yml:4", "image"], vec!["already names a value"]),
         (
@@ -376,7 +376,7 @@ fn why_explains_what_programs_read() {
     place.run(&["why", "compose.yml:8"]).expect(0, expected, &[]);
     let used = place.run(&["why", "base.yml", "use.level"]);
     assert!(
-        used.output.contains("comes from &base in line 1, through << in line 2"),
+        used.output.contains("comes from &base on line 1, through << on line 2"),
         "{}",
         used.output
     );
@@ -414,7 +414,7 @@ fn broken_files_name_their_line() {
     place.run(&["get", "image.png", "a"]).expect(
         2,
         "",
-        &["image.png: this is not UTF-8 text, the byte 0x89 is not UTF-8 in line 2"],
+        &["image.png: this is not UTF-8 text, the byte 0x89 is not UTF-8 on line 2"],
     );
 }
 

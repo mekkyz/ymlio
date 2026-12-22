@@ -135,7 +135,7 @@ port: 8080
 
 ```console
 $ ymlio lint duplicate-key.yml
-duplicate-key.yml:3:1: The key port is already in line 1, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
+duplicate-key.yml:3:1: The key port is already on line 1, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
 1 finding in 1 file
 ```
 

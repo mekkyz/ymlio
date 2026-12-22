@@ -528,7 +528,7 @@ impl<'tree> Linter<'tree, '_> {
             let key = tree.resolve(second).map(|key| tree.value(key)).unwrap_or_default();
             let line = self.lines.line(tree.node(first).span.start as usize);
             let message = format!(
-                "The key {} is already in line {line}, so one of the two values is lost or the file is refused.",
+                "The key {} is already on line {line}, so one of the two values is lost or the file is refused.",
                 shorten(&key)
             );
             self.add(Rule::DuplicateKey, span, message, "Remove one of them or rename it.");

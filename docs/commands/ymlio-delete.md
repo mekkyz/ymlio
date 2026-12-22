@@ -18,7 +18,7 @@ All paths are the ones of the file as it is now, so 'a[0]' 'a[1]' are the first
 two items. FILE can be a folder or a pattern in quotes, then the entries are
 removed in all files that have them, or in none. --where chooses documents.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value in this line.
+With - as FILE, the changed text is printed. FILE:LINE is the value on this line.
 ```
 
 ## Examples

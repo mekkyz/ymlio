@@ -199,11 +199,11 @@ impl Tree<'_> {
             }
         };
         let Some(entry) = entry else {
-            let message = format!("there is no value in line {line}");
+            let message = format!("there is no value on line {line}");
             return Err(Problem::new("no-value", message, "name a line with a key or a value"));
         };
         if self.has_key_without_name(entry.value) {
-            let message = format!("the key in line {line} is a map or a list, so no path leads there");
+            let message = format!("the key on line {line} is a map or a list, so no path leads there");
             return Err(Problem::new("no-value", message, ""));
         }
         Ok((self.node(entry.value).document as usize, path_of(self, entry.value)))
@@ -493,14 +493,14 @@ mod tests {
             assert_eq!(found.as_deref(), Ok(expected), "{line} {column:?}");
         }
         for (line, code, expected) in [
-            (1, "no-value", "there is no value in line 1"),
+            (1, "no-value", "there is no value on line 1"),
             (
                 10,
                 "several-values",
                 "line 10 has 2 values: services.web.ports[0] (column 13), services.web.ports[1] (column 17)",
             ),
-            (16, "no-value", "there is no value in line 16"),
-            (20, "no-value", "there is no value in line 20"),
+            (16, "no-value", "there is no value on line 16"),
+            (20, "no-value", "there is no value on line 20"),
             (22, "no-such-line", "there is no line 22, the last one is 21"),
             (0, "no-such-line", "there is no line 0, the last one is 21"),
         ] {

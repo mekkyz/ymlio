@@ -361,8 +361,8 @@ fn a_line_means_the_value_in_it() {
             .message
             .contains("2 values: web.flow.a, web.flow.b")
     );
-    assert!(path("1").unwrap_err().message.contains("no value in line 1"));
-    assert!(path("99").unwrap_err().message.contains("no value in line 99"));
+    assert!(path("1").unwrap_err().message.contains("no value on line 1"));
+    assert!(path("99").unwrap_err().message.contains("no value on line 99"));
 }
 
 #[test]
