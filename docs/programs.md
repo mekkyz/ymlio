@@ -103,7 +103,7 @@ git init -q
 -->
 ```console
 $ echo '*.yml diff=ymlio' >> .gitattributes
-$ git config diff.ymlio.command 'ymlio diff'
+$ git config diff.ymlio.command 'ymlio diff --'
 $ git add compose.yml
 $ ymlio set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 5 stay exactly as they are)

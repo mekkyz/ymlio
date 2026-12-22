@@ -485,6 +485,8 @@ fn git_shows_differences_in_meaning() {
         (".gitattributes", "*.yml diff=ymlio\n"),
         ("a.yml", "a: 1\nb: 2\n"),
         ("b.yml", "x: 1\n"),
+        ("-h.yml", "x: 1\n"),
+        ("--.yml", "x: 1\n"),
     ]);
     let git = |arguments: &[&str]| {
         let run = Command::new("git")
@@ -498,7 +500,7 @@ fn git_shows_differences_in_meaning() {
             ])
             .args([
                 "-c",
-                &format!("diff.ymlio.command='{}' diff", env!("CARGO_BIN_EXE_ymlio")),
+                &format!("diff.ymlio.command='{}' diff --", env!("CARGO_BIN_EXE_ymlio")),
             ])
             .args(arguments)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -515,9 +517,12 @@ fn git_shows_differences_in_meaning() {
     git(&["commit", "-qm", "first"]);
     place.write("a.yml", "b: 2 # two\na: 5\n");
     place.write("b.yml", "\"x\": 1\n");
+    for name in ["-h.yml", "--.yml"] {
+        place.write(name, "x: 2\n");
+    }
     assert_eq!(
         git(&["diff"]),
-        "ymlio diff a.yml\n~ a: 1 -> 5\nymlio diff b.yml\n  only the layout or comments are different\n"
+        "ymlio diff --.yml\n~ x: 1 -> 2\nymlio diff -h.yml\n~ x: 1 -> 2\nymlio diff a.yml\n~ a: 1 -> 5\nymlio diff b.yml\n  only the layout or comments are different\n"
     );
 }
 
