@@ -80,6 +80,16 @@ pub(crate) fn double_quoted(text: &str) -> String {
     written
 }
 
+/// Characters that some programs refuse or read as a line break unless they are escaped.
+pub(crate) fn is_unsafe(character: char) -> bool {
+    let is_control = character.is_control() && !matches!(character, '\t' | '\n' | '\r');
+    is_control
+        || matches!(
+            character,
+            '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}'
+        )
+}
+
 fn push_escaped(written: &mut String, text: &str) {
     for character in text.chars() {
         // writing to a String cannot fail
@@ -90,10 +100,10 @@ fn push_escaped(written: &mut String, text: &str) {
             '\r' => write!(written, "\\r"),
             '\t' => write!(written, "\\t"),
             '\0' => write!(written, "\\0"),
-            '\x01'..='\x1F' | '\x7F'..='\u{9F}' => write!(written, "\\x{:02X}", u32::from(character)),
-            '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}' => {
-                write!(written, "\\u{:04X}", u32::from(character))
-            }
+            character if is_unsafe(character) => match u32::from(character) {
+                code @ ..=0xFF => write!(written, "\\x{code:02X}"),
+                code => write!(written, "\\u{code:04X}"),
+            },
             character => write!(written, "{character}"),
         };
     }

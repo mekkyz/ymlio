@@ -855,3 +855,14 @@ fn the_first_text_of_a_file_keeps_its_blank_lines() {
         }
     }
 }
+
+#[test]
+fn other_programs_read_the_same_text() {
+    for (text, path, value, expected) in [
+        ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),
+        ("a: 'x'\n", "a", "y\u{9F}", "a: \"y\\x9F\"\n"),
+        ("{\"a\": \"x\"}\n", "a", "y\u{FFFE}", "{\"a\": \"y\\ufffe\"}\n"),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
+    }
+}
