@@ -168,7 +168,7 @@ fn an_alias_needs_its_anchor_in_every_file() {
         &[
             "nothing was written, because of 1 file",
             "k/b.yml: b cannot be set: the alias \"*x\" has no anchor before it",
-            "use --text if the * belongs to it",
+            "--text writes it as a text, otherwise check the name",
         ],
     );
     assert_eq!(place.all(), before);

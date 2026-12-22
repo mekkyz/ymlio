@@ -127,7 +127,7 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
     let text = as_json(places, &tree).unwrap_or_else(|| text.clone());
     let tree = parse_plain(&text);
     let Some(root) = tree.first_root() else {
-        return Err(empty_value());
+        return Err(empty_value(&text));
     };
     put_value(
         places,

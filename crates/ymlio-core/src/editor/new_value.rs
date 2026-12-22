@@ -16,9 +16,19 @@ use crate::write::{
     single_quoted, wants_escapes,
 };
 
-pub(super) fn empty_value() -> Problem {
-    let hint = "write \"\" for an empty text or null for no value";
-    Problem::new("empty-value", "the new value is empty", hint)
+pub(super) fn empty_value(text: &str) -> Problem {
+    let (message, hint) = if text.trim_start().starts_with('#') {
+        (
+            "the new value is only a comment",
+            "put it in quotes if the # belongs to it",
+        )
+    } else {
+        (
+            "the new value is empty",
+            "write \"\" for an empty text or null for no value",
+        )
+    };
+    Problem::new("empty-value", message, hint)
 }
 
 /// `old` is `None` for a new entry.
@@ -31,19 +41,19 @@ pub(super) fn new_value(
     let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| is_text(places, old));
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
-            return Err(empty_value());
+            return Err(empty_value(text));
         }
         return text_value(places, old, text, read_as);
     }
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
-        None => return Err(empty_value()),
+        None => return Err(empty_value(text)),
         Some(_) => as_json(places, &tree).unwrap_or_else(|| value.clone()),
     };
     let tree = parse_plain(&value);
     let Some(root) = tree.first_root() else {
-        return Err(empty_value());
+        return Err(empty_value(text));
     };
     let mut notes: Vec<_> = misread_note(&tree, root).into_iter().collect();
     let Some(old) = old else { return Ok((value, notes)) };
@@ -232,6 +242,14 @@ fn misread_note(tree: &Tree, id: NodeId) -> Option<Note> {
     if !tree.node(id).is_plain() {
         return None;
     }
+    if let Some(comment) = tree
+        .comments()
+        .next()
+        .filter(|_| count_breaks(tree.text().trim_end()) == 0)
+    {
+        let message = format!("{} is read as a comment", shortened(tree.raw(comment.span)));
+        return Some(Note::new(message).advise(Advice::KeepAsText));
+    }
     let text = tree.value(id);
     let reading = tree.reading(id);
     let lost_zeros = reading.form == Form::Fraction && text.ends_with('0') && !text.contains(['e', 'E']);
@@ -278,12 +296,12 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     if before == after || before.is_empty() || after.is_empty() {
         return None;
     }
-    let advice = if before == "a text" {
-        ", put it in quotes to keep it a text"
+    let note = Note::new(format!("the value was {before} and is now {after}"));
+    Some(if before == "a text" {
+        note.advise(Advice::KeepAsText)
     } else {
-        ""
-    };
-    Some(Note::new(format!("the value was {before} and is now {after}{advice}")))
+        note
+    })
 }
 
 pub(super) fn as_json(places: &Places, value: &Tree) -> Option<String> {
