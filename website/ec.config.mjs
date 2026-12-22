@@ -38,6 +38,8 @@ const session = definePlugin({
       }
     },
     postprocessRenderedBlock: ({ codeBlock, renderData }) => {
+      // the search looks at the text first
+      renderData.blockAst.properties["data-pagefind-weight"] = "0.2";
       const button = select("[data-code]", renderData.blockAst);
       if (sessions.has(codeBlock)) {
         const commands = codeBlock.code.split("\n").filter(isCommand);
