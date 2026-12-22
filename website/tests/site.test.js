@@ -11,6 +11,7 @@ const read = (name) => readFileSync(join(folder, name), "utf8");
 const first = (text, pattern) => text.match(pattern)?.[1].replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 const canonicalOf = (text) => first(text, /<link rel="canonical" href="([^"]+)"/);
 
+const { homepage } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 const site = canonicalOf(read("index.html"));
 const { origin, pathname: base } = new URL(site);
 const pages = readdirSync(folder, { recursive: true })
@@ -21,7 +22,7 @@ const docs = pages.filter(({ path }) => path.startsWith("docs/"));
 
 describe("for search engines", () => {
   test("each page has its own title, description and address", () => {
-    assert.equal(site, process.env.ADDRESS ?? JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).homepage);
+    assert.equal(site, process.env.ADDRESS ?? homepage);
     assert.ok(pages.length > 30, `${pages.length} pages`);
     for (const pattern of [/<title>([^<]+)<\/title>/, /<meta name="description" content="([^"]+)"/]) {
       const found = pages.map(({ path, text }) => first(text, pattern) ?? assert.fail(`${path} has no ${pattern}`));
@@ -50,6 +51,13 @@ describe("for search engines", () => {
     }
     const picture = readFileSync(join(folder, "preview.png"));
     assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [1200, 630]);
+  });
+
+  test("install.sh is the file of the repository, and every page loads it with the same line", () => {
+    const inProject = (name) => readFileSync(new URL(`../../${name}`, import.meta.url));
+    assert.ok(readFileSync(join(folder, "install.sh")).equals(inProject("install.sh")));
+    const shown = [read("index.html"), inProject("README.md"), inProject("docs/installation.md")].map((text) => String(text).match(/curl -[^|"]*install\.sh(?= )/g));
+    assert.deepEqual(shown.map((lines) => [...new Set(lines)]), shown.map(() => [`curl -fsSL ${homepage}install.sh`]));
   });
 
   test("each page of the docs is there as Markdown, and llms.txt lists it", () => {
