@@ -23,7 +23,7 @@ Real files from Docker Compose, Kubernetes, GitHub Actions, OpenAPI, Helm, Ansib
 | yq twice, then diff and patch | 31 of 32 | 31 of 32 | 0 of 25 | 0 of 21 |
 | ruamel.yaml, best layout | 32 of 32 | 29 of 32 | 0 of 26 | 0 of 22 |
 | yerba | 29 of 32 | 29 of 32 | 0 of 23 | 0 of 20 |
-| yq, then diff -B and patch | 32 of 32 | 23 of 32 | 7 of 26 | 0 of 22 |
+| yq, then diff and patch | 32 of 32 | 25 of 32 | 6 of 26 | 0 of 22 |
 | yq, best layout | 32 of 32 | 8 of 32 | 23 of 26 | 0 of 22 |
 | yq | 32 of 32 | 7 of 32 | 23 of 26 | 0 of 22 |
 | yq (Python) | 31 of 32 | 4 of 32 | 26 of 26 | 3 of 22 |
@@ -57,24 +57,24 @@ A block text is a text behind `|` or `>`. A long text has more than 100 characte
 any. Each gets `-new` at its end, so only its last line has to change.
 
 <!-- numbers: texts, written by comparison/compare.py -->
-| Tool | Block text: data right | Rest of the file the same | In the text only its last line changed | Long text: data right | Rest of the file the same |
-| --- | --- | --- | --- | --- | --- |
-| edikt | 14 of 14 | 14 of 14 | 14 of 14 | 12 of 14 | 12 of 14 |
-| yaml-rt | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 |
-| ymlio | 14 of 14 | 14 of 14 | 10 of 14 | 14 of 14 | 14 of 14 |
-| yq for the line, then sed | one line only | - | - | 11 of 14 | 11 of 14 |
-| yqr | 10 of 14 | 10 of 14 | 6 of 14 | 14 of 14 | 13 of 14 |
-| yq twice, then diff and patch | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 |
-| ruamel.yaml, best layout | 14 of 14 | 12 of 14 | 12 of 14 | 14 of 14 | 12 of 14 |
-| yerba | 12 of 14 | 12 of 14 | 12 of 14 | 14 of 14 | 14 of 14 |
-| yq, then diff -B and patch | 14 of 14 | 10 of 14 | 10 of 14 | 14 of 14 | 7 of 14 |
-| yq, best layout | 14 of 14 | 3 of 14 | 3 of 14 | 14 of 14 | 1 of 14 |
-| yq | 14 of 14 | 2 of 14 | 2 of 14 | 14 of 14 | 1 of 14 |
-| yq (Python) | 11 of 14 | 1 of 14 | 1 of 14 | 14 of 14 | 1 of 14 |
-| ruamel.yaml | 12 of 14, 2 more for YAML 1.2 only | 2 of 14 | 1 of 14 | 13 of 14, 1 more for YAML 1.2 only | 0 of 14 |
-| dasel | 13 of 14 | 0 of 14 | 0 of 14 | 14 of 14 | 0 of 14 |
+| Tool | Block text: data right | Rest of the file the same | In the text only its last line changed | Long text: data right | Rest of the file the same | In the text only its last line changed |
+| --- | --- | --- | --- | --- | --- | --- |
+| edikt | 14 of 14 | 14 of 14 | 14 of 14 | 12 of 14 | 12 of 14 | 12 of 14 |
+| yaml-rt | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 12 of 14 |
+| ymlio | 14 of 14 | 14 of 14 | 10 of 14 | 14 of 14 | 14 of 14 | 12 of 14 |
+| yq for the line, then sed | one line only | - | - | 11 of 14 | 11 of 14 | 11 of 14 |
+| yqr | 10 of 14 | 10 of 14 | 6 of 14 | 14 of 14 | 13 of 14 | 11 of 14 |
+| yq twice, then diff and patch | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 |
+| ruamel.yaml, best layout | 14 of 14 | 12 of 14 | 12 of 14 | 14 of 14 | 12 of 14 | 12 of 14 |
+| yerba | 12 of 14 | 12 of 14 | 12 of 14 | 14 of 14 | 14 of 14 | 12 of 14 |
+| yq, then diff and patch | 14 of 14 | 10 of 14 | 10 of 14 | 14 of 14 | 7 of 14 | 7 of 14 |
+| yq, best layout | 14 of 14 | 3 of 14 | 3 of 14 | 14 of 14 | 1 of 14 | 1 of 14 |
+| yq | 14 of 14 | 2 of 14 | 2 of 14 | 14 of 14 | 1 of 14 | 1 of 14 |
+| yq (Python) | 11 of 14 | 1 of 14 | 1 of 14 | 14 of 14 | 1 of 14 | 1 of 14 |
+| ruamel.yaml | 12 of 14, 2 more for YAML 1.2 only | 2 of 14 | 1 of 14 | 13 of 14, 1 more for YAML 1.2 only | 0 of 14 | 0 of 14 |
+| dasel | 13 of 14 | 0 of 14 | 0 of 14 | 14 of 14 | 0 of 14 | 0 of 14 |
 
-14 files with a block text and 14 with a long text, each with one document.
+14 files with a block text and 14 with a long text, each with one document. 2 of the long texts stand on several lines.
 <!-- end of numbers -->
 
 yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`. The other tools only get the text and choose the
@@ -121,7 +121,7 @@ last one.
 | yq twice, then diff and patch | 0 | 0 | 31 of 32 |
 | ruamel.yaml, best layout | 0 | 0 | 32 of 32 |
 | yerba | 0 | 0 | 29 of 29 |
-| yq, then diff -B and patch | 0 | 4 | 27 of 32 |
+| yq, then diff and patch | 0 | 1 | 27 of 32 |
 | yq, best layout | 3 | 12 | 32 of 32 |
 | yq | 3 | 26 | 32 of 32 |
 | yq (Python) | 4 | 12 | 30 of 31 |
@@ -138,7 +138,7 @@ last one.
 | yq twice, then diff and patch | 3 of 3 | 35 of 35 | - |
 | ruamel.yaml, best layout | 2 of 3 | 31 of 35 | - |
 | yerba | cannot choose one | 29 of 32 | 29 of 32 |
-| yq, then diff -B and patch | 0 of 3 | 27 of 35 | - |
+| yq, then diff and patch | 0 of 3 | 30 of 35 | - |
 | yq, best layout | 0 of 3 | 8 of 35 | - |
 | yq | 0 of 3 | 7 of 35 | 35 of 35 |
 | yq (Python) | 0 of 3 | 4 of 35 | 35 of 35 |
@@ -172,17 +172,17 @@ There are no times here, because the computer was busy with other work. The comp
 
 | Memory to change one value | 55 lines | 2,780 lines |
 | --- | --- | --- |
-| yaml-rt | 2.2 MB | 3.1 MB |
-| edikt | 2.5 MB | 4.1 MB |
-| yqr | 2.7 MB | 4.6 MB |
-| ymlio | 5.3 MB | 6.7 MB |
-| dasel | 11 MB | 16 MB |
-| yq | 11 MB | 18 MB |
+| yaml-rt | 2.0 MB | 3.1 MB |
+| edikt | 2.5 MB | 4.3 MB |
+| yqr | 2.7 MB | 4.4 MB |
+| ymlio | 5.5 MB | 6.5 MB |
+| dasel | 10 MB | 16 MB |
 | yq for the line, then sed | 11 MB | 14 MB |
-| yq, then diff -B and patch | 11 MB | 18 MB |
+| yq | 11 MB | 18 MB |
+| yq, then diff and patch | 11 MB | 18 MB |
 | yq twice, then diff and patch | 11 MB | 18 MB |
 | ruamel.yaml, best layout | 15 MB | 19 MB |
-| yq (Python) | 17 MB | 20 MB |
+| yq (Python) | 18 MB | 20 MB |
 | yerba | refused | 6.6 MB |
 
 <details><summary>One example of every command</summary>
@@ -203,8 +203,8 @@ NEW=/tmp-new yq -i -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.y
 # change: yq for the line, then sed
 line=$(yq '.["services"]["openwa"]["tmpfs"][0] | line' f.yml) && sed -i "$line"'s|/tmp|/tmp-new|' f.yml
 
-# change: yq, then diff -B and patch
-NEW=/tmp-new yq -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml | diff -B f.yml - | patch -s --no-backup-if-mismatch f.yml
+# change: yq, then diff and patch
+NEW=/tmp-new yq -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml | diff -Bw f.yml - | patch -s --no-backup-if-mismatch f.yml
 
 # change: yq twice, then diff and patch
 NEW=/tmp-new yq -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml > new.yml && yq -I2 . f.yml | diff -B - new.yml | patch -s --no-backup-if-mismatch f.yml
