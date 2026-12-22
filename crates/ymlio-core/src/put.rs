@@ -498,8 +498,8 @@ impl<'t> Put<'t> {
         let mut moved = site.moved(value, value_start, value_end, false);
         let beside = places.comments_between(end, line_end(text, end)).first();
         let needs_own_lines = value.has_block_style() || !value.places.comments.is_empty();
-        if needs_own_lines && is_blank_line(text, end) {
-            // libyaml refuses a tab behind a last dash
+        if (needs_own_lines || moved.is_empty()) && is_blank_line(text, end) {
+            // libyaml refuses a tab behind a last dash or in place of a document
             end = skip_blanks(text, end);
         }
         let header = self.header_lines(site.indent);

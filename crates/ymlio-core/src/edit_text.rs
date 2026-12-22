@@ -300,6 +300,13 @@ mod tests {
             ),
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
             ("nothing in the whole file", "a: 1\n", "", "", ""),
+            (
+                "nothing in place of a value before a tab",
+                "---\na \t \n",
+                "",
+                "---\n",
+                "---\n\n",
+            ),
             ("first value of a file", "", "", "a: 1\n", "a: 1\n"),
             (
                 "value for a key with a comment",
