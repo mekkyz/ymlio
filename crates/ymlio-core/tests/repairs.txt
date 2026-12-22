@@ -227,6 +227,49 @@ log:
   <TAB>level: @home
   file: web.log
 -> nothing
+=== an invisible character in front of a value that needs quotes
+port: 80
+<U+200B>log:
+  <U+200B>level: @home
+-> 1) 2:1 text-around: "\u200blog:" is not YAML, it does not belong to the file
+   remove everything from this line on
+-> 2) 3:11 needs-quotes: a value that starts with @ needs quotes
+   write "@home"
+-> 3) 3:3 text-around: "\u200blevel: @home" is not YAML, it does not belong to the file
+   remove this line
+-> text
+port: 80
+
+
+=== a list over several lines below a repair that adds a line
+names: - web
+ports: [
+  80,
+  443
+host: localhost
+-> 1) 1:8 collection-on-key-line: a list cannot start on the line of its key
+   start the list on the next line
+-> 1) 2:8 unclosed-bracket: the [ that opens here is never closed
+   write ] at the end of line 4
+-> 2) 1:8 needs-quotes: a value that starts with - needs quotes if it is a text
+   put quotes around the whole value
+-> 2) 2:8 unclosed-bracket: the [ that opens here is never closed
+   write ] at the end of line 4
+-> text
+names:
+  - web
+ports: [
+  80,
+  443]
+host: localhost
+=== two mistakes on each of two lines
+one: [${{ a }}, ${{ b }}]
+two: [${{ c }}, ${{ d }}]
+-> 1) 1:7 needs-quotes: this text with braces needs quotes inside of brackets, because a brace starts a map there, here and on 1 more line
+   put quotes around it
+-> text
+one: ["${{ a }}", "${{ b }}"]
+two: ["${{ c }}", "${{ d }}"]
 === spaces from a web page
 web:
 <U+00A0><U+00A0>image: nginx
@@ -693,7 +736,7 @@ kind: Service
 name: web
 EOF
 -> 1) 1:1 text-around: "cat <<EOF | kubectl apply -f -" is not YAML, it does not belong to the file
-   remove this line
+   remove this line and line 4
 -> text
 
 kind: Service

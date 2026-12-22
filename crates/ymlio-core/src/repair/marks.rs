@@ -1,6 +1,6 @@
 //! Attempts with colons, dashes, commas and brackets.
 
-use super::attempt::{Attempt, Attempts};
+use super::attempt::{Attempt, Attempts, LINE};
 use super::page::{Line, before_comment, is_quoted, is_word};
 use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
@@ -263,8 +263,7 @@ fn missing_dash(attempts: &mut Attempts, number: usize, line: &Line) {
     } else {
         130
     };
-    let at = line.content_at();
-    attempts.add(Attempt::new(at, "missing-dash", cost, message, hint).insert(at, "- "));
+    attempts.add(Attempt::new(line.at(), "missing-dash", cost, message, hint).insert(line.at(), "- "));
 }
 
 /// `- name: a, port: 80`, which needs braces.
@@ -421,8 +420,7 @@ fn alias_as_key(attempts: &mut Attempts, number: usize, line: &Line) {
         excerpt(name)
     );
     let hint = format!("write {}", excerpt(&format!("<<: {name}")));
-    let at = line.content_at();
-    attempts.add(Attempt::new(at, "alias-beside-keys", 60, message, hint).insert(at, "<<: "));
+    attempts.add(Attempt::new(line.at(), "alias-beside-keys", 60, message, hint).insert(line.at(), "<<: "));
 }
 
 /// `web: *base` with more keys below, meant as `<<: *base`.
@@ -568,8 +566,9 @@ fn open_bracket(attempts: &mut Attempts, number: usize, line: &Line) {
     for (place, last) in inside.take(12).enumerate() {
         let Some(last) = page.line(last) else { break };
         let cost = 85 + u32::try_from(place).unwrap_or(0);
-        let hint = format!("write {marks} at the end of line {}", page.line_of(last.start) + 1);
-        attempts.add(Attempt::new(at, "unclosed-bracket", cost, &message, hint).insert(last.end(), &marks));
+        let hint = format!("write {marks} at the end of line {LINE}");
+        let attempt = Attempt::new(at, "unclosed-bracket", cost, &message, hint).name_line(last.start);
+        attempts.add(attempt.insert(last.end(), &marks));
     }
 }
 

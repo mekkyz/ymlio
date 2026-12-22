@@ -1,6 +1,6 @@
 //! Attempts for lines that are not YAML: placeholders, foreign comments, commands around a file.
 
-use super::attempt::{Attempt, Attempts};
+use super::attempt::{Attempt, Attempts, LINE};
 use super::page::{Line, closing_quote, is_quoted, is_word};
 use crate::invisible::{is_wide_space, name};
 use crate::lines::first_break;
@@ -154,10 +154,10 @@ fn arrow(line: &Line) -> Option<Attempt> {
 
 /// Characters that look like a space or like nothing.
 fn invisible(line: &Line) -> Option<Attempt> {
-    let (place, character) = line
-        .text
-        .char_indices()
-        .find(|(_, character)| name(*character).is_some() || character.is_control() && *character != '\t')?;
+    let is_wrong =
+        |character: &(usize, char)| name(character.1).is_some() || character.1.is_control() && character.1 != '\t';
+    let mut wrong = line.text.char_indices().filter(is_wrong).peekable();
+    let (place, character) = *wrong.peek()?;
     let is_space = is_wide_space(character);
     let what = name(character).unwrap_or("control character");
     let message = if is_space {
@@ -172,21 +172,17 @@ fn invisible(line: &Line) -> Option<Attempt> {
         )
     };
     let hint = if is_space { "write normal spaces" } else { "remove it" };
-    let replaced = |character: char| {
-        if is_wide_space(character) {
-            Some(' ')
-        } else {
-            (name(character).is_none() && (!character.is_control() || character == '\t')).then_some(character)
-        }
-    };
-    let new: String = line.text.chars().filter_map(replaced).collect();
     let code = if is_space {
         "foreign-space"
     } else {
         "invisible-character"
     };
     let attempt = Attempt::new(line.start + place, code, 40, message, hint);
-    Some(attempt.replace(line.start, line.start + line.text.len(), new))
+    Some(wrong.fold(attempt, |attempt, (place, character)| {
+        let at = line.start + place;
+        let instead = if is_wide_space(character) { " " } else { "" };
+        attempt.replace(at, at + character.len_utf8(), instead)
+    }))
 }
 
 /// `&quot;web&quot;`, copied from the source of a web page.
@@ -251,7 +247,7 @@ fn text_around(attempts: &mut Attempts, number: usize) {
             let hint = if start == top + 1 {
                 "remove this line".to_string()
             } else {
-                format!("remove the lines {} to {start}", top + 1)
+                format!("remove the lines {LINE} to {LINE}")
             };
             let is_file_name = first.content().ends_with([':', 'l']) && first.content().contains(".y");
             let cost = match (is_file_name, is_almost_key(&first)) {
@@ -260,6 +256,10 @@ fn text_around(attempts: &mut Attempts, number: usize) {
                 _ => 85,
             };
             let mut attempt = Attempt::new(first.at(), "text-around", cost, message, hint);
+            if start > top + 1 {
+                let end = page.line(start - 1).map_or(first.start, |line| line.start);
+                attempt = attempt.name_line(first.start).name_line(end);
+            }
             for line in (top..start).filter_map(|number| page.line(number)) {
                 attempt = clear(attempt, &line);
             }
@@ -268,7 +268,8 @@ fn text_around(attempts: &mut Attempts, number: usize) {
             let last = page.solid.last().and_then(|last| page.line(*last));
             if let Some(last) = last.filter(|last| !is_start(last) && last.at() > line.start) {
                 attempt.cost += 2;
-                attempts.add(clear(attempt, &last));
+                attempt.hint.push_str(&format!(" and line {LINE}"));
+                attempts.add(clear(attempt, &last).name_line(last.start));
             }
         }
     }
