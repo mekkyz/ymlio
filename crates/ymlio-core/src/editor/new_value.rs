@@ -7,12 +7,12 @@ use crate::json;
 use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::reader::{Form, Meaning, Reading, has_old_break};
+use crate::reader::{Form, Meaning, Reading};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::value::expand_tag;
 use crate::write::{
     Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, literal, parse_plain, shortened,
-    single_quoted,
+    single_quoted, wants_escapes,
 };
 
 pub(super) fn empty_value() -> Problem {
@@ -154,15 +154,16 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     if is_json(places) {
         return vec![json::string_for_file(text)];
     }
-    if has_old_break(text) {
-        // only an escape is safe for programs that treat U+0085 as a line break
+    if wants_escapes(text) {
         return vec![double_quoted(text)];
     }
     match style {
         Some(Style::Double) => {}
         _ if !is_one_line && !is_in_brackets => styles.push(literal(text)),
         Some(Style::Single) => styles.push(single_quoted(text)),
-        _ if is_one_line && (can_be_plain(text, spot) || has_own_tag) => styles.push(text.to_string()),
+        _ if can_be_plain(text, spot) || is_one_line && has_own_tag && !text.contains('\t') => {
+            styles.push(text.to_string());
+        }
         _ => {}
     }
     styles.push(double_quoted(text));

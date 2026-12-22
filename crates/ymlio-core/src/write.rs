@@ -4,7 +4,7 @@ use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_mark, lines, move_right, without_break};
 use crate::parser::{Options, Templates, parse_with};
-use crate::reader::{Meaning, read};
+use crate::reader::{Meaning, has_old_break, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use crate::value::expand_tag;
@@ -34,7 +34,8 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
 pub(crate) fn can_be_plain(text: &str, spot: Spot) -> bool {
     let is_refused = spot == Spot::Brackets && is_refused_in_brackets(text);
     let looks_like_mark = text.ends_with(':') || text.starts_with('?') || is_mark(text) || is_refused;
-    if text.is_empty() || text.contains(['\n', '\r']) || looks_like_mark || read(text).needs_quotes() {
+    // some programs refuse a tab in an unquoted word
+    if text.is_empty() || text.contains(['\n', '\r', '\t']) || looks_like_mark || read(text).needs_quotes() {
         return false;
     }
     let is_simple = |byte: u8| byte.is_ascii_alphanumeric() || b"_/.".contains(&byte);
@@ -98,6 +99,12 @@ fn push_escaped(written: &mut String, text: &str) {
             character => write!(written, "{character}"),
         };
     }
+}
+
+/// True for characters that some programs refuse or change even in quotes.
+pub(crate) fn wants_escapes(text: &str) -> bool {
+    let is_refused = |character| matches!(character, '\x7F'..='\u{9F}' | '\u{FFFE}' | '\u{FFFF}');
+    has_old_break(text) || text.contains(is_refused)
 }
 
 pub(crate) fn quoted_if_needed(text: &str, spot: Spot) -> String {
@@ -474,7 +481,7 @@ mod tests {
             ("@x", ""),
             ("'x'", ""),
             ("{{ x }}", ""),
-            ("a\tb", "vkb"),
+            ("a\tb", ""),
         ] {
             let found: String = [(Spot::Value, 'v'), (Spot::Key, 'k'), (Spot::Brackets, 'b')]
                 .iter()
