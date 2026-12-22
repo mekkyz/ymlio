@@ -65,10 +65,13 @@ $ ymlio log services/frontend.yml
 
 - It needs the program `git` and changes nothing.
 - It recognises the items of a list by name or id, then by content. If neither helps, it goes by the position, and a note says so.
+  If a whole list was removed and came back, it goes by the position without a note.
+- Another order in a list is not listed, although it can matter, as in `command`. `ymlio diff` between two versions shows it.
+- In a list with items such as `PORT=80`, an item without `=` has the same form of path: `env[HOST=]`.
 - `False` and `false` are the same value, and so are `1.0` and `1.00`. `yes` and `true` are not, because some programs read `yes` as text.
 - Changes of the last seven days have a time of day. It is the time of the commit on your clock, as for `--since`. After a rebase it
   is later than the time in `git log`, and the JSON has both.
-- If both sides of a merge have the value, it follows the main line. A merge is listed if it changed a value or brought an old one back.
-  A note says what it did not take from a branch.
+- If both sides of a merge have the value, it follows the main line. Only if the merge took the whole file of a branch, it follows the
+  branch, as `git log` does. A merge is listed if it changed a value or brought an old one back. A note says what it did not take from a side.
 - In a shallow clone, as on many build servers, it only sees the commits that are there.
 - In the [interactive view](view.md), `h` shows the older values.
