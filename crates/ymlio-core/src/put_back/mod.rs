@@ -243,7 +243,18 @@ impl Work<'_> {
     }
 
     fn missing_folders(&self, plan: &Plan, places: &Places) -> Vec<PartChange> {
-        let is_there = |folder: &String| self.options.folders.iter().any(|name| clean(name) == *folder);
+        let is_there = |folder: &String| {
+            let start = format!("{folder}/");
+            let has_folder = || {
+                self.options
+                    .folders
+                    .iter()
+                    .any(|name| (clean(name) + "/").starts_with(&start))
+            };
+            let files = self.given.range(start.clone()..);
+            let mut files = files.take_while(|(name, _)| name.starts_with(&start));
+            files.any(|(_, file)| self.plan.takes(file)) || has_folder()
+        };
         let missing = plan.folders().iter().filter(|folder| !is_there(folder));
         let origins = &plan.origins().folders;
         missing
