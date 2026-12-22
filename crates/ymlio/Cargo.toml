@@ -19,7 +19,7 @@ clap = { version = "4.6.10", default-features = false, features = ["std", "help"
 # tab completion in bash, zsh, fish and PowerShell; an exact version, because this part of it may still change
 clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
 # notices Ctrl-C, which the standard library cannot
-signal-hook = { version = "0.3.18", default-features = false }
+signal-hook = { version = "0.4.6", default-features = false }
 # names that differ only in the form of a letter such as é are one file on macOS
 unicode-normalization = "0.1.26"
 # draws only what is different on the screen; this is ratatui without its widgets, macros and other terminals
@@ -32,8 +32,8 @@ unicode-width = { version = "0.2.3", default-features = false }
 [target."cfg(unix)".dependencies]
 # opens files relative to an open folder, so nobody can put a link in between; the standard library cannot do that yet
 rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs"] }
-# gives the terminal back when somebody closes it or stops the program; crossterm brings it along anyway
-signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
+# gives the terminal back when somebody closes it or stops the program; crossterm brings an older version along
+signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [target."cfg(unix)".dev-dependencies]
 # for tests that skip the user root or need a terminal

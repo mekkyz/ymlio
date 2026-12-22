@@ -49,6 +49,28 @@ fn the_code_of_a_template_stays() {
 }
 
 #[test]
+fn a_lost_line_of_actions_is_noticed() {
+    let text = "a: {b {{/* one */\n  {{ x }}\n  , c: 1}\n{{ x }}\n";
+    let tree = ymlio_core::parse(text);
+    let path = |target: &held::Target| target.path.to_string().starts_with("a.\"b");
+    let value = held::targets(&tree).into_iter().find(path).unwrap().node;
+    let is_kept =
+        |after: &str| std::panic::catch_unwind(|| held::templates::lines_stay(&tree, value, after, "")).is_ok();
+    let right = "a: {? b {{/* one */\n  {{ x }} : 2\n  , c: 1}\n{{ x }}\n";
+    assert!(is_kept(text) && is_kept(right));
+    for (old, new) in [
+        ("\n{{ x }}\n", "\n"),
+        ("\n{{ x }}\n", "\n{{ x }} : 2\n"),
+        ("  {{ x }} : 2", "  : 2"),
+        ("  {{ x }} : 2", "{{ x }} : 2"),
+        ("? b ", "b "),
+    ] {
+        let wrong = right.replacen(old, new, 1);
+        assert!(wrong != right && !is_kept(&wrong), "{wrong:?}");
+    }
+}
+
+#[test]
 fn a_repair_makes_the_text_readable_and_nothing_else() {
     each("repairs", held::repairs::repairs);
 }
