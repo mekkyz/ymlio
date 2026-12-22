@@ -3,6 +3,8 @@ import { Editor, create, isIn } from "./editor.js";
 import { largest, pack, unpack } from "./link.js";
 
 const pause = 400;
+/** So long after the last letter nobody types any more. */
+const rest = 2000;
 const mostSteps = 100;
 
 const root = document.documentElement;
@@ -77,6 +79,14 @@ const beforeChange = (editor) => (kind, [start, end]) => {
   const isTyped = !/From|By|repair/.test(kind);
   if (!isTyped || typed.editor !== editor || time - typed.time > 1000) remember({ isPart: editor === part, start, end });
   typed = isTyped ? { editor, time } : {};
+};
+const afterChange = (editor) => {
+  if (typed.editor) typed.line = editor.line;
+  dropCause();
+  // the text does not jump while somebody works on it
+  if (!cause.hidden) cause.style.height = `${cause.offsetHeight}px`;
+  for (const button of cause.querySelectorAll("button")) button.disabled = true;
+  if (isRepairing) stop();
 };
 
 const step = (isBack) => {
@@ -154,7 +164,11 @@ const look = async () => {
     todo.back = todo.part = false;
     showWhole(answer);
     part.field.readOnly = true;
-    return later(() => showCause(answer.broken), open ? pause : 0);
+    return later(() => {
+      open = null;
+      showOpen();
+      showCause(answer.broken);
+    });
   }
   // a part that could not be put back yet stays as it is
   const kept = new Map(view.at === answer.at || view === nothing ? unsent() : []);
@@ -173,7 +187,7 @@ const look = async () => {
   file.line = file.cursor = undefined;
   hideCause();
   showOpen();
-  if (!open && text.trim()) showCause(answer.refused);
+  if (!open && text.trim()) later(() => showCause(answer.refused));
   showWhole(view);
   if (cursor?.isPart) part.select(cursor.start, cursor.end);
 };
@@ -195,11 +209,11 @@ const putBack = async () => {
   await showPart();
   if (todo.look || todo.back) return;
   const stuck = parts.find((made) => made.broken);
-  if (stuck) return later(() => stuck.broken && showCause(stuck.broken, stuck), pause);
+  if (stuck) return later(() => stuck.broken && showCause(stuck.broken, stuck));
   const changed = parts.filter(({ text, sent }) => text !== sent);
   const answer = await ask("putBack", base, file.before || base, at, parts.map(({ kind, name, text }) => ({ kind, name, text })));
   if (todo.look || todo.back) return;
-  if (answer.refused) return later(() => showCause(answer.refused, parts.find(({ name }) => name === answer.part)), pause);
+  if (answer.refused) return later(() => showCause(answer.refused, parts.find(({ name }) => name === answer.part)));
   hideCause();
   const count = whole.lineCount;
   whole.text = answer.text;
@@ -251,14 +265,19 @@ on("traps", "click", () => {
 const partAt = (line) => (whole.isBroken ? undefined : view.parts.find((made) => holds(made, line)));
 whole.linesAt = (line) => partAt(line)?.lines;
 whole.onplace = (line, words) => {
+  if (line !== typed.line) hurry();
   const made = partAt(line);
   if (made && made !== open) choose(made);
   if (made) part.reveal(Math.min(Math.max(line - made.lines[0], 1), part.lineCount));
   if (words) say(words);
 };
-part.onplace = (line, words) => words && say(words);
+part.onplace = (line, words) => {
+  if (line !== typed.line) hurry();
+  if (words) say(words);
+};
 
 whole.onchange = (text, replacedBy) => {
+  afterChange(whole);
   if (replacedBy) {
     Object.assign(file, { before: replacedBy.startsWith("insertFrom") ? text : "", at: undefined, part: undefined, unsent: undefined });
     forget();
@@ -311,6 +330,7 @@ on("place", "change", async ({ target: { value } }) => {
 });
 
 part.onchange = (text) => {
+  afterChange(part);
   open.text = text;
   file.before ||= view.base;
   want("back");
@@ -319,52 +339,75 @@ part.onchange = (text) => {
 // ---- mistakes and their possible repairs
 
 const cause = byId("cause");
-let timer;
-const later = (work, time) => {
+/** What is shown when nobody types any more. */
+let due, timer, turn = 0;
+const dropCause = () => {
   clearTimeout(timer);
-  timer = setTimeout(work, time);
+  due = undefined;
+  turn++;
 };
-const hideCause = () => {
+const later = (work) => {
+  dropCause();
+  due = work;
+  timer = setTimeout(hurry, typed.time ? typed.time + rest - performance.now() : 0);
+};
+/** Somebody who goes on elsewhere wants to know at once what is wrong. */
+const hurry = () => {
   clearTimeout(timer);
+  typed = {};
+  const work = due;
+  due = undefined;
+  work?.();
+};
+addEventListener("focusout", hurry);
+
+let isRepairing = false;
+const hideCause = () => {
+  dropCause();
   cause.hidden = true;
+  cause.style.height = "";
 };
 
-/** Without a part, the mistake is in the whole file, or there is none and the file cannot be split. */
+/** What is wrong and how to repair it. Without a part it is about the whole file. */
 const showCause = async (problem, made) => {
-  const isWhole = !made && Boolean(problem.end);
-  const editor = isWhole ? whole : part;
+  const editor = made ? part : whole;
+  const isHere = !made || made === open;
   const { text } = editor;
-  if (isWhole) {
-    open = null;
-    showOpen();
-  }
-  cause.hidden = false;
-  const isHere = isWhole || made === open;
-  const show = (problem) => {
-    const go = create("button", { type: "button" }, isHere ? `line ${problem.line}` : `${made?.shown}, line ${problem.line}`);
-    go.addEventListener("click", () => {
-      if (!isHere) choose(made);
-      editor.select(problem.start);
-    });
-    const words = sentence(problem);
-    say(problem.end ? `Line ${problem.line}: ${words}` : words);
-    cause.replaceChildren(create("p", {}, ...(problem.end ? [go, " "] : []), words));
-    if (!isHere || !problem.end) return;
-    if (isWhole) whole.open = [problem.line, problem.line];
+  const now = ++turn;
+  const show = (problem, repairs = []) => {
+    const about = (one) => {
+      const go = create("button", { type: "button" }, isHere ? `line ${one.line}` : `${made.shown}, line ${one.line}`);
+      go.addEventListener("click", () => {
+        if (!isHere) choose(made);
+        editor.select(one.start);
+      });
+      return create("p", {}, ...(one.line ? [go, " "] : []), sentence(one));
+    };
+    say(`${problem.line ? `Line ${problem.line}: ` : ""}${sentence(problem)}`);
+    cause.replaceChildren(about(problem), ...repairs.flatMap((repair, number) => showRepair(repair, number, editor, about)));
+    cause.hidden = false;
+    if (!isHere || !problem.line) return;
+    if (!made) whole.open = [problem.line, problem.line];
     editor.markMistake(problem);
     if (document.activeElement !== editor.field) editor.reveal(problem.line);
   };
+  if (!isHere || !problem.line) return show(problem);
+  isRepairing = true;
+  const asked = ask("repairs", text).then(
+    (repairs) => () => show(repairs.length ? { ...repairs[0].causes[0], hint: "" } : problem, repairs),
+    () => () => show(problem),
+  );
+  asked.then(() => (isRepairing = false));
+  const first = await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, pause))]);
+  if (turn !== now) return;
+  if (first) return first();
   show(problem);
-  if (!isHere || !problem.end) return;
-  const repairs = await ask("repairs", text).catch(() => []);
-  if (editor.text !== text || cause.hidden || !repairs.length) return;
-  // the place of the cause is better than the place where reading stopped
-  show({ ...repairs[0].causes[0], hint: "" });
-  repairs.forEach((repair, number) => cause.append(...showRepair(repair, number, editor)));
+  const last = await asked;
+  if (turn === now) last();
 };
 
-const showRepair = ({ causes, text, rows }, number, editor) => {
-  const said = number || causes.length > 1 ? causes.slice(number ? 0 : 1).map(({ line, message }) => create("p", {}, `Line ${line}: ${sentence({ message })}`)) : [];
+const showRepair = ({ causes, text, rows }, number, editor, about) => {
+  const said = causes.slice(number ? 0 : 1).map((one) => about({ ...one, hint: "" }));
   const lines = rows.map((row) => {
     if (row === null) return create("p", {}, "…");
     if (typeof row === "number") return create("p", {}, `and ${plural(row, "more line")}`);

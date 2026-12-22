@@ -217,6 +217,24 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await untilValue(tab, "whole", before);
   });
 
+  page("a broken part comes back with the steps and with its file", async (tab) => {
+    await type(tab, "part", '"80:80"', '"80:80');
+    await untilText(tab, "#cause", /^line 3 .*Repair it$/);
+    await showFile(tab, "kubernetes.yml");
+    await untilPart(tab, "configmap-shop.yml");
+    await showFile(tab, "compose.yml");
+    await untilText(tab, "#cause", /^line 3 .*Repair it$/);
+    assert.match(await value(tab, "part"), /- "80:80\n/);
+    await tab.select("#place select", "");
+    await until(tab, names, ["name.yml", "services.yml", "volumes.yml"]);
+    await withControl(tab, "z");
+    await until(tab, names, services);
+    await untilValue(tab, "part", /- "80:80\n/);
+    await withControl(tab, "z");
+    await untilValue(tab, "part", /- "80:80"\n/);
+    await until(tab, () => isHidden(tab, "#cause"), true);
+  });
+
   page("added and removed lines move the rest of the file", async (tab) => {
     await type(tab, "part", "  - app\n", "  - app\n  - db\nrestart: always\n");
     await untilText(tab, "#changes", "1 line changed, 2 added, 33 stay exactly as they are");
@@ -304,6 +322,45 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.match(await value(tab, "part"), /- "80:80\n/);
   });
 
+  page("somebody who types slowly is left alone", async (tab) => {
+    await tab.evaluate(() => {
+      window.seen = new Set();
+      const look = () => {
+        seen.add(`${document.querySelector("#part").offsetHeight} ${document.querySelector("#cause").hidden}`);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await mark(tab, "part", "- app\n");
+    await tab.keyboard.press("ArrowRight");
+    await tab.keyboard.type("environment:\n  A: [", { delay: 480 });
+    assert.equal(await tab.evaluate(() => seen.size), 1);
+    await untilText(tab, "#cause", /^line 9 .*Repair it$/);
+    // the text keeps its place until the mistake is gone
+    const height = () => tab.$eval("#part", (box) => box.offsetHeight);
+    const before = await height();
+    await tab.keyboard.type("1");
+    assert.deepEqual([await height(), await tab.$eval("#cause > button", (button) => button.disabled)], [before, true]);
+    await until(tab, () => tab.$eval("#cause > button", (button) => button.disabled), false);
+    assert.equal(await height(), before);
+    await tab.keyboard.type("]");
+    await until(tab, () => isHidden(tab, "#cause"), true);
+  });
+
+  page("the cause is there at once when the cursor leaves the line", async (tab) => {
+    await changeTimes(tab, 1000, 1e6);
+    await type(tab, "part", '"80:80"', '"80:80');
+    await untilText(tab, "#part .mistake", '"80:80');
+    assert.equal(await isHidden(tab, "#cause"), true);
+    await tab.keyboard.press("ArrowDown");
+    await untilText(tab, "#cause", /^line 3 .*Repair it$/);
+    await tab.keyboard.press("ArrowUp");
+    await tab.keyboard.type("x");
+    await until(tab, () => tab.$eval("#cause > button", (button) => button.disabled), true);
+    await tab.focus("#names select");
+    await until(tab, () => tab.$eval("#cause > button", (button) => button.disabled), false);
+  });
+
   for (const [width, height] of [[390, 440], [360, 740], [1300, 900]]) {
     page(`a mistake does not make the page higher than ${width} x ${height}`, async (tab) => {
       const sizes = () => tab.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.querySelector("#part").getBoundingClientRect().top]);
@@ -324,6 +381,18 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       assert.ok(isSeen);
     }, { width, height, isPhone: width < 500 });
   }
+
+  page("a part with two documents says which line has to go", async (tab) => {
+    await drop(tab, [["all.yml", "kind: A\nmetadata: {name: x}\napiVersion: 1\n---\nkind: B\nmetadata: {name: x}\napiVersion: 1\n"]]);
+    await untilPart(tab, "a-x.yml");
+    await type(tab, "part", "apiVersion: 1\n", "apiVersion: 1\n---\nkind: C\n");
+    await untilText(tab, "#cause", "line 4 The text has several documents, only one is possible here: remove the lines with ---.");
+    assert.equal(await text(tab, "#part .mistake"), "---");
+    // a name at the start of a sentence stays as it is
+    await drop(tab, [["a.yml", 'a: 1\n"b\\\\c":\n  d: 1\n']]);
+    await untilText(tab, "#cause", /^line 2 The file name "b\\c\.yml" contains a backslash/);
+    assert.equal(await isHidden(tab, "#path"), true);
+  });
 
   page("traps are marked, counted and explained at their line", async (tab) => {
     assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["no"], "1 trap"]);
@@ -467,6 +536,26 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'",
     );
     assert.ok(page.indexOf("Content-Security-Policy") < page.search(/<(script|link|style)/));
+  });
+
+  page("a text that is too large is not read", async (tab) => {
+    await tab.focus("#whole textarea");
+    await withControl(tab, "End");
+    await tab.evaluate(() => {
+      window.asked = 0;
+      const { postMessage } = Worker.prototype;
+      Worker.prototype.postMessage = function (...question) {
+        window.asked++;
+        postMessage.apply(this, question);
+      };
+    });
+    await paste(tab, "a".repeat(1_100_000));
+    await untilText(tab, "#notice", /^This text has 1\.1 MB/);
+    assert.equal(await tab.evaluate(() => window.asked), 0);
+    assert.equal(await isHidden(tab, "#path"), true);
+    await withControl(tab, "z");
+    await untilText(tab, "#changes", start);
+    assert.equal(await isHidden(tab, "#notice"), true);
   });
 
   page("the page answers while a file with one long line is read", async (tab) => {
