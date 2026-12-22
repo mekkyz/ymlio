@@ -135,7 +135,7 @@ Without quotes `1.10` would be the number 1.1, and Kubernetes would look for an 
 the new one is written as a text too. If yours is still a number, add `--text`.
 
 Kustomize has a command for this, `kustomize edit set image ghcr.io/shop/web:1.10`. It is shorter and adds the image if it is not in the
-list yet. But it writes the list anew, so comments in it are lost.
+list yet. But it writes the list anew, so comments in it get lost or move to another place.
 
 ## Only the tag
 
