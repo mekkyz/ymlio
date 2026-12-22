@@ -178,18 +178,19 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
     if let Some(anchor) = node.anchor {
         properties = format!("{} ", places.tree.raw(anchor));
     }
-    if let Some(span) = node.tag.filter(|_| keeps_tag(places.tree, old)) {
-        let tag = places.tree.explicit_tag(old).unwrap_or_default();
-        let raw = places.tree.raw(span);
-        let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
-        properties.push_str(&if is_known {
-            raw.to_string()
-        } else {
-            independent_tag(&tag)
-        });
+    if let Some(tag) = tag_text(places, old).filter(|_| keeps_tag(places.tree, old)) {
+        properties.push_str(&tag);
         properties.push(' ');
     }
     properties + text
+}
+
+/// The tag of a node, written so that it needs no `%TAG` line.
+pub(super) fn tag_text(places: &Places, id: NodeId) -> Option<String> {
+    let raw = places.tree.raw(places.node(id).tag?);
+    let tag = places.tree.explicit_tag(id)?;
+    let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
+    Some(if is_known { raw.into() } else { independent_tag(&tag) })
 }
 
 fn is_quoted_alone(text: &str) -> bool {
