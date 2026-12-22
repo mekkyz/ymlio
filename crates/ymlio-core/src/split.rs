@@ -596,7 +596,7 @@ mod tests {
                 "a.yml: 1\nconfig: 2\n.env: 3\n./x/y: 4\nv1.10: 5\n8080: 6\na/b.json: 7\n",
                 None,
                 options,
-                "a.yml config.yml .env x/y v1.10.yml 8080.yml a/b.json.yml",
+                "a.yml config.yml .env.yml x/y v1.10.yml 8080.yml a/b.json.yml",
             ),
             (
                 "keys with a dot",
