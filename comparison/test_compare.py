@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -248,6 +249,33 @@ class Tools(unittest.TestCase):
         """What ymlio 1.0.0 did with: ymlio set f.yml a "one two"."""
         found = counted("a: one\n  two # c\n", "a: one two # c\n")
         self.assertEqual((found["other lines"], found["same bytes"], found["comments lost"]), (2, False, 0))
+
+
+class Ruamel(unittest.TestCase):
+    """The layout of a file must not get lost because of our own script."""
+
+    def change(self, text, place, value, *layout):
+        folders = [str(compare.unpack("ruamel.yaml"))]
+        with tempfile.TemporaryDirectory() as folder:
+            file = pathlib.Path(folder, "f.yml")
+            file.write_text(text)
+            start = f"import sys, runpy; sys.path[:0] = {folders}; runpy.run_path({str(compare.HERE / 'ruamel_set.py')!r}, run_name='__main__')"
+            words = [sys.executable, "-I", "-c", start, file, "0", json.dumps(place), json.dumps(value), *map(str, layout)]
+            subprocess.run(words, check=True, timeout=20)
+            return file.read_text()
+
+    def test_a_list_at_the_top(self):
+        text = "- hosts: all\n  tasks:\n    - name: one\n      run: |\n        x\n\n          y\n- hosts: b\n"
+        self.assertEqual(self.change(text, [0, "hosts"], "all-new", 2, 2), text.replace("all", "all-new"))
+
+    def test_a_list_below_a_key(self):
+        text = "a:\n  - b:\n      - 1\n"
+        self.assertEqual(self.change(text, ["a", 0, "b", 0], 2, 2, 2), text.replace("1", "2"))
+
+    def test_the_first_dashes(self):
+        for text, dashes in (("# one\n\n# two\n---\na: 1\n", True), ("\n" * 40 + "# one\na: 1\n", False), ("a: 1 # ---\n", False)):
+            with self.subTest(text):
+                self.assertEqual("---\n" in self.change(text, ["a"], 2, 2, 0).replace("# ---", ""), dashes)
 
 
 class Tables(unittest.TestCase):

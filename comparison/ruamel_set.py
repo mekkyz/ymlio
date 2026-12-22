@@ -1,7 +1,6 @@
 """Changes one value with ruamel.yaml. Usage: ruamel_set.py FILE DOCUMENT PATH VALUE [INDENT_OF_MAPS INDENT_OF_LISTS]"""
 
 import json
-import re
 import sys
 
 from ruamel.yaml import YAML
@@ -12,13 +11,25 @@ path, value = json.loads(path), json.loads(value)
 with open(file, encoding="utf-8", newline="") as stream:
     text = stream.read()
 
+
+def starts_with_dashes():
+    for line in text.split("\n"):
+        if line.strip() and not line.lstrip().startswith("#"):
+            return line.startswith("---")
+    return False
+
+
+def without_offset(output):
+    return "\n".join(line.removeprefix(" " * lists) for line in output.split("\n"))
+
+
 yaml = YAML()
 if layout:
     maps, lists = map(int, layout)
     yaml.preserve_quotes = True
     yaml.width = 1_000_000
     yaml.indent(mapping=maps, sequence=lists + 2, offset=lists)
-    yaml.explicit_start = bool(re.match(r"(\s*(#.*)?\n)*---", text))
+    yaml.explicit_start = starts_with_dashes()
     yaml.line_break = "\r\n" if "\r\n" in text else None
 
 documents = list(yaml.load_all(text))
@@ -28,6 +39,10 @@ for key in parents:
     place = place[key]
 old = place[last]
 place[last] = type(old)(value) if isinstance(old, ScalarString) else value
+if hasattr(old, "comment"):
+    place[last].comment = old.comment
 
+# the offset of lists is also written for a list at the top, but there files have none
+at_the_top = layout and all(isinstance(content, list) and content.lc.col == 0 for content in documents)
 with open(file, "w", encoding="utf-8", newline="") as stream:
-    yaml.dump_all(documents, stream)
+    yaml.dump_all(documents, stream, transform=without_offset if at_the_top else None)
