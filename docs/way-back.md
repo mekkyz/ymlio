@@ -1,14 +1,31 @@
-# Split a Docker Compose file and put it back
+# Split a Docker Compose file into multiple files and back
 
 `ymlio split` writes each service of a `compose.yml` into its own file, and `ymlio combine` puts the files back into it. What you did
 not change stays the same, byte for byte.
 
 ## Do you need this?
 
-Compose can read several files itself, with [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) or with
-more than one `-f`. If nothing needs the one big file, do that, and there is nothing to put back. Each of those files has its own
-`services:` line, so the parts that ymlio writes do not fit there. ymlio is for a file that has to stay in one piece, because a server, a
-program or other people expect it.
+Compose can read several files itself. If nothing needs the one big file, use
+[`include`](https://docs.docker.com/reference/compose-file/include/), and there is nothing to put back:
+
+```yaml
+name: shop
+include:
+  - web/compose.yml
+  - database/compose.yml
+```
+
+Each of these files is a normal Compose file with its own `services:` line. `docker compose up` starts all of them together, and a service
+can name one from another file in `depends_on`. Paths such as `./html` start at the folder of the file they are in, but an anchor (`&name`)
+is only known in its own file. `include` needs [Compose 2.20](https://github.com/docker/compose/releases/tag/v2.20.0) or newer, and
+`docker compose config` shows the result.
+
+More than one `-f`, as in `docker compose -f compose.yml -f test.yml up`, is for
+[changes on top of another file](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/), such as other ports for a test.
+There all paths start at the folder of the first file.
+
+ymlio is for a file that has to stay in one piece, because a server, a program or other people expect it. For example, `docker stack deploy`
+does not know `include`. The parts that ymlio writes have no `services:` line, so they do not fit into `include`.
 
 If you only want to change one service now and then, `ymlio edit compose.yml services.cart`
 [opens that part in your editor](changing-values.md#edit-one-part-in-your-editor) and leaves no second copy.
