@@ -1,7 +1,7 @@
-# Split, change and put back
+# Split a Docker Compose file and put it back
 
-`split` takes a file apart, and `combine --into` puts the parts back into the same file. What you did not change stays the same,
-byte for byte.
+`ymlio split` writes each service of a `compose.yml` into its own file, and `ymlio combine` puts the parts back into it. What you did
+not change stays the same, byte for byte. Every other YAML file works in the same way.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -136,6 +136,13 @@ If an alias (`*name`) has its anchor in another part, `split` writes the full va
 unless you changed that value: then the value stays there, and the alias is gone.
 
 If you change the part with the anchor, the alias follows, and `combine` names the other parts that still have the old value.
+
+## If you want to keep the parts
+
+Compose can read several files itself, with [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) or with
+more than one `-f`. If nothing needs the one file any more, this is the better way and you do not have to put anything back. An alias
+only reaches an anchor in the same file there, so write such values out. ymlio is for a file that has to stay in one piece, because
+a server, another program or other people use it.
 
 ## Without the old file
 

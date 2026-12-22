@@ -48,6 +48,6 @@ Files that were split with 0.1 have lost their comments and maybe more. Split th
 ## Installing it
 
 Version 1.0 is written in Rust, so `go install github.com/mekkyz/ymlio@latest` no longer works. Use one of the
-[new ways](../README.md#install) and delete the old program. It is in `$(go env GOPATH)/bin`.
+[new ways](installation.md) and delete the old program. It is in `$(go env GOPATH)/bin`.
 
 `go install github.com/mekkyz/ymlio@v0.1.5` still installs the old version.

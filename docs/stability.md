@@ -15,7 +15,7 @@ From 1.0.0 on, ymlio follows [semantic versioning](https://semver.org). A script
 **A minor version (1.1, 1.2) may add**
 - commands, flags and fields in JSON
 - lint rules, so an update can bring new findings. Pin the version on a build server, as in the example for
-  [GitHub Actions](programs.md#pre-commit-and-github-actions)
+  [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
 
 **This may change at any time**
