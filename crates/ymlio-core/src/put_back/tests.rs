@@ -751,16 +751,7 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             vec!["a.yml"],
             &[],
             "---\nb: 2\n".into(),
-            "removed a.yml".into(),
-        ),
-        (
-            "last part above three dots",
-            "a: 1\nb: 1\n...\n# c\n",
-            whole,
-            vec!["b.yml"],
-            &[],
-            "a: 1\n...\n".into(),
-            "removed b.yml".into(),
+            "removed a.yml|note: this comment goes too, because it was in a.yml: # one and 2 more lines".into(),
         ),
         (
             "part with the comment beside the key",
@@ -769,7 +760,7 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             vec!["web.yml"],
             &[],
             "# file\nname: demo\n\nservices:\n  db:\n      image: postgres\n      # - below\n\n# end\nvolumes:\n  data:\n".into(),
-            "removed web.yml".into(),
+            "removed web.yml|note: this comment goes too, because it was in web.yml: # all".into(),
         ),
         (
             "items",
@@ -826,6 +817,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             "a: 1\nconf/: {}\n".into(),
             "removed conf/b.yml".into(),
         ),
+        (
+            "last part above three dots",
+            "a: 1\nb: 1\n...\n# c\n",
+            whole,
+            vec!["b.yml"],
+            &[],
+            "a: 1\n...\n".into(),
+            "removed b.yml|note: this comment goes too, because it was in b.yml: # c".into(),
+        ),
     ] {
         let changes: Vec<_> = gone.iter().map(|name| (*name, "gone")).collect();
         let options = PutBackOptions { split, folders, deletes_missing: false };
@@ -834,6 +834,33 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
         let result = result.unwrap_or_else(|problem| panic!("{name}: {problem}"));
         assert_eq!((result.changed.text.as_str(), report(&result)), (expected.as_str(), expected_report), "{name}");
     }
+}
+
+#[test]
+fn comments_that_go_with_a_missing_part_are_named_with_their_old_line() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let text = "web:\n  a: 1\n  b: 2\n\n# --- databases ---\n\ndb:\n  c: 3\n# cache:\n\nend: 1\n";
+    let found = back(text, &options, &[("web.yml", "a: 1\n"), ("db.yml", "gone")]).unwrap();
+    assert_eq!(found.changed.text, "web:\n  a: 1\n\nend: 1\n");
+    let notes: Vec<_> = found
+        .changed
+        .notes
+        .iter()
+        .map(|note| (note.place.unwrap().line, note.message.as_str()))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            (
+                5,
+                "this comment goes too, because it was in db.yml: # --- databases ---"
+            ),
+            (9, "the comment below db goes with it: # cache:"),
+        ]
+    );
 }
 
 #[test]
