@@ -102,6 +102,7 @@ impl Session {
         self.stamp = stamp;
         if stamp.is_none() {
             self.gone.get_or_insert(std::mem::take(&mut self.saved));
+            self.is_changed_outside = false;
             self.difference = difference(&self.saved, &self.outline.text);
             self.say(Tone::Warning, "the file is gone, s writes it again");
             return true;
