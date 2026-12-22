@@ -226,6 +226,30 @@ site-search button > kbd {
   display: none !important;
 }
 
+/* the results of the search as plain text */
+site-search dialog {
+  background: var(--sl-color-bg);
+}
+site-search dialog::backdrop {
+  backdrop-filter: none;
+}
+#starlight__search {
+  --sl-search-result-pad-inline-start: 0.5rem;
+  --sl-search-result-pad-inline-end: 0.5rem;
+  --sl-search-result-nested-pad-block: 0.375rem;
+  --sl-search-result-pad-block: 0.375rem;
+}
+#starlight__search :is(.pagefind-ui__result-title, .pagefind-ui__result-nested)::before {
+  display: none;
+}
+#starlight__search .pagefind-ui__result {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+#starlight__search .pagefind-ui__result-nested {
+  margin-inline-start: 1rem;
+}
+
 /* a file has a line around it, and what you type stands on a grey ground */
 .expressive-code .frame {
   --code-background: var(--ground);
