@@ -31,7 +31,7 @@ pub(super) const ENTRY: Entry = Entry {
 The new file has one key for each file, and the key is its name. Comments stay.
 
 Files that do not end with .yml or .yaml are kept as a text below __RAW, and
-'ymlio split' gives them back byte for byte. A folder stands for all files in
+'ymlio split' gives them back byte for byte. A folder means all files in
 it, sorted by name, and its own name is not part of the keys. Patterns such as
 'conf/*.yml' work too, also in quotes.
 

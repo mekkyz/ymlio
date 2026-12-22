@@ -71,7 +71,7 @@ fi"#
     }
 }
 
-/// The typed words. The ones from bash are no use, it also divides them at `:`, `=` and quotes.
+/// The typed words. Those from bash are useless, because it also splits them at `:`, `=` and quotes.
 pub(super) fn words_of_bash() -> Option<Vec<String>> {
     let line = std::env::var(LINE).ok()?;
     Some(split(&line).into_iter().map(|word| word.value).collect())

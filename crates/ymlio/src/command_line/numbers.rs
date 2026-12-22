@@ -1,4 +1,4 @@
-//! Lets `ymlio set FILE PATH -5` and `ymlio get -:14` work, where a word with a minus is no flag.
+//! Lets `ymlio set FILE PATH -5` and `ymlio get -:14` work, where a word with a minus is not a flag.
 
 /// No argument of a program can hold this character.
 const MARK: char = '\0';

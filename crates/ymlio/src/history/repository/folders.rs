@@ -30,7 +30,7 @@ struct FolderItem {
 }
 
 impl FolderItem {
-    /// Symbolic links are no files here.
+    /// Symbolic links do not count as files here.
     fn is_file(&self) -> bool {
         self.mode & 0o170_000 == 0o100_000
     }
