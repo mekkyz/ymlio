@@ -211,6 +211,13 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     }
   });
 
+  test("a short command in the text stays on one line", async () => {
+    const tab = await open("docs/way-back/", { width: 390, height: 844, isPhone: true });
+    const lines = await tab.$$eval(".sl-markdown-content p > .short", (all) => all.map((code) => code.getClientRects().length));
+    assert.ok(lines.length > 10, `${lines.length} commands`);
+    assert.ok(lines.every((count) => count === 1), lines.join(" "));
+  });
+
   test("a wrong address leads to a page with a way out", async () => {
     const tab = await open("nothing/here/");
     const links = await tab.$$eval("main a", (all) => all.map((link) => link.pathname));
