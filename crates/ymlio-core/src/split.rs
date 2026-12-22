@@ -292,6 +292,10 @@ impl<'t> Planner<'_, 't> {
             self.empty_folders.insert(name.clone());
             self.names.push(folder.to_string());
             if self.is_wanted(&name, folder) {
+                // the target folder itself is there anyway
+                if name != "." {
+                    check_inside(&name, tree.place_of(entry.key.unwrap_or(entry.value)))?;
+                }
                 self.note_comments(range.start as usize, range.end as usize, folder);
             }
             return Ok(());
@@ -409,11 +413,7 @@ impl<'t> Planner<'_, 't> {
 
     /// Refuses names that leave the target folder or clash with another file.
     fn check_name(&mut self, name: &str, place: Place) -> Result<()> {
-        if name == "." || name == ".." || name.starts_with('/') || name.starts_with("../") {
-            let message = format!("the name {} leads out of the target folder", excerpt(name));
-            let hint = "change the key or use a name pattern such as {key}.yml";
-            return Err(Problem::new("outside", message, hint).at(place));
-        }
+        check_inside(name, place)?;
         if name.contains(char::is_control) {
             let message = format!(
                 "the file name {} contains a control character such as a line break",
@@ -480,6 +480,15 @@ enum Content<'t> {
     LeftOut,
     Yaml(Box<Cut<'t>>),
     Text(String, Mark),
+}
+
+fn check_inside(name: &str, place: Place) -> Result<()> {
+    if name == "." || name == ".." || name.starts_with('/') || name.starts_with("../") {
+        let message = format!("the name {} leads out of the target folder", excerpt(name));
+        let hint = "change the key or use a name pattern such as {key}.yml";
+        return Err(Problem::new("outside", message, hint).at(place));
+    }
+    Ok(())
 }
 
 fn matches_name(wanted: &str, name: &str, key: &str) -> bool {
@@ -842,6 +851,13 @@ mod tests {
                 None,
                 options,
                 "leads out of the target folder",
+            ),
+            (
+                "folder outside",
+                "a: 1\n../logs/: {}\n",
+                None,
+                options,
+                "the name \"../logs\" leads out of the target folder",
             ),
             (
                 "hidden way outside",
