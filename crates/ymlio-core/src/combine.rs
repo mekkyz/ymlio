@@ -233,7 +233,7 @@ impl Combiner<'_> {
             self.notes.push(Note::new(message));
             return Ok((raw_value(&file.text)?, true));
         }
-        self.check_aliases(&tree)?;
+        self.check_aliases(&tree, &file.name)?;
         if tree.documents().len() > filled.len().max(1) {
             self.notes
                 .push(Note::new(format!("an empty document of {} is left out", file.name)));
@@ -252,10 +252,16 @@ impl Combiner<'_> {
         Ok((Cutter::new(&places).value_of_document(*number)?.text, false))
     }
 
-    fn check_aliases(&mut self, tree: &Tree) -> Result<()> {
+    fn check_aliases(&mut self, tree: &Tree, file_name: &str) -> Result<()> {
         let mut unknown = tree.anchors().unknown().iter().zip(tree.unknown_aliases());
         if let Some((_, problem)) = unknown.find(|(alias, _)| !self.anchors.contains(tree.alias(**alias))) {
             return Err(problem);
+        }
+        if let Some(name) = tree.anchor_names().find(|name| self.anchors.contains(*name)) {
+            let message = format!(
+                "the anchor &{name} of {file_name} is above it too, programs with PyYAML such as Ansible refuse that"
+            );
+            self.notes.push(Note::new(message));
         }
         self.anchors.extend(tree.anchor_names().map(str::to_string));
         Ok(())
@@ -282,7 +288,12 @@ impl Combiner<'_> {
 
     /// Parses the entry with one more key below it.
     fn check_entry(&self, written: &str, key: &str, value: &str) -> Result<()> {
-        let text = format!("{written}{}ymlio-end: 1\n", spaces(self.column));
+        let gap = if ends_at_key_column(written, self.column) {
+            self.newline
+        } else {
+            ""
+        };
+        let text = format!("{written}{gap}{}ymlio-end: 1\n", spaces(self.column));
         let (tree, value_tree) = (parse_plain(&text), parse_plain(value));
         tree.check()?;
         let places = Places::new(&tree);
@@ -296,8 +307,9 @@ impl Combiner<'_> {
             return Err(wrong());
         }
         check_value(&value_tree, &places, entry.value)?;
-        let expected: usize = value_tree.comments().count();
-        if places.comments.len() != expected {
+        let own = places.comment_range(&entries, 0);
+        let own = places.comments_between(own.start as usize, own.end as usize).len();
+        if own != value_tree.comments().count() || own != places.comments.len() {
             return Err(wrong());
         }
         Ok(())
@@ -554,6 +566,15 @@ mod tests {
     }
 
     #[test]
+    fn an_anchor_in_two_files_is_named() {
+        let file = |name: &str| File::yaml(name, "a: &x 1\nb: *x\n");
+        let combined = combine(&[file("one.yml"), file("two.yml")]).unwrap();
+        let message = "the anchor &x of two.yml is above it too, programs with PyYAML such as Ansible refuse that";
+        assert_eq!(combined.notes, [Note::new(message)]);
+        assert_eq!(combine(&[file("one.yml")]).unwrap().notes, []);
+    }
+
+    #[test]
     fn a_split_keeps_an_old_alias_without_an_anchor() {
         let tree = parse("a: *x\nb: 1\n").valid().unwrap();
         let plan = tree.plan_split(&SplitOptions::default()).unwrap();
@@ -796,6 +817,22 @@ mod tests {
             let plan = tree.plan_split(&crate::SplitOptions::default()).unwrap();
             let parts: Vec<_> = plan.files().iter().map(|file| file.part.text.trim_end()).collect();
             assert_eq!(parts, [text.trim_end(), "x: 1"], "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_comment_left_of_its_value_stays_with_it() {
+        let next = File::yaml("b.yml", "x: 1\n");
+        for (text, expected) in [
+            ("  x\n\n# end\n", "a.yml: x\n\n  # end\n"),
+            ("  a: 1\n\n# end\n", "a.yml:\n  a: 1\n\n  # end\n"),
+            ("  - |\n    x\n\n # end\n", "a.yml:\n  - |\n    x\n\n  # end\n"),
+            // there is no place left of this text
+            (">\n x\n\n# end\n", "a.yml: \"x\\n\"\n\n  # end\n"),
+        ] {
+            let combined = combine(&[File::yaml("a.yml", text), next.clone()]).unwrap().text;
+            assert_eq!(combined, format!("{expected}b.yml:\n  x: 1\n"), "{text:?}");
+            assert!(files_back(&combined)[0].1.ends_with("\n\n# end\n"), "{text:?}");
         }
     }
 

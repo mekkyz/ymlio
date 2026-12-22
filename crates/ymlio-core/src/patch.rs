@@ -5,8 +5,8 @@ use crate::cut::{Cutter, Piece, Pieces};
 use crate::delete;
 use crate::delete::end_of_top_comment;
 use crate::editor::{
-    Done, Editor, NewEntry, SetOptions, alias_notes, entry_text, explain_anchor, first_proven, flow_text, insert,
-    put_value, read_again, set,
+    Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
+    flow_text, insert, put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
@@ -115,7 +115,8 @@ impl Operation<'_> {
             ("copy", Some(from), _) => {
                 let found = places.tree.find(document, from)?;
                 let target = places.tree.resolve(found.value)?;
-                add(places, document, &self.path, &Cutter::new(places).copy(target)?)
+                let text = Cutter::new(places).copy(target)?;
+                add(places, document, &self.path, &adapted_breaks(&text, places.newline))
             }
             ("move", Some(from), _) => self.relocate(places, document, from),
             _ => Err(Problem::new("wrong-patch", "this operation is not complete", "")),
@@ -138,10 +139,11 @@ impl Operation<'_> {
         } else {
             written(places, tree, value)
         };
-        written.ok_or_else(|| {
+        let written = written.ok_or_else(|| {
             let place = tree.place_of(value);
             Problem::new("wrong-patch", "this value is not JSON", "").at(place)
-        })
+        })?;
+        Ok(adapted_breaks(&written, places.newline))
     }
 
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
@@ -168,15 +170,17 @@ impl Operation<'_> {
         let cut = Cutter::new(places).found(document, &found)?;
         let [with_aliases, text] =
             [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
+        let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(text, places.newline));
         let removed = remove(places, document, from)?;
         let tree = read_again(&removed.text, places.tree.is_template());
         let after = Places::new(&tree);
         let added =
-            add(&after, document, &self.path, with_aliases).or_else(|_| add(&after, document, &self.path, text));
+            add(&after, document, &self.path, &with_aliases).or_else(|_| add(&after, document, &self.path, &text));
         // a comment has no place in brackets
         let mut added = match added {
             Err(problem) if problem.code == "comment-in-brackets" => {
-                add(&after, document, &self.path, &Cutter::new(places).copy(found.value)?)?
+                let text = Cutter::new(places).copy(found.value)?;
+                add(&after, document, &self.path, &adapted_breaks(&text, places.newline))?
             }
             added => added?,
         };
@@ -290,16 +294,11 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
     let found = places.tree.find(document, &around)?;
     let collection = places.tree.resolve(found.value)?;
     let position = match (places.node(collection).kind, step.as_position()) {
-        (Kind::Map, _) => {
-            if places
-                .tree
-                .find(document, path)
-                .is_ok_and(|found| found.alias.is_none())
-            {
-                return replace(places, document, path, value);
-            }
-            None
-        }
+        (Kind::Map, _) => match places.tree.find(document, path) {
+            Ok(found) if found.alias.is_none() => return replace(places, document, path, value),
+            Err(problem) if problem.code == "double-key" => return Err(problem),
+            _ => None,
+        },
         (Kind::List, Some(position)) => Some(position),
         (Kind::List, None) => {
             let message = format!("there is nothing at {path}: an item of a list needs a number or -");
@@ -366,6 +365,10 @@ fn replace_document(places: &Places, document: usize, value: &str) -> Result<Don
         let message = "an empty text has no document to replace";
         return Err(Problem::new("no-such-document", message, "write the value into it"));
     }
+    if parse_plain(value).first_root().is_none() {
+        // without a word the document itself would be gone
+        return replace(places, document, &Path::default(), format!("null {value}").trim_end());
+    }
     replace(places, document, &Path::default(), value)
 }
 
@@ -386,6 +389,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
         let text = places.text;
         if places.is_flow(collection) {
             let written = flow_text(&entry, way, is_json(places))?;
+            let written = places.without_tabs(collection, &written);
             let has_own_line = is_first_on_line(text, next.start);
             let gap = if has_own_line {
                 format!(
@@ -539,6 +543,62 @@ mod tests {
         ] {
             assert_eq!(patch(text, operations), expected, "{text:?} {operations}");
         }
+    }
+
+    #[test]
+    fn types_and_keys_of_a_new_value_are_kept() {
+        for (value, expected) in [
+            ("!t [1]", "c: !t\n  - 1\n"),
+            ("!t {}", "c: !t {}\n"),
+            (
+                "{x: !t [1], z: [!u {b: 1}, !v []]}",
+                "c:\n  x: !t\n    - 1\n  z:\n    - !u\n      b: 1\n    - !v []\n",
+            ),
+            ("{1: a, ~: b, '2': c}", "c:\n  1: a\n  null: b\n  \"2\": c\n"),
+            ("{{x: 1}: 2}", "c: { {x: 1}: 2}\n"),
+            ("{!t k: 1}", "c: {!t k: 1}\n"),
+        ] {
+            let operation = format!("[{{op: add, path: /c, value: {value}}}]");
+            assert_eq!(patch("a: 1\n", &operation), format!("a: 1\n{expected}"), "{value}");
+        }
+        let found = patch("a: 1\n", "[{op: add, path: /c, value: {*x : 1}}]");
+        assert!(found.contains("the alias \"*x\" has no anchor"), "{found}");
+        let with_short_name = "%TAG !e! t:e,1:\n--- [{op: add, path: /c, value: !e!b [1]}]\n";
+        assert_eq!(patch("a: 1\n", with_short_name), "a: 1\nc: !<t:e,1:b>\n  - 1\n");
+    }
+
+    #[test]
+    fn new_lines_end_like_the_lines_of_the_file() {
+        let text = "a: 1\r\nb:\r\n  c: |\r\n    x\r\n    y\r\nd: 2\r\n";
+        for operation in [
+            "{op: add, path: /e, value: {x: 1, y: [2]}}",
+            "{op: replace, path: /a, value: {x: 1, y: [2]}}",
+            "{op: add, path: '', value: {x: 1, y: [2]}}",
+            "{op: copy, from: /b, path: /e}",
+            "{op: move, from: /b, path: /e}",
+            "{op: move, from: /b, path: /a}",
+        ] {
+            let found = patch(text, &format!("[{operation}]"));
+            assert_eq!(found.matches('\n').count(), found.matches("\r\n").count(), "{found:?}");
+            assert!(found.lines().count() > 2, "{found}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_there_twice_gets_no_third_one() {
+        let found = patch("a: 1\na: 2\n", "[{op: add, path: /a, value: 3}]");
+        assert!(found.contains("/a appears twice, on line 1 and on line 2"), "{found}");
+    }
+
+    #[test]
+    fn an_empty_value_can_be_the_whole_document() {
+        for operation in ["{op: copy, from: /a, path: ''}", "{op: move, from: /a, path: ''}"] {
+            assert_eq!(patch("a:\nb: 1\n", &format!("[{operation}]")), "null\n", "{operation}");
+        }
+        assert_eq!(
+            patch("a: # c\nb: 1\n", "[{op: move, from: /a, path: ''}]"),
+            "null # c\n"
+        );
     }
 
     #[test]

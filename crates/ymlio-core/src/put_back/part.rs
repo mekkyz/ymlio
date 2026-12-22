@@ -13,12 +13,14 @@ use crate::lines::{
 use crate::merge::merge;
 use crate::plan::{Mark, PlannedFile};
 use crate::problem::{Problem, Result};
-use crate::put::{Put, WAYS, comment_in_brackets, edit, no_way};
+use crate::put::{Put, Value, WAYS, comment_in_brackets, edit, no_way, text_in_brackets};
 use crate::split::{SplitOptions, filled_documents, path_of_text, plan};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{Kind, NodeId, Style};
-use crate::write::{Spot, double_quoted, double_quoted_lines, literal, parse_plain, quoted_if_needed, single_quoted};
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::write::{
+    Spot, double_quoted, double_quoted_lines, is_unsafe, literal, parse_plain, quoted_if_needed, single_quoted,
+};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct ChangedPart<'p, 't> {
@@ -67,6 +69,9 @@ pub(super) fn changed_part<'p, 't>(
         }
         None => {}
     }
+    if adapted_breaks(given, places.newline) == source.text {
+        return Ok(None);
+    }
     let keeps_directives = source.path.is_empty() && places.has_directives(source.document);
     let wanted = with_same_end(
         &source.text,
@@ -74,6 +79,19 @@ pub(super) fn changed_part<'p, 't>(
     );
     if wanted == source.text {
         return Ok(None);
+    }
+    // the first --- goes with the lines with % above it
+    let loses_mark = source.document == 0 && places.has_directives(0);
+    let document = places.tree.documents().get(source.document);
+    let keeps_mark = !loses_mark && document.is_some_and(|document| document.has_start_mark);
+    let is_gone = || wanted.is_empty() || !keeps_mark && parse_plain(&wanted).first_root().is_none();
+    if source.path.is_empty() && is_gone() {
+        let message = "there is no value in the file, but a document needs one";
+        return Err(Problem::new(
+            "empty-document",
+            message,
+            "write null, or delete the file if the document should go",
+        ));
     }
     let Some(old) = cut.and_then(|cut| cut.value) else {
         return Err(no_way());
@@ -138,10 +156,8 @@ pub(super) fn normal_part(places: &Places, text: &str, is_document: bool, keeps_
     if let Some(problem) = tree.unknown_aliases().into_iter().next() {
         return Err(problem);
     }
-    let has_marks = tree
-        .documents()
-        .iter()
-        .any(|document| document.has_start_mark || document.has_end_mark);
+    let is_mark = |kind: TokenKind| matches!(kind, TokenKind::DocumentStart | TokenKind::DocumentEnd);
+    let has_marks = tree.tokens().iter().any(|token| is_mark(token.kind));
     let is_plain = !has_marks && tree.documents().len() <= 1;
     let value = match filled.first() {
         Some(number) if !is_plain && !keeps_directives => Cutter::new(&part).value_of_document(*number)?.text,
@@ -386,10 +402,32 @@ impl ChangedPart<'_, '_> {
         let tree = parse_plain(&self.folded.text);
         let root = tree.first_root();
         let is_block = root.is_some_and(|root| tree.node(root).style == Style::Block);
-        if is_block != places.is_block_collection(self.old) {
+        if is_block != places.is_block_collection(self.old) || !self.fits_as_it_is(places, &tree) {
             return None;
         }
+        let source = &self.file.part;
+        let had_mark = source.document > 0 && source.path.is_empty() && places.has_directives(source.document);
+        if had_mark && !tree.documents().first().is_some_and(|document| document.has_start_mark) {
+            // it separates the documents, also without the lines with %
+            let text = format!("---{}{}", places.newline, self.folded.text);
+            return merge(places, &cut.pieces, &cut.with_aliases, &text);
+        }
         merge(places, &cut.pieces, &cut.with_aliases, &self.folded.text)
+    }
+
+    /// False if the value has to be written differently in brackets.
+    fn fits_as_it_is(&self, places: &Places, value: &Tree) -> bool {
+        if !places.is_in_brackets(self.old) {
+            return true;
+        }
+        let value = Places::new(value);
+        let value = Value::new(&value);
+        value.root.is_none_or(|root| {
+            let node = value.places.node(root);
+            let is_only_anchor = node.style == Style::Empty && node.tag.is_none();
+            let text = slice(value.places.text, value.places.start(root), value.places.end(root));
+            is_only_anchor || text_in_brackets(&value).is_ok_and(|written| written == text)
+        })
     }
 
     /// For block text after `|`.
@@ -418,7 +456,7 @@ impl ChangedPart<'_, '_> {
         let is_in_brackets = places.is_in_brackets(self.old);
         let mut styles = if count_breaks(&self.wanted) == 0 || is_in_brackets {
             let plain = quoted_if_needed(&self.wanted, Spot::Brackets);
-            let first = if old.style == Style::Single {
+            let first = if old.style == Style::Single && !self.wanted.contains(is_unsafe) {
                 single_quoted(&self.wanted)
             } else {
                 plain
@@ -469,6 +507,10 @@ impl ChangedPart<'_, '_> {
     fn whole_edits(&self, places: &Places, mut value: String, way: usize) -> Result<Vec<Edit>> {
         let pieces = &self.cut.ok_or_else(no_way)?.pieces;
         let head = pieces.list.get(..pieces.head).unwrap_or_default();
+        // the comments behind an empty value go with it
+        let start = places.start(self.old);
+        let count = head.partition_point(|piece| (piece.source.start as usize) < start);
+        let head = head.get(..count).unwrap_or_default();
         let mut edits = Vec::new();
         let new_lines: Vec<_> = lines(&value).map(without_break).collect();
         let is_kept = head.len() <= new_lines.len()

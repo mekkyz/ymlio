@@ -78,6 +78,8 @@ fn parts_stand_on_their_own() {
             "a",
             "# two\n| # one\n",
         ),
+        ("tab after a tag", "{a: !x\n\tb}\n", "a", "!x\nb\n"),
+        ("tab before a dash", "{a: !x\n\t--- b}\n", "a", "!x\n --- b\n"),
         (
             "plain over lines",
             "a:\n  b: one\n    two\n\n    three\n",
@@ -256,6 +258,7 @@ fn aliases_to_other_parts_are_written_out() {
             "<<: [{a: 1}, {b: 2}]\n",
         ),
         ("whole value", "a: &a\n  b: 1\nc: *a\n", "c", "b: 1\n"),
+        ("tab after its tag", "{a: &x !x\n\tb, c: *x}\n", "c", "!x\nb\n"),
         (
             "single value",
             "a: &a 'x y'\nc:\n  - *a\n  - *a\n",

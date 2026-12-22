@@ -136,6 +136,13 @@ fn rest_stays(old: &[Value], new: &[Value], document: usize, place: &[usize], wh
     }
 }
 
+/// Leaves out tags that give a value the type that it has anyway.
+fn without_idle_tags(data: &str) -> String {
+    let data = data.replace("!<!> ", "").replace("!<tag:yaml.org,2002:map> {", "{");
+    let data = data.replace("!<tag:yaml.org,2002:seq> [", "[");
+    data.replace("!<tag:yaml.org,2002:str> \"", "Text \"")
+}
+
 fn change_a_part(
     judges: &[Judge],
     text: &str,
@@ -175,7 +182,12 @@ fn change_a_part(
                 continue;
             }
             let found = read_all(&new).and_then(|all| data_at(&all, part.document, &place));
-            assert_eq!(found, Some(wanted), "{what}");
+            if back.parts.is_empty() {
+                let found = found.as_deref().map(without_idle_tags);
+                assert_eq!(found, Some(without_idle_tags(&wanted)), "nothing changed, {what}");
+            } else {
+                assert_eq!(found, Some(wanted), "{what}");
+            }
             if !is_old_somewhere {
                 rest_stays(&old, &new, part.document, &place, &what);
             }
@@ -190,9 +202,12 @@ fn change_a_part(
     if names(&after_tree) != names(tree) || kinds_of_breaks(after) > 1 {
         return;
     }
-    let again = after_tree
-        .put_back(&files, options)
-        .unwrap_or_else(|problem| panic!("the same parts do not go back a second time: {problem}, {what}"));
+    let again = match after_tree.put_back(&files, options) {
+        Ok(again) => again,
+        // the change can give an alias its missing anchor
+        Err(problem) if is_old_somewhere && problem.code == "unknown-alias" => return,
+        Err(problem) => panic!("the same parts do not go back a second time: {problem}, {what}"),
+    };
     if !is_old_somewhere {
         assert_eq!(again.changed.text, *after, "a second time, {what}");
     }
@@ -211,7 +226,11 @@ fn add_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], options
     let after = &back.changed.text;
     let what = format!("a new part {value:?} in\n{text:?}\nbecame\n{after:?}");
     assert!(yaml(after).problems().is_empty(), "the text is broken, {what}");
-    assert_eq!(back.parts.len(), 1, "{:?}, {what}", back.parts);
+    let [part] = &*back.parts else {
+        panic!("{:?}, {what}", back.parts);
+    };
+    let place = place_of(&targets(&yaml(after)), part.document, &part.path);
+    let place = place.unwrap_or_else(|| panic!("there is nothing at {:?}, {what}", part.path));
     for (judge, old) in fair(judges, text) {
         let Some(wanted) = one(judge, value).filter(|_| !(judge.has_other_rules)(value)) else {
             continue;
@@ -220,8 +239,11 @@ fn add_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], options
         let (Some(old), Some(new)) = (read_all(&old), read_all(&new)) else {
             continue;
         };
-        let count = |all: &[AllData]| all.iter().flatten().filter(|(_, data)| *data == wanted).count();
-        assert!(count(&new) > count(&old), "the new part is not there, {what}");
+        assert_eq!(
+            data_at(&new, part.document, &place),
+            Some(wanted),
+            "the new part, {what}"
+        );
         // collections that do not contain the new entry stay as they are
         for (number, old) in old.iter().enumerate() {
             let singles = old
@@ -262,7 +284,7 @@ fn remove_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], opti
     let (first, folders) = back.parts.split_first().expect("nothing was removed");
     assert_eq!(first.name, gone.name, "{what}");
     // a folder goes with its last file
-    let is_around = |name: &str| name.ends_with('/') && gone.name.starts_with(name);
+    let is_around = |name: &str| name.ends_with('/') && format!("{}/", gone.name).starts_with(name);
     assert!(
         folders.iter().all(|part| is_around(&part.name)),
         "{:?}, {what}",

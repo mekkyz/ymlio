@@ -389,6 +389,14 @@ impl<'p, 't> Cutter<'p, 't> {
                 .into_iter()
                 .map(|(span, text)| Edit { span, text }),
         );
+        edits.extend(places.tabs_before(id).into_iter().map(|span| {
+            let line = slice(text, span.end as usize, text.len());
+            let text = if is_mark(line) { " " } else { "" };
+            Edit {
+                span,
+                text: text.into(),
+            }
+        }));
         let moved = |change: Edit| {
             let (from, to) = (change.span.start as usize, change.span.end as usize);
             edit(from.max(start) - start, to.min(end).max(start) - start, change.text)

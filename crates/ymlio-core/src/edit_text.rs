@@ -2,11 +2,11 @@
 
 use crate::change::{Action, Change, apply};
 use crate::cut::Pieces;
-use crate::editor::{Done, alias_notes, check_value, explain_anchor, first_proven, read_again};
+use crate::editor::{Done, alias_notes, as_json, check_value, explain_anchor, first_proven, read_again};
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
-use crate::lines::with_breaks;
+use crate::lines::{count_breaks, with_breaks};
 use crate::merge::merge;
 use crate::parser::template::find_actions;
 use crate::path::Path;
@@ -15,7 +15,7 @@ use crate::put::{Put, Way};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::Tree;
-use crate::write::parse_plain;
+use crate::write::{is_json, is_refused_in_brackets, parse_plain};
 
 struct Area<'t> {
     pieces: Pieces<'t>,
@@ -69,6 +69,9 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
 pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &str) -> Result<Done> {
     let given = edited.strip_prefix(BYTE_ORDER_MARK).unwrap_or(edited);
     let edited = with_breaks(given, places.newline);
+    if places.tree.documents().is_empty() && document == 0 && path.is_empty() {
+        return replace_all(places, edited);
+    }
     let found = template::target(places, document, path)?;
     let area = area(places, document, path, &found)?;
     let old = found.value;
@@ -84,6 +87,12 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         return Ok(unchanged());
     }
     template::check_new_text(places, &edited)?;
+    let tree = parse_plain(&edited);
+    check_value(&tree, "")?;
+    // then no line of the old value has to stay as it is
+    let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
+    let json = as_json(places, &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
+    let edited = json.unwrap_or_else(|| edited.clone());
     let tree = parse_plain(&edited);
     let root = check_value(&tree, "")?;
     template::check_new_value(places, old, path, &edited)?;
@@ -102,13 +111,15 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let becomes_short = root.is_none_or(|root| !value_places.is_block_collection(root))
         && places.is_block_collection(old)
         && places.tree.parent(old).is_some();
-    let patched = merge(places, &area.pieces, &area.text, &edited).filter(|_| !becomes_short);
-    let patched = patched.and_then(|edits| expected.prove(places, &edits).ok());
-    let proven = match patched {
-        Some(proven) => Ok(proven),
-        None => first_proven(places, &expected, |way| {
+    let merged = || {
+        let edits = merge(places, &area.pieces, &area.text, &edited).filter(|_| !becomes_short)?;
+        expected.prove(places, &edits).ok()
+    };
+    let put = || {
+        first_proven(places, &expected, |way| {
             let put = Put {
-                area_end: Some(area.end),
+                // the comments of an empty value are not shown, so they stay
+                area_end: (!area.pieces.list.is_empty()).then_some(area.end),
                 ..Put::new(places, old)
             };
             let edits = put.edits(&edited, way)?;
@@ -123,7 +134,15 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
                 edits.iter_mut().for_each(|edit| edit.text.push_str(places.newline));
             }
             Ok(edits)
-        }),
+        })
+    };
+    // only `put` adds the spaces and quotes that many programs need in brackets
+    let needs_quotes = root.is_some_and(|root| tree.node(root).is_plain() && is_refused_in_brackets(&tree.value(root)));
+    let goes_whole = places.is_in_brackets(old) && value_places.comments.is_empty() && (is_one_line || needs_quotes);
+    let proven = if goes_whole {
+        put().or_else(|problem| merged().ok_or(problem))
+    } else {
+        merged().map_or_else(put, Ok)
     };
     let (text, checked) = proven.map_err(|problem| {
         explain_anchor(places, old, problem).during(format!("{} cannot be replaced", path.name()))
@@ -138,6 +157,32 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         checked,
         changes,
         notes: alias_notes(places, old),
+    })
+}
+
+/// For a text without a document, which is shown as a whole.
+fn replace_all(places: &Places, edited: String) -> Result<Done> {
+    template::check_new_text(places, &edited)?;
+    let tree = parse_plain(&edited);
+    check_value(&tree, "")?;
+    let mark = if places.text.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK
+    } else {
+        ""
+    };
+    let text = format!("{mark}{edited}");
+    let after = read_again(&text, places.tree.is_template());
+    let checked = Expected::like(&Places::new(&tree)).check(&after)?;
+    let changes = vec![Change {
+        document: 0,
+        path: Path::default(),
+        action: Action::Replace(edited.clone()),
+    }];
+    Ok(Done {
+        checked,
+        changes: if text == places.text { Vec::new() } else { changes },
+        notes: Vec::new(),
+        text,
     })
 }
 
@@ -237,6 +282,33 @@ mod tests {
                 "a:\n  b: 1\nc: 2\n",
             ),
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
+            ("nothing in the whole file", "a: 1\n", "", "", ""),
+            ("first value of a file", "", "", "a: 1\n", "a: 1\n"),
+            (
+                "value for a key with a comment",
+                "a: # c\nb: 1\n",
+                "a",
+                "5 # d\n",
+                "a: # c\n  5 # d\nb: 1\n",
+            ),
+            ("only a tag in brackets", "[a]\n", "[0]", "!!str\n", "[!!str ]\n"),
+            (
+                "first value below a comment",
+                "\u{FEFF}# c\r\n",
+                "",
+                "# c\na: 1\n",
+                "\u{FEFF}# c\r\na: 1\r\n",
+            ),
+            ("only a comment behind a mark", "--- # c\n", "", "y\n", "--- y\n"),
+            (
+                "only a comment behind a mark, map",
+                "---\n# c\n",
+                "",
+                "# c\na: 1\n",
+                "---\n# c\na: 1\n",
+            ),
+            ("only a comment is left", "a: 1\n# c\n", "", "# c\n", "# c\n"),
+            ("only a new comment", "--- # c\na: 1\n", "", "# d\n", "--- # d\n"),
             (
                 "no line break at the end",
                 "a:\n  b: 1\nc: 2\n",
@@ -329,6 +401,36 @@ mod tests {
                 "[1, 3]\n",
                 "a: {b: [1, 3]} # c\n",
             ),
+            ("nothing in braces", "{a:\n}\n", "a", "[1]\n", "{a: [1]\n}\n"),
+            (
+                "word that needs quotes in brackets",
+                "a: [b]\n",
+                "a[0]",
+                "http://x/?a=b\n",
+                "a: [\"http://x/?a=b\"]\n",
+            ),
+            (
+                "text over two lines in brackets",
+                "a: [b]\n",
+                "a[0]",
+                "\n?c\nd\n",
+                "a: [\"?c d\"]\n",
+            ),
+            ("tag in brackets", "a: [b]\n", "a[0]", "!x\n", "a: [!x ]\n"),
+            (
+                "word in a JSON file",
+                "{\"a\": \"b\"}\n",
+                "a",
+                "1.2.3\n",
+                "{\"a\": \"1.2.3\"}\n",
+            ),
+            (
+                "lines of a new map in a JSON file",
+                "{\"a\": {}}\n",
+                "a",
+                "{\n  \"b\": 1\n}\n",
+                "{\"a\": {\n  \"b\": 1\n}}\n",
+            ),
             (
                 "tab in front of the value",
                 "a:\n \tb # c\nd: 1\n",
@@ -359,6 +461,12 @@ mod tests {
                 assert_eq!(editor.replace(0, &path, &shown).unwrap().text(), text, "{path}");
             }
         }
+    }
+
+    #[test]
+    fn a_lone_end_mark_is_not_left() {
+        let problem = replace("a: 1\n...\n", "", "# c\n").unwrap_err();
+        assert_eq!(problem.code, "no-document", "{problem}");
     }
 
     #[test]

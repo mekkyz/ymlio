@@ -1,6 +1,6 @@
 //! Describes the data that a new text must have, and compares it with what was written.
 
-use crate::anchors::UnknownAliases;
+use crate::anchors::Unreadable;
 use crate::change::{Edit, apply};
 use crate::entries::{Places, is_gap};
 use crate::lines::line_end;
@@ -8,6 +8,7 @@ use crate::parser::template::find_actions;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
+use crate::tabs::words_before_tabs;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::collections::{HashMap, HashSet};
@@ -147,6 +148,10 @@ impl<'a> Expected<'a> {
         after.check()?;
         let found = after.documents();
         if found.is_empty() && matches!(self.documents.as_slice(), [item] if self.is_empty(*item)) {
+            if after.tokens().iter().any(|token| token.kind == TokenKind::DocumentEnd) {
+                let message = "only the line with ... would be left, and other programs cannot read that";
+                return Err(Problem::new("no-document", message, "write null for an empty value"));
+            }
             // an empty text counts as one empty document
             let comments = self.check_comments(after)?;
             return Ok(Checked { nodes: 1, comments });
@@ -165,7 +170,7 @@ impl<'a> Expected<'a> {
         for (item, document) in self.documents.iter().zip(found) {
             check.document(*item, document.root)?;
         }
-        let is_new = |base| after.new_unknown_alias(&UnknownAliases::of(&[base]));
+        let is_new = |base| after.new_unreadable(&Unreadable::of(&[base]));
         if let Some(problem) = self.base.and_then(is_new) {
             return Err(problem.without_place());
         }
@@ -176,7 +181,12 @@ impl<'a> Expected<'a> {
     }
 
     /// Also true behind an expanded alias.
-    fn is_empty(&self, item: Item) -> bool {
+    fn is_empty(&self, item: Item<'a>) -> bool {
+        let new = match item {
+            Item::Value(source) if self.is_base(source.tree) => self.replaced.get(&source.node),
+            _ => None,
+        };
+        let item = *new.unwrap_or(&item);
         let Item::Value(source) = item else {
             return matches!(item, Item::Nothing);
         };
@@ -254,6 +264,19 @@ impl<'a> Expected<'a> {
         };
         let tree = parse_with(after, options);
         let checked = self.check(&tree)?;
+        let words = words_before_tabs(&tree);
+        if let Some(word) = words
+            .last()
+            .filter(|_| words.len() > words_before_tabs(places.tree).len())
+        {
+            let word = excerpt(tree.raw(tree.node(*word).span));
+            let message = format!("after {word} many programs refuse the tab on the next line");
+            return Err(Problem::new(
+                "tab-in-brackets",
+                message,
+                "indent the lines in these brackets with spaces first",
+            ));
+        }
         if places.tree.is_template() && !has_same_actions(places.text, after) {
             return Err(Problem::new(
                 "other-action",
@@ -291,7 +314,8 @@ impl<'a> Expected<'a> {
     fn changed_areas(&self, places: &Places) -> Vec<Span> {
         let mut areas = self.areas.clone();
         areas.extend(&self.gone);
-        let changed = self.replaced.keys().chain(&self.deleted);
+        let filled = self.added.keys().filter(|id| places.node(**id).first.is_none());
+        let changed = self.replaced.keys().chain(&self.deleted).chain(filled);
         for id in changed {
             let outer = places.node(*id).outer();
             let entry = places.entry_of(*id);
@@ -311,6 +335,11 @@ impl<'a> Expected<'a> {
                 // the first value of a document goes below its comments
                 let end = places.region(places.node(*id).document as usize).content_end;
                 areas.push(Span::new(end, end));
+            }
+            let bare_key = entry.filter(|entry| entry.mark.is_none() && places.is_flow(entry.owner));
+            if let Some(key) = bare_key.and_then(|entry| entry.key) {
+                // its value can need a question mark in front of the key
+                areas.push(Span::new(places.start(key), places.start(key)));
             }
             let around = entry
                 .map(|entry| entry.owner)
@@ -356,13 +385,23 @@ fn count(sorted: &[&str], wanted: &str) -> usize {
     sorted.partition_point(|text| *text <= wanted) - sorted.partition_point(|text| *text < wanted)
 }
 
-/// The template actions must be the same in the same order.
+/// The template actions must be the same in the same order, and nothing else may look like the start of one.
 fn has_same_actions(before: &str, after: &str) -> bool {
-    let [old, new] = [before, after].map(|text| {
-        let actions = find_actions(text.as_bytes()).into_iter();
-        actions.map(|action| text.get(action.range()).unwrap_or_default())
-    });
-    old.eq(new)
+    let is_jinja = before.contains("{%");
+    let read = |text| {
+        let actions = find_actions(str::as_bytes(text));
+        let is_mark = |pair: &[u8]| pair == b"{{" || is_jinja && (pair == b"{%" || pair == b"{#");
+        let is_open = |at: usize| {
+            let next = actions.partition_point(|action| action.end as usize <= at);
+            actions.get(next).is_none_or(|action| action.start as usize > at)
+        };
+        let pairs = text.as_bytes().windows(2).enumerate();
+        let open = pairs.filter(|(at, pair)| is_mark(pair) && is_open(*at)).count();
+        let actions = actions.iter().map(|action| text.get(action.range()));
+        (actions.collect::<Vec<_>>(), open)
+    };
+    let ((old, old_open), (new, new_open)) = (read(before), read(after));
+    old == new && new_open <= old_open
 }
 
 fn is_block_header(tree: &Tree, span: Span) -> bool {
@@ -651,7 +690,17 @@ impl<'a> Comparison<'a, '_, '_> {
         }
         if tree.node(node).kind == Kind::Alias {
             if !self.leads_to_same(source, new) {
-                return wrong(format!("the alias *{} would get another value", tree.alias(node)));
+                let name = tree.alias(node);
+                let problem = wrong(format!("the alias *{name} would get another value"));
+                return match self.after.anchors().target(new) {
+                    None => problem,
+                    Some(_) => problem.map_err(|problem| Problem {
+                        hint: format!(
+                            "another anchor &{name} would come before it, use a different name for one of them"
+                        ),
+                        ..problem
+                    }),
+                };
             }
         } else if tree.node(node).anchor.is_some() && !is_copy {
             self.partners.insert((std::ptr::from_ref(tree), node), new);
@@ -724,6 +773,22 @@ mod tests {
     }
 
     const TEXT: &str = "# top\na: 1   # one\nb:\n  - x\n  - \"no\"\nc:   'z' # two\nd: 5\n";
+
+    #[test]
+    fn two_marks_that_meet_are_a_new_action() {
+        for (before, after, is_same) in [
+            ("[a, {{ x }}]", "[{{ x }}]", true),
+            ("{a, {% x %}, b}", "{ {% x %}, b}", true),
+            ("{a, {% x %}, b}", "{{% x %}, b}", false),
+            ("{{ x }} {a}", "{{ x }} {{a}", false),
+            ("{{ x }} {a}", "{{ x }} {#a}", true),
+            ("{% x %} {a}", "{% x %} {#a}", false),
+            ("{{ x }} {{a", "{{ x }} a", true),
+            ("{{ x }} {{a", "{{ x }} {{a}}", false),
+        ] {
+            assert_eq!(has_same_actions(before, after), is_same, "{before} to {after}");
+        }
+    }
 
     #[test]
     fn a_right_change_is_accepted() {

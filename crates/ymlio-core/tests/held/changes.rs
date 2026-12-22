@@ -154,7 +154,34 @@ fn without_tag(data: &str) -> &str {
     }
 }
 
-fn wanted(old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Option<Wanted> {
+/// Every word in it has quotes, so ymlio also writes a new word with quotes.
+fn is_json(text: &str) -> bool {
+    let tree = yaml(text);
+    let has_json_style = |id: NodeId| match tree.node(id).kind {
+        Kind::Alias => false,
+        Kind::Scalar if tree.node(id).style == Style::Double => true,
+        Kind::Scalar => tree.reading(id).yaml12 != reader::Meaning::Text,
+        Kind::Map | Kind::List => tree.node(id).style == Style::Flow,
+    };
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let mut all = roots.flat_map(|root| tree.below(root));
+    all.all(has_json_style)
+}
+
+/// The same data with quotes around every word that YAML 1.2 reads as text.
+fn with_quotes(value: &Value) -> Value {
+    let is_word = value.kind == Kind::Scalar
+        && value.style == Style::Plain
+        && value.tag.is_none()
+        && reader::read(&value.text).yaml12 == reader::Meaning::Text;
+    Value {
+        style: if is_word { Style::Double } else { value.style },
+        below: value.below.iter().map(with_quotes).collect(),
+        ..value.clone()
+    }
+}
+
+fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Option<Wanted> {
     let as_text = text_data(value);
     if read_as == ReadAs::Text {
         return Some(Wanted { all: vec![as_text] });
@@ -163,18 +190,24 @@ fn wanted(old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Op
         return None;
     }
     let read = documents(judge, value).filter(|documents| documents.len() < 2);
-    let as_yaml = read.map(|documents| documents.first().map_or("null".into(), Value::data));
+    let as_yaml = read
+        .as_ref()
+        .map(|documents| documents.first().map_or("null".into(), Value::data));
     let old_is_text =
         old.is_some_and(|old| old.kind == Kind::Scalar && old.tag.is_none() && old.data().starts_with("Text "));
     let quoted = documents(OURSELVES, value).is_some_and(|documents| {
         let root = documents.first();
         root.is_some_and(|root| matches!(root.style, Style::Single | Style::Double))
     });
-    let all = match read_as {
+    let mut all = match read_as {
         ReadAs::LikeBefore if old_is_text && !quoted => vec![as_text],
         ReadAs::LikeBefore => vec![as_yaml?, as_text],
         _ => vec![as_yaml?],
     };
+    if is_json(text) {
+        let read = read.iter().flatten().map(with_quotes);
+        all.extend(read.map(|value| value.data()));
+    }
     Some(Wanted { all })
 }
 
@@ -256,15 +289,38 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
         .text;
     check_value(judges, text, tree, target, value, read_as, &after);
-    let node = tree.node(target.node);
-    let (before, behind) = lines_around(text, end_before(tree, target.node), node.span.end as usize);
+    other_lines_stay(tree, target.node, &after, &describe(0, text, target, value, &after));
+}
+
+/// A new value keeps the lines above and below the old one.
+pub fn other_lines_stay(tree: &Tree, old: NodeId, after: &str, what: &str) {
+    let (text, node) = (tree.text(), tree.node(old));
+    let is_empty = node.outer().is_empty();
+    // the first value of a document goes below its comments and empty lines
+    if is_empty && tree.parent(old).is_none() && is_only_longer(text, after) {
+        return;
+    }
+    let end = node.span.end as usize;
+    // an action can make a comment longer than its line
+    let comment = tree.comments().map(|comment| comment.span).find(|span| {
+        let gap = text.get(end..span.start as usize);
+        gap.is_some_and(|gap| !gap.contains(['\n', '\r']))
+    });
+    let end = comment.map_or(end, |span| span.end as usize);
+    let (before, behind) = lines_around(text, end_before(tree, old), end);
     // a value for an empty one can go before or after the blank lines
-    let behind = if node.outer().is_empty() {
+    let behind = if is_empty {
         behind.trim_start_matches(['\n', '\r', ' ', '\t'])
     } else {
         behind
     };
-    Around { before, behind }.check(&after, &describe(0, text, target, value, &after));
+    Around { before, behind }.check(after, what);
+}
+
+/// True if something was added at one place and nothing else changed.
+fn is_only_longer(text: &str, after: &str) -> bool {
+    let same = text.bytes().zip(after.bytes()).take_while(|(old, new)| old == new);
+    after.len() >= text.len() && after.ends_with(&text[text.floor_char_boundary(same.count())..])
 }
 
 fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs, after: &str) {
@@ -285,7 +341,7 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
             let mut seen = false;
             same(old, new, at, &what, &mut |before, now| {
                 seen = true;
-                if let Some(wanted) = wanted(Some(before), value, read_as, judge) {
+                if let Some(wanted) = wanted(text, Some(before), value, read_as, judge) {
                     wanted.check(now, &what);
                 }
             });
@@ -358,7 +414,7 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
                 if !is_list {
                     assert_eq!(now.below[left].data(), text_data(key), "{what}");
                 }
-                if let Some(wanted) = wanted(None, value, read_as, judge) {
+                if let Some(wanted) = wanted(text, None, value, read_as, judge) {
                     wanted.check(now.below.last().unwrap(), &what);
                 }
             });
@@ -423,6 +479,9 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {edited:?}"))
         .text;
     let after_tree = parse_whole(&after, text);
+    let edited_tree = yaml(&edited);
+    let mut roots = edited_tree.documents().iter().filter_map(|document| document.root);
+    let is_emptied = roots.all(|root| edited_tree.node(root).outer().is_empty());
     for (number, (judge, old)) in fair_for(judges, text, &edited, ReadAs::Yaml).into_iter().enumerate() {
         let what = format!("edited, {}", describe(number, text, target, &edited, &after));
         let Some(new) = documents(judge, &after) else {
@@ -432,11 +491,15 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
             );
             continue;
         };
+        if new.is_empty() && is_emptied {
+            assert_eq!(old.len(), 1, "a document is gone, {what}");
+            continue;
+        }
         assert_eq!(old.len(), new.len(), "{what}");
         for (document, (old, new)) in old.iter().zip(&new).enumerate() {
             let at = (document == target.document).then_some(target.place.as_slice());
             same(old, new, at, &what, &mut |_, now| {
-                if let Some(wanted) = wanted(None, &edited, ReadAs::Yaml, judge) {
+                if let Some(wanted) = wanted(text, None, &edited, ReadAs::Yaml, judge) {
                     wanted.check(now, &what);
                 }
             });
