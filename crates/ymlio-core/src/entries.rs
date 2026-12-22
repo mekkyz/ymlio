@@ -405,6 +405,11 @@ impl<'text> Places<'text> {
 
     pub(crate) fn after_start_mark(&self, number: usize) -> usize {
         let region = self.region(number);
+        if self.tree.documents().is_empty() {
+            // a ... can stand between comments
+            let mark = self.last_end_mark(self.text.len());
+            return mark.map_or(region.content_start, |mark| line_end(self.text, mark + 3));
+        }
         let Some(document) = self
             .tree
             .documents()
