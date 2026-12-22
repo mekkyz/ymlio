@@ -1,6 +1,7 @@
 name: Something is wrong
 description: ymlio did not do what it should
 labels: [bug]
+type: bug
 body:
   - type: textarea
     id: call

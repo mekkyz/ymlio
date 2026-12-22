@@ -23,7 +23,7 @@ A visitor downloads about 380 KB, nearly all of it the wasm file. The page takes
 
 ## Test it
 
-This needs Node.js 20 or newer and Chrome. `CHROME` names a browser other than `/usr/bin/google-chrome`. With `YMLIO`, the tests also
+This needs Node.js 22.12 or newer and Chrome. `CHROME` names a browser other than `/usr/bin/google-chrome`. With `YMLIO`, the tests also
 run the commands from the page with the real program. `PLAYGROUND` names another folder than `playground/dist`:
 
 <!-- not run: needs Node.js and Chrome -->

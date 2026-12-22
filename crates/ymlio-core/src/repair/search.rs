@@ -17,6 +17,8 @@ const MOST_REPAIRS: usize = 3;
 const MOST_STEPS: usize = 5;
 /// How many unfinished repairs are followed at the same time.
 const MOST_PATHS: usize = 3;
+/// A tab can stand for many columns, and only the next mistake tells which one is right.
+const MOST_PATHS_AFTER_TABS: usize = 9;
 /// How many changes are tried for one text.
 const MOST_TRIES: usize = 1500;
 /// How many changes are tried for one mistake.
@@ -68,6 +70,8 @@ pub(super) struct Search<'text> {
     original: &'text str,
     tries: usize,
     bytes: usize,
+    /// A tab may be repaired without coming further, because the same line can have another mistake.
+    goes_on_after_tabs: bool,
     done: Vec<Path>,
 }
 
@@ -85,11 +89,25 @@ impl<'text> Search<'text> {
             original,
             tries: MOST_TRIES,
             bytes: MOST_BYTES,
+            goes_on_after_tabs: false,
             done: Vec::new(),
         }
     }
 
-    pub(super) fn run(mut self) -> Vec<Repair> {
+    pub(super) fn run(self) -> Vec<Repair> {
+        let original = self.original;
+        let repairs = self.find();
+        if !repairs.is_empty() || !original.contains('\t') {
+            return repairs;
+        }
+        let search = Search {
+            goes_on_after_tabs: true,
+            ..Search::new(original)
+        };
+        search.find()
+    }
+
+    fn find(mut self) -> Vec<Repair> {
         let mut paths = vec![Path {
             text: self.original.to_string(),
             steps: Vec::new(),
@@ -108,7 +126,12 @@ impl<'text> Search<'text> {
             }
             next.sort_by_key(|(order, _)| *order);
             next.dedup_by(|one, two| one.1.text == two.1.text);
-            paths = next.into_iter().map(|(_, path)| path).take(MOST_PATHS).collect();
+            let most = if self.goes_on_after_tabs {
+                MOST_PATHS_AFTER_TABS
+            } else {
+                MOST_PATHS
+            };
+            paths = next.into_iter().map(|(_, path)| path).take(most).collect();
             if paths.is_empty() {
                 break;
             }
@@ -198,7 +221,8 @@ impl<'text> Search<'text> {
             let lines = Lines::new(&text);
             let (new_line, new_stop) = (lines.line(new.at), lines.line(new.stop));
             let is_further = new_line > line && new_stop >= stop && new_line > lines.line(attempt.at);
-            if is_further || new_stop > stop + 1 {
+            let is_without_tab = self.goes_on_after_tabs && attempt.code == "tab" && new_line >= line;
+            if is_further || new_stop > stop + 1 || is_without_tab {
                 let gain = (new_line.saturating_sub(line) + new_stop.saturating_sub(stop)).min(80);
                 partial.push(Tried {
                     order: i64::from(attempt.cost) - i64::try_from(gain).unwrap_or(0),

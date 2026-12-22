@@ -20,7 +20,6 @@ const line = (start) => found(installation, new RegExp(`^(${start} .*)$`, "m"));
 const version = found(cargo, /^version = "(.*)"$/m);
 const Example = await part("Split, edit, combine, check");
 const Safety = await part("Is it safe?");
-const OtherTools = await part("Other tools");
 
 const sentence = "ymlio takes big YAML files apart and puts them together again without changing anything you did not touch";
 const description = "Split a big YAML file into small ones, change a part and put it back. Comments, order and blank lines stay. Free command line tool for Linux, macOS and Windows.";
@@ -62,6 +61,7 @@ const facts = {
 
   <div class="install"><Code code={line("curl")} lang="sh" /></div>
   <p class="row">
+    <span>With Homebrew: <code>{line("brew install")}</code></span>
     <span>With npm: <code>{line("npm install")}</code></span>
     <span>With Cargo: <code>{line("cargo install")}</code></span>
   </p>
@@ -100,18 +100,17 @@ const facts = {
   <h2 id="more">What else it does</h2>
   <ul>
     <li><a href={`${base}docs/changing-values/`}>Change a value</a>, also in many files at once, and keep the comments and blank lines.</li>
+    <li><a href={`${base}docs/image-versions/`}>Update an image version</a> from a script or in GitHub Actions.</li>
     <li><a href={`${base}docs/log/`}>Find out who changed a value</a>, when and why, even after somebody sorted, formatted or split the file.</li>
     <li><a href={`${base}docs/surprising-values/`}>Find values that programs read differently</a>, such as <code>no</code> and <code>3.10</code>.</li>
     <li><a href={`${base}docs/documents/`}>Split a Kubernetes manifest</a> into one file for each object.</li>
     <li><a href={`${base}docs/templates/`}>Change values in Helm and Jinja templates</a>, which are not valid YAML.</li>
-    <li>Say why a broken file cannot be read, and show a <a href={`${base}docs/lint/#syntax`}>possible repair</a>.</li>
+    <li>Say why a file cannot be read, and show a possible repair: <a href={`${base}docs/problems/`}>error messages and what to do</a>.</li>
   </ul>
+  <p>For queries, and for JSON, XML or TOML, <a href="https://github.com/mikefarah/yq">yq</a> is the better tool.</p>
 
   <h2 id="safe">Is it safe?</h2>
   <Safety />
-
-  <h2 id="other-tools">Other tools</h2>
-  <OtherTools />
 </StarlightPage>
 
 <script>

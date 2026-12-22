@@ -1,6 +1,9 @@
-import { docsSchema } from "@astrojs/starlight/schema";
+import { docsSchema, i18nSchema } from "@astrojs/starlight/schema";
 import { defineCollection } from "astro:content";
 import { pages, partsOfReadme } from "./docs.js";
+
+/** Short commands stay on one line, see .short in site.css. */
+const withShortCode = (rendered) => ({ ...rendered, html: rendered.html.replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"') });
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
 
@@ -19,7 +22,7 @@ const docs = {
           editUrl: isGenerated ? false : `https://github.com/mekkyz/ymlio/edit/main/${file}`,
           head: [{ tag: "link", attrs: { rel: "alternate", type: "text/markdown", href: `${site}${id}.md` } }],
         };
-        const rendered = await renderMarkdown(body, { fileURL: new URL(file, root) });
+        const rendered = withShortCode(await renderMarkdown(body, { fileURL: new URL(file, root) }));
         store.set({
           id,
           data: await parseData({ id, data }),
@@ -43,12 +46,19 @@ const readme = {
     const root = new URL("../", config.root);
     store.clear();
     for (const { heading, body } of partsOfReadme(root, siteOf(config))) {
-      store.set({ id: heading, data: {}, body, rendered: await renderMarkdown(body, { fileURL: new URL("README.md", root) }) });
+      store.set({ id: heading, data: {}, body, rendered: withShortCode(await renderMarkdown(body, { fileURL: new URL("README.md", root) })) });
     }
   },
 };
 
+const words = {
+  "tableOfContents.overview": "Top",
+  "page.editLink": "Edit this page on GitHub",
+};
+const i18n = { name: "i18n", load: async ({ store }) => store.set({ id: "en", data: words }) };
+
 export const collections = {
   docs: defineCollection({ loader: docs, schema: docsSchema() }),
   readme: defineCollection({ loader: readme }),
+  i18n: defineCollection({ loader: i18n, schema: i18nSchema() }),
 };

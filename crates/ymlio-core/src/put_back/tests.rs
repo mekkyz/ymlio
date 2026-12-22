@@ -1080,9 +1080,22 @@ fn a_second_time_nothing_changes() {
             "# off\n...\n# end\n",
             "a: 1\n...\n---\n# off\n# end\n---\nc: 3\n",
         ),
+        (
+            "a: 1\n...\n# c\n%YAML 1.2\n---\n# d\n",
+            "document-2.yml",
+            "# a\n...\n# b\n%YAML 1.2\n---\n# end\n",
+            "a: 1\n...\n# a\n# b\n%YAML 1.2\n---\n# end\n",
+        ),
+        (
+            "a: 1\n...\n%TAG ! !x\n---\n# d\n",
+            "document-2.yml",
+            "# a\n... # b\n%TAG ! !x\n---\n# end\n",
+            "a: 1\n...\n# a\n# b\n%TAG ! !x\n---\n# end\n",
+        ),
         // the only \r\n goes with the old value
         ("a: 1\r\n  2\nb: *x", "a.yml", "", "a:\nb: *x"),
         ("a: |", "b.yml", "1\n", "a: |\nb: 1"),
+        ("a: 1\nb: 2", "b.yml", "|\n  x\n    \n", "a: 1\nb: |\n  x\n    \n"),
     ] {
         let options = PutBackOptions::default();
         let tree = parse(text).valid().unwrap();

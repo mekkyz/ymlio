@@ -6,7 +6,6 @@ import settings from "../package.json" with { type: "json" };
 const github = "https://github.com/mekkyz/ymlio";
 const raw = "https://raw.githubusercontent.com/mekkyz/ymlio/main";
 const overview = "docs/README.md";
-const install = "docs/installation.md";
 const allCommands = "docs/commands/ymlio.md";
 
 /** The file for a page, seen from the root of the repository. */
@@ -66,11 +65,11 @@ const shortened = (text, most = 160) => {
   return result.replace(/:$/, ".");
 };
 
+/** The first paragraph, and for a command also the one below its usage. */
 const describe = (file, body) => {
   const isText = (paragraph) => /^[^#\s<>|!*-]/.test(paragraph) && !paragraph.startsWith("```");
-  const first = body.split("\n\n").find(isText) ?? "";
-  const inHelp = file.startsWith("docs/commands/") ? body.match(/## Description\n\n```text\n([\s\S]*?)\n(\n|```)/)?.[1] : "";
-  return shortened(spoken(`${file === allCommands ? "" : first} ${inHelp}`));
+  const isCommand = file.startsWith("docs/commands/") && file !== allCommands;
+  return shortened(spoken(body.split("\n\n").filter(isText).slice(0, isCommand ? 2 : 1).join(" ")));
 };
 
 const read = (root, file) => {
@@ -108,21 +107,21 @@ export const partsOfReadme = (root, site) => {
   return parts.map((part) => ({ heading: part.slice(0, part.indexOf("\n")), body: part.slice(part.indexOf("\n")).trim() }));
 };
 
-/** Below the first two entries, the groups and their order are the ones in docs/README.md. */
+/** Below the first entry, the groups and their order are the ones in docs/README.md. */
 export const menu = (root) => {
   const known = new Set(files(root));
-  const listed = new Set([overview, install]);
+  const listed = new Set([overview]);
   const entries = (file, text) =>
     [...text.matchAll(/^- \[(.+?)\]\((.+?\.md)\)/gm)].flatMap(([, label, target]) => {
       const goal = posix.join(posix.dirname(file), target);
       if (!known.has(goal)) throw new Error(`${file}: there is no page ${target}`);
       listed.add(goal);
-      const entry = { label: spoken(label), slug: idOf(goal) };
+      const entry = { label: spoken(label), slug: idOf(goal), ...(file === allCommands && { attrs: { class: "command" } }) };
       return goal === allCommands ? [entry, ...entries(goal, readFileSync(new URL(goal, root), "utf8"))] : [entry];
     });
   const [, ...parts] = readFileSync(new URL(overview, root), "utf8").split(/^## /m);
   const groups = parts.map((part) => ({ label: part.slice(0, part.indexOf("\n")), items: entries(overview, part) }));
   const missing = [...known].filter((file) => !listed.has(file));
   if (missing.length) throw new Error(`${overview} does not list ${missing.join(", ")}`);
-  return [{ label: "All pages", slug: idOf(overview) }, { label: "Install", slug: idOf(install) }, ...groups];
+  return [{ label: "All pages", slug: idOf(overview) }, ...groups];
 };

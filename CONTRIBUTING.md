@@ -1,7 +1,8 @@
 # Contributing
 
-Bugs and ideas are welcome as an [issue](https://github.com/mekkyz/ymlio/issues). Please ask in an issue before you start on a larger
-change.
+Bugs and ideas are welcome as an [issue](https://github.com/mekkyz/ymlio/issues), questions in the
+[discussions](https://github.com/mekkyz/ymlio/discussions). Please ask in an issue before you start on a larger change. The
+[code of conduct](CODE_OF_CONDUCT.md) applies everywhere here.
 
 ## Build and test
 
@@ -22,7 +23,7 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 | `crates/ymlio-core` | the library that reads, splits and changes texts. It touches no files and prints nothing |
 | `crates/ymlio` | the program, with one file per command in `src/commands` |
 | `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://ymlio.com/playground/) that uses it ([how to build it](playground/README.md)) |
-| `docs` | the pages. `docs/commands` is generated from the help |
+| `docs` | the pages. Those in `docs/commands` are made from the help texts in `src/commands` |
 | `website` | the [site](https://ymlio.com/) with these pages ([how to build it](website/README.md)) |
 | `packaging` | everything for a [release](packaging/README.md) |
 
@@ -43,10 +44,14 @@ difference afterwards:
 
 <!-- not run: writes into these pages -->
 ```sh
-YMLIO_RENEW=1 cargo test --test documentation
+YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1
 ```
 
-A comment `file: NAME` above a block writes it into a file. `sh` blocks are not run and need a comment `not run: REASON`.
+It needs one thread, because two tests write the same files. A comment `file: NAME` above a block writes it into a file. `sh` blocks are
+not run and need a comment `not run: REASON`.
+
+In `docs/commands`, you only write the part between "Examples" and "Flags". The rest comes from the help of the command, so change it
+there and run the line above. Each example of the help has to be on its page, with its real output or in an `sh` block.
 
 The heading and the first paragraph of a page are also its title and its description on the website and in search engines. A new page
 needs a line in [docs/README.md](docs/README.md).

@@ -305,6 +305,51 @@ fn a_new_value_changes_only_its_place() {
 }
 
 #[test]
+fn a_new_value_that_is_set_twice_changes_nothing_the_second_time() {
+    let values = [
+        "5 # c",
+        "- 80 # web",
+        "a: 1 # x\nb: 2",
+        "# u\n- 80 # web\n- 90 # tls\n# v",
+        "# u\na: 1\n",
+        "# u\n5 # c",
+        "5\n# v",
+        "[1, # x\n  2] # y",
+        "| # x\n  y\n",
+        "a: 1 # x\nb: | # y\n  z\n# v",
+        "!t # x\n- 1",
+        "&new # x\na: 1 # y",
+    ];
+    let mut count = 0;
+    for text in TEXTS {
+        let tree = parse(text).valid().unwrap();
+        for number in 0..tree.documents().len() {
+            for (path, _) in paths(&tree, number) {
+                for value in VALUES.iter().chain(&values) {
+                    let options = ymlio_core::SetOptions {
+                        read_as: ymlio_core::ReadAs::Yaml,
+                        creates_path: false,
+                    };
+                    let set = |text: &str| {
+                        let tree = parse(text).valid().unwrap();
+                        let mut editor = Editor::new(&tree).unwrap();
+                        editor.set(number, &path, value, options).ok()?;
+                        Some(editor.text().to_string())
+                    };
+                    let Some(once) = set(text) else { continue };
+                    count += 1;
+                    let twice = set(&once).unwrap();
+                    // a tab before a comment may become a space
+                    let [once, twice] = [once, twice].map(|text| text.replace("\t#", " #"));
+                    assert_eq!(twice, once, "{text:?} {path} {value:?}");
+                }
+            }
+        }
+    }
+    assert!(count > 5000, "only {count} values were set");
+}
+
+#[test]
 fn new_and_deleted_entries_change_only_their_place() {
     let (mut added, mut deleted) = (0, 0);
     for text in TEXTS {

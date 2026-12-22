@@ -1,12 +1,14 @@
-# Traps that ymlio lint finds
+# The rules of ymlio lint
 
-`ymlio lint` looks for values that programs read differently than people. Each finding says what happens, how to fix it and which rule
-found it. A finding can be [allowed](#exceptions), and [templates](#templates) are not checked.
+`ymlio lint` ends each finding with the name of a rule. Here you can look up what the rule means and how to correct the line.
+
+If the value is meant like that, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
+differently too, but they are nearly always written that way on purpose.
 
 ## boolean-word
 
-`yes`, `no`, `on` and `off` without quotes. Programs with YAML 1.1, such as Ansible and PyYAML, read them as true or false. The country
-code of Norway is the best known case.
+Programs with YAML 1.1, such as Ansible and PyYAML, read `yes`, `no`, `on` and `off` without quotes as true or false.
+[Which program reads what](surprising-values.md#which-program-reads-what) has a table.
 
 <!-- file: boolean-word.yml -->
 ```yaml
@@ -19,7 +21,14 @@ boolean-word.yml:1:10: Programs with YAML 1.1 read no as false, others read it a
 1 finding in 1 file
 ```
 
-The key `on` of a GitHub workflow is fine and not reported.
+Corrected:
+
+<!-- file: fixed/boolean-word.yml -->
+```yaml
+country: "no"
+```
+
+The key `on` of a GitHub workflow is not reported, because GitHub reads it as a text.
 
 ## lost-zero
 
@@ -36,11 +45,18 @@ lost-zero.yml:1:17: This is read as a number, so 3.10 becomes 3.1. Write "3.10" 
 1 finding in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/lost-zero.yml -->
+```yaml
+python-version: "3.10"
+```
+
 ymlio looks at the key and at the other items of a list to tell a version from an amount, so `price: 2.50` is not reported.
 
 ## leading-zero
 
-A number that starts with a zero. The zero is lost, and some programs even read an octal number.
+A number loses the zero at its start, and some programs even read an octal number.
 
 <!-- file: leading-zero.yml -->
 ```yaml
@@ -53,11 +69,18 @@ leading-zero.yml:1:6: Programs with YAML 1.1 read 01234 as the octal number 668,
 1 finding in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/leading-zero.yml -->
+```yaml
+zip: "01234"
+```
+
 File modes such as `mode: 0644` are not reported.
 
 ## base-60
 
-Numbers with colons, such as ports and times. YAML 1.1 reads them as numbers with base 60.
+YAML 1.1 reads numbers with colons, such as ports and times, with base 60.
 
 <!-- file: base-60.yml -->
 ```yaml
@@ -71,6 +94,15 @@ $ ymlio lint base-60.yml
 base-60.yml:2:5: Programs with YAML 1.1 read 22:22 as the number 1342. Write "22:22" in quotes. (base-60)
 base-60.yml:3:8: Programs with YAML 1.1 read 12:30:00 as the number 45000. Write "12:30:00" in quotes. (base-60)
 2 findings in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/base-60.yml -->
+```yaml
+ports:
+  - "22:22"
+start: "12:30:00"
 ```
 
 ## number-or-text
@@ -90,6 +122,14 @@ number-or-text.yml:2:8: Programs with YAML 1.2 read 1e3 as the number 1000, othe
 2 findings in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/number-or-text.yml -->
+```yaml
+rows: 1000
+limit: 1000
+```
+
 ## rounded-number
 
 JavaScript and some other programs only keep about 15 digits of a whole number and round the rest.
@@ -105,11 +145,18 @@ rounded-number.yml:1:10: JavaScript and other programs that round large numbers 
 1 finding in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/rounded-number.yml -->
+```yaml
+account: "12345678901234567890"
+```
+
 A number that looks the same after rounding is not reported.
 
 ## lost-color
 
-A `#` after a space starts a comment, so the color is lost and the value is empty.
+A `#` after a space starts a comment, so the colour is lost and the value is empty.
 
 <!-- file: lost-color.yml -->
 ```yaml
@@ -122,9 +169,16 @@ lost-color.yml:1:13: The # starts a comment, so this value is empty and #ff8800 
 1 finding in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/lost-color.yml -->
+```yaml
+background: "#ff8800"
+```
+
 ## duplicate-key
 
-The same key twice in one map. Many programs silently take the last value, others refuse the file.
+The same key is there twice in one map. Many programs take the last value without a word, others refuse the file.
 
 <!-- file: duplicate-key.yml -->
 ```yaml
@@ -137,6 +191,14 @@ port: 8080
 $ ymlio lint duplicate-key.yml
 duplicate-key.yml:3:1: The key port is already on line 1, so one of the two values is lost or the file is refused. Remove one of them or rename it. (duplicate-key)
 1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/duplicate-key.yml -->
+```yaml
+port: 8080
+name: web
 ```
 
 ## unknown-alias
@@ -155,9 +217,16 @@ unknown-alias.yml:1:7: There is no anchor &.example.com above *.example.com in t
 1 finding in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/unknown-alias.yml -->
+```yaml
+host: "*.example.com"
+```
+
 ## template-braces
 
-`{{ name }}` without quotes, a common mistake in Ansible files. YAML reads it as a map in a map.
+YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files.
 
 <!-- file: template-braces.yml -->
 ```yaml
@@ -170,11 +239,18 @@ template-braces.yml:1:8: {{ image }} without quotes is a map in a map, and many 
 1 finding in 1 file
 ```
 
+Corrected:
+
+<!-- file: fixed/template-braces.yml -->
+```yaml
+image: "{{ image }}"
+```
+
 With an action of Helm in this place, such as `{{ .Values.image }}`, the file is a [template](#templates).
 
 ## invisible-character
 
-Characters that you cannot see, often copied from a web page or a chat. Here is one between `ad` and `min`:
+You cannot see these characters. They often come along when you copy from a web page or a chat, like the one between `ad` and `min` here:
 
 <!-- file: invisible-character.yml -->
 ```yaml
@@ -187,23 +263,30 @@ invisible-character.yml:1:9: The invisible character U+200B (zero width space) i
 1 finding in 1 file
 ```
 
-Some languages and emoji need such characters. These are not reported.
+Corrected:
+
+<!-- file: fixed/invisible-character.yml -->
+```yaml
+user: admin
+```
+
+Some languages and emoji need such characters, and there they are not reported.
 
 ## syntax
 
-The file is not valid YAML.
+The file is not valid YAML, so no program can read it. `lint` shows a possible repair with it:
 
 <!-- file: syntax.yml -->
 ```yaml
-title: Note: read this
+title: Shop: the start page
 ```
 
 ```console
 $ ymlio lint syntax.yml
-syntax.yml:1:12: This is not valid YAML: "Note: read this" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Note: read this". (syntax)
-syntax.yml:1: possible repair: write "Note: read this"
-  - 1 | title: Note: read this
-  + 1 | title: "Note: read this"
+syntax.yml:1:12: This is not valid YAML: "Shop: the start page" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Shop: the start page". (syntax)
+syntax.yml:1: possible repair: write "Shop: the start page"
+  - 1 | title: Shop: the start page
+  + 1 | title: "Shop: the start page"
 
   With this change the file can be read. Nothing was written.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
@@ -211,11 +294,19 @@ syntax.yml:1: possible repair: write "Note: read this"
 1 finding in 1 file
 ```
 
-The repair is a guess, so ymlio never writes it on its own. With broken files from real questions on the web, it was at the right place
-in about 8 of 10 cases and exactly what was meant in about 6 of 10. In the [interactive view](view.md), `r` puts it in and `u` takes it
-back.
+Corrected:
 
-There is no repair for templates, for files above 8 MB and for a text that is not YAML at all, such as a log.
+<!-- file: fixed/syntax.yml -->
+```yaml
+title: "Shop: the start page"
+```
+
+<!-- run
+ymlio lint fixed 2> /dev/null
+-->
+
+[YAML error messages and what to do](problems.md) has the usual mistakes. There is no repair for templates, for
+[very large files](how-it-works.md#limits) and for a text that is not YAML at all, such as a log.
 
 ## Exceptions
 
@@ -237,9 +328,9 @@ playbook.yml:6:12: Programs with YAML 1.1 read no as false, others read it as te
 1 finding in 1 file
 ```
 
-- `# ymlio: ignore file boolean-word` anywhere in the file turns the rule off for the whole file.
-- You can add a reason after a second `#`: `# ymlio: ignore boolean-word # Ansible wants it`
-- Inside a block of text (`|` or `>`) there are no comments, so turn the rule off for the whole file.
+`# ymlio: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. You need this form for a block of text (`|`
+or `>`), because there are no comments in it. You can add a reason after a second `#`, as in
+`# ymlio: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one.
 
 `--ignore` turns a rule off for all files:
 
@@ -248,23 +339,28 @@ $ ymlio lint --ignore boolean-word playbook.yml
 no findings in 1 file
 ```
 
+A name that is no rule is an error, in a comment too, so a typo does not go unnoticed. But with `ignore syntax` a broken file passes, and
+then nobody hears of it.
+
 `--exclude` skips files and folders by name, by pattern or by path:
 
 <!-- run
-mkdir -p conf/vendor && printf 'port: 80\n' > conf/app.yml && printf 'a: no\n' > conf/vendor/other.yml
+mkdir -p k8s/vendor && printf 'port: 80\n' > k8s/app.yml && printf 'a: no\n' > k8s/vendor/other.yml
 -->
 ```console
-$ ymlio lint --exclude vendor,'*.tmpl.yml' conf
+$ ymlio lint --exclude vendor,'*.tmpl.yml' k8s
 no findings in 1 file
 ```
 
-In a path, `**` stands for any number of folders, also none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
+In a path, `**` means any number of folders, or none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
 
-If a file or a folder cannot be read, `lint` names it, checks the others and ends with exit code 2.
+With `--format github` or `--format sarif`, `syntax` and `unknown-alias` are errors and all other rules are warnings. The exit code is 1
+for both. If a file cannot be opened, `lint` names it, checks the others and ends with exit code 2.
 
 ## Templates
 
-A template of Helm, Jinja or Ruby on Rails (`<% %>`) only becomes YAML when it runs, so ymlio does not check it:
+A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
+check it:
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -279,6 +375,5 @@ note: deployment.yaml: template, not checked (line 1 only becomes YAML when the 
 no findings in 0 files
 ```
 
-Check what it produces instead: `helm template . | ymlio lint -`.
-
-If you see this note for a normal file, such as an Ansible playbook, a value that starts with `{{` needs quotes.
+Check what it produces instead, with `helm template . | ymlio lint -`. If you see this note for a normal file, such as an Ansible playbook,
+a value that starts with `{{` needs quotes.

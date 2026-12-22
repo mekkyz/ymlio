@@ -822,6 +822,14 @@ mod editing {
     }
 
     #[test]
+    fn a_block_text_stays_one_behind_a_last_line_of_blanks() {
+        let place = editing("printf '|\\n  x\\n  y\\n  ' > \"$1\"");
+        fs::write(place.path("run.yml"), "a: 1\nb: |\n  x").unwrap();
+        place.run(&["edit", "run.yml", "b"]).expect(0, "", &["changed run.yml"]);
+        assert_eq!(place.read("run.yml"), "a: 1\nb: |\n  x\n  y\n");
+    }
+
+    #[test]
     fn a_mistake_can_be_edited_again_or_given_up() {
         let place = editing("perl -pi -e 's/: /: [/' \"$1\"");
         place.run_with("n\n", &["edit", "compose.yml", "services.db"]).expect(

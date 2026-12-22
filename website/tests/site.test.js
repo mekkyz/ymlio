@@ -179,10 +179,39 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     const { violations } = await tab.evaluate((values) => axe.run("dialog[open]", { runOnly: { type: "tag", values } }), wcag);
     assert.deepEqual(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), []);
     await Promise.all([tab.waitForNavigation(), result.click()]);
-    assert.match(tab.url(), /\/docs\/documents\/|\/docs\/commands\/split\//);
+    assert.match(tab.url(), /\/docs\/(documents|image-versions|commands\/split)\//);
     assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("data:")), []);
     assert.deepEqual(await tab.browserContext().cookies(), []);
     assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("the search finds the page for the words that people type", async () => {
+    const tab = await open("docs/");
+    const best = (words) =>
+      tab.evaluate(async (from, words) => {
+        const { search } = await import(from);
+        const { results } = await search(words);
+        return Promise.all(results.slice(0, 3).map(async ({ data }) => (await data()).url));
+      }, `${base}pagefind/pagefind.js`, words);
+    for (const [words, page] of [
+      ["comments", "changing-values"],
+      ["blank lines", "changing-values"],
+      ["replace value", "changing-values"],
+      ["split docker compose", "way-back"],
+      ["split kubernetes", "documents"],
+      ["norway", "surprising-values"],
+      ["indentation", "problems"],
+      ["image tag", "image-versions"],
+      ["homebrew", "installation"],
+      ["yq", "changing-values"],
+      ["anchor", "way-back"],
+      ["string", "surprising-values"],
+      ["unexpected end of stream", "problems"],
+      ["command not found", "installation"],
+    ]) {
+      const found = await best(words);
+      assert.ok(found.includes(`${base}docs/${page}/`), `${words}: ${found.join(", ")}`);
+    }
   });
 
   test("each page has the menu on phones, and only the docs have it on wide screens", async () => {
@@ -200,6 +229,13 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       const [menu, text] = await wide.$$eval("nav.sidebar, .main-frame", (all) => all.map((part) => [part.checkVisibility(), parseFloat(getComputedStyle(part).paddingInlineStart)]));
       assert.deepEqual([menu[0], text[1] > 0], path.startsWith("docs/") ? [true, true] : [false, false], path);
     }
+  });
+
+  test("a short command in the text stays on one line", async () => {
+    const tab = await open("docs/way-back/", { width: 390, height: 844, isPhone: true });
+    const lines = await tab.$$eval(".sl-markdown-content p > .short", (all) => all.map((code) => code.getClientRects().length));
+    assert.ok(lines.length > 10, `${lines.length} commands`);
+    assert.ok(lines.every((count) => count === 1), lines.join(" "));
   });
 
   test("a wrong address leads to a page with a way out", async () => {
