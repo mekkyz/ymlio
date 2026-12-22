@@ -464,16 +464,20 @@ impl<'t> Put<'t> {
         }
         let mut moved = site.moved(value, value_start, value_end, false);
         let beside = places.comments_between(end, line_end(text, end)).first();
+        let needs_own_lines = value.has_block_style() || !value.places.comments.is_empty();
+        if needs_own_lines && is_blank_line(text, end) {
+            // libyaml refuses a tab behind a last dash
+            end = skip_blanks(text, end);
+        }
         let header = places.header_lines(self.old, site.indent);
         if !header.is_empty() && self.area_end.is_none() {
-            let is_one_line = !value.has_block_style() && value.places.comments.is_empty() && beside.is_none();
-            if is_one_line && count_breaks(&header) == 0 {
+            if !needs_own_lines && beside.is_none() && count_breaks(&header) == 0 {
                 moved = format!("{moved} {header}");
             } else {
                 before = format!("{header}{}{}", places.newline, spaces(site.indent));
             }
         }
-        if let Some(comment) = beside.filter(|_| value.has_block_style() || !value.places.comments.is_empty()) {
+        if let Some(comment) = beside.filter(|_| needs_own_lines) {
             // it was next to the last line of the old value
             end = comment.span.start as usize;
             let (header, body) = moved.split_at(line_end(&moved, 0));
@@ -787,6 +791,9 @@ mod tests {
             ("# c\na: 1\n# d\n", "", "[1]", "# c\n[1]\n# d\n"),
             ("---\n", "", "a: 1", "---\na: 1\n"),
             ("a: 1\nb: 2 # c\n", "", "x: 1 # d\n", "x: 1 # d\n# c\n"),
+            // libyaml refuses a tab behind a dash without a value
+            ("5\t\n", "", "-", "-\n"),
+            ("a: 5\t\n", "a", "-", "a:\n  -\n"),
             ("a: 1\nb: 2 # c\n", "", "5", "5 # c\n"),
             ("| # h\n  x\n", "", "5", "5 # h\n"),
             ("| # h\n  x\n", "", "a: 1", "# h\na: 1\n"),

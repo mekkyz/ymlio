@@ -627,6 +627,14 @@ mod tests {
                 "a.yml:\n  # c\n  a: 1\n",
             ),
             (
+                "only comments and a mark",
+                vec![
+                    F::yaml("a.yml", "# off\n... # two\n# end\n"),
+                    F::yaml("b.yml", "b: 1\n"),
+                ],
+                "a.yml:\n  # off\n  # two\n  # end\nb.yml:\n  b: 1\n",
+            ),
+            (
                 "tag line",
                 vec![F::yaml("a.yml", "%TAG !e! tag:e.com,2000:\n---\na: !e!x 1\n")],
                 "a.yml:\n  a: !<tag:e.com,2000:x> 1\n",
@@ -854,6 +862,14 @@ mod tests {
         assert_eq!(
             combine_documents(&files).unwrap().text,
             "---\n# nothing here\n---\nb: 1\n"
+        );
+        let files = [
+            File::yaml("a.yml", "# off\n...\n# end\n"),
+            File::yaml("b.yml", "b: 1\n"),
+        ];
+        assert_eq!(
+            combine_documents(&files).unwrap().text,
+            "---\n# off\n# end\n---\nb: 1\n"
         );
         for (file, expected) in [
             (File::text("a.txt", ""), "only YAML files"),

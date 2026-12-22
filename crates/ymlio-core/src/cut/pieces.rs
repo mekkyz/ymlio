@@ -131,7 +131,7 @@ impl<'t> Places<'t> {
     /// The lines of a document, without a `---` that nothing needs. `is_for_value` drops `%` lines too.
     pub(crate) fn pieces_of_document(&self, document: usize, is_for_value: bool) -> Pieces<'t> {
         let mut region = self.region(document);
-        if is_for_value {
+        if is_for_value || self.tree.documents().is_empty() {
             region.content_start = self.after_start_mark(document);
         }
         let mut pieces = Pieces::default();
