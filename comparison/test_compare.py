@@ -547,7 +547,7 @@ class Tables(unittest.TestCase):
             once = page.read_text()
             compare.write_page(results, page)
             self.assertIn("| ymlio | 1 of 1 |", once)
-            self.assertIn("1 of all files are left out", once)
+            self.assertIn("1 of the 2 files are left out", once)
             self.assertNotIn("20 ms", once)
             results["run"]["processors used by others"] = [0.1, 0.2]
             self.assertIn("20 ms", compare.blocks(results)["more"])

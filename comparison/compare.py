@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash and /usr/bin/time.
 
-compare.py                      a part of the files, about a minute after the first download
-compare.py --complete           all files, about half an hour
+compare.py                      a part of the files, a few minutes
+compare.py --complete           all files, up to an hour
 compare.py --write-page FILE    puts the numbers of a results.json into docs/comparison.md
 compare.py --choose             picks the files of the repositories in files.json again by the rule
 """
@@ -1276,7 +1276,20 @@ def examples(rows):
         if "command" in row and row["documents"] == (1 if row["task"] not in ("documents", "objects") else row["documents"]):
             found.setdefault((row["task"], row["tool"]), row["command"])
     parts = [f"# {TASKS.get(task, task)}: {tool}\n{command}" for (task, tool), command in found.items() if task in ("change", "read", *TASKS)]
-    return "<details><summary>One example of every command</summary>\n\n```text\n" + "\n\n".join(parts) + "\n```\n\n</details>\n"
+    name = next(row["file"] for row in rows if row["task"] == "change" and row["documents"] == 1)
+    about = f"In the commands that change or read one value, {FILE} is {linked(name)}.\n"
+    about += "python-yq is yq (Python), and ruamel_set.py is in [comparison](../comparison/ruamel_set.py).\n"
+    commands = "```text\n" + "\n\n".join(parts) + "\n```\n"
+    return f"<details><summary>One example of every command</summary>\n\n{about}\n{commands}\n</details>\n"
+
+
+def linked(name):
+    """The file at the commit that was used."""
+    for source in json.loads((HERE / "files.json").read_text())["repositories"]:
+        path = name.removeprefix(source["repository"] + "/")
+        if path in source["files"]:
+            return f"[{name}](https://github.com/{source['repository']}/blob/{source['commit']}/{urllib.parse.quote(path)})"
+    return name
 
 
 def blocks(results):
@@ -1287,7 +1300,8 @@ def blocks(results):
     kind = "The complete run" if about["mode"] == "complete" else f"A quick run with {about['files']} of the {about['all files']} files"
     about_files = f"{kind}, {about['date']}, {about['machine']}. This table: {single} files with one document."
     if about["left out"]:
-        about_files += f" {len(about['left out'])} of all files are left out, because they are templates or have no value that fits."
+        number = f"{len(about['left out'])} of the {about['all files']} files"
+        about_files += f" {number} are left out, because they are templates or have no value that fits."
     about_texts = f"{block} files with a block text and {long} with a long text, each with one document.\n"
     quiet = max(about["processors used by others"]) <= QUIET
     more = [lines_table(rows), more_table(rows), task_table(rows), *(speed_tables(speed, quiet) if speed else ()), examples(rows)]
