@@ -1,9 +1,7 @@
 # Install ymlio
 
-One line installs ymlio on Linux, macOS or Windows: with the script, Homebrew, Scoop, npm or Cargo.
-
-Afterwards, `ymlio version` shows whether it worked. ymlio is a single file, for Linux, macOS (11 or newer) and Windows (10 or newer), on
-x86_64 and ARM processors. `ymlio log` also needs `git`.
+Install ymlio on Linux, macOS or Windows with the script, Homebrew, Scoop, npm or Cargo. Afterwards, `ymlio version` shows whether it
+worked.
 
 ## Linux and macOS
 
@@ -11,6 +9,9 @@ x86_64 and ARM processors. `ymlio log` also needs `git`.
 ```sh
 curl -fsSL https://ymlio.com/install.sh | sh
 ```
+
+If your shell does not find `ymlio` afterwards, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new terminal.
+Without that line it says `command not found`.
 
 [The script](../install.sh) compares the checksum and puts the newest release into `~/.local/bin`, without `sudo`. Run it again to update,
 and delete the program to remove it. You can also choose the version and the folder:
@@ -20,7 +21,8 @@ and delete the program to remove it. You can also choose the version and the fol
 curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
 ```
 
-If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by Apple.
+This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by
+Apple. Take the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine ymlio`.
 
 ## Homebrew
 
@@ -33,7 +35,7 @@ brew install mekkyz/tap/ymlio
 
 ## Windows
 
-With [Scoop](https://scoop.sh):
+With [Scoop](https://scoop.sh), on Windows 10 or newer:
 
 <!-- not run: loads from the internet -->
 ```powershell
@@ -79,7 +81,8 @@ cargo install --locked ymlio
 ## Packages for Linux
 
 The [latest release](https://github.com/mekkyz/ymlio/releases/latest) has a `.deb` for Debian 12, Ubuntu 22.04 and newer, an `.rpm` and an
-`.apk`. [Check the download](#check-a-download) first, your package manager cannot do it. Update with the newer file in the same way.
+`.apk`, each for x86_64 and ARM processors. [Check the download](#check-a-download) first, because your package manager cannot do it. Update
+with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
@@ -91,12 +94,13 @@ sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 
 ## mise
 
-`mise upgrade` updates it, and `mise unuse` with the same name removes it.
-
 <!-- not run: loads from the internet -->
 ```sh
 mise use --global github:mekkyz/ymlio
 ```
+
+mise takes a new version only a day after its release. With the number behind it, as in `github:mekkyz/ymlio@1.0.0`, you get it at once.
+`mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion
 
@@ -130,8 +134,7 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 gh attestation verify ymlio-1.0.0-linux-x86_64.tar.gz --repo mekkyz/ymlio
 ```
 
-Two builds of one commit give the same bytes, so you can also build a file yourself and compare. The list of all crates is in the
-`.sbom.json` file next to each archive and in the program itself: `cargo audit bin ymlio` looks for known vulnerabilities.
+You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).
 
 ---
 
