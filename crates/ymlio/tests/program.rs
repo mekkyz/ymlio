@@ -469,6 +469,9 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
     // pre-commit puts the arguments and then the names after the entry
     let hook = std::fs::read_to_string(project.join(".pre-commit-hooks.yaml")).unwrap();
     assert!(hook.contains("\n  entry: ymlio lint\n  args: [--]\n"), "{hook}");
+    // a hook that installs a package could bring the program of a stranger
+    assert!(hook.contains("\n  language: system\n"), "{hook}");
+    assert!(!project.join("setup.py").exists());
     place.run(&["lint", "--", "-h.yml", "a.yml"]).expect(1, "a.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write \"no\" in quotes if it is a text, or false if it is a switch. (boolean-word)\n", &[]);
 }
 
@@ -508,6 +511,23 @@ fn devices_and_pipes_never_block() {
         "",
         &["b.yml cannot be read: this is a device and not a file"],
     );
+}
+
+/// The system says that this file is empty, and reading it never ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_to_an_endless_file_does_not_fill_the_memory() {
+    let place = Workplace::new(&[("a.yml", "a: 1\n")]);
+    std::os::unix::fs::symlink("/proc/self/pagemap", place.path("b.yml")).unwrap();
+    for arguments in [
+        vec!["lint", "*.yml"],
+        vec!["get", "b.yml", "a"],
+        vec!["combine", "a.yml", "b.yml", "--stdout"],
+    ] {
+        let message = "b.yml cannot be read: this file does not end";
+        place.run(&arguments).expect(2, "", &[message]);
+    }
+    place.run(&["__complete", "get", "b.yml", "a"]).says(0, &[]);
 }
 
 #[test]

@@ -278,6 +278,17 @@ mod tests {
     }
 
     #[test]
+    fn the_titles_of_many_documents_are_found_quickly() {
+        let start = std::time::Instant::now();
+        let text = "---\n# c\n".repeat(30_000);
+        let tree = parse(&text).valid().unwrap();
+        for number in 0..30_000 {
+            assert_eq!(tree.document_title(number).line, 2 * number + 2);
+        }
+        assert!(start.elapsed().as_secs() < 20);
+    }
+
+    #[test]
     fn templates_show_their_actions_as_names() {
         let tree = parse("kind: {{ .x }}\nmetadata:\n  name: \"{{ .y }}-z\"\n{{- if a }}{{ end }}\n")
             .valid()

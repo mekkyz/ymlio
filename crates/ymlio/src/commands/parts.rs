@@ -3,7 +3,7 @@
 use super::option;
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
-use crate::files::folded;
+use crate::files::{folded, read_content};
 use crate::input::{
     STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, note_stopped, note_stopped_in,
     read_below, settle_folder, shown_name, similar_name,
@@ -189,7 +189,7 @@ fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::resu
         return Err("it is not a regular file".into());
     }
     let content = if may_be_outside {
-        fs::read(&place).map(Some)
+        read_content(&place).map(Some)
     } else {
         read_below(folder, wanted)
     };

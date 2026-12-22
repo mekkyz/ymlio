@@ -103,7 +103,7 @@ git init -q
 -->
 ```console
 $ echo '*.yml diff=ymlio' >> .gitattributes
-$ git config diff.ymlio.command 'ymlio diff'
+$ git config diff.ymlio.command 'ymlio diff --'
 $ git add compose.yml
 $ ymlio set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 5 stay exactly as they are)
@@ -132,6 +132,8 @@ $ ymlio get compose.yml /services/web
 image: nginx:1.27
 ```
 
+Each operation is checked on its own, so a patch with 1000 operations for a file of 100 KB takes several seconds.
+
 ## pre-commit and GitHub Actions
 
 With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:
@@ -148,6 +150,8 @@ repos:
 ```
 
 Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
+
+The hook `ymlio-lint` of this repository does the same. It installs nothing, so its `rev` does not choose the version of ymlio.
 
 In GitHub Actions, the findings appear next to the lines of the pull request:
 

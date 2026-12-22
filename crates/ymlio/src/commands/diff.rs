@@ -23,7 +23,7 @@ Comments, quotes, the order of keys and other layout do not count.
 The exit code is 1 if there is a difference.
 
 Git can use it for YAML files. Put the line '*.yml diff=ymlio' into the file
-.gitattributes and run this once: git config diff.ymlio.command 'ymlio diff'",
+.gitattributes and run this once: git config diff.ymlio.command 'ymlio diff --'",
     usage: "OLD NEW [OPTIONS]",
     examples: "
   ymlio diff compose.yml compose.new.yml
