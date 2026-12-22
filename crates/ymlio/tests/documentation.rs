@@ -354,9 +354,9 @@ fn every_link_leads_to_a_place_that_is_there() {
 
 /// A page of a command in three pieces. The one in the middle is written by hand.
 fn around_the_examples(page: &str) -> (&str, &str, &str) {
-    let start = page.find("## Examples\n").unwrap_or(page.len());
-    let end = page.find("\n## Flags\n").unwrap_or(page.len());
-    (&page[..start], &page[start..end], &page[end..])
+    let (rest, flags) = page.split_at(page.find("\n## Flags\n").unwrap_or(page.len()));
+    let (start, examples) = rest.split_at(rest.find("## Examples\n").unwrap_or(rest.len()));
+    (start, examples, flags)
 }
 
 /// The lines of the blocks, each without its explanation.
