@@ -405,6 +405,8 @@ impl<'t> Put<'t> {
             site.indent = places.column(start);
         } else if value.is_block_collection() && !value.has_properties() {
             before.push_str(places.newline);
+        } else if slice(text, 0, start).ends_with("---") {
+            before.push(' ');
         }
         let mut moved = site.moved(value, value_start, value_end, false);
         let beside = places.comments_between(end, line_end(text, end)).first();
@@ -464,7 +466,11 @@ impl<'t> Put<'t> {
         let has_comment_beside = !places.comments_between(end, line_end(text, end)).is_empty();
         let is_one_line = !value.has_block_style() && value.places.comments.is_empty() && !has_comment_beside;
         if !header.is_empty() && !is_one_line {
-            site.key_comment = format!(" {header}");
+            let beside = match site.key_comment.trim() {
+                "" => String::new(),
+                beside => format!("{}{}{beside}", places.newline, spaces(site.indent)),
+            };
+            site.key_comment = format!(" {header}{beside}");
         }
         let mut written = site.render(value);
         if !header.is_empty() && is_one_line {
@@ -714,6 +720,7 @@ mod tests {
             ("--- !t # h\na: 1\n", "", "|\n  y\n", "--- # h\n|\n  y\n"),
             ("&x !t # h\na: 1 # c\n", "", "5", "# h\n5 # c\n"),
             ("a: !t # h\n  b: 1 # c\n", "a", "5", "a: # h\n  5 # c\n"),
+            ("a: !t # h\n  b: 1 # c\n", "a", "d: 2", "a: # h\n  # c\n  d: 2\n"),
             ("a: 1\n", "a", "# new\n5 # five\n", "a:\n  # new\n  5 # five\n"),
         ] {
             assert_eq!(put(text, path, value), expected, "{text:?} at {path} becomes {value:?}");
