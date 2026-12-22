@@ -1067,7 +1067,7 @@ def speed_tables(rows, task):
         times.append([tool])
         used.append([tool])
         for file, _ in files:
-            row = found.get(file, {})
+            row = found.get(file, {"result": "cannot choose the document"})
             if not row.get("seconds"):
                 times[-1].append(row.get("result", "-"))
                 used[-1].append("-")
