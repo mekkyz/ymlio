@@ -6,7 +6,7 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-2. Write the date into `CHANGELOG.md`.
+2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. Tag this commit on `main` and push the tag.
 
 If a job fails, press "Re-run failed jobs". It skips what is already public.
