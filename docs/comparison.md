@@ -87,13 +87,14 @@ lines, in quotes or without any.
   more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
   its layout is no problem.
 - **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and JSON with comments. It has conditions and can
-  calculate. It keeps the `>` of a text, and needs less memory than ymlio.
+  calculate. It keeps the `>` of a text. It needs less memory than ymlio for files up to a few thousand lines, and more for larger
+  ones.
 - **yaml-rt**: changes a value like ymlio, and finds many values at once with JSONPath. You decide how a new text is written,
   because you give it as YAML. It needs less memory than ymlio.
 - **yerba**: changes a value like ymlio, has conditions, sorts lists and keys, and can enforce one kind of quotes. It only changes the
   first of several documents.
-- **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio. It
-  cannot choose one of several documents.
+- **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for files up to
+  a few thousand lines, and more for larger ones. It cannot choose one of several documents.
 - **ruamel.yaml**: every change that you can write in Python.
 - **yq (Python)**: the language of jq, also for XML and TOML.
 - **dasel**: one way of asking for YAML, JSON, TOML, XML, CSV and more, and it converts between them. It chooses one of several
