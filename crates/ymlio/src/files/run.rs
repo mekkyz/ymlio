@@ -1,10 +1,11 @@
 //! One run in a folder: takes the lock, repairs what a killed run left, and writes everything or nothing.
 
 use super::check::{self, Entry, What, changed, in_folder, not_writable};
-use super::control::{Control, Refused, is_passing};
+use super::control::{Control, Refused};
 use super::folder::{Folder, Found, Kind as FileKind, is_in_the_way, set_owner_and_mode};
 use super::journal::{Change, Fingerprint, Journal, Left, State};
 use super::name::{CONTROL_FILE, halves, new_copy, old_copy, parents, random};
+use super::refusal::{Advice, Patience, Refusal, Step};
 use super::{Action, Options, Outcome, Problems, explain, stopped};
 use crate::output::some_of;
 use std::collections::BTreeSet;
@@ -36,21 +37,21 @@ impl<'a> Session<'a> {
     /// Waits for the other runs and creates the folder if it is missing.
     pub(super) fn open(path: &Path, options: &'a Options<'a>) -> Result<Session<'a>, Problem> {
         let start = Instant::now();
-        let mut refused_since = None;
+        let mut patience = Patience::new(options.wait);
         loop {
             // another run that fails may remove the folder that it has created
             let may_be_gone = start.elapsed() < options.wait;
             let temporary = match create_missing(path)? {
                 Ok(created) => created,
-                Err(error) if may_be_gone && is_vanishing(&error, &mut refused_since) => continue,
+                Err(error) if may_be_gone && is_vanishing(path, Step::Create, &error, &mut patience) => continue,
                 Err(error) => return Err(explain(&path.to_string_lossy(), error)),
             };
             let folder = match Folder::open(path) {
                 Ok(folder) => folder,
-                Err(error) if may_be_gone && is_vanishing(&error, &mut refused_since) => continue,
+                Err(error) if may_be_gone && is_vanishing(path, Step::Open, &error, &mut patience) => continue,
                 Err(error) => return Err(explain(&path.to_string_lossy(), error)),
             };
-            refused_since = None;
+            patience.renew();
             let taken = Control::take(&folder, path, options);
             let mut session = Session {
                 path: path.into(),
@@ -271,15 +272,45 @@ impl Drop for Session<'_> {
 }
 
 /// True if the folder is gone or the system is still removing it.
-fn is_vanishing(error: &Error, refused_since: &mut Option<Instant>) -> bool {
+pub(super) fn is_vanishing(path: &Path, step: Step, error: &Error, patience: &mut Patience) -> bool {
     if error.kind() == ErrorKind::NotFound {
+        patience.renew();
         return true;
     }
-    let is_passing = is_passing(error, refused_since.get_or_insert_with(Instant::now).elapsed());
-    if is_passing {
+    let is_vanishing = match (patience.after(step, Refusal::of(error), Instant::now()), step) {
+        (Advice::TryAgain, _) => true,
+        (Advice::LookForReason, Step::Create) => match check::folder(path) {
+            Ok(Some(missing)) => is_other_name_allowed(missing),
+            // the next try finds the folder or says the problem
+            _ => true,
+        },
+        (Advice::LookForReason, Step::Open) => !is_there_to_stay(path),
+        (Advice::Believe, _) => false,
+    };
+    if is_vanishing {
         std::thread::sleep(Duration::from_millis(1));
     }
-    is_passing
+    is_vanishing
+}
+
+/// False if the system refuses every new folder there and not only this one.
+pub(super) fn is_other_name_allowed(folder: &Path) -> bool {
+    let other = folder.with_file_name(new_copy("", &random(), 0));
+    match fs::create_dir(&other).and_then(|()| fs::remove_dir(&other)) {
+        Ok(()) => true,
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
+}
+
+/// Nobody can create a folder that is there, but the system has another answer while it removes one.
+fn is_there_to_stay(folder: &Path) -> bool {
+    match fs::create_dir(folder) {
+        Ok(()) => {
+            let _ = fs::remove_dir(folder);
+            false
+        }
+        Err(error) => error.kind() == ErrorKind::AlreadyExists,
+    }
 }
 
 /// Creates the target folder. The result has all new levels, the outer ones first.
