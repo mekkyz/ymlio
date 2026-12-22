@@ -15,7 +15,7 @@ use crate::put::{Put, Way};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::Tree;
-use crate::write::{is_refused_in_brackets, parse_plain};
+use crate::write::{is_json, is_refused_in_brackets, parse_plain};
 
 struct Area<'t> {
     pieces: Pieces<'t>,
@@ -91,7 +91,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     check_value(&tree, "")?;
     // then no line of the old value has to stay as it is
     let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
-    let json = as_json(places, &tree).filter(|_| is_one_line);
+    let json = as_json(places, &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
     let edited = json.unwrap_or_else(|| edited.clone());
     let tree = parse_plain(&edited);
     let root = check_value(&tree, "")?;
@@ -423,6 +423,13 @@ mod tests {
                 "a",
                 "1.2.3\n",
                 "{\"a\": \"1.2.3\"}\n",
+            ),
+            (
+                "lines of a new map in a JSON file",
+                "{\"a\": {}}\n",
+                "a",
+                "{\n  \"b\": 1\n}\n",
+                "{\"a\": {\n  \"b\": 1\n}}\n",
             ),
             (
                 "tab in front of the value",
