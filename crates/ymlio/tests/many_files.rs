@@ -48,6 +48,25 @@ fn many_files_are_changed_at_once() {
 }
 
 #[test]
+fn a_note_names_its_file() {
+    let place = Workplace::new(&[
+        ("k8s/a.yml", "version: \"3.8\"\n"),
+        ("k8s/b.yml", "x: 1\nversion: 3.8\n"),
+    ]);
+    let ran = place.run(&["set", "k8s", "version", "3.10"]);
+    ran.expect(
+        0,
+        "",
+        &[
+            "note: k8s/a.yml: line 1: the old value is a text, so 3.10 is written as a text too, use --yaml",
+            "note: k8s/b.yml: line 2: 3.10 is read as the number 3.1, use --text",
+        ],
+    );
+    assert_eq!(place.read("k8s/a.yml"), "version: \"3.10\"\n");
+    assert_eq!(place.read("k8s/b.yml"), "x: 1\nversion: 3.10\n");
+}
+
+#[test]
 fn many_files_are_written_however_the_folder_is_spelled() {
     let words = [
         "k8s/",
