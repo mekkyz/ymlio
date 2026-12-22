@@ -140,7 +140,7 @@ impl Operation<'_> {
         };
         written.ok_or_else(|| {
             let place = tree.place_of(value);
-            Problem::new("wrong-patch", "this value is no JSON", "").at(place)
+            Problem::new("wrong-patch", "this value is not JSON", "").at(place)
         })
     }
 
