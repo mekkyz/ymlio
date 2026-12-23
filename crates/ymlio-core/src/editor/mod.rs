@@ -20,6 +20,7 @@ use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
 use crate::lines::{line_end, slice};
+use crate::lint::only_for_a_template;
 use crate::parser::{Options, Templates, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
@@ -30,7 +31,7 @@ use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::{parse_plain, shortened};
 use new_entry::{first_in_document, wrapped};
-use new_value::{is_given_as_text, new_value};
+use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
 
@@ -60,6 +61,8 @@ pub struct SetOptions {
 pub struct Editor<'t> {
     original: &'t str,
     is_template: bool,
+    /// False if `{{ name }}` without quotes is right here.
+    needs_quotes: bool,
     text: String,
     changes: Vec<Change>,
     notes: Vec<Note>,
@@ -80,6 +83,7 @@ impl<'t> Editor<'t> {
         Ok(Editor {
             original: tree.text(),
             is_template: tree.is_template(),
+            needs_quotes: !tree.is_template() && only_for_a_template(tree).is_none(),
             text: tree.text().to_string(),
             changes: Vec::new(),
             notes: Vec::new(),
@@ -94,7 +98,13 @@ impl<'t> Editor<'t> {
 
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
-        self.step(|places| set(places, document, path, value, options))
+        let value = self.given(value);
+        self.step(|places| set(places, document, path, &value, options))
+    }
+
+    fn given<'v>(&self, value: &'v str) -> Given<'v> {
+        let quoted = quoted_braces(value).filter(|_| self.needs_quotes);
+        Given { text: value, quoted }
     }
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
@@ -270,15 +280,15 @@ pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
     .or(Ok(edits))
 }
 
-pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
-    template::check_new_text(places, value)?;
+pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
+    template::check_new_text(places, value.text)?;
     let gap = match places.tree.find(document, path) {
         Ok(_) => None,
         Err(problem) => Some(find_gap(places, document, path, problem)?),
     };
     let Some(gap) = gap else {
         let found = template::target(places, document, path)?;
-        if has_text(places, found.value, value, options.read_as) {
+        if has_text(places, found.value, value.text, options.read_as) {
             return keep_text(places, document, path, found.value, value, options.read_as);
         }
         return set_existing(places, document, path, &found, value, options.read_as);
@@ -422,12 +432,12 @@ fn set_existing(
     document: usize,
     path: &Path,
     found: &Found,
-    value: &str,
+    value: &Given,
     read_as: ReadAs,
 ) -> Result<Done> {
     let old = found.value;
-    let is_text = is_given_as_text(places, old, value, read_as);
-    let same_form = is_text.then(|| in_same_form(places, old, value)).flatten();
+    let is_text = is_given_as_text(places, old, value.text, read_as);
+    let same_form = is_text.then(|| in_same_form(places, old, value.text)).flatten();
     let (value, notes) = new_value(places, Some(old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
     let (text, checked) = same_form
@@ -473,7 +483,14 @@ fn has_text(places: &Places, old: NodeId, text: &str, read_as: ReadAs) -> bool {
 }
 
 /// The same text keeps its form, such as `>` or `"\u00e4"`.
-fn keep_text(places: &Places, document: usize, path: &Path, old: NodeId, value: &str, read_as: ReadAs) -> Result<Done> {
+fn keep_text(
+    places: &Places,
+    document: usize,
+    path: &Path,
+    old: NodeId,
+    value: &Given,
+    read_as: ReadAs,
+) -> Result<Done> {
     let (value, new_notes) = new_value(places, Some(old), value, read_as)?;
     let (text, checked) = Expected::like(places).prove(places, &[])?;
     let place = places.tree.place_of(old);

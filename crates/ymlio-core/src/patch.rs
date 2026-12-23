@@ -308,7 +308,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
             places,
             document,
             path,
-            value,
+            &value.into(),
             SetOptions {
                 read_as: crate::ReadAs::Yaml,
                 creates_path: false,

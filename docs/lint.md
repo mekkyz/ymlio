@@ -226,7 +226,7 @@ host: "*.example.com"
 
 ## template-braces
 
-YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files.
+YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files. `ymlio set` writes the quotes itself.
 
 <!-- file: template-braces.yml -->
 ```yaml

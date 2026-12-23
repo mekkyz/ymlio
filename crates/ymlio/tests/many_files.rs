@@ -297,6 +297,19 @@ fn a_change_of_many_files_is_never_a_guess() {
             "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
             &["k8s/chart.yaml is a template and is left out"],
         );
+    place.write("tasks/a.yml", "- become: true\n- become: true\n");
+    place.write("tasks/b.yml", "- become: true\n- image: {{ .Values.image }}\n");
+    place
+        .run(&["set", "tasks", "[*].become", "{{ use_root }}"])
+        .expect(0, "", &["tasks/a.yml: lines 1, 2: {{ use_root }} gets quotes, because many programs refuse the file without them, use --yaml to leave them out\n"]);
+    assert_eq!(
+        place.read("tasks/a.yml"),
+        "- become: \"{{ use_root }}\"\n- become: \"{{ use_root }}\"\n"
+    );
+    assert_eq!(
+        place.read("tasks/b.yml"),
+        "- become: {{ use_root }}\n- image: {{ .Values.image }}\n"
+    );
     place.write("k8s/chart.yaml", "a: \"{{ .x }}\"\nb: \"c\nd: 1\n");
     place
         .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])

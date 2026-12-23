@@ -238,6 +238,58 @@ fn values_are_changed_and_nothing_else() {
 }
 
 #[test]
+fn braces_get_quotes_where_lint_would_report_them() {
+    use ReadAs::{LikeBefore, Text, Yaml};
+    let reports = |text: &str| {
+        let report = crate::lint::lint(text.as_bytes(), &[]).unwrap();
+        let mut findings = report.findings.iter();
+        findings.any(|finding| finding.rule == crate::lint::Rule::TemplateBraces)
+    };
+    for (text, path, value, expected) in [
+        ("a: true # c\n", "a", "{{ x }}", "a: \"{{ x }}\" # c\n"),
+        ("a:\nb: 1\n", "a", "{{ x }}", "a: \"{{ x }}\"\nb: 1\n"),
+        ("a: 1\n", "b", "{{ x }}", "a: 1\nb: \"{{ x }}\"\n"),
+        ("a: [1]\n", "a[+]", "{{ x }}", "a: [1, \"{{ x }}\"]\n"),
+        ("a: 1\n", "a", "{{ x }} # c", "a: \"{{ x }}\" # c\n"),
+        (
+            "a: 1\n",
+            "a",
+            "[{{ x }}, {b: {{ y }}}]",
+            "a: [\"{{ x }}\", {b: \"{{ y }}\"}]\n",
+        ),
+        (
+            "a: 1\n",
+            "a",
+            "{{ x | default('b') }}",
+            "a: \"{{ x | default('b') }}\"\n",
+        ),
+        ("{\"a\": 1}\n", "a", "{{ x }}", "{\"a\": \"{{ x }}\"}\n"),
+        ("a: {{ y }}\nb: 1\n", "b", "{{ x }}", "a: {{ y }}\nb: \"{{ x }}\"\n"),
+    ] {
+        assert_eq!(set(text, path, value, LikeBefore), expected, "{text:?}");
+        assert!(reports(&set(text, path, value, Yaml)), "{text:?}");
+        assert_eq!(reports(expected), reports(text), "{text:?}");
+    }
+    let options = SetOptions::default();
+    let notes = set_with("a: 1\n", "a", "{{ x }}", options).unwrap().notes;
+    assert_eq!(
+        notes[0].to_string(),
+        "line 1, column 4: {{ x }} gets quotes, because many programs refuse the file without them"
+    );
+    assert_eq!((notes.len(), notes[0].advice), (1, Some(Advice::LeaveQuotesOut)));
+    // an action of Helm makes the file a template
+    for (text, value, expected) in [
+        ("a: 1\nb: {{ .y }}\n", "{{ x }}", "a: {{ x }}\nb: {{ .y }}\n"),
+        ("a: 1\n", "{{ .x }}", "a: {{ .x }}\n"),
+        ("a: 1\n", "[{{ .x }}, {{ y }}]", "a: [{{ .x }}, {{ y }}]\n"),
+    ] {
+        let changed = set_with(text, "a", value, options).unwrap();
+        assert_eq!((changed.text.as_str(), changed.notes.len()), (expected, 0));
+    }
+    assert_eq!(set("a: 1\n", "a", "{{ x }}", Text), "a: \"{{ x }}\"\n");
+}
+
+#[test]
 fn a_text_stays_a_text() {
     use ReadAs::{LikeBefore, Text, Yaml};
     for (text, value, read_as, expected, note) in [
