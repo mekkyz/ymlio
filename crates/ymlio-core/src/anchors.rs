@@ -5,7 +5,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Tree, Visit};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// The size of a value with all aliases expanded.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
@@ -148,13 +148,13 @@ const REFUSED_ELSEWHERE: [&str; 2] = ["letter-in-tag", "long-key"];
 
 /// What other programs refused already before a change, and how often it was there.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Unreadable<'text> {
-    aliases: HashMap<&'text str, usize>,
+pub(crate) struct Unreadable<'t> {
+    aliases: HashMap<&'t str, usize>,
     remarks: HashMap<&'static str, usize>,
     merge_keys: usize,
-    merge_keys_without_map: usize,
-    /// Where a merge key has its map.
-    maps: HashSet<(usize, Path)>,
+    /// How often each value stands behind a merge key that has no map.
+    without_map: HashMap<&'t str, usize>,
+    texts: Vec<&'t Tree<'t>>,
 }
 
 /// A `<<` with its value.
@@ -165,9 +165,12 @@ struct MergeKey {
     has_map: bool,
 }
 
-impl<'text> Unreadable<'text> {
-    pub(crate) fn of(texts: &[&Tree<'text>]) -> Unreadable<'text> {
-        let mut found = Unreadable::default();
+impl<'t> Unreadable<'t> {
+    pub(crate) fn of(texts: &[&'t Tree<'t>]) -> Unreadable<'t> {
+        let mut found = Unreadable {
+            texts: texts.to_vec(),
+            ..Unreadable::default()
+        };
         for tree in texts {
             for alias in tree.anchors().unknown() {
                 *found.aliases.entry(tree.alias(*alias)).or_default() += 1;
@@ -175,15 +178,20 @@ impl<'text> Unreadable<'text> {
             for remark in tree.remarks() {
                 *found.remarks.entry(remark.code).or_default() += 1;
             }
-            let (right, wrong): (Vec<_>, Vec<_>) = tree.merge_keys().into_iter().partition(|one| one.has_map);
-            found.merge_keys += right.len() + wrong.len();
-            found.merge_keys_without_map += wrong.len();
-            found.maps.extend(right.iter().map(|one| tree.locate_value(one.value)));
-            for one in &wrong {
-                found.maps.remove(&tree.locate_value(one.value));
+            for one in tree.merge_keys() {
+                found.merge_keys += 1;
+                if !one.has_map {
+                    *found.without_map.entry(tree.written(one.value)).or_default() += 1;
+                }
             }
         }
         found
+    }
+
+    /// True if a merge key at this place had its map.
+    fn had_map(&self, (document, path): &(usize, Path)) -> bool {
+        let has_map = |tree: &&Tree| tree.find(*document, path).is_ok_and(|found| tree.has_map(found.value));
+        self.texts.iter().any(has_map)
     }
 }
 
@@ -255,13 +263,22 @@ impl<'text> Tree<'text> {
     /// The first merge key that has no map any more. A later step of a call can give it one again.
     pub(crate) fn lost_map(&self, before: &Unreadable) -> Option<Problem> {
         let all = self.merge_keys();
-        let wrong: Vec<_> = all.iter().filter(|one| !one.has_map).collect();
-        let had_map = |one: &&&MergeKey| before.maps.contains(&self.locate_value(one.value));
-        let lost = wrong.iter().find(had_map);
-        let lost = lost.filter(|_| wrong.len() > before.merge_keys_without_map);
+        let mut known = before.without_map.clone();
+        let is_more = |one: &&MergeKey| match known.get_mut(self.written(one.value)) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        };
+        let more: Vec<_> = all.iter().filter(|one| !one.has_map).filter(is_more).collect();
+        // each of these can stand for one that had no map before
+        let gone = known.values().sum::<usize>();
         // a new one never had a map that it could lose
         let new = all.len().saturating_sub(before.merge_keys);
-        let one = lost.or_else(|| wrong.get(before.merge_keys_without_map + new))?;
+        let had_map = |one: &&&MergeKey| before.had_map(&self.locate_value(one.value));
+        let lost = || more.iter().find(had_map).filter(|_| more.len() > gone);
+        let one = more.get(gone + new).or_else(lost)?;
         let message = "the merge key << needs a map, and it would have none any more";
         let hint = "change or delete the merge key first";
         Some(Problem::new("merge-without-map", message, hint).at(self.place_of(one.key)))
@@ -271,27 +288,34 @@ impl<'text> Tree<'text> {
         if !self.text().contains("<<") {
             return Vec::new();
         }
-        let is_map = |id: NodeId| {
-            let id = self.resolve(id);
-            id.map_or(true, |id| self.node(id).kind == Kind::Map || self.has_own_tag(id))
-        };
-        let has_map = |value: NodeId| match self.resolve(value) {
-            Ok(list) if self.node(list).kind == Kind::List && !self.has_own_tag(list) => {
-                self.children(list).all(is_map)
-            }
-            _ => is_map(value),
-        };
         let maps = self.roots().flat_map(|root| self.below(root));
         let entries = maps.flat_map(|map| self.entries(map));
         let merge_key = |(key, value)| MergeKey {
             key,
             value,
-            has_map: has_map(value),
+            has_map: self.has_map(value),
         };
         entries
             .filter(|(key, _)| self.is_merge_key(*key))
             .map(merge_key)
             .collect()
+    }
+
+    fn has_map(&self, value: NodeId) -> bool {
+        let is_map = |id: NodeId| {
+            let id = self.resolve(id);
+            id.map_or(true, |id| self.node(id).kind == Kind::Map || self.has_own_tag(id))
+        };
+        match self.resolve(value) {
+            Ok(list) if self.node(list).kind == Kind::List && !self.has_own_tag(list) => {
+                self.children(list).all(is_map)
+            }
+            _ => is_map(value),
+        }
+    }
+
+    fn written(&self, value: NodeId) -> &'text str {
+        self.raw(self.node(value).span)
     }
 
     fn new_unknown_alias(&self, before: &Unreadable) -> Option<Problem> {
@@ -371,6 +395,30 @@ mod tests {
     }
 
     #[test]
+    fn many_merge_keys_are_checked_quickly() {
+        let text = |base: &str| {
+            let services = (0..30_000).map(|number| format!("  s{number}: {{<<: *base, image: a}}\n"));
+            format!("base: &base {base}\nservices:\n{}", services.collect::<String>())
+        };
+        let (good, wrong) = (text("{a: 1}"), text("1"));
+        let start = std::time::Instant::now();
+        for (before, after, expected) in [
+            (
+                &good,
+                good.replace("s7: {<<: *base, image: a}", "s7: {<<: *base, image: b}"),
+                None,
+            ),
+            (&good, wrong.clone(), Some("merge-without-map")),
+            (&wrong, wrong.replace("services:", "new: {<<: 1}\nservices:"), None),
+        ] {
+            let found = parse(&after).check_after(&parse(before)).err();
+            assert_eq!(found.map(|problem| problem.code), expected);
+        }
+        let seconds = start.elapsed().as_secs_f32();
+        assert!(seconds < 15.0, "{seconds} seconds");
+    }
+
+    #[test]
     fn a_text_that_can_be_read_stays_one() {
         for (before, after, expected) in [
             ("", "a: 1\n", None),
@@ -405,6 +453,9 @@ mod tests {
                 Some("merge-without-map"),
             ),
             ("- {<<: {}}\n- {<<: 1}\n", "- {<<: 1}\n", None),
+            // it had none before either
+            ("b: {<<: 1}\n", "b: {<<: 2}\n", None),
+            ("- {<<: {}}\n- {<<: 1}\n", "- {<<: 2}\n", None),
             ("b: {<<: {}, <<: 1}\n", "b: {<<: {}, <<: 1}\nc: {<<: 2}\n", None),
             // a new key loses no map
             ("a: 1\n", "a: 1\nb: {<<: x}\n", None),
