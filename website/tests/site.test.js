@@ -257,7 +257,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     }
   });
 
-  test("on phones no flag and no word in a table is cut, and no table is cut off", async () => {
+  test("on phones no flag and no word in a table is cut, and only a table with many columns scrolls", async () => {
     const tab = await open("docs/", { width: 360, height: 780, isPhone: true });
     const found = [];
     for (const { path } of docs) {
@@ -276,7 +276,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
             for (let node; (node = walker.nextNode()); ) letters.push(...[...node.data].map((_, place) => [node, place]));
             return [...part.textContent.matchAll(pattern)].filter(({ index, 0: text }) => top(letters[index + text.length - 1]) > top(letters[index]) + 5).map(([text]) => text);
           });
-        const wide = [...document.querySelectorAll("table")].filter((table) => table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40));
+        const wide = [...document.querySelectorAll("table")].filter((table) => table.tabIndex < 0 && table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40));
         return [...cutIn(".ec-line, :not(pre) > code", /(?<!\S)--?[a-z][\w-]*/g), ...cutIn("td code", /\w+/g), ...wide];
       });
       found.push(...cut.map((text) => `${path}: ${text}`));

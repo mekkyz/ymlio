@@ -16,6 +16,16 @@ const withBreaks = (rendered) => ({
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
 
+/** A table with many columns scrolls on phones, also with the keys, and its numbers stay on one line. */
+const withWideTables = (rendered) => ({
+  ...rendered,
+  html: rendered.html.replace(/<table>.*?<\/table>/gs, (table) =>
+    table.split("<th>").length > 4
+      ? table.replace("<table>", '<table tabindex="0">').replace(/\d[\d.]* (?:of \d+|ms|s|MB)\b/g, '<span class="whole">$&</span>')
+      : table,
+  ),
+});
+
 const docs = {
   name: "docs",
   load: async ({ config, store, parseData, renderMarkdown, watcher, logger }) => {
@@ -31,7 +41,7 @@ const docs = {
           editUrl: isGenerated ? false : `https://github.com/mekkyz/ymlio/edit/main/${file}`,
           head: [{ tag: "link", attrs: { rel: "alternate", type: "text/markdown", href: `${site}${id}.md` } }],
         };
-        const rendered = withBreaks(await renderMarkdown(body, { fileURL: new URL(file, root) }));
+        const rendered = withWideTables(withBreaks(await renderMarkdown(body, { fileURL: new URL(file, root) })));
         store.set({
           id,
           data: await parseData({ id, data }),
