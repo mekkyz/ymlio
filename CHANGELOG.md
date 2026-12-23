@@ -6,8 +6,8 @@ What changed for users of ymlio, the newest version first.
 
 ### Changed
 
-- In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes, as `kubectl` does.
-  Before, a new `tier: "front",` became `tier: front,`.
+- In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
+  map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
 
 ### Fixed
 

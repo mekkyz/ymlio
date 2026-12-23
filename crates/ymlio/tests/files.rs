@@ -946,7 +946,8 @@ fn a_new_part_gets_the_form_of_kyaml() {
     let place = Workplace::new(&[("web.yml", text), ("services/web.yml", "image: nginx\nports: [80]\n")]);
     let combine = ["combine", "services", "--into", "web.yml", "--at", "services"];
     place.run(&combine).expect(0, "", &[]);
-    let expected = text.replace("{}", "{web: {image: \"nginx\", ports: [80]}}");
+    let web = "    web: {\n      image: \"nginx\",\n      ports: [\n        80,\n      ],\n    },\n";
+    let expected = text.replace("{}", &format!("{{\n{web}  }}"));
     assert_eq!(place.read("web.yml"), expected);
     // the same parts change nothing
     place.run(&combine).expect(0, "", &[]);
