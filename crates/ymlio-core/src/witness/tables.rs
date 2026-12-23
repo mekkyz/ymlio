@@ -93,21 +93,27 @@ pub(super) enum Value<'data> {
 pub(super) struct Text<'text> {
     pub(super) source: Source<'text>,
     pub(super) documents: Vec<Data>,
-    pub(super) double_key: Option<DoubleKey>,
+    pub(super) double_keys: Vec<DoubleKey>,
 }
 
 impl<'text> Text<'text> {
     pub(super) fn read(text: &'text str) -> Result<Text<'text>, Doubt> {
         let source = Source::read(text)?;
-        let mut reader = DataReader::new(&source);
-        let documents = source.roots.iter().map(|root| reader.read(root.node));
-        let documents = documents.collect::<Result<_, _>>()?;
-        let double_key = reader.double;
+        let (documents, double_keys) = DataReader::new(&source, false).documents()?;
         Ok(Text {
             source,
             documents,
-            double_key,
+            double_keys,
         })
+    }
+
+    /// The documents with their aliases and merge keys as they stand. `None` if there are none.
+    pub(super) fn with_aliases(&self) -> Result<Option<Vec<Data>>, Doubt> {
+        if !self.source.has_aliases() {
+            return Ok(None);
+        }
+        let (documents, _) = DataReader::new(&self.source, true).documents()?;
+        Ok(Some(documents))
     }
 
     pub(super) fn titles(&self) -> Option<Vec<Title>> {
@@ -148,7 +154,7 @@ struct Writer<'a, 'names> {
 
 impl<'a> Tables<'a> {
     pub(super) fn of(text: &'a Text<'a>, by_title: bool, names: &mut Names) -> Result<Tables<'a>, Doubt> {
-        if let Some(double) = &text.double_key {
+        if let Some(double) = text.double_keys.first() {
             return Err(Doubt::new(double.show()));
         }
         let titles = text.titles().filter(|_| by_title);

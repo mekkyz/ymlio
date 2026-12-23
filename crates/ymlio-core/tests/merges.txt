@@ -1161,7 +1161,7 @@ steps:
 - d
 - e
 - a
--> stop: the file has other items than the two sides wrote
+-> stop: the file has the item "a" twice, which neither side wrote
 === the same for a key of a map
 a: 1
 b: 1
@@ -1705,7 +1705,7 @@ prod: &d
   cpu: 8
 z: 1
 test: *d
--> stop: test.cpu is not as the two sides wrote it
+-> stop: test.cpu uses an anchor that the other side changed
 === a new alias right behind a value that changes
 a: &x 1
 -> ours
@@ -1747,7 +1747,7 @@ base: &b
   k: 2
 web:
   <<: *b
--> stop: web.k is not as the two sides wrote it
+-> stop: web.k uses an anchor that the other side changed
 === a value disappears behind an alias
 d: &d
   m: 2
@@ -1770,7 +1770,7 @@ u:
 d: &d
   k: 3
 u: *d
--> stop: u.m is lost
+-> stop: u.m uses an anchor that the other side changed
 === a value comes in through a merge key
 base: &b
   k: 1
@@ -1797,7 +1797,7 @@ base: &b
 web:
   <<: *b
   z: 1
--> stop: web.secret is there again
+-> stop: web.secret uses an anchor that the other side changed
 === another order of two merge keys
 a: &a
   k: 1
@@ -1826,7 +1826,7 @@ b: &b
   k: 2
 web:
   <<: [*b, *a]
--> stop: web.k is not as the two sides wrote it
+-> stop: web.k uses an anchor that the other side changed
 === both add an anchor with the same name
 a: 1
 b: 2
@@ -1897,7 +1897,7 @@ a: &x 1
 b: &x 2
 c: 1
 d: *x
--> stop: d is not as the two sides wrote it
+-> stop: d uses an anchor that the other side changed
 === a new alias to a value that the other side changes
 a: &x 1
 b: 1
@@ -1916,7 +1916,7 @@ a: &x 2
 b: 1
 c: 1
 d: *x
--> stop: d is not as the two sides wrote it
+-> stop: d uses an anchor that the other side changed
 === both add a merge key to the same map
 b1: &b1
   k: 1
@@ -3790,6 +3790,622 @@ a: 2
 --- # two
 b: 2
 -> fine
+=== both add the same item, an empty line leads git astray
+l:
+- a
+
+- b
+-> ours
+l:
+- a
+- n
+
+- b
+-> theirs
+l:
+- a
+
+- n
+- b
+-> git joins them
+l:
+- a
+- n
+
+- n
+- b
+-> stop: l has the item "n" twice, which neither side wrote
+=== the same with a comment and a step
+steps:
+- uses: checkout
+# last
+- run: test
+-> ours
+steps:
+- uses: checkout
+- run: deploy
+# last
+- run: test
+-> theirs
+steps:
+- uses: checkout
+# last
+- run: deploy
+- run: test
+-> git joins them
+steps:
+- uses: checkout
+- run: deploy
+# last
+- run: deploy
+- run: test
+-> stop: steps has the item "run: deploy" twice, which neither side wrote
+=== the same in an item with a name
+- name: x
+  ports:
+  - 80
+
+  - 81
+-> ours
+- name: x
+  ports:
+  - 80
+  - 90
+
+  - 81
+-> theirs
+- name: x
+  ports:
+  - 80
+
+  - 90
+  - 81
+-> git joins them
+- name: x
+  ports:
+  - 80
+  - 90
+
+  - 90
+  - 81
+-> stop: [name=x].ports has the item "90" twice, which neither side wrote
+=== both add the same word at two places of a list
+packages:
+  - bash
+  - git
+  - make
+-> ours
+packages:
+  - bash
+  - curl
+  - git
+  - make
+-> theirs
+packages:
+  - bash
+  - git
+  - make
+  - curl
+-> git joins them
+packages:
+  - bash
+  - curl
+  - git
+  - make
+  - curl
+-> stop: packages has the item "curl" twice, which neither side wrote
+=== both add the same step at two places
+steps:
+- run: a
+- run: b
+- run: c
+-> ours
+steps:
+- uses: cache
+  with: x
+- run: a
+- run: b
+- run: c
+-> theirs
+steps:
+- run: a
+- run: b
+- uses: cache
+  with: x
+- run: c
+-> git joins them
+steps:
+- uses: cache
+  with: x
+- run: a
+- run: b
+- uses: cache
+  with: x
+- run: c
+-> stop: steps has the same item twice, which neither side wrote
+=== both add the same document at two places
+a: 1
+---
+b: 1
+-> ours
+a: 1
+---
+c: 1
+---
+b: 1
+-> theirs
+a: 1
+---
+b: 1
+---
+c: 1
+-> git joins them
+a: 1
+---
+c: 1
+---
+b: 1
+---
+c: 1
+-> stop: the file has the same document twice, which neither side wrote
+=== both sort a list with names in the same way, and git does not
+- name: a
+  v: 1
+- name: b
+  v: 1
+- name: c
+  v: 1
+-> ours
+- name: c
+  v: 1
+- name: a
+  v: 1
+- name: b
+  v: 1
+-> theirs
+- name: c
+  v: 1
+- name: a
+  v: 1
+- name: b
+  v: 1
+-> git joins them
+- name: c
+  v: 1
+- name: a
+  v: 1
+- name: b
+  v: 1
+-> fine
+=== the defaults change, and one who uses them goes
+d: &d {t: 1}
+a: 1
+x: *d
+y: 1
+-> ours
+d: &d {t: 2}
+a: 1
+x: *d
+y: 1
+-> theirs
+d: &d {t: 1}
+a: 1
+y: 1
+-> git joins them
+d: &d {t: 2}
+a: 1
+y: 1
+-> fine
+=== the same with a merge key in a block
+default: &default
+  timeout: 1
+dev:
+  <<: *default
+test:
+  <<: *default
+  name: t
+live:
+  <<: *default
+-> ours
+default: &default
+  timeout: 2
+dev:
+  <<: *default
+test:
+  <<: *default
+  name: t
+live:
+  <<: *default
+-> theirs
+default: &default
+  timeout: 1
+dev:
+  <<: *default
+live:
+  <<: *default
+-> git joins them
+default: &default
+  timeout: 2
+dev:
+  <<: *default
+live:
+  <<: *default
+-> fine
+=== the same with an item that has a name
+v: &v 1
+a: 1
+l:
+- name: x
+  e: *v
+- name: y
+  e: 1
+-> ours
+v: &v 2
+a: 1
+l:
+- name: x
+  e: *v
+- name: y
+  e: 1
+-> theirs
+v: &v 1
+a: 1
+l:
+- name: y
+  e: 1
+-> git joins them
+v: &v 2
+a: 1
+l:
+- name: y
+  e: 1
+-> fine
+=== the same with an item without a name
+v: &v 1
+a: 1
+l:
+- *v
+- 5
+-> ours
+v: &v 2
+a: 1
+l:
+- *v
+- 5
+-> theirs
+v: &v 1
+a: 1
+l:
+- 5
+-> git joins them
+v: &v 2
+a: 1
+l:
+- 5
+-> fine
+=== the defaults change, and one block gets a value of its own
+x-common: &common
+  cpu: 1
+
+services:
+  web:
+    <<: *common
+    image: a
+-> ours
+x-common: &common
+  cpu: 2
+
+services:
+  web:
+    <<: *common
+    image: a
+-> theirs
+x-common: &common
+  cpu: 1
+
+services:
+  web:
+    <<: *common
+    image: a
+    cpu: 4
+-> git joins them
+x-common: &common
+  cpu: 2
+
+services:
+  web:
+    <<: *common
+    image: a
+    cpu: 4
+-> fine
+=== the defaults change, and another service uses them
+x-common: &common
+  restart: always
+
+services:
+  web:
+    <<: *common
+    image: a
+-> ours
+x-common: &common
+  restart: unless-stopped
+
+services:
+  web:
+    <<: *common
+    image: a
+-> theirs
+x-common: &common
+  restart: always
+
+services:
+  web:
+    <<: *common
+    image: a
+  db:
+    <<: *common
+    image: pg
+-> git joins them
+x-common: &common
+  restart: unless-stopped
+
+services:
+  web:
+    <<: *common
+    image: a
+  db:
+    <<: *common
+    image: pg
+-> stop: services.db uses an anchor that the other side changed
+=== a new double key beside an old one
+o: 1
+o: 1
+a: 1
+b: 1
+-> ours
+o: 1
+o: 1
+n: 1
+a: 1
+b: 1
+-> theirs
+o: 1
+o: 1
+a: 1
+b: 1
+n: 2
+-> git joins them
+o: 1
+o: 1
+n: 1
+a: 1
+b: 1
+n: 2
+-> stop: the key n is there twice (lines 3 and 6)
+=== an old double key, and nothing new
+o: 1
+o: 1
+a: 1
+b: 1
+c: 1
+-> ours
+o: 1
+o: 1
+a: 2
+b: 1
+c: 1
+-> theirs
+o: 1
+o: 1
+a: 1
+b: 1
+c: 2
+-> git joins them
+o: 1
+o: 1
+a: 2
+b: 1
+c: 2
+-> nobody can say: the key o is there twice (lines 1 and 2)
+=== a new double anchor beside an old one
+o: &o 1
+o2: &o 1
+a: 1
+m: 1
+b: 1
+-> ours
+o: &o 1
+o2: &o 1
+a: &x 1
+m: 1
+b: 1
+-> theirs
+o: &o 1
+o2: &o 1
+a: 1
+m: 1
+b: &x 1
+-> git joins them
+o: &o 1
+o2: &o 1
+a: &x 1
+m: 1
+b: &x 1
+-> stop: the anchor x is there twice (lines 3 and 5)
+=== only a comment is left
+a: 1
+# c
+b: 1
+-> ours
+# c
+b: 1
+-> theirs
+a: 1
+# c
+-> git joins them
+# c
+-> stop: no entry is left
+=== an item without a name, and the merged one is that of one side
+steps:
+  - uses: actions/setup-node@v3
+    with:
+      node-version: 18
+  - run: npm test
+-> ours
+steps:
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 20
+  - run: npm test
+  - run: npm run lint
+-> theirs
+steps:
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 18
+  - run: npm test
+-> git joins them
+steps:
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 20
+  - run: npm test
+  - run: npm run lint
+-> fine
+=== items without names that look alike, with parts taken out
+- i: x
+  r: 1
+  c: 1
+- i: x
+  r: 1
+  m: 1
+  p: 1
+-> ours
+- i: x
+  c: 1
+- i: x
+  m: 1
+  p: 1
+-> theirs
+- s: 1
+- i: x
+  r: 1
+  c: 1
+- i: x
+  r: 1
+  m: 1
+-> git joins them
+- s: 1
+- i: x
+  c: 1
+- i: x
+  m: 1
+-> fine
+=== both move a block to the same place
+l: 1
+a:
+  x:
+    y: 1
+b:
+  z: 1
+-> ours
+l: 1
+a:
+b:
+  z: 1
+  x:
+    y: 1
+-> theirs
+l: 2
+a:
+b:
+  z: 1
+  x:
+    y: 1
+-> git joins them
+l: 2
+a:
+b:
+  z: 1
+  x:
+    y: 1
+-> fine
+=== both move a list to another place
+a:
+  args:
+    - x
+  m: 1
+b:
+  m: 1
+c:
+  m: 1
+-> ours
+a:
+  m: 1
+b:
+  m: 1
+  args:
+    - x
+c:
+  m: 1
+-> theirs
+a:
+  m: 1
+b:
+  m: 1
+c:
+  m: 1
+  args:
+    - x
+-> git joins them
+a:
+  m: 1
+b:
+  m: 1
+  args:
+    - x
+c:
+  m: 1
+  args:
+    - x
+-> stop: both sides took a.args out, and it is at another place again
+=== the same new comment at two items without names
+rules:
+  - from: a
+    to: b
+    port: 1
+  - from: c
+    to: d
+    port: 2
+-> ours
+rules:
+  # yamllint disable-line rule:line-length
+  - from: a
+    to: b
+    port: 1
+  - from: c
+    to: d
+    port: 2
+-> theirs
+rules:
+  - from: a
+    to: b
+    port: 1
+  # yamllint disable-line rule:line-length
+  - from: c
+    to: d
+    port: 2
+-> git joins them
+rules:
+  # yamllint disable-line rule:line-length
+  - from: a
+    to: b
+    port: 1
+  # yamllint disable-line rule:line-length
+  - from: c
+    to: d
+    port: 2
+-> fine
 === a block of keys is replaced, the other side adds a key to the old one
 name: shop
 # mail
@@ -4058,6 +4674,33 @@ b: 6
 debug: yes
 c: 1
 -> like git: the line %YAML is another one
+=== the same far apart
+%YAML 1.1
+---
+a: 1
+b: 1
+c: 1
+-> ours
+%YAML 1.2
+---
+a: 1
+b: 1
+c: 1
+-> theirs
+%YAML 1.1
+---
+a: 1
+b: 1
+c: 1
+debug: yes
+-> git joins them
+%YAML 1.2
+---
+a: 1
+b: 1
+c: 1
+debug: yes
+-> nobody can say: the line %YAML is another one
 === two neighbours in a list without names
 x: 1
 l:
@@ -4083,6 +4726,31 @@ l:
 - d2
 - e
 -> like git: both sides changed the same part, in lines 5 and 6 of the base
+=== only comments before, and one side adds the first entry
+---
+# a: 1
+
+# b: 1
+-> ours
+---
+# a: 1
+a: 2
+
+# b: 1
+-> theirs
+---
+# a: 1
+
+# b: 1
+# c: 1
+-> git joins them
+---
+# a: 1
+a: 2
+
+# b: 1
+# c: 1
+-> fine
 === a key is replaced, and a new part comes behind it
 a: 1
 old: 1
@@ -4101,3 +4769,81 @@ new: 1
 
 # the theme
 theme: x
+=== jobs below a key of their own, and a new one uses the anchor that changes
+- project: x
+- job:
+    name: a
+    vars: &v
+      t: 1
+- job:
+    name: b
+    vars: *v
+- job:
+    name: c
+    vars: *v
+-> ours
+- project: x
+- job:
+    name: a
+    vars: &v
+      t: 2
+- job:
+    name: b
+    vars: *v
+- job:
+    name: c
+    vars: *v
+-> theirs
+- project: x
+- job:
+    name: a
+    vars: &v
+      t: 1
+- job:
+    name: b
+    vars: *v
+- job:
+    name: n
+    vars: *v
+- job:
+    name: c
+    vars: *v
+-> git joins them
+- project: x
+- job:
+    name: a
+    vars: &v
+      t: 2
+- job:
+    name: b
+    vars: *v
+- job:
+    name: n
+    vars: *v
+- job:
+    name: c
+    vars: *v
+-> stop: the file uses an anchor that the other side changed
+=== one side changes the key of an item, the other one takes the entry beside it out
+l:
+- old:
+    name: a
+  b: 1
+- c
+-> ours
+l:
+- new:
+    name: a
+  b: 1
+- d
+-> theirs
+l:
+- old:
+    name: a
+- c
+-> git joins them
+l:
+- new:
+    name: a
+- d
+-> fine

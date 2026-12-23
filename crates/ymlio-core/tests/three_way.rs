@@ -362,7 +362,7 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "a: &x 2\nb: 1\n",
             "a: &x 1\nb: *x\n",
             "a: &x 2\nb: *x\n",
-            "b is not as the two sides wrote it",
+            "b uses an anchor that the other side changed",
         ),
         (
             "- name: a\n  v: 1\n",

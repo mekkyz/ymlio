@@ -18,6 +18,8 @@ pub(super) enum ReadAs {
     /// Without quotes, and at least one program reads it as something else than text.
     Word,
     Tagged(String),
+    /// The name of an anchor.
+    Alias,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -67,17 +69,68 @@ impl Data {
         }
     }
 
+    pub(super) fn tag(&self) -> Option<&str> {
+        match self {
+            Data::Text { .. } => None,
+            Data::List { tag, .. } | Data::Map { tag, .. } => tag.as_deref(),
+        }
+    }
+
+    pub(super) fn items(&self) -> &[Data] {
+        match self {
+            Data::List { items, .. } => items,
+            _ => &[],
+        }
+    }
+
+    pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.entries().into_iter().flat_map(BTreeMap::keys)
+    }
+
+    pub(super) fn entry(&self, key: &Key) -> Option<&Data> {
+        self.entries()?.get(key)
+    }
+
+    fn entries(&self) -> Option<&BTreeMap<Key, Data>> {
+        match self {
+            Data::Map { entries, .. } => Some(entries),
+            _ => None,
+        }
+    }
+
     fn below(&self, name: &str) -> Option<&Data> {
-        let Data::Map { entries, .. } = self else { return None };
-        entries.get(&Key {
+        self.entry(&Key {
             text: name.into(),
             is_word: false,
         })
     }
 
+    pub(super) fn is_alias(&self) -> bool {
+        matches!(
+            self,
+            Data::Text {
+                read_as: ReadAs::Alias,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn has_merge_key(&self) -> bool {
+        self.keys().any(is_merge_key)
+    }
+
+    /// True if an alias is somewhere in it.
+    pub(super) fn has_aliases(&self) -> bool {
+        match self {
+            Data::Text { .. } => self.is_alias(),
+            Data::List { items, .. } => items.iter().any(Data::has_aliases),
+            Data::Map { entries, .. } => entries.values().any(Data::has_aliases),
+        }
+    }
+
     /// The only value of a map, such as the one of `job` in `- job: {name: web}`.
     pub(super) fn only_value(&self) -> Option<&Data> {
-        let Data::Map { entries, .. } = self else { return None };
+        let entries = self.entries()?;
         entries.values().next().filter(|_| entries.len() == 1)
     }
 
@@ -238,6 +291,8 @@ pub(super) fn is_merge_key(key: &Key) -> bool {
 /// A key that is there twice for at least one program, with both lines.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct DoubleKey {
+    /// The keys that lead to it, without the numbers of items.
+    pub(super) place: Vec<String>,
     pub(super) name: String,
     pub(super) lines: [usize; 2],
 }
@@ -261,21 +316,28 @@ pub(super) fn twice(what: &str, name: &str, [first, second]: [usize; 2]) -> Stri
 #[derive(Debug)]
 pub(super) struct DataReader<'source, 'text> {
     source: &'source Source<'text>,
+    /// False if the data behind an alias is put in its place.
+    keeps_aliases: bool,
     count: usize,
-    pub(super) double: Option<DoubleKey>,
+    path: Vec<&'source str>,
+    double_keys: Vec<DoubleKey>,
 }
 
 impl<'source, 'text> DataReader<'source, 'text> {
-    pub(super) fn new(source: &'source Source<'text>) -> Self {
+    pub(super) fn new(source: &'source Source<'text>, keeps_aliases: bool) -> Self {
         DataReader {
             source,
+            keeps_aliases,
             count: 0,
-            double: None,
+            path: Vec::new(),
+            double_keys: Vec::new(),
         }
     }
 
-    pub(super) fn read(&mut self, number: usize) -> Result<Data, Doubt> {
-        self.read_at(number, 0)
+    pub(super) fn documents(mut self) -> Result<(Vec<Data>, Vec<DoubleKey>), Doubt> {
+        let roots = self.source.roots.iter();
+        let documents = roots.map(|root| self.read_at(root.node, 0)).collect::<Result<_, _>>()?;
+        Ok((documents, self.double_keys))
     }
 
     fn read_at(&mut self, number: usize, depth: usize) -> Result<Data, Doubt> {
@@ -284,10 +346,20 @@ impl<'source, 'text> DataReader<'source, 'text> {
             return Err(Doubt::new("it has too many values or levels"));
         }
         let source = self.source;
-        let node = source.node(number).ok_or_else(|| Doubt::new("it has no data"))?;
+        let node = source.node(number).ok_or_else(Doubt::no_data)?;
         let own_tag = |usual: &str| node.tag.clone().filter(|tag| tag != usual);
         Ok(match &node.content {
-            Content::Alias(target) => self.read_at(*target, depth + 1)?,
+            Content::Alias { name, .. } if self.keeps_aliases => Data::Text {
+                read_as: ReadAs::Alias,
+                value: name.clone(),
+            },
+            Content::Alias { target, .. } => {
+                let count = self.double_keys.len();
+                let data = self.read_at(*target, depth + 1)?;
+                // its own place has them already
+                self.double_keys.truncate(count);
+                data
+            }
             Content::Text { value, is_plain } => Data::Text {
                 read_as: match &node.tag {
                     Some(tag) if tag != TEXT_TAG && tag != "!" => ReadAs::Tagged(tag.clone()),
@@ -319,21 +391,25 @@ impl<'source, 'text> DataReader<'source, 'text> {
             let Some(node) = source.node(*name) else { continue };
             let key = key(node)?;
             if let Content::Text { value, is_plain } = &node.content {
-                for reading in readings(value, *is_plain) {
-                    let first = seen.insert(reading, node.line);
-                    if let Some(first) = first.filter(|_| self.double.is_none()) {
-                        self.double = Some(DoubleKey {
-                            name: value.clone(),
-                            lines: [first, node.line],
-                        });
-                    }
+                self.path.push(value);
+                let first = readings(value, *is_plain)
+                    .into_iter()
+                    .fold(None, |first, reading| first.or(seen.insert(reading, node.line)));
+                if let Some(first) = first {
+                    self.double_keys.push(DoubleKey {
+                        place: self.path.iter().map(ToString::to_string).collect(),
+                        name: value.clone(),
+                        lines: [first, node.line],
+                    });
                 }
             }
-            if !is_merge_key(&key) {
-                own.insert(key, self.read_at(*value, depth + 1)?);
+            let data = self.read_at(*value, depth + 1)?;
+            self.path.pop();
+            if self.keeps_aliases || !is_merge_key(&key) {
+                own.insert(key, data);
                 continue;
             }
-            let maps = match self.read_at(*value, depth + 1)? {
+            let maps = match data {
                 Data::List { items, .. } => items,
                 one => vec![one],
             };

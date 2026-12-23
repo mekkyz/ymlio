@@ -39,8 +39,11 @@ pub(super) enum Content {
     },
     List(Vec<usize>),
     Map(Vec<usize>),
-    /// The node that it stands for.
-    Alias(usize),
+    Alias {
+        name: String,
+        /// The node that it stands for.
+        target: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -67,8 +70,8 @@ pub(super) struct Source<'text> {
     pub(super) nodes: Vec<Node>,
     pub(super) roots: Vec<Root>,
     pub(super) shape: Shape,
-    /// An anchor that is there twice in a document, with both lines.
-    pub(super) double_anchor: Option<(String, [usize; 2])>,
+    /// The anchors that are there twice in a document, with both lines.
+    pub(super) double_anchors: Vec<(String, [usize; 2])>,
 }
 
 impl<'text> Source<'text> {
@@ -93,7 +96,7 @@ impl<'text> Source<'text> {
                 has_last_break: text.ends_with('\n'),
                 has_carriage_returns,
             },
-            double_anchor: None,
+            double_anchors: Vec::new(),
         };
         let is_blank = |line: &&str| line.trim_matches([' ', '\t']).is_empty();
         let kind = |line| {
@@ -105,9 +108,6 @@ impl<'text> Source<'text> {
         };
         source.kinds = source.lines.iter().map(kind).collect();
         source.parse(without_mark)?;
-        if source.roots.is_empty() {
-            return Err(Doubt::new("it has no data"));
-        }
         Ok(source)
     }
 
@@ -122,6 +122,12 @@ impl<'text> Source<'text> {
             .map(|(line, _)| *line)
             .filter(|line| line.starts_with("%YAML"))
             .collect()
+    }
+
+    pub(super) fn has_aliases(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| matches!(node.content, Content::Alias { .. }))
     }
 
     pub(super) fn node(&self, number: usize) -> Option<&Node> {
@@ -154,6 +160,7 @@ impl<'text> Source<'text> {
         };
         let mut open: Vec<usize> = Vec::new();
         let mut anchors: HashMap<usize, usize> = HashMap::new();
+        let mut anchor_names: HashMap<usize, String> = HashMap::new();
         let mut names: HashMap<String, usize> = HashMap::new();
         // directives can only stand at the start of the file and behind `...`
         let mut can_have_directives = true;
@@ -192,9 +199,9 @@ impl<'text> Source<'text> {
                 }
                 Event::Anchor { anchor_id, name, .. } => {
                     anchors.insert(anchor_id, self.nodes.len().saturating_sub(1));
+                    anchor_names.insert(anchor_id, name.to_string());
                     if let Some(first) = names.insert(name.to_string(), line) {
-                        self.double_anchor
-                            .get_or_insert_with(|| (name.to_string(), [first, line]));
+                        self.double_anchors.push((name.to_string(), [first, line]));
                     }
                     continue;
                 }
@@ -205,7 +212,8 @@ impl<'text> Source<'text> {
                 Event::Alias { anchor_id, .. } => {
                     let unknown = || Doubt::new(format!("line {} has an alias without its anchor", line + 1));
                     let target = anchors.get(&anchor_id).copied().ok_or_else(unknown)?;
-                    (Content::Alias(target), false, 0)
+                    let name = anchor_names.get(&anchor_id).cloned().unwrap_or_default();
+                    (Content::Alias { name, target }, false, 0)
                 }
                 Event::Scalar {
                     value,

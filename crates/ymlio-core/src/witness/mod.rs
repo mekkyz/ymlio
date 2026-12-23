@@ -6,6 +6,9 @@ mod proof;
 mod read;
 mod tables;
 
+use std::cmp::Ordering;
+use std::ops::RangeInclusive;
+
 pub(crate) use clean::find_mistake;
 pub(crate) use proof::prove;
 
@@ -16,6 +19,10 @@ pub(crate) struct Doubt(pub(crate) String);
 impl Doubt {
     fn new(reason: impl Into<String>) -> Doubt {
         Doubt(reason.into())
+    }
+
+    fn no_data() -> Doubt {
+        Doubt::new("it has no data")
     }
 
     fn other_version() -> Doubt {
@@ -51,5 +58,15 @@ fn rule<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
         Some(ours)
     } else {
         None
+    }
+}
+
+/// How often something can be there after a merge. What both sides added or took out counts once or twice.
+fn allowed([base, ours, theirs]: [usize; 3]) -> RangeInclusive<usize> {
+    let sum = (ours + theirs).saturating_sub(base);
+    match (ours.cmp(&base), theirs.cmp(&base)) {
+        (Ordering::Greater, Ordering::Greater) => ours.max(theirs)..=sum,
+        (Ordering::Less, Ordering::Less) => sum..=ours.min(theirs),
+        _ => sum..=sum,
     }
 }
