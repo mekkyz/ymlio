@@ -356,7 +356,8 @@ impl Tree<'_> {
                     continue;
                 }
                 let span = node.outer().range();
-                if span.start >= range.end || span.end < range.start {
+                // {{ name }} is one value, although YAML reads a map in a map
+                if span.start >= range.end || span.end < range.start || self.bare_action(id).is_some() {
                     walk.leave_out(id);
                     continue;
                 }
@@ -386,7 +387,8 @@ impl Tree<'_> {
         } else {
             range.contains(&span.start)
         };
-        let is_single = !node.is_collection() || self.children(value).next().is_none();
+        let is_empty = || self.children(value).next().is_none();
+        let is_single = !node.is_collection() || is_empty() || self.bare_action(value).is_some();
         // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
             && (if span.is_empty() {
@@ -645,6 +647,23 @@ mod tests {
                 .starts_with("none of the 2 documents has this path, document 1: "),
             "{problem}"
         );
+    }
+
+    #[test]
+    fn an_action_without_quotes_is_one_value() {
+        let text = "pw: {{ x | default(\"hunter2\") }}\nl: [{{ a }}, {{ b }}]\n";
+        let tree = parse(text).valid().unwrap();
+        for (line, column, expected) in [
+            (1, None, "pw"),
+            (1, Some(9), "pw"),
+            (2, Some(8), "l[0]"),
+            (2, Some(16), "l[1]"),
+        ] {
+            let (_, path) = tree.locate_line(line, column).unwrap();
+            assert_eq!(path.to_string(), expected, "{line} {column:?}");
+        }
+        let several = tree.locate_line(2, None).unwrap_err().message;
+        assert_eq!(several, "line 2 has 2 values: l[0] (column 5), l[1] (column 14)");
     }
 
     #[test]
