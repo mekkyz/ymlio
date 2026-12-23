@@ -305,7 +305,8 @@ whole.onchange = (text, replacedBy) => {
 const showOpen = () => {
   const { parts, places, at, folder } = view;
   const nameOf = ({ shown, kind }) => (kind === "folder" ? `${shown}/` : shown);
-  byId("path").hidden = byId("command").hidden = part.box.hidden = !open;
+  byId("path").hidden = part.box.hidden = !open;
+  byId("command").hidden = !open || !view.apart;
   byId("link").hidden = !whole.text.trim();
   if (!open) return;
   file.part = open.name;
