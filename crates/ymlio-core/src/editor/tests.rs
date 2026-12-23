@@ -290,6 +290,40 @@ fn braces_get_quotes_where_lint_would_report_them() {
 }
 
 #[test]
+fn braces_without_a_place_for_quotes_are_written_as_before() {
+    let options = SetOptions::default();
+    for (text, path, expected) in [
+        (
+            "a: &a {b: 1}\nc:\n  <<: *a\n",
+            "c.<<",
+            "a: &a {b: 1}\nc:\n  <<: {{ x }}\n",
+        ),
+        ("a: &a {b: 1}\nc: {<<: *a}\n", "a", "a: &a {{ x }}\nc: {<<: *a}\n"),
+        ("a: {b:[1], c: 2}\n", "a.b", "a: {b:{{ x }}, c: 2}\n"),
+    ] {
+        let changed = set_with(text, path, "{{ x }}", options).unwrap();
+        assert_eq!(changed.text, expected);
+        assert!(
+            changed.notes.iter().all(|note| note.advice.is_none()),
+            "{:?}",
+            changed.notes
+        );
+    }
+    // the other places still get quotes
+    let text = "- a: {b:[1]}\n- a: {b: [1]}\n".repeat(6);
+    let tree = parse(&text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let places: Vec<_> = (0..12)
+        .map(|item| (0, format!("[{item}].a.b").parse().unwrap()))
+        .collect();
+    editor.set_in_documents(&places, "{{ x }}", options).unwrap();
+    assert_eq!(
+        editor.finish().unwrap().text,
+        "- a: {b:{{ x }}}\n- a: {b: \"{{ x }}\"}\n".repeat(6)
+    );
+}
+
+#[test]
 fn a_text_stays_a_text() {
     use ReadAs::{LikeBefore, Text, Yaml};
     for (text, value, read_as, expected, note) in [

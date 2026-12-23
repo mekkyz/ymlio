@@ -281,6 +281,15 @@ pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
 }
 
 pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
+    let done = set_given(places, document, path, value, options);
+    if done.is_err() && value.quoted.is_some() {
+        // a merge key needs a map, and in brackets a text needs a blank behind the colon
+        return set_given(places, document, path, &value.text.into(), options);
+    }
+    done
+}
+
+fn set_given(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
     template::check_new_text(places, value.text)?;
     let gap = match places.tree.find(document, path) {
         Ok(_) => None,
