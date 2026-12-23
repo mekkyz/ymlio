@@ -39,6 +39,36 @@ pub fn is_go_action(action: &str) -> bool {
     content.starts_with(['.', '$', '(']) || FUNCTIONS.contains(&first)
 }
 
+/// Also finds the other actions of Helm, by a name such as `.Values.x` or `$name` in them.
+pub fn is_helm_action(action: &str) -> bool {
+    let mut quote = None;
+    let mut is_start = true;
+    let mut characters = action.trim_start_matches(['{', '-']).chars();
+    while let Some(character) = characters.next() {
+        match quote {
+            Some('"' | '\'') if character == '\\' => drop(characters.next()),
+            Some(open) if open == character => quote = None,
+            Some(_) => {}
+            None if is_start && matches!(character, '.' | '$') => return true,
+            None if matches!(character, '"' | '\'' | '`') => quote = Some(character),
+            None => {}
+        }
+        is_start = character.is_whitespace() || matches!(character, '(' | '|' | ',');
+    }
+    is_go_action(action)
+}
+
+/// Also in quotes and in comments.
+pub(crate) fn has_helm_action(text: &str) -> bool {
+    if !text.contains("{{") {
+        return false;
+    }
+    let mut actions = find_actions(text.as_bytes())
+        .into_iter()
+        .filter_map(|span| text.get(span.range()));
+    actions.any(|action| action.starts_with("{{") && is_helm_action(action))
+}
+
 /// True if actions have lines of their own. Then only the rendered text has to be YAML.
 pub(crate) fn has_lines_with_actions(text: &str) -> bool {
     let is_action = |line: &str| line.starts_with("{{") || line.starts_with("{%");
@@ -299,6 +329,35 @@ mod tests {
         for action in ["{{ name }}", "{{ x | default(1) }}", "{{ included }}", "{{ a.b }}"] {
             assert!(!is_go_action(action), "{action}");
         }
+    }
+
+    #[test]
+    fn an_action_of_helm_has_a_name_with_a_dot_or_a_dollar_sign() {
+        for action in [
+            "{{ toYaml .Values.resources }}",
+            "{{- upper .Values.x -}}",
+            "{{ b64enc $name }}",
+            "{{ int (.Values.x) }}",
+            "{{ ternary \"a\" 'b' .Values.x }}",
+            "{{ lookup \"v1\" \"Secret\" .Release.Namespace \"x\" }}",
+            "{{ toYaml . }}",
+            "{{ replace \"\\\"\" \"\" .x }}",
+            "{{ replace `\\` \"/\" .x }}",
+            "{{ include \"name\" }}",
+        ] {
+            assert!(is_helm_action(action), "{action}");
+        }
+        for action in [
+            "{{ name }}",
+            "{{ user.name | default('.x') }}",
+            "{{ lookup('env', '$HOME') }}",
+            "{{ x ~ \" .y \\\" .z\" }}",
+            "{{ a.b }}",
+        ] {
+            assert!(!is_helm_action(action), "{action}");
+        }
+        assert!(has_helm_action("# {{ .Values.x }}\n") && has_helm_action("a: {{ y }}\nb: \"{{ .x }}\"\n"));
+        assert!(!has_helm_action("a: {{ y }}\nb: .x\nc: '{% if .x %}'\n"));
     }
 
     #[test]

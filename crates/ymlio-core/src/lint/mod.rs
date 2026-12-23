@@ -298,7 +298,7 @@ fn is_wrong_in_any_case(text: &str, problem: &Problem, in_template: &Problem) ->
 }
 
 /// The first Helm action in place of a value, or the first mistake in a file with `<% %>`.
-pub(crate) fn only_for_a_template(tree: &Tree) -> Option<Place> {
+fn only_for_a_template(tree: &Tree) -> Option<Place> {
     if let Some(problem) = tree.problems().first() {
         return problem.place.filter(|_| first_ruby_action(tree.text()).is_some());
     }

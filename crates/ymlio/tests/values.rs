@@ -891,6 +891,21 @@ fn braces_without_quotes_are_a_template_action() {
             "ymlio set play.yml vars.port 80 --yaml replaces it",
         ],
     );
+    // quotes would make a text of what Helm writes there
+    let helm = "a: {{ toYaml .Values.a }}\n";
+    let ran = place.run_with(helm, &["set", "-", "a", "1"]);
+    ran.expect(
+        2,
+        "",
+        &["tip: change the template itself", "set - a 1 --yaml replaces it"],
+    );
+    assert!(!ran.messages.contains("in quotes"), "{}", ran.messages);
+    place
+        .run_with(helm, &["set", "-", "a", "1", "--yaml"])
+        .expect(0, "a: 1\n", &[]);
+    place
+        .run_with("a: {}\n", &["set", "-", "a", "{{ toYaml .Values.a }}"])
+        .expect(0, helm, &[]);
     place
         .run(&["lint", "t.yaml"])
         .expect(0, "", &["t.yaml: template, not checked (line 2"]);

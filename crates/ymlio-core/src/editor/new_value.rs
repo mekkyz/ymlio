@@ -11,7 +11,7 @@ use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::put::edit;
 use crate::reader::{Form, Meaning, Reading};
-use crate::template::is_go_action;
+use crate::template::is_helm_action;
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{
@@ -42,7 +42,7 @@ impl<'v> From<&'v str> for Given<'v> {
     }
 }
 
-/// `None` without a `{{ name }}`, and for an action of Helm, because it makes the file a template.
+/// `None` without a `{{ name }}`, and for an action of Helm, which can write more than a text.
 pub(super) fn quoted_braces(value: &str) -> Option<Quoted> {
     if !value.contains("{{") {
         return None;
@@ -53,7 +53,7 @@ pub(super) fn quoted_braces(value: &str) -> Option<Quoted> {
         .filter_map(|id| Some((tree.node(id).span, tree.bare_action(id)?)))
         .collect();
     let (_, first) = *actions.first()?;
-    if !tree.problems().is_empty() || actions.iter().any(|(_, action)| is_go_action(action)) {
+    if !tree.problems().is_empty() || actions.iter().any(|(_, action)| is_helm_action(action)) {
         return None;
     }
     let edits: Vec<_> = actions
