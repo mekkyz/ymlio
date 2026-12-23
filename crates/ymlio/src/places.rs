@@ -3,7 +3,7 @@
 use crate::command_line::{Call, completion, shell_word};
 use crate::conditions::{Conditions, Fit};
 use crate::failure::{Failure, Result};
-use crate::input::{Source, is_same_file, shown_name};
+use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::spelling::{has_entries, instead_of, no_language, read_path, with_other_start};
 use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
@@ -524,7 +524,14 @@ impl Choice {
             }
             _ => Vec::new(),
         };
+        let is_no_list = problem.code == "not-a-list";
         let failure = Failure::from(problem).in_file(name);
+        if let Wanted::Path { address, .. } = wanted
+            && is_no_list
+            && let Some(list) = address.list_of_new_item().filter(|list| list.count_stars() == 0)
+        {
+            return failure.tip(needs_a_list(source, &list));
+        }
         match similar.split_first() {
             Some((first, more)) => more
                 .iter()
@@ -554,6 +561,16 @@ impl Choice {
             .or(chosen)
             .unwrap_or_default()
     }
+}
+
+/// ymlio does not make a list of a single entry, because the program that reads the file may not take one.
+fn needs_a_list(source: &Source, list: &Address) -> String {
+    let dash = "every item of a list has a dash in front of it";
+    if source.name == STANDARD_INPUT {
+        return dash.into();
+    }
+    let part = [&source.name, &list.to_string()].map(|word| shell_word(word)).join(" ");
+    format!("{dash}, ymlio edit {part} opens this part")
 }
 
 fn titles_of_documents(tree: &Tree) -> Vec<String> {
