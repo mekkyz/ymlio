@@ -78,5 +78,6 @@ new text, in a template only one. If anything else changed, nothing is written. 
 
 ## More
 
-[Changelog](https://ymlio.com/docs/changelog/), [contributing](https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md),
-[report a vulnerability](https://github.com/mekkyz/ymlio/blob/main/SECURITY.md), licence: [MIT](https://github.com/mekkyz/ymlio/blob/main/LICENSE)
+[Comparison with yq and other tools](https://ymlio.com/docs/comparison/), [changelog](https://ymlio.com/docs/changelog/),
+[contributing](https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md), [report a vulnerability](https://github.com/mekkyz/ymlio/blob/main/SECURITY.md),
+licence: [MIT](https://github.com/mekkyz/ymlio/blob/main/LICENSE)
