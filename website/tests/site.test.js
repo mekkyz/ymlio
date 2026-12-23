@@ -174,11 +174,12 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     await tab.click("button[data-open-modal]");
     await tab.waitForSelector("#starlight__search input", { visible: true });
     await tab.type("#starlight__search input", "kubernetes");
-    const result = await tab.waitForSelector(".pagefind-ui__result-link", { visible: true });
+    await tab.waitForSelector(".pagefind-ui__result-link", { visible: true });
     await tab.evaluate(await axe());
     const { violations } = await tab.evaluate((values) => axe.run("dialog[open]", { runOnly: { type: "tag", values } }), wcag);
     assert.deepEqual(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), []);
-    await Promise.all([tab.waitForNavigation(), result.click()]);
+    // the list is drawn again after each letter
+    await Promise.all([tab.waitForNavigation(), tab.click(".pagefind-ui__result-link")]);
     assert.match(tab.url(), /\/docs\/(documents|image-versions|commands\/split)\//);
     assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("data:")), []);
     assert.deepEqual(await tab.browserContext().cookies(), []);
