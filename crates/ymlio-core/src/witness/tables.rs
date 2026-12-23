@@ -128,6 +128,9 @@ impl<'text> Text<'text> {
     }
 }
 
+/// An item without an address: the entry around it, and its data.
+pub(super) type Item<'a> = (Place, &'a Data);
+
 /// The two tables, and the addresses in the order of the text.
 #[derive(Debug, Default)]
 pub(super) struct Tables<'a> {
@@ -140,15 +143,19 @@ pub(super) struct Tables<'a> {
     /// Everything below an address in one piece.
     pub(super) whole: BTreeMap<Place, &'a Data>,
     pub(super) below: BTreeMap<Place, Vec<Place>>,
+    /// The items without an address, by the entry around them and their data, with their lines.
+    pub(super) items: Vec<(Item<'a>, &'a [&'a str])>,
 }
 
 /// Where an entry starts.
 #[derive(Clone, Copy, Debug)]
-struct Start {
+struct Start<'a> {
     place: Place,
     line: usize,
     /// False for a document in one piece and for the end of the file.
     has_comments: bool,
+    /// The node and the data of an entry in one piece.
+    piece: Option<(usize, &'a Data)>,
 }
 
 #[derive(Debug)]
@@ -156,7 +163,7 @@ struct Writer<'a, 'names> {
     text: &'a Text<'a>,
     names: &'names mut Names,
     tables: Tables<'a>,
-    starts: Vec<Start>,
+    starts: Vec<Start<'a>>,
 }
 
 impl<'a> Tables<'a> {
@@ -178,6 +185,7 @@ impl<'a> Tables<'a> {
             writer.values(data, place);
             if !writer.entries(root.node, Some(data), place)? {
                 writer.start(place, root.line, false)?;
+                writer.set_piece(root.node, Some(data));
             }
         }
         let end = writer.names.place(None, Name::EndOfFile);
@@ -235,8 +243,15 @@ impl<'a> Writer<'a, '_> {
             place,
             line,
             has_comments,
+            piece: None,
         });
         Ok(())
+    }
+
+    fn set_piece(&mut self, node: usize, data: Option<&'a Data>) {
+        if let Some(start) = self.starts.last_mut() {
+            start.piece = data.map(|data| (node, data));
+        }
     }
 
     /// Finds the entries of a block. False if it is one piece.
@@ -270,8 +285,61 @@ impl<'a> Writer<'a, '_> {
                 }
                 Ok(true)
             }
-            _ => Ok(false),
+            _ => {
+                self.set_piece(number, Some(data));
+                Ok(false)
+            }
         }
+    }
+
+    /// Finds the lines of all items inside of an entry in one piece, which ends above `end`.
+    fn items(&mut self, number: usize, data: &'a Data, place: Place, end: usize) -> Result<(), Doubt> {
+        let source = &self.text.source;
+        let Some(node) = source.node(number).filter(|node| node.is_block) else {
+            return Ok(());
+        };
+        let mut below = Vec::new();
+        match &node.content {
+            Content::List(numbers) => {
+                for (number, data) in numbers.iter().zip(data.items()) {
+                    let line = source.node(*number).map_or(0, |node| node.line);
+                    let start = self.line_of_dash(line)?;
+                    below.push((*number, data, start, self.top_of_comments(start, 0)));
+                }
+            }
+            Content::Map(children) => {
+                for [name, value] in children.as_chunks::<2>().0 {
+                    let Some(name) = source.node(*name) else { continue };
+                    if let Some(data) = data.entry(&key(name)?) {
+                        below.push((*value, data, name.line, name.line));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let is_list = matches!(node.content, Content::List(_));
+        let ends: Vec<usize> = below.iter().skip(1).map(|(.., top)| *top).chain([end]).collect();
+        for ((number, data, start, top), end) in below.into_iter().zip(ends) {
+            if is_list {
+                let is_content = |line: &usize| source.kind(*line) == LineKind::Content;
+                let last = (start..end).rev().find(is_content).unwrap_or(start);
+                let lines = source.lines.get(top..=last).ok_or_else(|| unclear(start))?;
+                self.tables.items.push(((place, data), lines));
+            }
+            self.items(number, data, place, end)?;
+        }
+        Ok(())
+    }
+
+    /// The first line of the comments directly above this line in its column.
+    fn top_of_comments(&self, line: usize, first: usize) -> usize {
+        let source = &self.text.source;
+        let column = indentation(source.line(line));
+        let is_own = |line: &usize| {
+            let text = source.line(*line);
+            indentation(text) == column && text.trim_start_matches(' ').starts_with('#')
+        };
+        line - (first..line).rev().take_while(is_own).count()
     }
 
     fn are_open_maps(&self, numbers: &[usize]) -> bool {
@@ -316,21 +384,14 @@ impl<'a> Writer<'a, '_> {
         let nexts = self.starts.iter().skip(1).map(|start| start.line);
         let nexts: Vec<usize> = nexts.chain([source.lines.len()]).collect();
         let mut at = 0;
-        for (start, next) in self.starts.iter().zip(nexts) {
-            let mut top = start.line;
-            if let Some(first) = (at..start.line).find(|line| !is_free(*line)) {
-                // such as `---`
-                top = first;
-            } else if start.has_comments {
-                let column = indentation(source.line(start.line));
-                let is_own = |line: usize| {
-                    let text = source.line(line);
-                    indentation(text) == column && text.trim_start_matches(' ').starts_with('#')
-                };
-                while top > at && is_own(top - 1) {
-                    top -= 1;
-                }
-            }
+        for (start, next) in std::mem::take(&mut self.starts).into_iter().zip(nexts) {
+            // such as `---`
+            let mark = (at..start.line).find(|line| !is_free(*line));
+            let top = match mark {
+                Some(first) => first,
+                None if start.has_comments => self.top_of_comments(start.line, at),
+                None => start.line,
+            };
             let last = (start.line..next)
                 .rev()
                 .find(|line| source.kind(*line) == LineKind::Content);
@@ -345,6 +406,9 @@ impl<'a> Writer<'a, '_> {
             self.tables.order.push(start.place);
             if !is_new {
                 return Err(unclear(start.line));
+            }
+            if let Some((node, data)) = start.piece {
+                self.items(node, data, start.place, end)?;
             }
             at = end;
         }

@@ -5425,3 +5425,95 @@ port: 53
 - b
 - d
 -> fine
+=== a comment comes to a new item without a name
+- port: 80
+  host: b
+-> ours
+- port: 80
+  host: n
+- port: 80
+  host: b
+-> theirs
+# b is old
+- port: 80
+  host: b
+-> git joins them
+# b is old
+- port: 80
+  host: n
+- port: 80
+  host: b
+-> stop: a change at the file is at another place: "# b is old"
+=== a comment about an item that goes comes to the next one
+- proto: tcp
+  port: 80
+- proto: tcp
+  port: 443
+-> ours
+# plain http
+- proto: tcp
+  port: 80
+- proto: tcp
+  port: 443
+-> theirs
+- proto: tcp
+  port: 443
+-> git joins them
+# plain http
+- proto: tcp
+  port: 443
+-> stop: a change at the file is at another place: "# plain http"
+=== a comment and a value in the same item
+l:
+- a: 1
+  b: 1
+  c: 1
+- a: 2
+-> ours
+l:
+# first
+- a: 1
+  b: 1
+  c: 1
+- a: 2
+-> theirs
+l:
+- a: 1
+  b: 1
+  c: 3
+- a: 2
+-> git joins them
+l:
+# first
+- a: 1
+  b: 1
+  c: 3
+- a: 2
+-> fine
+=== an item goes from between switched-off ones, and one of them is real again
+- a
+# - x
+# - y
+- b
+- c
+- d
+-> ours
+- a
+# - x
+# - y
+- c
+- d
+-> theirs
+- a
+- x
+# - y
+- b
+- c
+- d
+-> git joins them
+- a
+- x
+# - y
+- c
+- d
+-> fine

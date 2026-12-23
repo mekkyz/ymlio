@@ -2,7 +2,7 @@
 
 use super::alike::{Look, marks};
 use super::data::{Data, Key, Title, twice};
-use super::tables::{Names, Place, Tables, Text};
+use super::tables::{Item, Names, Place, Tables, Text};
 use super::{Doubt, allowed, rule};
 use crate::address::Address;
 use crate::path::{Step, Typed};
@@ -837,7 +837,7 @@ fn double_comment(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names)
     })
 }
 
-/// Only one side changed the lines of an entry, and git changed another entry that looks alike.
+/// Only one side changed the lines of an entry or an item, and git changed another one that looks alike.
 fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
     let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
     for (number, table) in tables.iter().enumerate() {
@@ -846,21 +846,52 @@ fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
             count.into_iter().for_each(|count| *count += 1);
         }
     }
-    let is_changed = |line: &&&str| counts.get(**line).is_some_and(|[b, o, t, _]| b != o || b != t);
+    let is_changed = |line: &&&str, by: [bool; 2]| {
+        let [b, o, t, _] = counts.get(**line).copied().unwrap_or_default();
+        by[0] && b != o || by[1] && b != t
+    };
+    let count = |lines: &[&str], line: &str| lines.iter().filter(|other| **other == line).count();
+    let find = |place: Place, [old, ours, theirs, found]: [&[&str]; 4]| {
+        let wanted = rule(old, ours, theirs)?;
+        // a side that only took something out beside it did not write its comments
+        let by = [ours != old || wanted == old, theirs != old || wanted == old];
+        let mut lines = wanted.iter().chain(found).filter(|line| is_changed(line, by));
+        let odd = lines.find(|line| count(wanted, line) != count(found, line))?;
+        let (place, line) = (names.show(place), excerpt(odd.trim()));
+        Some(format!("a change at {place} is at another place: {line}"))
+    };
     // the lines of an entry in one piece hold everything inside of it
-    let is_divided = |table: &Tables, place: &Place| {
-        let below = table.below.get(place);
+    let is_divided = |table: &Tables, place: Place| {
+        let below = table.below.get(&place);
         below.is_some_and(|below| below.iter().any(|place| table.lines.contains_key(place)))
     };
-    let [.., result] = tables;
-    result.order.iter().find_map(|place| {
+    let is_same_kind = |place: Place| {
         let [b, others @ ..] = tables.map(|table| is_divided(table, place));
-        let [old, ours, theirs, found] = tables.map(|table| table.lines.get(place).copied());
-        let (wanted, found) = (rule(old?, ours?, theirs?)?, found.filter(|_| others == [b; 3])?);
-        let count = |lines: &[&str], line: &str| lines.iter().filter(|other| **other == line).count();
-        let mut lines = wanted.iter().chain(found).filter(is_changed);
-        let odd = lines.find(|line| count(wanted, line) != count(found, line))?;
-        let (place, line) = (names.show(*place), excerpt(odd.trim()));
-        Some(format!("a change at {place} is at another place: {line}"))
+        others == [b; 3]
+    };
+    let [.., result] = tables;
+    let entry = result.order.iter().copied().find_map(|place| {
+        let [b, o, t, r] = tables.map(|table| table.lines.get(&place).copied());
+        find(place, [b?, o?, t?, r?]).filter(|_| is_same_kind(place))
+    });
+    let items = tables.map(items_with_lines);
+    let mut order = result.items.iter().filter(|((place, _), _)| is_same_kind(*place));
+    entry.or_else(|| {
+        order.find_map(|(item, _)| {
+            let [b, o, t, r] = items.each_ref().map(|items| items.get(item).copied().flatten());
+            find(item.0, [b?, o?, t?, r?])
+        })
     })
+}
+
+/// The lines of each item, `None` if the same one is there twice.
+fn items_with_lines<'a>(tables: &Tables<'a>) -> HashMap<Item<'a>, Option<&'a [&'a str]>> {
+    let mut found = HashMap::new();
+    for (item, lines) in &tables.items {
+        found
+            .entry(*item)
+            .and_modify(|lines| *lines = None)
+            .or_insert(Some(*lines));
+    }
+    found
 }
