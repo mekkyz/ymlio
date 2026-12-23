@@ -4,6 +4,11 @@ What changed for users of ymlio, the newest version first.
 
 ## After 1.1, not released yet
 
+### Added
+
+- `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
+  such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
+
 ### Fixed
 
 - `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
