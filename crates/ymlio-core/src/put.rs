@@ -518,7 +518,8 @@ impl<'t> Put<'t> {
     fn as_document(&self, value: &Value) -> Vec<Edit> {
         let places = self.places;
         let text = places.text;
-        let region = places.region(places.node(self.old).document as usize);
+        let document = places.node(self.old).document as usize;
+        let content_end = places.region(document).content_end;
         let (value_start, value_end) = value.body();
         let mut site = Site {
             parent_column: None,
@@ -530,13 +531,13 @@ impl<'t> Put<'t> {
         let (mut start, mut end) = (self.start, self.end);
         if let Some(area_end) = self.area_end {
             let first = places
-                .comments_between(region.content_start, region.content_end)
+                .comments_between(places.after_start_mark(document), content_end)
                 .first();
             start = first.map_or(start, |comment| start.min(comment.span.start as usize));
             end = if area_end > places.end(self.old) { area_end } else { end };
         }
         if places.is_absent(self.old) && start >= end {
-            return vec![place_into_nothing(places, region.content_end, value)];
+            return vec![place_into_nothing(places, content_end, value)];
         }
         let blanks = blanks_before(text, start);
         if is_line_start(text, blanks) && slice(text, blanks, start).contains('\t') {
