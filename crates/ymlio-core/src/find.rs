@@ -236,12 +236,11 @@ impl Tree<'_> {
         let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
         let place = self.place_of(map);
-        if let Some(meant) = [("*", "every entry is [*]"), ("**", "any depth is [**]")]
-            .into_iter()
-            .find_map(|(key, hint)| (key == wanted).then_some(hint))
-        {
-            return Problem::new("no-such-key", format!("there is no key {wanted}"), meant).at(place);
-        }
+        let hint = match wanted {
+            "*" => "every entry is [*]",
+            "**" => "any depth is [**]",
+            _ => "",
+        };
         if let Some(key) = keys
             .iter()
             .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))
@@ -258,7 +257,7 @@ impl Tree<'_> {
         } else {
             format!("the keys are {}", listed(&shown, MOST_SHOWN))
         };
-        Problem::new("no-such-key", message, "").at(place)
+        Problem::new("no-such-key", message, hint).at(place)
     }
 
     /// The kind of a node, in words for a message.
@@ -378,8 +377,16 @@ mod tests {
             ("/name/0", "not-a-map", "not a map"),
             ("empty.x", "not-a-map", "this is an empty value"),
             ("nothing", "no-such-key", r#"the keys are "database.yml", list, name"#),
-            ("*", "no-such-key", "there is nothing at *: there is no key *"),
-            ("/**", "no-such-key", "there is nothing at /**: there is no key **"),
+            (
+                "*",
+                "no-such-key",
+                r#"there is nothing at *: the keys are "database.yml", list"#,
+            ),
+            (
+                "/**",
+                "no-such-key",
+                r#"there is nothing at /**: the keys are "database.yml", list"#,
+            ),
             (
                 "twice",
                 "double-key",

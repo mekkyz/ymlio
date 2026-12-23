@@ -5,7 +5,7 @@ use crate::conditions::{AtEntries, Condition};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::input::STANDARD_INPUT;
-use crate::places::Named;
+use crate::places::{Named, lists_them, takes_one_value};
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
     with_forgotten_star, with_star_for_any_depth,
@@ -88,7 +88,13 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
     };
     // a mistake in a path is wrong use and no problem of the file
     let failure = Failure::wrong_use(problem.message);
-    let tip = |right: &Address| call.did_you_mean(&format!("{typed}{end}"), &format!("{right}{end}"));
+    let tip = |right: &Address| {
+        let file = call.file().unwrap_or_default();
+        if takes_one_value(call) && right.count_stars() > 0 {
+            return lists_them(&Named::read(&file).file, right);
+        }
+        call.did_you_mean(&format!("{typed}{end}"), &format!("{right}{end}"))
+    };
     let with_dot = with_quoted_dot(typed);
     // the whole file
     let other = from_other_tools(typed).or_else(|| (typed == ".").then(Address::default));
@@ -134,7 +140,7 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 
 /// `None` if the command line does not name one file that can be read.
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
-    let content = read_content(std::path::Path::new(&Named::read(&call.value("file")?).file)).ok()?;
+    let content = read_content(std::path::Path::new(&Named::read(&call.file()?).file)).ok()?;
     let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
     Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
 }
