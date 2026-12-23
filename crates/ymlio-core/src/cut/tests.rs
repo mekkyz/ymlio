@@ -417,7 +417,7 @@ fn documents_stand_on_their_own() {
 
 #[test]
 fn values_are_shown_without_anchors() {
-    let text = "a: &a\n  x: 'one' # c\n  y: [1, 2]\nb:\n  <<: *a\n  z: 3\nc: *a\nd: |\n  x\n   y\ne:\n";
+    let text = "a: &a\n  x: 'one' # c\n  y: [1, 2]\nb:\n  <<: *a\n  z: 3\nc: *a\nd: |\n  x\n   y\ne:\nf: &f\ng: *f\n";
     let tree = parse(text).valid().unwrap();
     for (path, expected, single) in [
         ("a.x", "'one'", Some("one")),
@@ -430,6 +430,8 @@ fn values_are_shown_without_anchors() {
         ("b", "<<:\n  x: 'one'\n  y: [1, 2]\nz: 3\n", None),
         ("d", "|\n  x\n   y\n", Some("x\n y\n")),
         ("e", "", Some("")),
+        ("f", "", Some("")),
+        ("g", "", Some("")),
     ] {
         let shown = tree
             .get(0, &path.parse().unwrap())
