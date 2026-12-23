@@ -37,8 +37,8 @@ kubectl and Helm often write `error converting YAML to JSON` in front of these m
 
 ### mapping values are not allowed in this context
 
-PyYAML and Ansible say "mapping values are not allowed here". There is a colon where no key can start. Often it belongs to a text, which
-then needs quotes:
+PyYAML says "mapping values are not allowed here", and Ansible "Colons in unquoted values must be followed by a non-space character".
+There is a colon where no key can start. Often it belongs to a text, which then needs quotes:
 
 <!-- file: colon.yml -->
 ```yaml
@@ -135,6 +135,7 @@ too-short.yml:4: possible repair: write 4 spaces before it
 
 The other cause is a quote. If it is never closed and another quote follows later, as in the first example on this page, the mistake is
 above the line that is named. If something follows after the closing quote, as in `command: "nginx" -g`, the whole value needs quotes.
+Ansible says "Values starting with a quote must end with the same quote" then.
 
 ### found unexpected end of stream
 
@@ -188,7 +189,8 @@ no-dash.yml:3: possible repair: start it below the first letter after the dash
 
 ### found character that cannot start any token
 
-The line starts with a tab. YAML only allows spaces there, and an editor may show both in the same way:
+Ansible says "Tabs are usually invalid in YAML". The line starts with a tab. YAML only allows spaces there, and an editor may show both
+in the same way:
 
 <!-- file: tab.yml -->
 ```yaml
@@ -237,7 +239,8 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
 1 finding in 1 file
 ```
 
-A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`.
+A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`. If no item of a list has the
+space, the whole list is one text, and Docker Compose says `must be a array`.
 
 ### did not find expected ',' or ']'
 
@@ -284,7 +287,7 @@ backslash.yml:1: possible repair: write two backslashes
 1 finding in 1 file
 ```
 
-Take single quotes here, as in `'C:\Users\anna:/data'`, because a backslash is only a backslash in them. With the possible repair the file
+Use single quotes here, as in `'C:\Users\anna:/data'`, because a backslash is only a backslash in them. With the possible repair the file
 loads, but `\a` has a special meaning too, so the path would be wrong. For `"C:\data"` the message is `found unknown escape character`, and
 single quotes help there too.
 
