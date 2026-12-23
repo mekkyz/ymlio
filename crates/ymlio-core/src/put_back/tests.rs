@@ -101,6 +101,14 @@ fn changed_parts_go_back_to_their_place() {
             "replaced web.yml".to_string(),
         ),
         (
+            "dots below a comment",
+            "# c\na: ...\nb: --- x\n",
+            whole,
+            vec![("a.yml", "# d\n ...\n"), ("b.yml", " --- y\n")],
+            "# d\na: ...\nb: --- y\n".to_string(),
+            "replaced a.yml|replaced b.yml".to_string(),
+        ),
+        (
             "three dots stay",
             "a: 1\n...\n\n# end\n",
             whole,
