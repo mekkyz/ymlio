@@ -188,7 +188,8 @@ pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize
     above.last().filter(|_| is_whole).map(|last| last.span.end as usize)
 }
 
-fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
+/// The comments that go with an entry, or all up to the next one.
+pub(crate) fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
     let range = if takes_all {
         places.comment_range(entries, index)
     } else {
@@ -359,9 +360,9 @@ impl Removal<'_, '_> {
         let mut edits = Vec::new();
         for comment in self.comments {
             let start = comment.span.start as usize;
-            if comma.is_some_and(|comma| start > comma && start < line_end(text, comma)) {
+            if start >= after && start < line_end(text, after) {
                 after = comment.span.end as usize;
-            } else if start < entry.start || start >= end {
+            } else if start < entry.start || start >= after {
                 edits.push(places.removal(comment.span, 0));
             }
         }
@@ -384,7 +385,7 @@ impl Removal<'_, '_> {
         let Some((previous_end, comma)) =
             previous_end.and_then(|end| Some((end, comma_after(places, end, entry.start)?)))
         else {
-            edits.push(edit(entry.start, end, ""));
+            edits.push(edit(entry.start, after, ""));
             return edits;
         };
         if places.comments_between(previous_end, entry.start).is_empty() {
@@ -393,12 +394,12 @@ impl Removal<'_, '_> {
             let kept = if is_before_bracket && places.ends_with_tag(previous_end) {
                 " "
             } else {
-                places.comma_before_tab(entry.owner, previous, end)
+                places.comma_before_tab(entry.owner, previous, after)
             };
-            edits.push(edit(comma, end, kept));
+            edits.push(edit(comma, after, kept));
         } else {
             edits.push(edit(comma, comma + 1, ""));
-            edits.push(places.removal(Span::new(entry.start, end), 0));
+            edits.push(places.removal(Span::new(entry.start, after), 0));
         }
         edits
     }
@@ -546,6 +547,18 @@ mod tests {
                 "a:\n  # above\n  [1, 2] # side\n  # below\nb: 1\n",
                 "a[1]",
                 "a:\n  # above\n  [1] # side\n  # below\nb: 1\n",
+            ),
+            (
+                "last in brackets with a comment on each line",
+                "{\n  a: 1, # a\n  b: 2 # b\n}\n",
+                "b",
+                "{\n  a: 1 # a\n}\n",
+            ),
+            (
+                "comment before the comma",
+                "{\n  a: 1 # a\n  , b: 2 # b\n}\n",
+                "a",
+                "{\n  b: 2 # b\n}\n",
             ),
             ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
             ("after a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),

@@ -28,6 +28,7 @@ What changed for users of ymlio, the newest version first.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
 - `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
 - `combine` names `--extend` only if it really adds the files, and then with the whole command.
+- `delete` no longer refuses an entry in brackets that has a comment on its line if the entry above it has one too.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
 - `set` names the aliases that also get a new key. Before, it only named them for a value that was there.
