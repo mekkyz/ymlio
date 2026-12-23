@@ -944,6 +944,28 @@ fn shared_values_change_once_and_a_second_run_changes_nothing() {
 }
 
 #[test]
+fn a_shared_map_does_not_hide_an_entry() {
+    let place = Workplace::new(&[
+        ("a.yml", "image: &n {env: {}, a: {}}\nb: {restart: *n}\n"),
+        ("b.yml", "base: &n {image: x}\nweb: {<<: *n, on: 1}\n"),
+    ]);
+    let before = place.all();
+    // b.restart.env is image.env, which gets a key of its own at the same time
+    place.run(&["set", "a.yml", "[*][*].env", "x"]).says(
+        2,
+        &["error: a.yml: b.restart.env comes from the alias on line 2, change it at the anchor &n on line 1\n"],
+    );
+    place.run(&["set", "b.yml", "base", "x", "--yaml"]).says(
+        2,
+        &[
+            "error: b.yml: ",
+            "the merge key << needs a map, and it would have none any more",
+        ],
+    );
+    assert_eq!(place.all(), before);
+}
+
+#[test]
 fn conditions_are_about_the_file_before_the_call() {
     let place = place();
     place

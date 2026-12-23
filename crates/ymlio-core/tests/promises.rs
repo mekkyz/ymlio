@@ -290,6 +290,7 @@ fn a_new_value_changes_only_its_place() {
                                 "empty-value" => *value == "...",
                                 "comment-in-brackets" => value.contains('#'),
                                 "lost-anchor" => text.contains('&'),
+                                "merge-without-map" => text.contains("<<"),
                                 _ => false,
                             };
                             assert!(is_justified, "{text:?} {path} {value:?}: {problem:?}");
