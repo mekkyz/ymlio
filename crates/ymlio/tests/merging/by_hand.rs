@@ -1,6 +1,6 @@
 //! `ymlio merge BASE OURS THEIRS`.
 
-use super::Place;
+use super::{API, Place, WEB, WEB_AND_API};
 use std::fs;
 
 const BASE: &str = "tag: 1\nreplicas: 1\nmemory: 128Mi\n";
@@ -172,4 +172,37 @@ fn wrong_use_changes_nothing() {
         .run(&["merge", "base.yml", "ours.yml", "theirs.yml", "-o", "ours.yml"]);
     ran.expect(2, "", &["the program git is not installed"]);
     assert_eq!(place.0.all(), before);
+}
+
+/// `git merge-file` cannot compare lines as `git merge` does before 2.44.
+#[cfg(unix)]
+#[test]
+fn an_old_git_joins_the_same_lines_as_a_new_one() {
+    let mut place = Place::new(&[]);
+    let search = std::env::var("PATH").unwrap();
+    let script =
+        format!("case \"$*\" in merge-file*--diff-algorithm*) exit 129;; esac\nPATH='{search}' exec git \"$@\"");
+    place.with_program("git", &script);
+    let run = |base: &str, ours: &str, theirs: &str| {
+        for (name, text) in [("base.yml", base), ("ours.yml", ours), ("theirs.yml", theirs)] {
+            place.0.write(name, text);
+        }
+        place.0.run(&["merge", "base.yml", "ours.yml", "theirs.yml"])
+    };
+    let changed = WEB.replace("s: 1\n  m", "s: 9\n  m");
+    run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check them: it is a template"]);
+    let returns = |text: &str| text.replace('\n', "\r\n");
+    run(&returns(WEB), &returns(&changed), &returns(API)).expect(0, &returns(WEB_AND_API), &[]);
+    // the other algorithm has no conflict here, and puts the memory of `old` into `new`
+    let block = |name: &str, memory: usize| format!("{name}:\n  image: 1\n  memory: {memory}\n");
+    let (web, old, new) = (block("web", 1), block("old", 1), block("new", 1));
+    let ran = run(
+        &format!("{{{{ x }}}}\n{web}{old}"),
+        &format!("{{{{ x }}}}\n{old}{new}"),
+        &format!("{{{{ x }}}}\n{web}{}", block("old", 5)),
+    );
+    ran.says(
+        1,
+        &["a git before 2.44 can be wrong here, and ymlio could not check it: it is a template"],
+    );
 }

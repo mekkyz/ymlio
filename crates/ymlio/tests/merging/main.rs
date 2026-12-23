@@ -18,6 +18,14 @@ mod workplace;
 use std::path::Path;
 use workplace::{Ran, Workplace};
 
+/// ymlio cannot check a template, and the lines of `web` and `api` are alike.
+const WEB: &str = "{{ x }}\nweb:\n  image: nginx\n  replicas: 1\n  memory: 1\nold:\n  replicas: 1\n";
+const API: &str =
+    "{{ x }}\napi:\n  image: nginx\n  replicas: 1\n  memory: 1\nweb:\n  image: nginx\n  replicas: 1\n  memory: 1\n";
+/// The replicas of `web` were changed to 9.
+const WEB_AND_API: &str =
+    "{{ x }}\napi:\n  image: nginx\n  replicas: 1\n  memory: 1\nweb:\n  image: nginx\n  replicas: 9\n  memory: 1\n";
+
 /// A folder in which nothing of this computer is used.
 struct Place(Workplace);
 
@@ -66,6 +74,22 @@ impl Place {
         place.commit("ours");
         place.0.run(&["merge", "--install"]).says(0, &[]);
         place
+    }
+
+    /// Puts a script in front of the program with this name.
+    #[cfg(unix)]
+    fn with_program(&mut self, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let program = self.0.home().join("bin").join(name);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+        let search = format!(
+            "{}:{}",
+            program.parent().unwrap().display(),
+            std::env::var("PATH").unwrap()
+        );
+        self.0.set("PATH", &search);
     }
 
     fn commit(&self, name: &str) {

@@ -1,6 +1,7 @@
 //! Merges three versions of a file. git answers first, and ymlio solves and checks what it can prove.
 
 mod git;
+mod old_git;
 mod setup;
 
 pub(crate) use setup::{Report, Scope, install, is_installed, uninstall};
@@ -72,6 +73,15 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             outcome: Outcome::Binary,
         });
     };
+    let unchecked = |reason: String| {
+        if joined.is_unsure {
+            Outcome::Mistake(format!(
+                "a git before 2.44 can be wrong here, and ymlio could not check it: {reason}"
+            ))
+        } else {
+            Outcome::Unchecked(reason)
+        }
+    };
     let texts = read_texts([&base.content, &ours.content, &theirs.content, &joined.content]);
     let outcome = match texts {
         Ok([base, ours, theirs, _]) if joined.has_conflict => match merge(base, ours, theirs) {
@@ -86,10 +96,10 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
         Ok([base, ours, theirs, text]) => match find_mistake(base, ours, theirs, text) {
             Ok(None) => Outcome::Lines,
             Ok(Some(mistake)) => Outcome::Mistake(mistake),
-            Err(problem) => Outcome::Unchecked(problem.message),
+            Err(problem) => unchecked(problem.message),
         },
         Err(_) if joined.has_conflict => Outcome::Conflict(NOT_UTF8.into()),
-        Err(_) => Outcome::Unchecked(NOT_UTF8.into()),
+        Err(_) => unchecked(NOT_UTF8.into()),
     };
     Ok(Merged {
         content: joined.content,
@@ -107,6 +117,8 @@ fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
 struct Lines {
     content: Vec<u8>,
     has_conflict: bool,
+    /// `git merge` could have a conflict here.
+    is_unsure: bool,
 }
 
 /// The merge of git itself. `None` if git finds no lines in it.
@@ -144,16 +156,27 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
         git::output_of(command)
     };
     // `git merge` compares with histogram, and `git merge-file` only does so if it is told to, since 2.44
+    let is_binary = versions.iter().any(|version| is_binary(&version.content));
     let mut output = run(&["--diff-algorithm=histogram"])?;
-    if output.status.code() == Some(WRONG_USE) {
+    let is_old = output.status.code() == Some(WRONG_USE);
+    if is_old {
+        let contents = versions.each_ref().map(|version| version.content.as_slice());
+        if let Some(content) = old_git::join(&git, &files, contents)?.filter(|_| !is_binary) {
+            return Ok(Some(Lines {
+                content,
+                has_conflict: false,
+                is_unsure: false,
+            }));
+        }
         output = run(&[])?;
     }
     match output.status.code() {
         Some(code @ 0..=MOST_CONFLICTS) => Ok(Some(Lines {
             content: output.stdout,
             has_conflict: code > 0,
+            is_unsure: is_old && code == 0,
         })),
-        _ if versions.iter().any(|version| is_binary(&version.content)) => Ok(None),
+        _ if is_binary => Ok(None),
         _ => Err(git::explain(&output.stderr)),
     }
 }
