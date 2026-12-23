@@ -301,6 +301,11 @@ fn several_documents_are_changed_only_if_somebody_asks() {
             ran.expect(2, "", &[&format!("error: {line} {reason}")]);
         }
     }
+    for command in ["get", "why", "edit", "log"] {
+        place
+            .run(&[command, line, "--document", "2"])
+            .expect(2, "", &[&format!("error: {line} is not in document 2")]);
+    }
     let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
     deleted.expect(2, "", &["no document with kind=Deployment has port"]);
     assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);

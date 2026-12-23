@@ -290,11 +290,19 @@ impl Choice {
 
     /// The one document and the exact path that are meant.
     pub(crate) fn one(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Path)> {
-        let found = match wanted {
-            Wanted::Line { line, column, .. } => tree.locate_line(*line, *column),
-            Wanted::Path { address, .. } => tree.choose(address, self.document.as_deref()),
+        let wrong = |problem| self.explain(call, source, tree, wanted, problem);
+        let document = self.document.as_deref();
+        let (typed, line, column) = match wanted {
+            Wanted::Line { typed, line, column } => (typed, line, column),
+            Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
         };
-        found.map_err(|problem| self.explain(call, source, tree, wanted, problem))
+        let found = tree.locate_line(*line, *column).map_err(wrong)?;
+        if let Some(document) = document
+            && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
+        {
+            return Err(Failure::new(format!("{typed} is not in document {document}")));
+        }
+        Ok(found)
     }
 
     /// All places that a change is for, more than one only with `--where` or `--all-documents`.
@@ -314,11 +322,6 @@ impl Choice {
                 if !self.matching(tree).map_err(wrong)?.contains(&found.0) {
                     let conditions = self.shown_conditions();
                     return Err(Failure::new(format!("{typed} is in a document without {conditions}")));
-                }
-                if let Some(document) = &self.document
-                    && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
-                {
-                    return Err(Failure::new(format!("{typed} is not in document {document}")));
                 }
                 return Ok(vec![found]);
             }
