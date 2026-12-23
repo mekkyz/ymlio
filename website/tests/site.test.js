@@ -220,7 +220,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       ["indentation", "problems"],
       ["image tag", "image-versions"],
       ["homebrew", "installation"],
-      ["yq", "changing-values"],
+      ["yq", "comparison"],
       ["anchor", "way-back"],
       ["string", "surprising-values"],
       ["unexpected end of stream", "problems"],
