@@ -195,7 +195,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await type(tab, "part", "17", "18");
     await untilValue(tab, "whole", twice.replace("postgres:17", "postgres:18"));
     await back(twice, "db.yml");
-    assert.equal(await tab.evaluate(() => getSelection().toString()), "17");
+    await until(tab, () => tab.evaluate(() => getSelection().toString()), "17");
     await back(once, "web.yml");
     await back(before, "web.yml");
     await untilValue(tab, "part", /- "80:80"/);
