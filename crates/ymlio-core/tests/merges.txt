@@ -4934,3 +4934,282 @@ l:
     name: a
 - d
 -> fine
+=== a new comment, and git puts it into a new block that looks alike
+a:
+  image: x
+  env: 1
+  port: 1
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> ours
+a:
+  image: x
+  env: 2
+  port: 1
+
+n:
+  image: x
+  env: 1
+  port: 1
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> theirs
+a:
+  image: x
+  env: 1
+  # open
+  port: 1
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> git joins them
+a:
+  image: x
+  env: 2
+  port: 1
+
+n:
+  image: x
+  env: 1
+  # open
+  port: 1
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> stop: a change at a.port is at another place: "# open"
+=== the same with a comment behind the value
+a:
+  image: x
+  env: 1
+  port: 1
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> ours
+a:
+  image: x
+  env: 2
+  port: 1
+
+n:
+  image: x
+  env: 1
+  port: 1
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> theirs
+a:
+  image: x
+  env: 1
+  port: 1 # open
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> git joins them
+a:
+  image: x
+  env: 2
+  port: 1
+
+n:
+  image: x
+  env: 1
+  port: 1 # open
+
+b:
+  image: x
+  env: 1
+  port: 1
+-> stop: a change at a.port is at another place: "port: 1 # open"
+=== the same with a comment that goes
+a:
+  image: x
+  env: 1
+  # open
+  port: 1
+
+b:
+  image: x
+  env: 1
+  # open
+  port: 1
+-> ours
+a:
+  image: x
+  env: 2
+  # open
+  port: 1
+
+n:
+  image: x
+  env: 1
+  # open
+  port: 1
+
+b:
+  image: x
+  env: 1
+  # open
+  port: 1
+-> theirs
+a:
+  image: x
+  env: 1
+  port: 1
+
+b:
+  image: x
+  env: 1
+  # open
+  port: 1
+-> git joins them
+a:
+  image: x
+  env: 2
+  # open
+  port: 1
+
+n:
+  image: x
+  env: 1
+  port: 1
+
+b:
+  image: x
+  env: 1
+  # open
+  port: 1
+-> stop: a change at a.port is at another place: "# open"
+=== a new document between two others, and a comment in the last one
+kind: A
+metadata:
+  name: x
+rules:
+- a
+- b
+---
+kind: B
+metadata:
+  name: x
+rules:
+- a
+- b
+-> ours
+kind: A
+metadata:
+  name: x
+rules:
+- a
+- b
+---
+kind: N
+metadata:
+  name: n
+---
+kind: B
+metadata:
+  name: x
+rules:
+- a
+- b
+-> theirs
+kind: A
+metadata:
+  name: x
+rules:
+- a
+- b
+---
+kind: B
+metadata:
+  name: x
+rules:
+- a
+# next
+- b
+-> git joins them
+kind: A
+metadata:
+  name: x
+rules:
+- a
+- b
+---
+kind: N
+metadata:
+  name: n
+---
+kind: B
+metadata:
+  name: x
+rules:
+- a
+# next
+- b
+-> fine
+=== a list loses its names, and a comment comes into another item
+tasks:
+- name: a
+  run: 1
+- name: b
+  run: 1
+- name: c
+  run: 1
+  block:
+    - x
+    - y
+-> ours
+tasks:
+- run: 2
+  block:
+    - z
+- name: b
+  run: 1
+- name: c
+  run: 1
+  block:
+    - x
+    - y
+-> theirs
+tasks:
+- name: a
+  run: 1
+- name: b
+  run: 1
+- name: c
+  run: 1
+  block:
+    - x
+    # last
+    - y
+-> git joins them
+tasks:
+- run: 2
+  block:
+    - z
+- name: b
+  run: 1
+- name: c
+  run: 1
+  block:
+    - x
+    # last
+    - y
+-> fine
