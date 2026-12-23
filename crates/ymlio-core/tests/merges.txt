@@ -1565,7 +1565,7 @@ b: 1
 c: 1
 d: 1
 e: 1
--> stop: the file has other items than the two sides wrote
+-> stop: the file has other documents than the two sides wrote
 === two removals leave a key without anything
 web:
   a: 1
@@ -3428,7 +3428,7 @@ x: 1
 k: 3
 x: 1
 y: 1
--> stop: the file has other items than the two sides wrote
+-> stop: the file has other documents than the two sides wrote
 === documents without names, each side another one
 k: 1
 ---
@@ -3922,7 +3922,7 @@ steps:
 - uses: cache
   with: x
 - run: c
--> stop: steps has the same item twice, which neither side wrote
+-> stop: steps has the item "uses: cache" twice, which neither side wrote
 === both add the same document at two places
 a: 1
 ---
@@ -4910,7 +4910,7 @@ theme: x
 - job:
     name: c
     vars: *v
--> look: the file uses an anchor that the other side changed
+-> look: [name=n] uses an anchor that the other side changed
 === one side changes the key of an item, the other one takes the entry beside it out
 l:
 - old:
@@ -5235,7 +5235,7 @@ tasks:
 - port: 5432
   protocol: TCP
   exposed: true
--> stop: the file has other items than the two sides wrote
+-> stop: [port=5432] is not as the two sides wrote it
 === the same with another key that names the items
 - alert: Down
   for: 5m
@@ -5256,7 +5256,7 @@ tasks:
 - alert: Slow
   for: 5m
   severity: page
--> stop: the file has other items than the two sides wrote
+-> stop: [alert=Down].severity is not as the two sides wrote it
 === the same with an item that goes
 - action: allow
   proto: tcp
@@ -5281,7 +5281,7 @@ tasks:
   proto: tcp
   port: 80
   from: lan
--> stop: the file has other items than the two sides wrote
+-> stop: in the file, more than one item can be the changed one
 === the same with documents without names
 action: allow
 proto: tcp
@@ -5316,7 +5316,7 @@ from: lan
 action: allow
 proto: udp
 port: 53
--> stop: the file has other items than the two sides wrote
+-> stop: the file has other documents than the two sides wrote
 === a new key comes into the new item above
 - alert: Down
   for: 5m
@@ -5347,7 +5347,7 @@ port: 53
   for: 5m
   severity: critical
   team: db
--> stop: the file has other items than the two sides wrote
+-> stop: [alert=Down].after is lost
 === both change the same item, and a new one has another key first
 - run: test
   shell: sh
@@ -5918,7 +5918,7 @@ steps:
   run: b
   x: 1
   y: 2
--> stop: the file has other items than the two sides wrote
+-> stop: [name=two] is not as the two sides wrote it
 === a new double key in another item than the old one
 l:
 - x: 1
@@ -5997,7 +5997,7 @@ b: 1
 c: 2
 ---
 x: 1
--> fine
+-> stop: the file has other documents than the two sides wrote
 === a change comes into a new document that looks alike
 a: 1
 b: 1
@@ -6022,7 +6022,7 @@ c: 1
 a: 5
 b: 1
 c: 2
--> stop: the file has other items than the two sides wrote
+-> stop: the file has other documents than the two sides wrote
 === an item gets a new name and the other side changes it, in a file with a copy of it
 - name: a
   image: x
@@ -6348,3 +6348,657 @@ n:
   p: 1
   q: 2
 -> stop: a.q is not as the two sides wrote it
+=== a change comes into the copy of an item with a list first
+- hosts: [a]
+  x: 1
+  time: 5
+-> ours
+- hosts: [n]
+  x: 1
+  time: 5
+- hosts: [a]
+  x: 1
+  time: 6
+-> theirs
+- hosts: [a]
+  x: 1
+  z: 1
+  time: 5
+-> git joins them
+- hosts: [n]
+  x: 1
+  z: 1
+  time: 5
+- hosts: [a]
+  x: 1
+  time: 6
+-> stop: [hosts=a].z is lost
+=== one item goes and a copy comes, so the list keeps its length
+- uses: c
+- run: a
+  x: 1
+-> ours
+- uses: c
+- run: a
+  x: 1
+  z: 1
+-> theirs
+- run: a
+  x: 2
+- run: n
+  x: 1
+-> git joins them
+- run: a
+  x: 2
+- run: n
+  x: 1
+  z: 1
+-> stop: [run=a].z is lost
+=== an item without a name moves and changes, the other side takes it out
+- alert: a
+- alert: b
+-> ours
+- alert: b
+-> theirs
+- alert: b
+- alert: a
+  for: 1
+-> git joins them
+- alert: b
+- alert: a
+  for: 1
+-> stop: one side took [alert=a] out, the other one changed it
+=== both move and change an item without a name
+- alert: a
+- alert: b
+- alert: c
+-> ours
+- alert: b
+- alert: a
+  for: 1
+- alert: c
+-> theirs
+- alert: b
+- alert: c
+- alert: a
+  for: 2
+-> git joins them
+- alert: b
+- alert: a
+  for: 1
+- alert: c
+- alert: a
+  for: 2
+-> stop: the file has the item "alert: a" twice, which neither side wrote
+=== a change comes into a new document with a list first
+hosts: [a]
+x: 1
+time: 5
+-> ours
+hosts: [n]
+x: 1
+time: 5
+---
+hosts: [a]
+x: 1
+time: 6
+-> theirs
+hosts: [a]
+x: 1
+z: 1
+time: 5
+-> git joins them
+hosts: [n]
+x: 1
+z: 1
+time: 5
+---
+hosts: [a]
+x: 1
+time: 6
+-> stop: the file has other documents than the two sides wrote
+=== the same new comment, and an old one at another place
+# note
+z: 1
+a: 1
+
+b: 1
+c: 1
+-> ours
+# note
+z: 1
+a: 1
+# note
+
+b: 1
+c: 1
+-> theirs
+# note
+z: 1
+a: 1
+
+# note
+b: 1
+c: 1
+-> git joins them
+# note
+z: 1
+a: 1
+# note
+
+# note
+b: 1
+c: 1
+-> stop: the comment "# note" is there twice
+=== a comment with an empty line below it comes into a copy
+a:
+  image: x
+  env: 1
+
+  port: 1
+
+b:
+  image: x
+  env: 1
+
+  port: 1
+-> ours
+a:
+  image: x
+  env: 2
+
+  port: 1
+
+n:
+  image: x
+  env: 1
+
+  port: 1
+
+b:
+  image: x
+  env: 1
+
+  port: 1
+-> theirs
+a:
+  image: x
+  env: 1
+  # end of env
+
+  port: 1
+
+b:
+  image: x
+  env: 1
+
+  port: 1
+-> git joins them
+a:
+  image: x
+  env: 2
+
+  port: 1
+
+n:
+  image: x
+  env: 1
+  # end of env
+
+  port: 1
+
+b:
+  image: x
+  env: 1
+
+  port: 1
+-> stop: a change at a.port is at another place: "# end of env"
+=== one side repairs a double key and writes a key that the other side adds too
+l:
+- n: a
+  p: 1
+  p: 1
+- n: b
+  x: 1
+  y: 1
+  z: 1
+-> ours
+l:
+- n: a
+  p: 1
+- n: b
+  p: 5
+  x: 1
+  y: 1
+  z: 1
+-> theirs
+l:
+- n: a
+  p: 1
+  p: 1
+- n: b
+  x: 1
+  y: 1
+  z: 1
+  p: 6
+-> git joins them
+l:
+- n: a
+  p: 1
+- n: b
+  p: 5
+  x: 1
+  y: 1
+  z: 1
+  p: 6
+-> stop: the key p is there twice (lines 5 and 9)
+=== one side writes a key twice, the other one changes it
+a: 1
+b: 1
+c: 1
+d: 1
+-> ours
+a: 2
+b: 1
+c: 1
+d: 1
+-> theirs
+a: 1
+b: 1
+c: 1
+d: 1
+a: 1
+-> git joins them
+a: 2
+b: 1
+c: 1
+d: 1
+a: 1
+-> stop: the key a is there twice (lines 1 and 5)
+=== equal items, and each side takes out one with its neighbour
+args:
+  - --set
+  - image=nginx
+  - --set
+  - replicas=2
+  - --set
+  - log=debug
+-> ours
+args:
+  - --set
+  - replicas=2
+  - --set
+  - log=debug
+-> theirs
+args:
+  - --set
+  - image=nginx
+  - --set
+  - replicas=2
+-> git joins them
+args:
+  - --set
+  - replicas=2
+-> fine
+=== the first document goes, and a new one comes in front of the second
+kind: Namespace
+metadata:
+  name: shop
+---
+kind: Deployment
+metadata:
+  name: web
+replicas: 1
+-> ours
+kind: Deployment
+metadata:
+  name: web
+replicas: 1
+-> theirs
+kind: Namespace
+metadata:
+  name: shop
+---
+kind: Deployment
+metadata:
+  name: api
+replicas: 1
+---
+kind: Deployment
+metadata:
+  name: web
+replicas: 1
+-> git joins them
+kind: Deployment
+metadata:
+  name: api
+replicas: 1
+---
+kind: Deployment
+metadata:
+  name: web
+replicas: 1
+-> fine
+=== a step with a name gets a copy, and the first step has no name
+steps:
+  - uses: actions/checkout@v4
+  - name: test
+    run: npm test
+    shell: bash
+    timeout: 5
+-> ours
+steps:
+  - uses: actions/checkout@v4
+  - name: test
+    run: npm test
+    shell: bash
+    timeout: 9
+  - name: lint
+    run: npm test
+    shell: bash
+    timeout: 5
+-> theirs
+steps:
+  - uses: actions/checkout@v4
+  - name: test
+    run: npm ci
+    shell: bash
+    timeout: 5
+-> git joins them
+steps:
+  - uses: actions/checkout@v4
+  - name: test
+    run: npm ci
+    shell: bash
+    timeout: 9
+  - name: lint
+    run: npm test
+    shell: bash
+    timeout: 5
+-> fine
+=== an old value stands in a new item now
+rules:
+  - alert: DiskFull
+    expr: free < 10
+    for: 5m
+    severity: low
+  - alert: HostDown
+    expr: up == 0
+-> ours
+rules:
+  - alert: DiskFull
+    expr: free < 5
+    for: 5m
+    severity: low
+  - alert: HostDown
+    expr: up == 0
+  - alert: DiskSoonFull
+    expr: free < 10
+    for: 1h
+    severity: info
+-> theirs
+rules:
+  - alert: DiskFull
+    expr: free < 10
+    for: 5m
+    severity: high
+  - alert: HostDown
+    expr: up == 0
+-> git joins them
+rules:
+  - alert: DiskFull
+    expr: free < 5
+    for: 5m
+    severity: high
+  - alert: HostDown
+    expr: up == 0
+  - alert: DiskSoonFull
+    expr: free < 10
+    for: 1h
+    severity: info
+-> fine
+=== items with their name in metadata
+volumeClaimTemplates:
+  - metadata:
+      name: data
+    class: fast
+    mode: single
+    size: 10Gi
+-> ours
+volumeClaimTemplates:
+  - metadata:
+      name: data
+    class: fast
+    mode: single
+    size: 20Gi
+  - metadata:
+      name: logs
+    class: fast
+    mode: single
+    size: 10Gi
+-> theirs
+volumeClaimTemplates:
+  - metadata:
+      name: data
+    class: slow
+    mode: single
+    size: 10Gi
+-> git joins them
+volumeClaimTemplates:
+  - metadata:
+      name: data
+    class: slow
+    mode: single
+    size: 20Gi
+  - metadata:
+      name: logs
+    class: fast
+    mode: single
+    size: 10Gi
+-> fine
+=== two plays for the same hosts, and one side changes the play between them
+- hosts: node
+  roles:
+    - {role: setup, tags: setup}
+- hosts: master
+  roles:
+    - {role: setup, tags: setup}
+    - {role: api, tags: api}
+- hosts: node
+  roles:
+    - {role: dns, tags: dns}
+-> ours
+- hosts: node
+  roles:
+    - {role: setup, tags: setup}
+    - {role: docker, tags: docker}
+- hosts: master
+  roles:
+    - {role: api, tags: api}
+- hosts: node
+  roles:
+    - {role: dns, tags: dns}
+-> theirs
+- hosts: node
+  roles:
+    - {role: setup, tags: setup}
+- hosts: master
+  gather_facts: true
+  roles:
+    - {role: setup, tags: setup}
+    - {role: api, tags: api}
+- hosts: node
+  roles:
+    - {role: dns, tags: dns}
+-> git joins them
+- hosts: node
+  roles:
+    - {role: setup, tags: setup}
+    - {role: docker, tags: docker}
+- hosts: master
+  gather_facts: true
+  roles:
+    - {role: api, tags: api}
+- hosts: node
+  roles:
+    - {role: dns, tags: dns}
+-> fine
+=== both take an entry out and add one, all with the same comment
+web:
+  # required
+  image: nginx
+db:
+  # required
+  image: postgres
+end: 1
+-> ours
+web:
+  # required
+  image: nginx
+end: 1
+cache:
+  # required
+  image: redis
+-> theirs
+queue:
+  # required
+  image: nats
+web:
+  # required
+  image: nginx
+end: 1
+-> git joins them
+queue:
+  # required
+  image: nats
+web:
+  # required
+  image: nginx
+end: 1
+cache:
+  # required
+  image: redis
+-> fine
+=== comments with only a sign between them
+#
+# mode: how to run
+#
+# level: how loud
+#
+# port: where to listen
+
+mode: fast
+-> ours
+#
+# mode: how to run
+#
+# port: where to listen
+
+mode: fast
+-> theirs
+#
+# mode: how to run
+#
+# level: how loud
+#
+# port: where to listen
+#
+# host: the name
+mode: fast
+-> git joins them
+#
+# mode: how to run
+#
+# port: where to listen
+#
+# host: the name
+mode: fast
+-> fine
+=== two items swap their numbers
+- user: ann
+  level: 1
+  group: a
+  shell: sh
+- user: bob
+  level: 2
+  group: b
+-> ours
+- user: ann
+  level: 1
+  group: a
+  shell: zsh
+- user: bob
+  level: 2
+  group: b
+-> theirs
+- user: ann
+  level: 2
+  group: a
+  shell: sh
+- user: bob
+  level: 1
+  group: b
+-> git joins them
+- user: ann
+  level: 2
+  group: a
+  shell: zsh
+- user: bob
+  level: 1
+  group: b
+-> fine
+=== nothing tells the items apart, and a new one is as much like the old one
+- p: tcp
+  q: 1
+  s: 0
+  t: 0
+  r: 1
+- p: tcp
+  q: 5
+  s: 0
+  t: 0
+  r: 5
+-> ours
+- p: tcp
+  q: 1
+  s: 0
+  t: 0
+  r: 2
+- p: tcp
+  q: 5
+  s: 0
+  t: 0
+  r: 5
+-> theirs
+- p: tcp
+  q: 2
+  s: 0
+  t: 0
+  r: 1
+- p: tcp
+  q: 3
+  s: 0
+  t: 0
+  r: 1
+- p: tcp
+  q: 5
+  s: 0
+  t: 0
+  r: 5
+-> git joins them
+- p: tcp
+  q: 2
+  s: 0
+  t: 0
+  r: 1
+- p: tcp
+  q: 3
+  s: 0
+  t: 0
+  r: 2
+- p: tcp
+  q: 5
+  s: 0
+  t: 0
+  r: 5
+-> stop: in the file, more than one item can be the changed one

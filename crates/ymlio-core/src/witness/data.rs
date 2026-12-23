@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 const MOST_VALUES: usize = 200_000;
 
+/// The fields that can name an item of a list.
+pub(super) const NAMING_FIELDS: [&str; 7] = ["name", "id", "key", "path", "alias", "title", "host"];
+
 const MAP_TAG: &str = "tag:yaml.org,2002:map";
 const LIST_TAG: &str = "tag:yaml.org,2002:seq";
 const TEXT_TAG: &str = "tag:yaml.org,2002:str";
@@ -31,6 +34,20 @@ pub(super) struct Key {
 /// `None` is the usual tag.
 type Tag = Option<String>;
 
+/// The first key of a map. The order of the keys is no data, so two of them are always equal.
+#[derive(Clone, Eq, Debug)]
+pub(super) struct First(Option<Key>);
+
+impl PartialEq for First {
+    fn eq(&self, _: &First) -> bool {
+        true
+    }
+}
+
+impl std::hash::Hash for First {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Data {
     Text {
@@ -44,6 +61,7 @@ pub(super) enum Data {
     Map {
         tag: Tag,
         entries: BTreeMap<Key, Data>,
+        first: First,
     },
     /// A map with a key that is there twice. Programs read different things in it.
     Unclear,
@@ -76,7 +94,7 @@ impl Data {
         match self {
             Data::Text { .. } => self.is_null(),
             Data::List { tag, items } => tag.is_none() && items.is_empty(),
-            Data::Map { tag, entries } => tag.is_none() && entries.is_empty(),
+            Data::Map { tag, entries, .. } => tag.is_none() && entries.is_empty(),
             Data::Unclear => false,
         }
     }
@@ -97,6 +115,18 @@ impl Data {
 
     pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.entries().into_iter().flat_map(BTreeMap::keys)
+    }
+
+    /// In the order of [`Data::keys`].
+    pub(super) fn values(&self) -> impl Iterator<Item = &Data> {
+        self.entries().into_iter().flat_map(BTreeMap::values)
+    }
+
+    pub(super) fn text(&self) -> Option<&str> {
+        match self {
+            Data::Text { value, .. } => Some(value),
+            _ => None,
+        }
     }
 
     pub(super) fn entry(&self, key: &Key) -> Option<&Data> {
@@ -155,6 +185,30 @@ impl Data {
         }
     }
 
+    /// How people know an item: by a field with its name, or by its first entry, such as `alert` and `web is down`.
+    pub(super) fn known_by(&self) -> Option<(&str, String)> {
+        let named = NAMING_FIELDS.iter().find_map(|field| {
+            let inner = self.only_value().or_else(|| self.below("metadata"));
+            let name = self.field(field).or_else(|| inner?.field(field))?;
+            Some((*field, name.to_string()))
+        });
+        named.or_else(|| {
+            let Data::Map {
+                first: First(first), ..
+            } = self
+            else {
+                return None;
+            };
+            let key = first.as_ref()?;
+            let value = match self.entry(key)? {
+                Data::Text { value, .. } => value.clone(),
+                Data::List { items, .. } => items.iter().map(Data::text).collect::<Option<Vec<_>>>()?.join(" "),
+                _ => return None,
+            };
+            Some((key.text.as_str(), value))
+        })
+    }
+
     pub(super) fn title(&self) -> Option<Title> {
         let about = self.below("metadata")?;
         Some(Title {
@@ -169,7 +223,7 @@ impl Data {
         match self {
             Data::Text { .. } | Data::Unclear => false,
             Data::List { tag, items } => tag.is_none() && names(items, "name").is_some(),
-            Data::Map { tag, entries } => tag.is_none() && !entries.is_empty(),
+            Data::Map { tag, entries, .. } => tag.is_none() && !entries.is_empty(),
         }
     }
 }
@@ -390,7 +444,9 @@ impl<'source, 'text> DataReader<'source, 'text> {
             }
             Content::Map(children) => {
                 let entries = self.entries(children, depth)?;
+                let first = children.first().and_then(|first| key(source.node(*first)?).ok());
                 entries.map_or(Data::Unclear, |entries| Data::Map {
+                    first: First(first.filter(|key| entries.contains_key(key))),
                     entries,
                     tag: own_tag(MAP_TAG),
                 })
