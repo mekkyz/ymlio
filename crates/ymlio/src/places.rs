@@ -473,7 +473,7 @@ impl Choice {
             return failure;
         }
         if problem.code == "several-documents" {
-            return self.several_documents(call, name, &problem);
+            return self.several_documents(call, name, tree, &problem);
         }
         if let Wanted::Path { address, .. } = wanted
             && problem.code == "several-places"
@@ -540,16 +540,21 @@ impl Choice {
         }
     }
 
-    fn several_documents(&self, call: &Call, name: &str, problem: &Problem) -> Failure {
+    fn several_documents(&self, call: &Call, name: &str, tree: &Tree, problem: &Problem) -> Failure {
         let (sentence, list) = problem.message.split_once(":\n").unwrap_or((&problem.message, ""));
         if self.document.is_some() {
             return Failure::new(&problem.message).in_file(name);
         }
         let failure = Failure::new(format!("{sentence}, choose one with --document:\n{list}")).in_file(name);
-        let first = list.lines().next().unwrap_or_default().split_whitespace().nth(1);
-        let first = first
-            .filter(|word| word.contains('/') && !word.contains('{'))
-            .unwrap_or("1");
+        let mut words = list.lines().next().unwrap_or_default().split_whitespace();
+        let number = words.next().unwrap_or("1");
+        // several documents can have the same name, and only a part of it stands here if it has a space
+        let leads_there = |name: &&str| {
+            let found = tree.choose_document(&Path::default(), Some(name));
+            found.is_ok_and(|found| (found + 1).to_string() == number)
+        };
+        let name = words.next().filter(|word| word.contains('/') && !word.contains('{'));
+        let first = name.filter(leads_there).unwrap_or(number);
         failure.tip(call.with(&format!("--document {}", shell_word(first))))
     }
 

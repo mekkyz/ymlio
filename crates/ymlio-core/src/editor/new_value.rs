@@ -166,13 +166,25 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
             );
             Note::new(message).advise(Advice::ReadAsYaml)
         });
-        return Ok((value, note.into_iter().collect()));
+        let had_hash = old.is_some_and(|old| comment_in(&places.tree.value(old)).is_some());
+        let hash = comment_in(text).filter(|_| read_as == ReadAs::LikeBefore && !had_hash);
+        let hash = hash.map(|comment| {
+            let message = format!("{} is a part of the text and not a comment", shortened(comment));
+            Note::new(message).advise(Advice::WriteComment)
+        });
+        return Ok((value, note.or(hash).into_iter().collect()));
     }
     Err(Problem::new(
         "wrong-character",
         "the new value has characters that YAML cannot hold",
         "leave them out",
     ))
+}
+
+/// The end of a one-line text that looks like a comment, such as `# v4` in `actions/checkout@v4 # v4`.
+fn comment_in(text: &str) -> Option<&str> {
+    let at = text.find(" # ").filter(|_| count_breaks(text) == 0)?;
+    text.get(at + 1..)
 }
 
 /// The style of the old value comes first.

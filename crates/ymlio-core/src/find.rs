@@ -1,9 +1,10 @@
 //! Resolves paths.
 
+use crate::entries::Places;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
-use crate::template::unreadable_definition;
+use crate::template::{check, unreadable_definition};
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
@@ -50,7 +51,16 @@ impl Tree<'_> {
         };
         for (depth, step) in path.steps().iter().enumerate() {
             found = self.next(found, step).map_err(|problem| {
-                let here: Path = path.steps().iter().take(depth + 1).cloned().collect();
+                let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
+                if matches!(problem.code, "not-a-map" | "not-a-list")
+                    && let Some(action) = self.action_in_value(found.value, &part(depth))
+                {
+                    return Problem {
+                        code: problem.code,
+                        ..action
+                    };
+                }
+                let here = part(depth + 1);
                 let message = match problem.message.strip_prefix(THE_KEY) {
                     Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
                     _ => format!("there is nothing at {here}: {}", problem.message),
@@ -69,6 +79,14 @@ impl Tree<'_> {
             alias: next.alias.or(through_alias).or(found.alias),
             ..next
         })
+    }
+
+    /// Why nobody can know what is in a single or empty value of a template.
+    fn action_in_value(&self, value: NodeId, path: &Path) -> Option<Problem> {
+        let is_single = self.is_template() && self.node(value).kind == Kind::Scalar;
+        is_single
+            .then(|| check(&Places::new(self), value, path).err())
+            .flatten()
     }
 
     /// Follows an alias to its value. Returns any other node unchanged.
