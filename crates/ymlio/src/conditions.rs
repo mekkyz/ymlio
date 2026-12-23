@@ -186,13 +186,8 @@ impl Conditions {
 impl Condition {
     /// `read` gets the path and what stands behind it.
     fn read(typed: &str, is_without: bool, read: impl Fn(&str, &str) -> Result<Address>) -> Result<Condition> {
-        // brackets of the path can hold an = of their own
-        let end = typed.rfind(']').unwrap_or(0);
-        let at = typed.get(end..).and_then(|rest| rest.find('=')).map(|at| end + at);
-        let (path, value) = match at.and_then(|at| Some((typed.get(..at)?, typed.get(at + 1..)?))) {
-            Some((path, value)) => (path, Some(value.to_string())),
-            None => (typed, None),
-        };
+        let (path, value) = Address::split_value(typed).unzip();
+        let (path, value) = (path.unwrap_or(typed), value.map(str::to_string));
         if path.is_empty() {
             let flag = if is_without { "--without" } else { "--where" };
             let message = format!("{flag} needs a path, such as kind=Deployment or spec.replicas, not \"{typed}\"");

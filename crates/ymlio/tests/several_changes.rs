@@ -623,6 +623,29 @@ fn a_without_that_leaves_out_nothing_changes_nothing() {
 }
 
 #[test]
+fn a_value_with_brackets_belongs_to_its_condition() {
+    let text =
+        "rules:\n  - {path: \"spec.rules[0].name\", on: 1}\n  - {path: b, on: 1}\n  - {path: \"[a=b]\", on: 1}\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    for (flag, value, left) in [
+        ("--without", "spec.rules[0].name", vec![0]),
+        ("--without", "[a=b]", vec![2]),
+        ("--where", "spec.rules[0].name", vec![1, 2]),
+    ] {
+        place.write("a.yml", text);
+        let condition = format!("rules[*].path={value}");
+        place
+            .run(&["set", "a.yml", "rules[*].on", "2", flag, &condition])
+            .says(0, &["changed a.yml"]);
+        let after = place.read("a.yml");
+        let same: Vec<usize> = (0..3)
+            .filter(|number| text.lines().nth(number + 1) == after.lines().nth(number + 1))
+            .collect();
+        assert_eq!(same, left, "{flag} {condition}");
+    }
+}
+
+#[test]
 fn what_is_gone_can_be_deleted_again() {
     let place = place();
     for (arguments, again) in [
