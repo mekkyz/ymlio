@@ -445,6 +445,16 @@ fn several_paths_are_deleted_in_the_order_of_version_1_0() {
 }
 
 #[test]
+fn a_folder_with_the_name_of_standard_input_is_no_input() {
+    let place = Workplace::new(&[("-/a.yml", "a: folder\n")]);
+    let input = "a: input\n";
+    place.run_with(input, &["get", "-", "a"]).expect(0, "input\n", &[]);
+    place.run_with(input, &["paths", "-"]).expect(0, "a\tinput\n", &[]);
+    place.run_with(input, &["set", "-", "a", "b"]).expect(0, "a: b\n", &[]);
+    assert_eq!(place.read("-/a.yml"), "a: folder\n");
+}
+
+#[test]
 fn a_document_that_one_condition_leaves_out_is_not_asked_for_the_next() {
     let place = Workplace::new(&[]);
     for other in ["x: 1\nx: 2\n", "x: *no\n"] {
