@@ -13,6 +13,7 @@ import zipfile
 
 NAME = "ymlio"
 DESCRIPTION = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
+HOMEPAGE = "https://ymlio.com"
 REPOSITORY = "https://github.com/mekkyz/ymlio"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -37,16 +38,6 @@ def program(folder, version, target):
         return NAME, archive.extractfile(f"{base}/{NAME}").read()
 
 
-def readme(version):
-    """The README with full links, because relative ones do not work on npm and PyPI."""
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    place = f"github.com/mekkyz/{NAME}/blob/v{version}"
-    raw = f"raw.githubusercontent.com/mekkyz/{NAME}/v{version}"
-    text = re.sub(r"(!\[[^]]*\]\()(?!https?:|#)", rf"\g<1>https://{raw}/", text)
-    text = re.sub(r"((?<!!)\[[^]]*\]\()(?!https?:|#)", rf"\g<1>https://{place}/", text)
-    return text.encode()
-
-
 def write(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
@@ -55,10 +46,11 @@ def write(path, data, mode=0o644):
 
 def npm_package(folder, version, description, files, **fields):
     data = {
-        "name": folder.name if folder.name == NAME else f"@{NAME}/{folder.name}",
+        "name": f"@{NAME}/{folder.name}",
         "version": version,
         "description": description,
         "license": "MIT",
+        "homepage": HOMEPAGE,
         "repository": {"type": "git", "url": f"git+{REPOSITORY}.git"},
         "publishConfig": {"access": "public"},
         "files": files,
@@ -74,7 +66,8 @@ def npm(version, programs, output):
         folder = output / f"{system}-{processor}"
         npm_package(folder, version, f"The program {NAME} for {system} {processor}", [binary], os=[system], cpu=[processor])
         write(folder / binary, data, 0o755)
-    main = output / NAME
+    # npm refuses the name "ymlio", it is too similar to another one
+    main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
     npm_package(
         main,
@@ -87,7 +80,7 @@ def npm(version, programs, output):
         optionalDependencies=dict.fromkeys(names, version),
     )
     write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)
-    write(main / "README.md", readme(version))
+    write(main / "README.md", (ROOT / "README.md").read_bytes())
 
 
 def wheel(version, target, binary, data, output):
@@ -97,11 +90,11 @@ def wheel(version, target, binary, data, output):
     metadata = (
         f"Metadata-Version: 2.4\nName: {NAME}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
         "License-Expression: MIT\nLicense-File: LICENSE\nRequires-Python: >=3.8\n"
-        f"Project-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
+        f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
         (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
-        (f"{info}/METADATA", metadata.encode() + readme(version), 0o644),
+        (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),
         (f"{info}/licenses/LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
     ]

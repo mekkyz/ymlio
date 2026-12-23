@@ -1,4 +1,4 @@
-//! `ymlio check`: do a file and its parts still say the same?
+//! `ymlio check`: do a file and its parts still match?
 
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, read_part};
 use super::{Entry, Group, json_format, wants_json, yaml_file};
@@ -16,26 +16,26 @@ use ymlio_core::{PlannedFile, json};
 pub(super) const ENTRY: Entry = Entry {
     name: "check",
     group: Some(Group::TakeApart),
-    line: "do a file and its parts still say the same?",
-    summary: "Check that a file and its parts say the same",
+    line: "do a file and its parts still match?",
+    summary: "Check that a file and its parts match",
     text: "
-Looks whether the parts in a folder are the ones that 'ymlio split' would write.
-Nothing is changed.
-
-YAML parts are compared by meaning, so comments and layout do not count. Other
-texts have to be the same. Without DIR it is this folder. Use the same --at,
---by and --name as for the split.
+Compares the parts in DIR with the ones that 'ymlio split' would write. Use the
+same --at, --by and --name as for the split. Without DIR it is this folder.
 
   ~ the value in FILE -> the value in the part
   + only in the part    - only in FILE    > at another place
+
+YAML parts are compared by meaning, so a changed comment is no difference here.
+'ymlio combine' with --into and --dry-run shows it. Other texts have to be the
+same. Nothing is written.
 
 The exit code is 1 if a part is missing or different, or if a file in DIR has no
 entry in FILE. 'ymlio combine DIR --into FILE' brings FILE to the state of DIR,
 'ymlio split FILE -o DIR --force' does the opposite.",
     usage: "FILE [DIR] [OPTIONS]",
     examples: "
-  ymlio check all.yml parts
-  ymlio check compose.yml services --at services",
+  ymlio check compose.yml services --at services
+  ymlio check k8s.yml k8s",
     define,
     run,
 };

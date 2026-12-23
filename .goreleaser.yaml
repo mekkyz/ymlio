@@ -55,13 +55,13 @@ archives:
 nfpms:
   - formats: [deb, rpm, apk]
     file_name_template: "{{ .ConventionalFileName }}"
-    maintainer: mekkyz <59936007+mekkyz@users.noreply.github.com>
+    maintainer: mekkyz <info@ymlio.com>
     vendor: mekkyz
     description: |-
       Takes big YAML files apart and puts them together again
       ymlio splits, combines, changes and checks YAML files. Every line that was
       not touched stays the same, comments too.
-    homepage: https://github.com/mekkyz/ymlio
+    homepage: https://ymlio.com
     license: MIT
     section: utils
     priority: optional

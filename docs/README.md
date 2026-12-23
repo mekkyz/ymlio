@@ -1,22 +1,47 @@
 # Documentation
 
-**Split and combine**
-- [Split, change and put back](way-back.md)
-- [Files with several documents](documents.md)
+ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes.
+Everything you did not touch stays as it is.
 
-**Read and change values**
-- [The interactive view](view.md)
-- [Change, add and delete values](changing-values.md)
-- [Templates of Helm and Jinja](templates.md)
+New here? Start with [your first split](first-steps.md), or try it in the [playground](https://ymlio.com/playground/).
 
-**Find things**
-- [The history of one value](log.md)
-- [Traps that lint finds](lint.md)
+## Start
 
-**Install and use it elsewhere**
-- [Installation](installation.md)
-- [Scripts, git, pre-commit and GitHub Actions](programs.md)
-- [Coming from version 0.1](coming-from-0.1.md)
-- [What stays stable](stability.md)
+- [Install ymlio](installation.md): on Linux, macOS or Windows
+- [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
+- [How ymlio keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
 
-[All commands](commands/ymlio.md), the same text as in `--help`.
+<!-- the page comparison.md comes here -->
+
+## Guides
+
+- [Split a Compose file and put it back](way-back.md): your `compose.yml` has become too long
+- [Split a Kubernetes manifest](documents.md): one file holds many objects with `---` between them
+- [Change a value and keep the comments](changing-values.md): one line should change and nothing else
+- [Update an image version from a script](image-versions.md): your build made a new image, and the manifests need its version
+- [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
+- [Find out who changed a value](log.md): `git blame` only shows who formatted the file
+- [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
+- [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
+
+## When something goes wrong
+
+- [Error messages and what to do](problems.md): a program refuses your file
+- [Why no is false and 3.10 is 3.1](surprising-values.md): the file loads, but a value arrives as something else
+
+## Commands
+
+Every command with its flags, the same text as in `--help`.
+
+- [All commands](commands/ymlio.md)
+
+## Reference
+
+- [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list
+- [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
+- [The rules of lint](lint.md): you want to know why something is reported, or allow it
+- [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio
+- [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
+- [What stays stable](stability.md): what an update can change, and what it cannot
+- [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
+- [Changelog](../CHANGELOG.md): what is new in each version

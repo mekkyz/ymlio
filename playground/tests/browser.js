@@ -9,8 +9,10 @@ import { gzipSync } from "node:zlib";
 const require = createRequire(import.meta.url);
 const puppeteer = require("puppeteer-core");
 
-/** The folder that build.sh has filled. */
-export const folder = process.env.PLAYGROUND ?? new URL("../dist", import.meta.url).pathname;
+const { SITE } = process.env;
+
+/** The folder that build.sh has filled, or its copy in a built website. */
+export const folder = SITE ? join(SITE, "playground") : new URL("../dist", import.meta.url).pathname;
 export const axe = () => readFile(process.env.AXE ?? require.resolve("axe-core/axe.min.js"), "utf8");
 
 const types = {
@@ -18,37 +20,53 @@ const types = {
   ".css": "text/css",
   ".js": "text/javascript",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml",
   ".yml": "text/yaml",
   ".wasm": "application/wasm",
 };
 
-/** Serves the files with gzip and in a folder, like GitHub. */
-export const serve = async () => {
-  const place = "/ymlio/";
+/** Serves the files below a place, with gzip like GitHub. */
+export const serve = async (files, place = "/playground/") => {
   const asked = [];
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
-    const name = path === place ? "index.html" : path.slice(place.length);
-    const content = path.startsWith(place) && (await readFile(join(folder, name)).catch(() => null));
+    const name = path.slice(place.length).replace(/(^|\/)$/, "$1index.html");
+    const content = path.startsWith(place) && (await readFile(join(files, name)).catch(() => null));
     asked.push({ method: request.method, path, isThere: Boolean(content) });
-    if (content) {
+    const type = types[extname(name)] ?? "application/octet-stream";
+    if (content && /^(image\/(png|webp)|video)/.test(type)) {
+      response.writeHead(200, { "content-type": type, "content-length": content.length }).end(content);
+    } else if (content) {
       const packed = gzipSync(content, { level: 9 });
-      response.writeHead(200, { "content-type": types[extname(name)], "content-encoding": "gzip", "content-length": packed.length }).end(packed);
+      response.writeHead(200, { "content-type": type, "content-encoding": "gzip", "content-length": packed.length }).end(packed);
     } else {
-      response.writeHead(404).end();
+      const missing = await readFile(join(files, "404.html")).catch(() => "");
+      response.writeHead(404, { "content-type": types[".html"] }).end(missing);
     }
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { address: `http://127.0.0.1:${server.address().port}${place}`, asked, stop: () => server.close() };
 };
 
-export const launch = async () => {
+/** The page alone, or with the website around it, which has its font. */
+export const servePage = async () => {
+  if (!SITE) return serve(folder);
+  const server = await serve(SITE, "/");
+  return { ...server, address: `${server.address}playground/` };
+};
+
+export const launch = async (more = []) => {
   const profile = await mkdtemp(join(process.env.PROFILES ?? tmpdir(), "playground-"));
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
     headless: true,
     userDataDir: profile,
-    args: ["--no-first-run", "--disable-background-networking", "--disable-component-update"],
+    args: ["--no-first-run", "--disable-background-networking", "--disable-component-update", ...more],
   });
   const stop = async () => {
     await browser.close();
@@ -57,7 +75,7 @@ export const launch = async () => {
   return { browser, stop };
 };
 
-/** Opens the page and waits until it has taken the first example apart. */
+/** Opens the page and waits until it has split the first file. */
 export const open = async (browser, address, { scheme = "light", width = 1280, height = 900, isPhone = false } = {}) => {
   const tab = await browser.newPage();
   tab.mistakes = [];
@@ -68,6 +86,6 @@ export const open = async (browser, address, { scheme = "light", width = 1280, h
   await tab.setViewport({ width, height, isMobile: isPhone, hasTouch: isPhone, deviceScaleFactor: isPhone ? 2 : 1 });
   await tab.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
   await tab.goto(address);
-  await tab.waitForSelector("#names [role=tab]", { timeout: 20_000 });
+  await tab.waitForSelector("#part .is-key", { timeout: 20_000 });
   return tab;
 };

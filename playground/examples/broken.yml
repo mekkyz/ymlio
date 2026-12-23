@@ -1,5 +1,4 @@
-# A workflow that GitHub refuses. Where is the mistake?
-name: Release
+name: release
 on:
   push:
     tags: ["v*"]
@@ -9,11 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Say what comes
-        run: echo "Next version: $GITHUB_REF_NAME"
-      - name: Build
-        run: make release
-      - name: Publish
-        run: make publish
+      - run: echo "version: $GITHUB_REF_NAME"
+      - run: make release
+      - run: make publish
         env:
           CHANNEL: stable

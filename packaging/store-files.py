@@ -6,14 +6,14 @@ import pathlib
 import re
 import sys
 
+HOMEPAGE = "https://ymlio.com"
 REPOSITORY = "https://github.com/mekkyz/ymlio"
 DESCRIPTION = "Takes big YAML files apart and puts them together again"
 
 FORMULA = """\
 class Ymlio < Formula
   desc "{description}"
-  homepage "{repository}"
-  version "{version}"
+  homepage "{homepage}"
   license "MIT"
 
   on_macos do
@@ -89,7 +89,7 @@ PackageVersion: {version}
 PackageLocale: en-US
 Publisher: mekkyz
 PackageName: ymlio
-PackageUrl: {repository}
+PackageUrl: {homepage}
 License: MIT
 LicenseUrl: {repository}/blob/main/LICENSE
 ShortDescription: {description}
@@ -112,13 +112,13 @@ def scoop(values):
     return {
         "version": values["version"],
         "description": DESCRIPTION,
-        "homepage": REPOSITORY,
+        "homepage": HOMEPAGE,
         "license": "MIT",
         "architecture": {
             key: entry(name, values["version"], {"hash": values[f"windows-{name}"]}) for key, name in names.items()
         },
         "bin": "ymlio.exe",
-        "checkver": "github",
+        "checkver": {"github": REPOSITORY},
         "autoupdate": {
             "architecture": {key: entry(name, "$version", {}) for key, name in names.items()},
             "hash": {"url": "$baseurl/checksums.txt"},
@@ -130,6 +130,7 @@ def main():
     version, checksums, output = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     values = {
         "version": version,
+        "homepage": HOMEPAGE,
         "repository": REPOSITORY,
         "description": DESCRIPTION,
         "base": f"{REPOSITORY}/releases/download/v{version}/ymlio-{version}",
