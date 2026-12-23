@@ -87,12 +87,11 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`, the
-`#` becomes a part of the text, and a note says so. If you only change the value and the comment behind it is a version, as in
-`uses: actions/checkout@1af3b93 # v6`, a note reminds you of the comment.
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`,
+the `#` becomes a part of the text, and a note says so.
 
-Without a new comment the old one stays, and then it can be wrong. For a GitHub action such as `actions/checkout@3d3c42e # v7`, give both
-at once: `'actions/checkout@9f69817 # v8' --yaml`.
+If you give no new comment, the old one stays, and then it can be wrong. For a GitHub action such as `uses: actions/checkout@3d3c42e # v7`,
+give both at once: `'actions/checkout@9f69817 # v8' --yaml`. If you forget it, a note reminds you of a comment that is only a version.
 
 ## A text over several lines
 
@@ -191,7 +190,8 @@ dry run, nothing was written (1 line added, 12 stay exactly as they are)
 ```
 
 If there is a key beside it with one letter more or less at its end, such as `replicas` for a new `replica`, the new one is still added, and
-a note names the other one. If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
+a note names the other one. `--where` with the same path [changes only what is there](image-versions.md#what-can-go-wrong). If more than the
+last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2

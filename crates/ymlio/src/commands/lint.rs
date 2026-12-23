@@ -37,7 +37,7 @@ A comment allows a value that is right as it is:
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
 Templates (Helm, Jinja) only become YAML when they run, so they are named and
-not checked.",
+only checked for a merge conflict.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml

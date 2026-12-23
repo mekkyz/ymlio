@@ -149,7 +149,7 @@ error: k8s.yml: 2 documents have this path, choose one with --document:
 ```
 
 `--document` picks one by kind and name, or by its number. `--all-documents` changes every document that has the path. A path with `[*]`
-or `[**]` is about all documents without it:
+or `[**]` does not need this flag, because it is always about all documents:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 3 --document Deployment/web

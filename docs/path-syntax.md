@@ -79,10 +79,15 @@ With no value after it, `--where 'containers[*].image'` finds the containers tha
 those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it
 would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
 
-If a condition starts with the same `[*]` as the path, it is about the same entry. With the same `[**]`, it is about the map in which the
-key was found, so `'[**].image' --without '[**].restart'` finds each image that has no `restart` next to it. If that key is only deeper,
-`get` and `paths` name the whole path to it in a note. `set` stops then, and `delete` stops if the condition is a `--without`. Any other
-condition is about the whole document, and one place that fits is enough. If you give several conditions, all of them must be true.
+What a condition is about depends on how it starts:
+
+- With the same `[*]` as the path, it is about the same entry, as in the examples above.
+- With the same `[**]`, it is about the map in which the key was found. So `'[**].image' --without '[**].restart'` finds each image that has
+  no `restart` next to it.
+- With anything else, it is about the whole document, and one place that fits is enough: `'[**].image' --where kind=Deployment`.
+
+If you give several conditions, all of them must be true. If the key of a condition with `[**]` is only deeper in the file, `get` and
+`paths` name the whole path to it in a note. `set` stops then, and `delete` stops if the condition is a `--without`.
 
 `get` prints one line for each single value. Maps and lists between them are left out, and a note says how many. In a folder with Helm
 charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them.
