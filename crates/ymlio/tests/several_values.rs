@@ -320,6 +320,35 @@ fn get_stops_at_everything_that_needs_several_lines() {
 }
 
 #[test]
+fn get_leaves_out_maps_and_lists_between_single_values() {
+    let place = place();
+    place.write(
+        "chart/values.yaml",
+        "image: {name: shop, tag: 1}\nweb: {image: nginx}\nlog: {image: [a]}\nold: {image: {tag: 2}}\n",
+    );
+    let maps = "note: 2 maps and 1 list are left out, ymlio paths chart '[**].image' lists what is in them\n";
+    place.run(&["get", "chart", "[**].image"]).expect(0, "nginx\n", &[maps]);
+    place.run(&["get", "compose.yml", "services[*].build"]).expect(
+        0,
+        ".\n",
+        &["note: 1 map is left out, ymlio paths compose.yml 'services[*].build' lists what is in it\n"],
+    );
+    place.write("chart/broken.yaml", "a: [1\n");
+    place.run(&["get", "chart", "log.image"]).expect(
+        2,
+        "",
+        &[
+            "error: chart/values.yaml: log.image is a list, and get prints one line for each value\n",
+            "error: chart/broken.yaml:1: the [ that opens here is never closed",
+        ],
+    );
+    let path = ["get", "--path", "chart/values.yaml", "[**].image"];
+    let ran = place.run(&path);
+    ran.expect(0, "image\nweb.image\nlog.image\nold.image\n", &[]);
+    assert_eq!(ran.messages, "");
+}
+
+#[test]
 fn a_folder_answers_for_all_its_files() {
     let place = place();
     let paths = "k8s/backup.yml:9\tspec.jobTemplate.spec.containers[0].image\nk8s/shop.yml:6\tspec.initContainers[0].image\n\

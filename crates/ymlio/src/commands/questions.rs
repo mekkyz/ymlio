@@ -249,6 +249,10 @@ impl Rest {
         Failure::all(self.failures).err().unwrap_or_default()
     }
 
+    pub(super) fn add(&mut self, failure: Failure) {
+        self.failures.push(failure);
+    }
+
     pub(super) fn finish(self) -> Result<Answer> {
         say_templates(&self.templates);
         if let Some(note) = &self.note {

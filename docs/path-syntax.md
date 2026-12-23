@@ -81,6 +81,9 @@ If a condition starts with the same `[*]` as the path, it is about the same entr
 key was found, so `'[**].image' --without '[**].restart'` finds each image that has no `restart` next to it. Any other condition is about
 the whole document, and one place that fits is enough. If you give several conditions, all of them must be true.
 
+`get` prints one line for each single value. Maps and lists between them are left out, and a note says how many. In a folder with Helm
+charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them.
+
 In a path that starts with a `/`, a `*` is always a normal key.
 
 ## Keys with dots and slashes

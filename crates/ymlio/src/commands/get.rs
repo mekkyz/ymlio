@@ -5,10 +5,10 @@ use super::{Entry, Group, path_word, switch, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{print_text, say_note};
+use crate::output::{plural, print_text, say_note};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
-use ymlio_core::Kind;
+use ymlio_core::{Kind, NodeId};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
@@ -26,7 +26,8 @@ need double quotes. A path that starts with / is a JSON Pointer.
 
 [*] is every entry of a map or a list, and [**] is any depth. Then, and for a
 folder or a pattern in quotes as FILE, each value is one line, from all
-documents. If nothing is found, a note says so, and the exit code is 0.
+documents. Maps and lists between them are left out, and a note says so. If
+nothing is found, a note says that, and the exit code is 0.
 
 FILE:LINE is the value on this line, and --path prints the path that leads
 there. If several documents (---) have the path, --document chooses one. In a
@@ -92,8 +93,8 @@ fn with_line_break(mut text: String) -> String {
 }
 
 fn print_several(call: &Call, question: &Question) -> Result<Answer> {
-    let mut text = String::new();
-    let rest = question.ask(|file| {
+    let (mut text, mut left_out) = (String::new(), LeftOut::default());
+    let mut rest = question.ask(|file| {
         if call.has("path-only") {
             text += &paths(file, question.is_folder);
             return Ok(());
@@ -109,12 +110,57 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
             return Ok(());
         }
         for found in &file.found {
-            text += &one_line(file, found, question)?;
+            let value = file.tree.resolve(found.found.value);
+            let value = value.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+            let what = file.tree.describe(value);
+            match file.tree.node(value).kind {
+                Kind::Map => left_out.maps += 1,
+                Kind::List => left_out.lists += 1,
+                Kind::Scalar | Kind::Alias => {
+                    text += &one_line(file, found, value, question)?;
+                    continue;
+                }
+            }
+            let failure = || needs_lines(file, found, question, &format!("is {what}"));
+            left_out.first.get_or_insert_with(failure);
         }
         Ok(())
     })?;
     print_text(&text)?;
+    match left_out.first.take() {
+        Some(failure) if text.is_empty() => rest.add(failure),
+        Some(_) => say_note(left_out.shown(&question.with_command("paths"))),
+        None => {}
+    }
     rest.finish()
+}
+
+/// Maps and lists between single values.
+#[derive(Default)]
+struct LeftOut {
+    maps: usize,
+    lists: usize,
+    /// The error if there is nothing else.
+    first: Option<Failure>,
+}
+
+impl LeftOut {
+    fn shown(&self, command: &str) -> String {
+        let parts = [(self.maps, "map"), (self.lists, "list")].into_iter();
+        let parts: Vec<_> = parts
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| plural(count, word))
+            .collect();
+        let (verb, them) = if self.maps + self.lists == 1 {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        format!(
+            "{} {verb} left out, {command} lists what is in {them}",
+            parts.join(" and ")
+        )
+    }
 }
 
 /// Each path with its document, or behind the file and the line.
@@ -136,30 +182,27 @@ fn paths(file: &Answers, is_folder: bool) -> String {
     file.found.iter().map(line).collect()
 }
 
-/// An error for everything that needs more than one line, because nobody could tell the values apart.
-fn one_line(file: &Answers, found: &Answered, question: &Question) -> Result<String> {
-    let wrong = |problem| Failure::from(problem).in_file(file.name);
-    let value = file.tree.resolve(found.found.value).map_err(wrong)?;
-    let what = match file.tree.node(value).kind {
-        Kind::Map | Kind::List => format!("is {}", file.tree.describe(value)),
-        Kind::Scalar | Kind::Alias => {
-            // a template can have an action there
-            let text = if file.tree.is_template() {
-                let shown = file.tree.get(found.document, &found.path).map_err(wrong)?;
-                shown.single.unwrap_or(shown.text)
-            } else {
-                file.tree.value(value).into_owned()
-            };
-            let line = text.strip_suffix('\n').unwrap_or(&text);
-            if !line.contains(['\n', '\r']) {
-                return Ok(format!("{line}\n"));
-            }
-            "has several lines".into()
-        }
+/// An error for a text over several lines, because nobody could tell the values apart.
+fn one_line(file: &Answers, found: &Answered, value: NodeId, question: &Question) -> Result<String> {
+    // a template can have an action there
+    let text = if file.tree.is_template() {
+        let shown = file.tree.get(found.document, &found.path);
+        let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+        shown.single.unwrap_or(shown.text)
+    } else {
+        file.tree.value(value).into_owned()
     };
+    let line = text.strip_suffix('\n').unwrap_or(&text);
+    if line.contains(['\n', '\r']) {
+        return Err(needs_lines(file, found, question, "has several lines"));
+    }
+    Ok(format!("{line}\n"))
+}
+
+fn needs_lines(file: &Answers, found: &Answered, question: &Question, what: &str) -> Failure {
     let message = format!("{} {what}, and get prints one line for each value", found.path);
-    Err(Failure::new(message)
+    Failure::new(message)
         .in_file(file.name)
         .tip(format!("{} shows where they are", question.with_command("get --path")))
-        .tip(format!("{} lists what is in them", question.with_command("paths"))))
+        .tip(format!("{} lists what is in them", question.with_command("paths")))
 }
