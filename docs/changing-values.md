@@ -323,7 +323,8 @@ belong to it and stay. So a service that is commented out right below the delete
 above it if you want to keep it, because everything after a blank line stays. Only below a text behind `|+` or `>+` this does not help,
 because the blank lines there are a part of the text.
 
-If another place still uses the entry with an alias (`*name`), it is not deleted.
+If another place still uses the entry with an alias (`*name`), it is not deleted. If a merge key such as `<<: *defaults` brings the same key
+from another map, that value counts afterwards, and a note says so.
 
 ## Rename a key
 
