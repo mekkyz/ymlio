@@ -2223,3 +2223,36 @@ fn a_map_from_a_merge_key_is_not_hidden_by_a_new_one() {
     );
     assert_eq!(place.read("c.yml"), text);
 }
+
+#[test]
+fn notes_and_errors_have_the_lines_of_the_file_if_many_entries_change() {
+    let few = "s:\n  a: &a\n    i: 1\n  b:\n    <<: *a\n  c:\n    <<: *a\n";
+    let more: String = (1..9).map(|number| format!("  p{number}: {{i: 1}}\n")).collect();
+    let files = [
+        ("docs.yml", [few; 5].join("---\n")),
+        (
+            "one.yml",
+            "s:\n  a: &a {i: 1}\n  b: {d: {<<: *a}, <<: *a}\n".to_string(),
+        ),
+        (
+            "stop.yml",
+            format!("z: &z {{i: 0}}\ns:\n  a:\n    <<: *z\n  b: *z\n{more}"),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (*name, text.as_str())).collect();
+    let place = Workplace::new(&files);
+    for (file, path, code, message) in [
+        (
+            "docs.yml",
+            "s[*].k",
+            0,
+            "docs.yml: lines 5, 7, 13 and 7 more: the alias *a gets",
+        ),
+        ("one.yml", "s[*].d.k", 0, "one.yml: line 3: the alias *a gets"),
+        ("stop.yml", "s[*].k", 2, "s.b comes from the alias on line 5, change it"),
+    ] {
+        place
+            .run(&["set", file, path, "v", "--create", "-n"])
+            .says(code, &[message]);
+    }
+}

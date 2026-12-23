@@ -8,6 +8,7 @@ use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, slice, spaces};
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
+use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::cmp::Reverse;
@@ -102,7 +103,7 @@ impl Editor<'_> {
         let steps = || {
             for mut open in groups.into_values() {
                 while open.len() > few && !self.is_template {
-                    let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves)? else {
+                    let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves, &mut stopped)? else {
                         break;
                     };
                     open = rest;
@@ -147,7 +148,7 @@ impl Editor<'_> {
         for note in &mut done.notes {
             note.place = note.place.map(|place| moves.true_place(place));
         }
-        moves.add(&[changed_lines(&self.text, &done.text)]);
+        moves.add(&self.text, &[changed_lines(&self.text, &done.text)]);
         self.text = std::mem::take(&mut done.text);
         self.checked += done.checked;
         for change in &mut done.changes {
@@ -163,6 +164,7 @@ impl Editor<'_> {
         change: Change,
         remarks: &mut Remarks,
         moves: &mut Moves,
+        stopped: &mut Option<Path>,
     ) -> Result<Option<Vec<Target>>> {
         let tree = read_again(&self.text, self.is_template);
         let places = Places::new(&tree);
@@ -175,6 +177,7 @@ impl Editor<'_> {
             let done = match piece.change(&places, change, moves) {
                 Ok(done) => done,
                 Err(target) => {
+                    *stopped = Some(target.path.clone());
                     let whole = change(&places, target.document, &target.path);
                     let failed = |problem| (target.document, moves.true_problem(problem));
                     return whole.map(|_| None).map_err(failed);
@@ -238,7 +241,7 @@ impl Editor<'_> {
             .map(|(target, way)| target.after_removal(&places, &way, &removed));
         let rest = rest.collect();
         remarks.extend(finished.into_iter().flat_map(|(_, done)| done.remarks));
-        moves.add(&edits);
+        moves.add(&self.text, &edits);
         self.text = text;
         self.checked += checked;
         Ok(Some(rest))
@@ -291,13 +294,14 @@ impl<'o> Moves<'o> {
         }
     }
 
-    /// The edits are sorted.
-    fn add(&mut self, edits: &[Edit]) {
+    /// The edits of `text` are sorted.
+    fn add(&mut self, text: &str, edits: &[Edit]) {
         let (mut old, mut new) = (0, 0);
-        let spans = edits.iter().map(|edit| {
-            let start = new + edit.span.start as usize - old;
-            (old, new) = (edit.span.end as usize, start + edit.text.len());
-            (Span::new(start, new), edit.span)
+        let changed = edits.iter().flat_map(|edit| line_by_line(text, edit));
+        let spans = changed.map(|(span, length)| {
+            let start = new + span.start as usize - old;
+            (old, new) = (span.end as usize, start + length);
+            (Span::new(start, new), span)
         });
         self.rounds.push(spans.collect());
     }
@@ -311,7 +315,8 @@ impl<'o> Moves<'o> {
             let [now, before] = [now.range(), before.range()];
             match at.checked_sub(now.end) {
                 Some(behind) => before.end + behind,
-                None => before.end.min(before.start + at - now.start),
+                // the end is already the next line
+                None => (before.end.max(before.start + 1) - 1).min(before.start + at - now.start),
             }
         };
         let at = self.rounds.iter().rev().fold(at, back);
@@ -331,6 +336,19 @@ impl<'o> Moves<'o> {
         let place = problem.place.map(|place| self.true_place(place));
         Problem { place, ..problem }
     }
+}
+
+/// Each run of lines that an edit replaces, and the length of the new ones.
+fn line_by_line(text: &str, edit: &Edit) -> Vec<(Span, usize)> {
+    let before: Vec<&str> = lines(slice(text, edit.span.start as usize, edit.span.end as usize)).collect();
+    let after: Vec<&str> = lines(&edit.text).collect();
+    let length = |lines: Option<&[&str]>| lines.unwrap_or_default().iter().map(|line| line.len()).sum::<usize>();
+    let run = |change: sequence::Change| {
+        let start = edit.span.start as usize + length(before.get(..change.old.start));
+        let end = start + length(before.get(change.old.clone()));
+        (Span::new(start, end), length(after.get(change.new)))
+    };
+    sequence::changes(&before, &after).into_iter().map(run).collect()
 }
 
 /// The entries that lead to a place, each with its map or list.
