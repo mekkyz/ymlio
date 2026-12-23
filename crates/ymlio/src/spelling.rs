@@ -10,7 +10,7 @@ use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
     needs_language, with_forgotten_star, with_star_for_any_depth,
 };
-use ymlio_core::{Address, Path, Step, Tree};
+use ymlio_core::{Address, Kind, Path, Step, Tree, json, parse};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
@@ -88,13 +88,48 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
     }
     let file = call.value("file").filter(|file| Named::read(file).line.is_none())?;
     let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && !std::path::Path::new(&file).is_dir();
-    is_set.then(|| {
-        format!(
-            "[+] adds an item at the end, and this puts one in front of [{position}]: \
-             echo '[{{op: add, path: {pointer}/{position}, value: VALUE}}]' | ymlio patch {} -",
-            shell_word(&file)
-        )
-    })
+    if !is_set {
+        return None;
+    }
+    let words = call.values("words");
+    let pair = words
+        .chunks(2)
+        .find(|pair| pair.first().is_some_and(|path| path == typed))?;
+    let value = value_in_patch(pair.get(1)?, call.has("text"))?;
+    let patch = shell_word(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
+    // some shells read a backslash in the words of echo
+    let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
+    let document = call
+        .value("document")
+        .map(|name| format!(" --document {}", shell_word(&name)));
+    let trial = if call.has("dry-run") { " --dry-run" } else { "" };
+    Some(format!(
+        "[+] adds an item at the end, and this puts one in front of [{position}]: {print} {patch} | ymlio patch {} -{}{trial}",
+        shell_word(&file),
+        document.unwrap_or_default()
+    ))
+}
+
+/// The value as it can stand between other ones in `{ }`. `None` if it needs lines of its own, an anchor or a tag.
+fn value_in_patch(value: &str, is_text: bool) -> Option<String> {
+    // YAML reads {{ x }} as a map in a map
+    if is_text || value.contains("{{") {
+        return Some(json::string(value));
+    }
+    let tree = parse(value).valid().ok()?;
+    let [document] = tree.documents() else { return None };
+    let root = document.root?;
+    let node = tree.node(root);
+    if node.tag.is_some() || node.anchor.is_some() || value.trim().contains('\n') {
+        return None;
+    }
+    let is_short = value.trim_start().starts_with(['[', '{']);
+    match node.kind {
+        Kind::Scalar if tree.is_tagged(root, "str") => Some(json::string(&tree.value(root))),
+        Kind::Scalar => Some(value.trim().to_string()),
+        Kind::Map | Kind::List => is_short.then(|| value.trim().to_string()),
+        Kind::Alias => None,
+    }
 }
 
 /// Reads a path of the command line. `end` stands behind it in the same word, such as `=nginx:1.27`.
