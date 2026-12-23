@@ -30,7 +30,7 @@ const part = new Editor(byId("part"));
 /** Every file of this visit: its name, its text, and the text that it is compared with. */
 const files = [];
 let file;
-/** What the library said about the file, and its parts as they are now. Changed parts are put back into `base`. */
+/** What the library said about the file, and its parts as they are now. */
 const nothing = { parts: [], findings: [], notes: [], change: null };
 let view = nothing;
 let open = null;
@@ -571,7 +571,7 @@ const openLink = async (link) => {
 };
 addEventListener("hashchange", () => openLink(location.hash.slice(1)));
 
-/** The files stay in this tab when the page is loaded again. The steps back would be too much for its storage. */
+/** The files stay in this tab when the page is loaded again, without the steps back. */
 const keep = () => {
   if (!file) return;
   const kept = files.map((one) => ({ ...one, ...(one === file && state()), steps: [], undone: [] }));

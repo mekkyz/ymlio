@@ -5,7 +5,7 @@ import { withWholeFlags } from "./flags.js";
 
 const code = /(?<=<code [^<>]*>)[^<]+(?=<\/code>)/g;
 
-/** Short commands stay on one line, see .short in site.css. A long path in a table breaks before its next part. */
+/** Short commands stay on one line, and a long path in a table breaks before its next part. */
 const withBreaks = (rendered) => ({
   ...rendered,
   html: rendered.html

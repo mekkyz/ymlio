@@ -24,7 +24,7 @@ export class Library {
     return JSON.parse(new TextDecoder().decode(new Uint8Array(memory.buffer, answer(), length)));
   }
 
-  /** Everything about a file and what changed since an earlier text. Without a path, it is split where most of it is. */
+  /** Without a path, the file is split where most of it is. */
   look(text, name, before, at) {
     return this.#ask(questions.look, at === undefined ? [text, name, before] : [text, name, before, at]);
   }
