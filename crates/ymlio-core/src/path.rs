@@ -137,6 +137,10 @@ impl FromStr for Path {
         let step = |step| match step {
             Typed::Step(step) => Ok(step),
             Typed::Item { key, value } => Err(no_number(text, &format!("{key}={value}"))),
+            Typed::Every | Typed::Anywhere => {
+                let message = format!("the path {text} means several values, and here only one is possible");
+                Err(Problem::new("several-places", message, "name one of them"))
+            }
         };
         read_steps(text)?.into_iter().map(step).collect()
     }
@@ -151,6 +155,10 @@ pub(crate) enum Typed {
         key: String,
         value: String,
     },
+    /// Every entry of a map or a list, `[*]`.
+    Every,
+    /// Any number of steps, `[**]`. A key follows.
+    Anywhere,
 }
 
 fn no_number(path: &str, inside: &str) -> Problem {
@@ -168,7 +176,12 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
     let mut rest = text;
     loop {
         let mut characters = rest.chars();
-        let Some(first) = characters.next() else {
+        let first = characters.next();
+        if steps.last() == Some(&Typed::Anywhere) && (first != Some('.') || rest.starts_with(".[")) {
+            let message = format!("the path {text} needs a key behind [**]");
+            return wrong(message, "[**].image finds every image, however deep");
+        }
+        let Some(first) = first else {
             return Ok(steps);
         };
         let at = text.len() - rest.len() + 1;
@@ -182,12 +195,12 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
             let Some((inside, after)) = inside.split_once(']') else {
                 return wrong(format!("the path {text} has a [ without a ]"), "add a ]");
             };
-            let index = if inside == "+" {
-                Some(Step::NewItem)
-            } else {
-                parse_index(inside).map(Step::Index)
-            };
-            steps.push(Typed::Step(index.ok_or_else(|| no_number(text, inside))?));
+            steps.push(match inside {
+                "*" => Typed::Every,
+                "**" => Typed::Anywhere,
+                "+" => Typed::Step(Step::NewItem),
+                _ => Typed::Step(Step::Index(parse_index(inside).ok_or_else(|| no_number(text, inside))?)),
+            });
             rest = after;
             continue;
         }
@@ -400,6 +413,16 @@ mod tests {
             (r#""a"b"#, "needs a dot or a bracket"),
             ("/a~2", "needs a 0 or a 1"),
             ("/a~", "needs a 0 or a 1"),
+            ("a[*].b", "the path a[*].b means several values"),
+            ("[**].b", "the path [**].b means several values"),
+            ("a[**]", "the path a[**] needs a key behind [**]"),
+            ("[**][0]", "needs a key behind [**]"),
+            ("[**][*].a", "needs a key behind [**]"),
+            ("[**].[0]", "needs a key behind [**]"),
+            ("[**]a", "needs a key behind [**]"),
+            ("[**].", "ends with a dot"),
+            ("a[***]", "needs a number"),
+            ("a[*]b", "needs a dot or a bracket at position 5"),
         ];
         for (text, expected) in cases {
             let problem = text.parse::<Path>().unwrap_err();

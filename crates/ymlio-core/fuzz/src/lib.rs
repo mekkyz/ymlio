@@ -12,6 +12,6 @@ mod tests {
 
     #[test]
     fn a_changed_word_changes_only_its_line() {
-        held::long_texts::random_long_texts(JUDGES, 3000);
+        held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
     }
 }
