@@ -1203,3 +1203,25 @@ fn conditions_and_their_opposites_change_every_entry_once() {
         }
     }
 }
+
+#[test]
+fn one_item_with_two_names_is_deleted_once() {
+    let list = "l:\n  - a\n  - b\n  - c\n  - d\n  - e\n";
+    for (paths, left) in [
+        (["l[2]", "/l/2"], "abde"),
+        (["/l/2", "l[2]"], "abde"),
+        (["/l/1", "l[2]"], "ade"),
+        (["l[1]", "/l/2"], "ade"),
+        (["l[1]", "l[3]"], "ace"),
+    ] {
+        let place = Workplace::new(&[("a.yml", list), ("b/a.yml", list)]);
+        for file in ["a.yml", "b"] {
+            let shown = place.run(&["delete", file, paths[0], paths[1]]);
+            assert_eq!(shown.code, 0, "{}", shown.messages);
+        }
+        let expected: String = left.chars().map(|item| format!("  - {item}\n")).collect();
+        for file in ["a.yml", "b/a.yml"] {
+            assert_eq!(place.read(file), format!("l:\n{expected}"), "{file} without {paths:?}");
+        }
+    }
+}
