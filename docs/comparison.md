@@ -3,10 +3,11 @@
 Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, merge or convert: it has a whole
 language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
 
-yq writes the whole file again. Most blank lines are gone then, and the indentation can change. ymlio leaves every other line as it
-is. So do [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
-[yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr), and also yq if sed makes the change. For large
-files, yaml-rt is about three times as fast as ymlio, and yq with sed about twice as fast.
+When yq writes a file, most blank lines are gone and the indentation can change. ymlio leaves every other line as it is. It is not the
+only one: [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
+[yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr) also change only the value,
+[yq-keep](https://github.com/Jwrede/yq-keep) does that for every expression of yq, and yq itself can do it together with sed. For large
+files, yaml-rt is three to four times as fast as ymlio, and yq with sed about twice as fast.
 
 ## Change one value
 
@@ -16,13 +17,14 @@ Real files from Docker Compose, Kubernetes, GitHub Actions, OpenAPI, Helm, Ansib
 | Tool | Data right | Only this line changed | Files that lost blank lines | Files with comments lost or moved |
 | --- | --- | --- | --- | --- |
 | ymlio | 249 of 249 | 249 of 249 | 0 of 185 | 0 of 161 |
+| yq for the place, then sed | 249 of 249 | 249 of 249 | 0 of 185 | 0 of 161 |
 | yqr | 249 of 249 | 249 of 249 | 0 of 185 | 0 of 161 |
 | edikt | 248 of 249 | 248 of 249 | 0 of 185 | 0 of 161 |
-| yq for the line, then sed | 248 of 249 | 248 of 249 | 0 of 185 | 0 of 161 |
 | yaml-rt | 247 of 249 | 247 of 249 | 0 of 183 | 0 of 159 |
-| yerba | 241 of 249 | 241 of 249 | 0 of 177 | 0 of 156 |
+| yerba | 247 of 249 | 247 of 249 | 0 of 183 | 0 of 160 |
+| yq-keep | 247 of 249 | 247 of 249 | 0 of 184 | 0 of 160 |
 | yq twice, then diff and patch | 235 of 249 | 235 of 249 | 0 of 178 | 0 of 155 |
-| ruamel.yaml, best layout | 249 of 249 | 188 of 249 | 2 of 185 | 2 of 161 |
+| ruamel.yaml, best layout | 249 of 249 | 193 of 249 | 2 of 185 | 2 of 161 |
 | yq, then diff and patch | 249 of 249 | 171 of 249 | 49 of 185 | 1 of 161 |
 | yq, best layout | 249 of 249 | 50 of 249 | 176 of 185 | 1 of 161 |
 | yq | 249 of 249 | 44 of 249 | 176 of 185 | 1 of 161 |
@@ -30,25 +32,38 @@ Real files from Docker Compose, Kubernetes, GitHub Actions, OpenAPI, Helm, Ansib
 | ruamel.yaml | 226 of 249, 23 more for YAML 1.2 only | 11 of 249 | 2 of 185 | 2 of 161 |
 | dasel | 242 of 249 | 0 of 249 | 184 of 184 | 160 of 160 |
 
-The complete run, 2026-12-23, a GitHub machine with 4 processors. This table: 249 files with one document. 2 of the 280 files are left out, because they are templates or have no value that fits.
+The complete run, 2026-12-23, a computer with 4 processors: 278 files, 249 with one document in this table and 29 with several further below. 2 of the 280 files are left out, because they are templates or have no value that fits.
 <!-- end of numbers -->
 
+The last two columns count the files that have blank lines or comments and that the tool could change. A difference of one or two files
+depends on the choice of the files. Tools with the same result stand in the order of their names, and the next tables keep this order.
+
+- **ymlio**: a new text that itself stands in quotes loses them, so `'"hi"'` becomes hi. `--text` keeps them, and the commands here have it.
+- **yq for the place, then sed**: yq gives the line and the column, and sed changes the text there. For a text over several lines, sed adds
+  to the last one. You write another command for each kind of text, and nothing checks the result. With an anchor or a tag before the
+  value, nothing changes and there is no message.
+- **yq-keep** is a Python script by another author. It puts the change into the original lines and stops if the data is not the same as
+  that of yq. For files with tens of thousands of lines it takes minutes.
 - **yq, best layout**: with `-I2` or `-I4`, with and without `-c`. The best result for each file counts, here and in the two ways
-  with diff and patch.
+  with diff and patch. One command alone gives less.
 - **yq, then diff and patch**, and **yq twice, then diff and patch**: the answers from
   [issue 515](https://github.com/mikefarah/yq/issues/515) of yq. The first way was tried with `diff -B` and with `diff -Bw`, because
   `-Bw` keeps more lines but sometimes breaks the data. The second way changes fewer other lines, but patch sometimes finds no place
   for the change, or a wrong one.
-- **yq for the line, then sed**: yq finds the line, and sed changes the first match on it. That can also be the key. It does not
-  work for a text over several lines.
-- **ruamel.yaml, best layout**: with the indentation of the file, and it keeps quotes and long lines.
+- **yaml-rt** refuses a file if a value at the top has a comment with a colon and a space, such as `mode: 2 # values: 0, 1`. In place of a
+  text without quotes, it drops the quotes that you give: `"5"` becomes the number 5.
+- **yerba** has no way to write a key with a dot, such as `ansible.builtin.file`. Here a `*` stands in its place, and yerba refuses if
+  more than one key fits.
 - **yq (Python)** is [another program](https://github.com/kislyuk/yq) with the same name. Measured is 4.4.5, with and without
   `--indentless`, and the better result counts. `apt install yq` gives an older version on Debian 13 and Ubuntu 26.04 (3.4.3), and
-  that one drops all comments. Where the data is wrong, it mostly wrote an item such as `__yq_comment_before_0___` into a list. It
-  also turns keys such as 200 into texts.
-- **yerba** has no way to write a key with a dot, such as `ansible.builtin.file`.
-- **[dasel](https://github.com/TomWright/dasel)** drops comments and tags such as `!secret`, and does not read files with numbers as
-  keys.
+  that one drops all comments. Where the data is wrong, there was mostly a line with only `#` before an item of a list, and it wrote an
+  item such as `__yq_comment_before_0___` into the list. It also turns keys such as 200 into texts, and writes copies in place of aliases
+  (`*name`, `<<`).
+- **[dasel](https://github.com/TomWright/dasel)** drops comments and tags such as `!secret`, writes copies in place of aliases, and does not
+  read files with numbers as keys.
+- **[ruamel.yaml](https://pypi.org/project/ruamel.yaml/)** is a Python library, used here by [a short script](../comparison/ruamel_set.py).
+  Without settings it drops quotes and wraps long lines. The best layout has the indentation of the file, and keeps quotes, long lines and
+  the way null is written.
 - **For YAML 1.2 only**: a text such as `'no'` has lost its quotes. Programs with YAML 1.1 now read it as false.
 
 ## Change a long text
@@ -60,13 +75,14 @@ any. Each gets `-new` at its end, so only its last line has to change.
 | Tool | Block text: data right | Rest of the file the same | In the text only its last line changed | Long text: data right | Rest of the file the same | In the text only its last line changed |
 | --- | --- | --- | --- | --- | --- | --- |
 | ymlio | 80 of 80 | 80 of 80 | 58 of 80 | 40 of 40 | 40 of 40 | 35 of 40 |
+| yq for the place, then sed | 80 of 80 | 80 of 80 | 80 of 80 | 40 of 40 | 40 of 40 | 40 of 40 |
 | yqr | 42 of 80 | 42 of 80 | 24 of 80 | 40 of 40 | 40 of 40 | 34 of 40 |
 | edikt | 80 of 80 | 80 of 80 | 72 of 80 | 35 of 40 | 35 of 40 | 35 of 40 |
-| yq for the line, then sed | one line only | - | - | 35 of 40 | 35 of 40 | 35 of 40 |
 | yaml-rt | 80 of 80 | 79 of 80 | 79 of 80 | 40 of 40 | 40 of 40 | 35 of 40 |
-| yerba | 68 of 80 | 68 of 80 | 68 of 80 | 39 of 40 | 39 of 40 | 34 of 40 |
+| yerba | 68 of 80 | 68 of 80 | 68 of 80 | 40 of 40 | 40 of 40 | 40 of 40 |
+| yq-keep | 80 of 80 | 80 of 80 | 66 of 80 | 40 of 40 | 39 of 40 | 34 of 40 |
 | yq twice, then diff and patch | 60 of 80 | 60 of 80 | 60 of 80 | 34 of 40 | 34 of 40 | 34 of 40 |
-| ruamel.yaml, best layout | 80 of 80 | 62 of 80 | 62 of 80 | 40 of 40 | 29 of 40 | 28 of 40 |
+| ruamel.yaml, best layout | 80 of 80 | 64 of 80 | 64 of 80 | 40 of 40 | 29 of 40 | 28 of 40 |
 | yq, then diff and patch | 80 of 80 | 53 of 80 | 45 of 80 | 40 of 40 | 27 of 40 | 26 of 40 |
 | yq, best layout | 80 of 80 | 10 of 80 | 9 of 80 | 40 of 40 | 4 of 40 | 3 of 40 |
 | yq | 80 of 80 | 8 of 80 | 7 of 80 | 40 of 40 | 3 of 40 | 3 of 40 |
@@ -77,27 +93,31 @@ any. Each gets `-new` at its end, so only its last line has to change.
 80 files with a block text and 40 with a long text, each with one document. 5 of the long texts stand on several lines.
 <!-- end of numbers -->
 
-yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`. The other tools only get the text and choose the
-way of writing themselves. ymlio writes a text behind `>` with `|` or on one line. It does the same with a long text over several
-lines, in quotes or without any.
+yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools only
+get the text and choose the way of writing themselves. ymlio writes a text behind `>` with `|` or on one line. It does the same with a
+long text over several lines, in quotes or without any.
 
-yqr refuses a block text if one of its lines starts with a space. edikt and yq with sed cannot change a long text over several lines.
+yqr refuses a block text if one of its lines starts with a space. edikt cannot change a long text over several lines in its place.
 
 ## Where the other tools are better
 
+- **Rename a key**: yq, yqr, yaml-rt and yerba have a command for it, and the last three change only this line. ymlio has none, you do it
+  in an editor with `ymlio edit`.
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and JSON, XML, TOML, CSV and more. It is also older and much
   more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
   its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
-- **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and JSON with comments. It has conditions and can
-  calculate. It keeps the `>` of a text. One command sets a key at every service, and with ymlio that takes nine programs. It needs
-  less memory than ymlio for small files.
-- **yaml-rt**: changes a value like ymlio, and finds many values at once with JSONPath. You decide how a new text is written,
-  because you give it as YAML, and it keeps the form of block texts best. For files with thousands of lines it is about three times as
-  fast as ymlio. It also needs less memory.
-- **yerba**: changes a value like ymlio, has conditions, sorts lists and keys, and can enforce one kind of quotes. It only changes the
-  first of several documents.
+- **yq-keep**: every expression of yq, and it leaves the other lines as they are.
+- **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL, `.env` files and JSON with comments. It converts between them,
+  has conditions, calculates, and changes and adds comments. It keeps the `>` of a text. One command sets a key at every service, and
+  with ymlio that takes four programs. It needs less memory than ymlio for small files.
+- **yaml-rt**: changes a value like ymlio, and finds and changes many values at once with JSONPath. It keeps the form of block texts. For
+  files with thousands of lines it is about three times as fast as ymlio, and for very large ones even more. It also needs less memory.
+- **yerba**: changes a value like ymlio, or many at once with `*`. It has conditions, sorts lists and keys, keeps the form of block texts,
+  and can enforce one kind of quotes. With several documents, it only finds values in the first one.
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
-  cannot choose one of several documents, and it refuses files with more than 250,000 keys, values, maps and lists.
+  changes the value in every document that has the path and cannot choose one, and it refuses files with more than 250,000 keys, values,
+  maps and lists.
+- **yaml-rt, yerba and yqr** also check a file against a JSON Schema.
 - **ruamel.yaml**: every change that you can write in Python.
 - **yq (Python)**: the language of jq, also for XML and TOML.
 - **dasel**: one way of asking for YAML, JSON, TOML, XML, CSV and more, and it converts between them. It chooses one of several
@@ -108,21 +128,23 @@ yqr refuses a block text if one of its lines starts with a space. edikt and yq w
 
 ymlio has one command to take a file apart and one to put it back. With yq you write the expressions for it, as in the examples below.
 If a file is already there with other content, ymlio stops, and yq and kubectl-slice overwrite it. If two parts would get the same file
-name, ymlio stops, kubectl-slice puts both into one file, and yq keeps only the last one.
+name, ymlio stops, kubectl-slice puts both into one file with `---` between them, and yq keeps only the last one without a message. In all
+three you can choose other names.
 
 ## More numbers
 
 <!-- numbers: more, written by comparison/compare.py -->
-| Tool | Other lines changed, middle file | In 9 of 10 files at most | Next change: only this line |
+| Tool | Other lines changed: half of the files have at most | 9 of 10 files have at most | Next change: only this line |
 | --- | --- | --- | --- |
 | ymlio | 0 | 0 | 249 of 249 |
+| yq for the place, then sed | 0 | 0 | 249 of 249 |
 | yqr | 0 | 0 | 249 of 249 |
 | edikt | 0 | 0 | 248 of 248 |
-| yq for the line, then sed | 0 | 0 | 248 of 248 |
 | yaml-rt | 0 | 0 | 247 of 247 |
-| yerba | 0 | 0 | 241 of 241 |
+| yerba | 0 | 0 | 247 of 247 |
+| yq-keep | 0 | 0 | 247 of 249 |
 | yq twice, then diff and patch | 0 | 0 | 235 of 249 |
-| ruamel.yaml, best layout | 0 | 10 | 243 of 249 |
+| ruamel.yaml, best layout | 0 | 5 | 243 of 249 |
 | yq, then diff and patch | 0 | 4 | 208 of 249 |
 | yq, best layout | 4 | 20 | 246 of 249 |
 | yq | 5 | 41 | 246 of 249 |
@@ -133,19 +155,20 @@ name, ymlio stops, kubectl-slice puts both into one file, and yq keeps only the 
 | Tool | In one of several documents: only this line changed | Set to the same value: same bytes | Read a value |
 | --- | --- | --- | --- |
 | ymlio | 29 of 29 | 277 of 278 | 278 of 278 |
+| yq for the place, then sed | 29 of 29 | 278 of 278 | - |
 | yqr | cannot choose one | 249 of 249 | 249 of 249 |
 | edikt | 29 of 29 | 275 of 278 | 278 of 278 |
-| yq for the line, then sed | 29 of 29 | 277 of 278 | - |
 | yaml-rt | 29 of 29 | 275 of 278 | 231 of 278, 44 more in quotes |
-| yerba | cannot choose one | 239 of 249 | 240 of 249 |
+| yerba | cannot choose one | 245 of 249 | 241 of 249 |
+| yq-keep | 29 of 29 | 278 of 278 | - |
 | yq twice, then diff and patch | 29 of 29 | 278 of 278 | - |
-| ruamel.yaml, best layout | 26 of 29 | 211 of 278 | - |
+| ruamel.yaml, best layout | 26 of 29 | 216 of 278 | - |
 | yq, then diff and patch | 11 of 29 | 221 of 278 | - |
 | yq, best layout | 9 of 29 | 59 of 278 | - |
 | yq | 0 of 29 | 44 of 278 | 278 of 278 |
 | yq (Python) | 4 of 29 | 35 of 278 | 278 of 278 |
 | ruamel.yaml | 4 of 29 | 15 of 278 | - |
-| dasel | 0 of 29 | 0 of 278 | 245 of 249 |
+| dasel | 0 of 29 | 0 of 278 | 274 of 278 |
 
 | Task | Tool | Right | No other line changed | Programs to start |
 | --- | --- | --- | --- | --- |
@@ -162,54 +185,62 @@ name, ymlio stops, kubectl-slice puts both into one file, and yq keeps only the 
 |  | yq | 40 of 40 | - | 1 |
 |  | yq (Python) | 40 of 40 | - | 1 |
 |  | yaml-rt | 40 of 40 | - | 2 |
-|  | ymlio | no command for it | - | - |
+|  | yerba | 40 of 40 | - | 2 |
+|  | ymlio | 40 of 40 | - | 2 |
+|  | yqr | 40 of 40 | - | 4 |
 | Set `restart` at every service | edikt | 40 of 40 | 40 of 40 | 1 |
+|  | yq-keep | 40 of 40 | 40 of 40 | 1 |
+|  | yq writes for sed | 40 of 40 | 40 of 40 | 2 |
 |  | yaml-rt | 40 of 40 | 40 of 40 | 3 |
-|  | ymlio | 40 of 40 | 40 of 40 | 9 |
+|  | yerba | 40 of 40 | 40 of 40 | 3 |
+|  | ymlio | 40 of 40 | 40 of 40 | 4 |
 |  | yq | 40 of 40 | 7 of 40 | 1 |
 |  | yq (Python) | 40 of 40 | 3 of 40 | 1 |
 |  | dasel | 40 of 40 | 0 of 40 | 2 |
 
 | Time to change one value | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
 | --- | --- | --- | --- | --- | --- |
-| yaml-rt | 1.1 ms (1.0 ms to 1.3 ms) | 2.8 ms (2.8 ms to 2.9 ms) | 80 ms (80 ms to 81 ms) | 191 ms (190 ms to 193 ms) | 245 ms (242 ms to 246 ms) |
-| edikt | 1.3 ms (1.2 ms to 1.4 ms) | 6.6 ms (6.5 ms to 6.8 ms) | 225 ms (224 ms to 228 ms) | 746 ms (732 ms to 747 ms) | 1.1 s (1.1 s to 1.1 s) |
-| yqr | 1.6 ms (1.5 ms to 1.7 ms) | 12 ms (12 ms to 12 ms) | cannot choose the document | refused | refused |
-| ymlio | 1.6 ms (1.5 ms to 2.5 ms) | 8.1 ms (7.9 ms to 8.2 ms) | 260 ms (259 ms to 264 ms) | 651 ms (650 ms to 652 ms) | 899 ms (896 ms to 910 ms) |
-| dasel | 3.1 ms (2.9 ms to 3.5 ms) | 11 ms (11 ms to 12 ms) | 318 ms (317 ms to 319 ms) | 1.1 s (1.1 s to 1.1 s), right for YAML 1.2 | 1.6 s (1.6 s to 1.7 s), right for YAML 1.2 |
-| yq | 3.6 ms (3.3 ms to 3.9 ms) | 11 ms (11 ms to 11 ms) | 251 ms (251 ms to 255 ms) | 943 ms (932 ms to 957 ms) | 1.4 s (1.4 s to 1.4 s) |
-| yq, then diff and patch | 4.7 ms (4.3 ms to 4.8 ms) | 13 ms (13 ms to 13 ms) | 275 ms (266 ms to 275 ms) | 985 ms (971 ms to 1.0 s) | 1.5 s (1.4 s to 1.5 s) |
-| yq for the line, then sed | 5.3 ms (4.9 ms to 5.6 ms) | 9.3 ms (9.1 ms to 9.7 ms) | 117 ms (114 ms to 118 ms) | 336 ms (335 ms to 349 ms) | 467 ms (464 ms to 471 ms) |
-| yq twice, then diff and patch | 7.6 ms (7.3 ms to 7.9 ms) | 23 ms (22 ms to 23 ms), wrong | 520 ms (507 ms to 521 ms), wrong | refused | refused |
-| ruamel.yaml, best layout | 39 ms (38 ms to 40 ms) | 202 ms (202 ms to 204 ms) | 7.0 s (7.0 s to 7.0 s) | 25 s (one run) | 36 s (one run) |
-| yq (Python) | 48 ms (47 ms to 49 ms) | 152 ms (151 ms to 153 ms) | 4.1 s (4.1 s to 4.1 s) | 13 s (13 s to 13 s), right for YAML 1.2 | 19 s (19 s to 19 s), right for YAML 1.2 |
-| yerba | refused | 7.0 ms (6.8 ms to 7.1 ms) | cannot choose the document | refused | 1.2 s (1.2 s to 1.2 s) |
+| yaml-rt | 2.5 ms (1.7 ms to 3.9 ms) | 5.4 ms (4.6 ms to 8.4 ms) | 101 ms (83 ms to 134 ms) | 287 ms (253 ms to 293 ms) | 385 ms (368 ms to 395 ms) |
+| edikt | 2.9 ms (2.0 ms to 6.1 ms) | 13 ms (9.7 ms to 15 ms) | 379 ms (296 ms to 387 ms) | 1.1 s (1.1 s to 1.1 s) | 1.8 s (1.6 s to 1.9 s) |
+| yqr | 3.2 ms (2.2 ms to 5.4 ms) | 17 ms (14 ms to 21 ms) | cannot choose the document | refused | refused |
+| ymlio | 3.4 ms (2.3 ms to 8.8 ms) | 13 ms (11 ms to 19 ms) | 335 ms (314 ms to 395 ms) | 922 ms (841 ms to 1.0 s) | 1.2 s (1.0 s to 1.3 s) |
+| dasel | 5.2 ms (4.3 ms to 8.8 ms) | 19 ms (17 ms to 22 ms) | 451 ms (413 ms to 459 ms) | 1.8 s (1.8 s to 1.8 s), right for YAML 1.2 | 2.4 s (2.2 s to 2.5 s), right for YAML 1.2 |
+| yq | 6.0 ms (5.1 ms to 34 ms) | 21 ms (18 ms to 28 ms) | 361 ms (351 ms to 413 ms) | 1.4 s (1.2 s to 1.5 s) | 2.0 s (2.0 s to 2.0 s) |
+| yq, then diff and patch | 8.5 ms (7.3 ms to 13 ms) | 24 ms (20 ms to 31 ms) | 435 ms (412 ms to 478 ms) | 1.6 s (1.5 s to 1.7 s) | 2.0 s (1.9 s to 2.1 s) |
+| yq for the place, then sed | 10 ms (8.7 ms to 14 ms) | 17 ms (15 ms to 22 ms) | 196 ms (177 ms to 205 ms) | 541 ms (433 ms to 550 ms) | 675 ms (622 ms to 714 ms) |
+| yq twice, then diff and patch | 14 ms (11 ms to 19 ms) | 42 ms (35 ms to 48 ms), wrong | 767 ms (710 ms to 840 ms), wrong | refused | refused |
+| ruamel.yaml, best layout | 56 ms (45 ms to 92 ms) | 297 ms (269 ms to 424 ms) | 10 s (9.4 s to 12 s) | 48 s (one run) | 71 s (one run) |
+| yq-keep | 61 ms (50 ms to 89 ms) | 140 ms (120 ms to 170 ms) | 66 s (one run) | over 120 s | over 120 s |
+| yq (Python) | 71 ms (60 ms to 133 ms) | 237 ms (190 ms to 288 ms) | 5.4 s (5.3 s to 7.0 s) | 26 s (one run), right for YAML 1.2 | 38 s (one run), right for YAML 1.2 |
+| yerba | refused | 12 ms (10 ms to 17 ms) | cannot choose the document | refused | 1.7 s (1.7 s to 1.8 s) |
 
-The rows with sed and patch start several programs with bash. bash alone takes 1.1 ms of that.
+The rows with sed and patch start several programs with bash. bash alone takes 2.3 ms of that.
 
 | Computing time and memory | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
 | --- | --- | --- | --- | --- | --- |
-| yaml-rt | 0.88 ms, 2.1 MB | 2.6 ms, 3.2 MB | 79 ms, 43 MB | 189 ms, 103 MB | 244 ms, 144 MB |
-| edikt | 1.0 ms, 2.7 MB | 6.3 ms, 4.3 MB | 224 ms, 72 MB | 745 ms, 205 MB | 1.1 s, 307 MB |
-| yqr | 1.3 ms, 2.8 MB | 12 ms, 4.6 MB | cannot choose the document | refused | refused |
-| ymlio | 1.3 ms, 5.3 MB | 7.7 ms, 6.5 MB | 258 ms, 55 MB | 649 ms, 157 MB | 898 ms, 223 MB |
-| dasel | 3.4 ms, 13 MB | 15 ms, 19 MB | 583 ms, 96 MB | 1.9 s, 541 MB | 2.8 s, 813 MB |
-| yq | 3.9 ms, 15 MB | 16 ms, 21 MB | 411 ms, 59 MB | 1.6 s, 776 MB | 2.4 s, 1131 MB |
-| yq, then diff and patch | 6.5 ms, 16 MB | 20 ms, 22 MB | 435 ms, 60 MB | 1.6 s, 736 MB | 2.4 s, 1164 MB |
-| yq for the line, then sed | 5.6 ms, 15 MB | 11 ms, 18 MB | 159 ms, 31 MB | 487 ms, 191 MB | 665 ms, 266 MB |
-| yq twice, then diff and patch | 9.9 ms, 15 MB | 34 ms, 22 MB | 842 ms, 62 MB | refused | refused |
-| ruamel.yaml, best layout | 38 ms, 14 MB | 202 ms, 18 MB | 7.0 s, 78 MB | 25 s, 471 MB | 36 s, 691 MB |
-| yq (Python) | 49 ms, 18 MB | 155 ms, 21 MB | 4.1 s, 66 MB | 13 s, 259 MB | 19 s, 379 MB |
-| yerba | refused | 6.9 ms, 6.8 MB | cannot choose the document | refused | 1.2 s, 291 MB |
+| yaml-rt | 1.5 ms, 2.2 MB | 4.0 ms, 3.3 MB | 92 ms, 43 MB | 273 ms, 103 MB | 361 ms, 144 MB |
+| edikt | 1.7 ms, 2.6 MB | 11 ms, 4.4 MB | 374 ms, 72 MB | 1.1 s, 205 MB | 1.8 s, 308 MB |
+| yqr | 2.0 ms, 2.9 MB | 15 ms, 4.7 MB | cannot choose the document | refused | refused |
+| ymlio | 1.9 ms, 5.6 MB | 11 ms, 6.9 MB | 323 ms, 56 MB | 904 ms, 157 MB | 1.2 s, 224 MB |
+| dasel | 5.8 ms, 10 MB | 28 ms, 17 MB | 829 ms, 104 MB | 3.1 s, 543 MB | 4.1 s, 767 MB |
+| yq | 6.6 ms, 11 MB | 30 ms, 18 MB | 572 ms, 57 MB | 2.4 s, 746 MB | 3.5 s, 1054 MB |
+| yq, then diff and patch | 12 ms, 11 MB | 34 ms, 18 MB | 698 ms, 53 MB | 2.9 s, 752 MB | 3.6 s, 1130 MB |
+| yq for the place, then sed | 11 ms, 11 MB | 19 ms, 14 MB | 249 ms, 27 MB | 771 ms, 190 MB | 912 ms, 262 MB |
+| yq twice, then diff and patch | 18 ms, 11 MB | 60 ms, 18 MB | 1.2 s, 63 MB | refused | refused |
+| ruamel.yaml, best layout | 55 ms, 14 MB | 288 ms, 18 MB | 10 s, 77 MB | 47 s, 471 MB | 71 s, 691 MB |
+| yq-keep | 64 ms, 13 MB | 168 ms, 18 MB | 67 s, 112 MB | over 120 s | over 120 s |
+| yq (Python) | 72 ms, 18 MB | 238 ms, 20 MB | 5.4 s, 65 MB | 26 s, 258 MB | 38 s, 378 MB |
+| yerba | refused | 10 ms, 6.8 MB | cannot choose the document | refused | 1.7 s, 292 MB |
 
 <details><summary>One example of every command</summary>
 
-In the commands that change or read one value, f.yml is [coollabsio/coolify/templates/compose/martin.yaml](https://github.com/coollabsio/coolify/blob/c7834a0c050871e89dbb89a9b265768973da71b2/templates/compose/martin.yaml).
+In the commands that change or read one value, f.yml is [coollabsio/coolify/templates/compose/martin.yaml](https://github.com/coollabsio/coolify/blob/c7834a0c050871e89dbb89a9b265768973da71b2/templates/compose/martin.yaml). A script writes the paths
+so that they fit every key. By hand, a short path such as `.services.web.image` is enough for nearly all tools.
 python-yq is yq (Python), and ruamel_set.py is in [comparison](../comparison/ruamel_set.py).
 
 ```text
 # change: ymlio
-ymlio set -- f.yml /services/postgresql/healthcheck/test/0 CMD-SHELL-new
+ymlio set --text -- f.yml /services/postgresql/healthcheck/test/0 CMD-SHELL-new
 
 # change: yq
 NEW=CMD-SHELL-new yq -i '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml
@@ -217,8 +248,11 @@ NEW=CMD-SHELL-new yq -i '(.["services"]["postgresql"]["healthcheck"]["test"][0])
 # change: yq, best layout
 NEW=CMD-SHELL-new yq -i -I2 '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml
 
-# change: yq for the line, then sed
-line=$(yq '.["services"]["postgresql"]["healthcheck"]["test"][0] | line' f.yml) && sed -i "$line"'s|CMD-SHELL|CMD-SHELL-new|' f.yml
+# change: yq for the place, then sed
+at=($(yq '.["services"]["postgresql"]["healthcheck"]["test"][0] | (line, column - 1)' f.yml)) && sed -i "${at[0]}"'s|^\(.\{'"${at[1]}"'\}"\)CMD-SHELL|\1CMD-SHELL-new|' f.yml
+
+# change: yq-keep
+NEW=CMD-SHELL-new yq-keep '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml
 
 # change: yq, then diff and patch
 NEW=CMD-SHELL-new yq -I2 '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml | diff -Bw f.yml - | patch -s --no-backup-if-mismatch f.yml
@@ -278,10 +312,13 @@ dasel -i yaml -o plain '$this["services"]["postgresql"]["healthcheck"]["test"][0
 ymlio split f.yml --at services -o parts && ymlio combine parts --into f.yml --at services
 
 # Compose file into one file for each service, and back: yq
-yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services | to_entries | .[] | {"services": {.key: .value}}' f.yml && yq ea -i -I2 '. as $part ireduce ({}; . * $part)' f.yml parts/*.yml
+yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services[] | {"services": {key: .}}' f.yml && yq ea -i -I2 '. as $part ireduce ({}; . * $part)' f.yml parts/*.yml
+
+# Which services have no `restart`?: ymlio
+ymlio paths f.yml services | awk 'match($0, /^services\.("[^"]*"|[^.[\t]+)/) { name = substr($0, 10, RLENGTH - 9); if (!(name in has)) names[++n] = name; has[name] += substr($0, RLENGTH + 1) ~ /^\.restart\t/ } END { for (i = 1; i <= n; i++) if (!has[names[i]]) print names[i] }'
 
 # Which services have no `restart`?: yq
-yq '.services | to_entries | .[] | select(.value.restart == null) | .key' f.yml
+yq '.services[] | select(has("restart") | not) | key' f.yml
 
 # Which services have no `restart`?: yq (Python)
 python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' f.yml
@@ -292,14 +329,26 @@ edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .k
 # Which services have no `restart`?: yaml-rt
 yaml-rt query '$.services[?!@.restart]' f.yml | grep -oP '^"/services/\K[^"]*'
 
+# Which services have no `restart`?: yerba
+yerba get f.yml 'services.*' --condition ".restart not_contains ''" --select '.*' --raw | grep -oP '"__selector":"services\.\K[^"]*'
+
+# Which services have no `restart`?: yqr
+paste <(yqr -r '.services | to_entries[] | .key' f.yml) <(yqr -r '.services[].restart' f.yml) | awk '$2 == "null" { print $1 }'
+
 # Which services have no `restart`?: dasel
 dasel -i yaml -o plain 'services.entries().filter(value.has("restart") == false).map(key).join("\n")' < f.yml
 
 # Set `restart` at every service: ymlio
-ymlio paths f.yml services | cut -f 1 | grep -oE '^services\.("[^"]*"|[^.[]+)' | sort -u | sed 's/$/.restart/' | xargs -d '\n' printf '%s\nunless-stopped\n' | xargs -d '\n' ymlio set f.yml
+ymlio paths f.yml services | awk 'match($0, /^services\.("[^"]*"|[^.[\t]+)/) { name = substr($0, 1, RLENGTH); if (!seen[name]++) print name ".restart\nunless-stopped" }' | xargs -d '\n' ymlio set f.yml
 
 # Set `restart` at every service: yq
 yq -i -I2 '.services[].restart = "unless-stopped"' f.yml
+
+# Set `restart` at every service: yq writes for sed
+yq '.services[] | ((select(has("restart")) | .restart | (line | tostring) + "s/: .*/: unless-stopped/"), (select(has("restart") | not) | (line | tostring) + "i\\" + (" " * (column - 1)) + "restart: unless-stopped"))' f.yml | sed -i -f - f.yml
+
+# Set `restart` at every service: yq-keep
+yq-keep '.services[].restart = "unless-stopped"' f.yml
 
 # Set `restart` at every service: yq (Python)
 python-yq -i -Y -w 0 '(.services[] | select(type == "object")).restart = "unless-stopped"' f.yml
@@ -309,6 +358,9 @@ edikt -i '(.services | .[]).restart = "unless-stopped"' f.yml
 
 # Set `restart` at every service: yaml-rt
 yaml-rt query '$.services[*]' f.yml | sed -n 's|^"\(/services/[^"]*\)": .*|- {op: add, path: "\1/restart", value: unless-stopped}|p' > patch.yml && yaml-rt patch -i --patch-file patch.yml f.yml
+
+# Set `restart` at every service: yerba
+yerba get f.yml 'services.*' --select '.*' --raw | sed "s|.*\"__selector\":\"\([^\"]*\)\".*|- insert: {selector: \1.restart, value: unless-stopped, condition: \".restart not_contains ''\"}\n- set: {selector: \1.restart, value: unless-stopped}|; 1s|^|pipeline:\n|" > Yerbafile && yerba apply f.yml
 
 # Set `restart` at every service: dasel
 dasel -i yaml --root 'services = services.mapValues({$this..., "restart": "unless-stopped"})' < f.yml > new.yml && mv new.yml f.yml
@@ -338,8 +390,11 @@ kubectl-slice -f f.yml -o parts
 - **Next change**: another change in the file that the tool wrote itself.
 - **Programs to start**: all programs in the command, also mv. The run counts them. A program that a tool starts by itself does not
   count.
-- **yerba and yqr** are not in the last two tasks. They add a key in one place at a time, and give no names of services without
-  `restart`.
+- **ymlio** has no command of its own that finds the services without `restart`, awk does that here.
+- **yq writes for sed**: this is wrong for a service with an anchor or in `{ }`, and a comment behind the old value is lost.
+- **yqr** is not in the last task. It adds a key in one place at a time, so it needs one start for each service.
+- **The first three tasks** only have tools that write several files by themselves. The others were not tried there.
+- **-**: not measured.
 
 ## How it was measured
 
@@ -349,16 +404,18 @@ This comparison is made by the project of ymlio. If a tool is not used well here
 - **Repositories**: the first 30 on GitHub for each of the topics docker-compose, kubernetes, github-actions, openapi, helm-charts,
   ansible and home-assistant-config, in the order of their stars on 2026-12-22. Left out are archived ones, those without an MIT,
   Apache, BSD or similar licence, those with fewer than 10 files of the kind, one that is too large for the list of files on GitHub,
-  and those that ymlio was tested with before. This was done once and is not a part of the script.
-- **Files**: 40 of each kind and at most 20 from one repository. They have at least 20 lines, and PyYAML can read them. A checksum
-  picks them, not a person. [The list](../comparison/files.json) has every file with its commit. Only the three very large ones,
-  which are there for the times of the complete run, are chosen by hand.
+  and those that ymlio was tested with before. This was done once and is not a part of the script, and there is no list of those left out.
+- **Files**: 40 of each kind and at most 20 from one repository. So they come from only 17 repositories, two or three for each kind, and
+  all 40 OpenAPI files are test files of two projects. They have at least 20 lines, PyYAML can read them, and they are in no folder such as
+  `testdata` or `vendor`. A checksum picks them, not a person. [The list](../comparison/files.json) has every file with its commit. Only
+  the three very large ones, which are there for the times of the complete run, are chosen by hand.
 - **Values**: the checksum also picks the value. In the first table it is a whole number or a text of at most 100 characters without
-  a line break. Block texts and long texts have their own table. Values that an alias repeats in another place are left out, and so
-  are templates with `{{ }}` outside of quotes.
-- **The change**: a text gets `-new` at its end, a number gets 1 more.
+  a line break. Block texts and long texts have their own table. Left out are values that an alias repeats in another place, values
+  below a key that is no text, such as `200` or `on`, and templates with `{{ }}` outside of quotes.
+- **The change**: a text gets `-new` at its end, a number gets 1 more. So no new value needs quotes that the old one did not need. Other
+  new values are not measured.
 - **Data right**: PyYAML reads the file before and after, once by the rules of YAML 1.1 and once by those of YAML 1.2. The order of
-  keys does not count.
+  keys does not count, and an alias counts as the value that it stands for.
 - **Other lines**: the lines that are gone and the lines that are new, without those of the value. The larger of the two numbers
   counts.
 - **Times**: from the start of the program to its end, with the file already in memory. For ruamel.yaml and yq (Python) this includes
@@ -369,24 +426,24 @@ This comparison is made by the project of ymlio. If a tool is not used well here
   other four.
 - **Memory**: that of the largest single program. Programs that run at the same time need more together, such as yq with diff and
   patch, or yq (Python) with the jq that it starts.
-- **Not measured**: Windows, macOS, files with Windows line ends, deleting keys, adding keys other than `restart`, and
-  [yq-keep](https://github.com/Jwrede/yq-keep), a script for the way with yq twice that also checks the result.
+- **Not measured**: Windows, macOS, files with Windows line ends, deleting and renaming keys, adding keys other than `restart`, and other
+  tools, such as [yamlpath](https://pypi.org/project/yamlpath/) and the Rust library [yamlpatch](https://crates.io/crates/yamlpatch).
 
 [All versions and checksums](../comparison/tools.json)
 
 ## Run it again
 
 You need Linux on x86_64, Python 3.12, and the programs patch and time (`apt install patch time`). The tools and the files are
-downloaded into `target/comparison`.
+downloaded into `target/comparison`. Start in a copy of the project (`git clone https://github.com/mekkyz/ymlio`):
 
 <!-- not run: downloads all tools and takes a while -->
 ```sh
 python3.12 comparison/compare.py               # some of the files, a few minutes
-python3.12 comparison/compare.py --complete    # all files, ten minutes or more
+python3.12 comparison/compare.py --complete    # all files, a quarter of an hour or more
 python3.12 comparison/compare.py --write-page target/comparison/results.json
 ```
 
-The last line writes the numbers into this page. `--choose --seed TEXT` picks other files and values from the same repositories.
-`target/comparison/results.json` has the command and the result for every file.
+The last line writes the numbers into `docs/comparison.md`. `target/comparison/results.json` has the command and the result for every
+file. `--choose --seed TEXT` picks other files and values from the same repositories, and the next run measures them.
 
 Without `python3.12`, [uv](https://docs.astral.sh/uv/) can get it: `uv run --no-project --python 3.12 comparison/compare.py`.
