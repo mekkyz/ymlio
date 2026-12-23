@@ -20,9 +20,8 @@ const MOST_TRIES: usize = 500_000;
 /// Names the first mistake in a text that git joined from the lines of both sides. `Err` if the texts cannot be judged.
 pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<String>, Doubt> {
     let [b, o, t] = [base, ours, theirs].map(Text::read);
-    let (b, o, t) = (b?, o?, t?);
-    let sides = [&b, &o, &t];
-    if sides.iter().any(|text| text.documents.is_empty()) {
+    let (o, t) = (o?, t?);
+    if o.documents.is_empty() || t.documents.is_empty() {
         return Err(Doubt::no_data());
     }
     let r = match Text::read(joined) {
@@ -34,12 +33,18 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     if r.documents.is_empty() {
         return Ok(Some("no entry is left".into()));
     }
-    if let Some(double) = new_double(sides, &r) {
+    if let Some(double) = new_double([&o, &t], &r) {
         return Ok(Some(double));
     }
-    if let Some(double) = sides.iter().find_map(|text| text.double_keys.first()) {
+    if let Some(double) = [&o, &t].iter().find_map(|text| text.double_keys.first()) {
         return Err(Doubt::new(double.show()));
     }
+    // git can make the base itself, with marks and double keys in it
+    let b = match usable_base(b) {
+        Ok(base) => base,
+        Err(doubt) => return lost_key([&o, &t, &r]).map(Some).ok_or(doubt),
+    };
+    let sides = [&b, &o, &t];
     let texts = [&b, &o, &t, &r];
     let [b_lines, o_lines, t_lines, r_lines] = texts.map(Text::with_aliases);
     let (b_lines, o_lines, t_lines, r_lines) = (b_lines?, o_lines?, t_lines?, r_lines?);
@@ -74,7 +79,7 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
 }
 
 /// A key or an anchor that is there twice, but at this place in none of the sides.
-fn new_double(sides: [&Text; 3], r: &Text) -> Option<String> {
+fn new_double(sides: [&Text; 2], r: &Text) -> Option<String> {
     let old: HashSet<&Vec<String>> = sides
         .iter()
         .flat_map(|text| &text.double_keys)
@@ -90,6 +95,43 @@ fn new_double(sides: [&Text; 3], r: &Text) -> Option<String> {
         .collect();
     let double = r.source.double_anchors.iter().find(|(name, _)| !old.contains(name));
     double.map(|(name, lines)| twice("anchor", name, *lines))
+}
+
+fn usable_base(base: Result<Text, Doubt>) -> Result<Text, Doubt> {
+    let base = base?;
+    if base.documents.is_empty() {
+        return Err(Doubt::no_data());
+    }
+    match base.double_keys.first() {
+        Some(double) => Err(Doubt::new(double.show())),
+        None => Ok(base),
+    }
+}
+
+/// A key that both sides have, and the result has not.
+fn lost_key(texts: [&Text; 3]) -> Option<String> {
+    fn find(data: [&Data; 3], path: &mut Vec<Typed>) -> bool {
+        let [ours, theirs, result] = data;
+        ours.keys().any(|key| {
+            let (Some(ours), Some(theirs)) = (ours.entry(key), theirs.entry(key)) else {
+                return false;
+            };
+            path.push(Typed::Step(Step::Key(key.text.clone())));
+            let is_lost = result
+                .entry(key)
+                .is_none_or(|result| find([ours, theirs, result], path));
+            if !is_lost {
+                path.pop();
+            }
+            is_lost
+        })
+    }
+    let [[o], [t], [r]] = texts.map(|text| text.documents.as_slice()) else {
+        return None;
+    };
+    let mut path = Vec::new();
+    let is_map = matches!(r, Data::Map { .. });
+    (is_map && find([o, t, r], &mut path)).then(|| format!("{} is lost", Address::from_steps(path)))
 }
 
 /// What the lines at a place say, with their aliases and merge keys as they stand.

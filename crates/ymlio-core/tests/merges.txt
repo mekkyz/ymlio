@@ -5760,3 +5760,112 @@ run: |
   end
   y
 -> fine
+=== git made a base with a double key, both sides repaired it, and the key is gone
+web:
+  restart: always
+  image: nginx
+  replicas: 1
+  cpu: 1
+  restart: always
+-> ours
+web:
+  restart: always
+  image: nginx
+  replicas: 1
+  cpu: 1
+-> theirs
+web:
+  image: nginx
+  replicas: 1
+  cpu: 1
+  restart: always
+-> git joins them
+web:
+  image: nginx
+  replicas: 1
+  cpu: 1
+-> stop: web.restart is lost
+=== git made a base with marks, and both add the same key at other places
+web:
+  image: nginx
+  replicas: 1
+  cpu: 1
+volumes:
+<<<<<<<<< one
+  - a
+=========
+  - b
+>>>>>>>>> two
+end: 1
+-> ours
+web:
+  restart: always
+  image: nginx
+  replicas: 1
+  cpu: 1
+volumes:
+  - a
+  - b
+end: 1
+-> theirs
+web:
+  image: nginx
+  replicas: 1
+  cpu: 1
+  restart: "no"
+volumes:
+  - a
+  - b
+end: 1
+-> git joins them
+web:
+  restart: always
+  image: nginx
+  replicas: 1
+  cpu: 1
+  restart: "no"
+volumes:
+  - a
+  - b
+end: 1
+-> stop: the key restart is there twice (lines 2 and 6)
+=== git made a base with marks, and nothing is wrong
+web:
+  image: nginx
+  replicas: 1
+  cpu: 1
+volumes:
+<<<<<<<<< one
+  - a
+=========
+  - b
+>>>>>>>>> two
+end: 1
+-> ours
+web:
+  image: caddy
+  replicas: 1
+  cpu: 1
+volumes:
+  - a
+  - b
+end: 1
+-> theirs
+web:
+  image: nginx
+  replicas: 1
+  cpu: 2
+volumes:
+  - a
+  - b
+end: 1
+-> git joins them
+web:
+  image: caddy
+  replicas: 1
+  cpu: 2
+volumes:
+  - a
+  - b
+end: 1
+-> nobody can say: line 6 cannot be read
