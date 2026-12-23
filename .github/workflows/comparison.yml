@@ -2,8 +2,6 @@
 name: comparison
 
 on:
-  push:
-    branches: [comparison]
   workflow_dispatch:
 
 permissions: {}
