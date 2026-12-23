@@ -115,7 +115,8 @@ fn a_question_that_finds_nothing_is_no_error() {
                 "--where",
                 "services[*].restart=never",
             ],
-            "note: compose.yml: nothing found, 3 entries looked at\n",
+            "note: compose.yml: nothing found, 3 entries looked at, \
+             ymlio get compose.yml 'services[*].restart' shows the values\n",
         ),
         (
             vec![
@@ -125,7 +126,8 @@ fn a_question_that_finds_nothing_is_no_error() {
                 "--where",
                 "services[*].restart=never",
             ],
-            "note: compose.yml: nothing found, 1 document looked at\n",
+            "note: compose.yml: nothing found, 1 document looked at, \
+             ymlio get compose.yml 'services[*].restart' shows the values\n",
         ),
         (
             vec!["get", "empty.yml", "services[*].image"],

@@ -226,13 +226,13 @@ fn mistakes_come_with_the_whole_corrected_command() {
                 "--where",
                 "services.db.image=postgre",
             ],
-            vec!["did you mean ymlio set compose.yml name x --where services.db.image=postgres"],
+            vec!["tip: ymlio get compose.yml services.db.image shows the values\n"],
         ),
         (
             vec!["set", "*.yml", "name", "x", "--where", "services.db.image=postgre"],
             vec![
                 "the only file in *.yml has no document with services.db.image=postgre\n",
-                "did you mean ymlio set '*.yml' name x --where services.db.image=postgres",
+                "tip: ymlio get '*.yml' services.db.image shows the values\n",
             ],
         ),
         (

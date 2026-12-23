@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
-    is_go_action, is_helm_action, json, parse,
+    is_go_action, is_helm_action, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -487,7 +487,7 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
     let line = tree.place(tree.node(old).span.start).line;
     let message = format!(
         "{path}: the template action {} on line {line} belongs to this value",
-        one_line(action, 60)
+        shown_action(action)
     );
     let name = source.shown_name();
     let failure = Failure::new(message).in_file(name);
@@ -497,6 +497,9 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
     let words = [name, &path.to_string(), action].map(shell_word).join(" ");
     let other = if is_helm_action(action) {
         "change the template itself".to_string()
+    } else if action.contains(['"', '\'', '`']) {
+        // a text in it could be a password
+        String::new()
     } else {
         format!("ymlio set {words} --text puts it in quotes")
     };

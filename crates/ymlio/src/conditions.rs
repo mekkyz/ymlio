@@ -2,6 +2,8 @@
 
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
+use crate::input::STANDARD_INPUT;
+use crate::places::Named;
 use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -46,6 +48,43 @@ type Place = (String, usize, Path);
 /// What each `--without` leaves out although there is only `null` or nothing behind its key, and if these are entries.
 #[derive(Default)]
 pub(crate) struct EmptyKeys(BTreeMap<(String, bool), HashSet<Place>>);
+
+/// What a file has in place of the value of a condition.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum OtherValue {
+    /// The condition with the value that was probably meant.
+    Meant(String),
+    /// Values that no message names, because one could be a password.
+    Hidden { path: Address, has_several_documents: bool },
+}
+
+impl OtherValue {
+    pub(crate) fn tip(&self, call: &Call, typed: &str) -> Option<String> {
+        let (path, has_several_documents) = match self {
+            OtherValue::Meant(right) => return Some(call.did_you_mean_everywhere(typed, right)),
+            OtherValue::Hidden {
+                path,
+                has_several_documents,
+            } => (path, *has_several_documents),
+        };
+        let file = Named::read(&call.value("file")?).file;
+        if file == STANDARD_INPUT {
+            return None;
+        }
+        // a path in one file is about one document, but not with a condition
+        let needs_condition = path.count_stars() == 0 && has_several_documents && std::path::Path::new(&file).is_file();
+        let path = shell_word(&path.to_string());
+        let condition = if needs_condition {
+            format!(" --where {path}")
+        } else {
+            String::new()
+        };
+        Some(format!(
+            "ymlio get {} {path}{condition} shows the values",
+            shell_word(&file)
+        ))
+    }
+}
 
 impl EmptyKeys {
     /// One for each condition, such as `2 entries have null or nothing behind services[*].restart, so ...`.
@@ -264,12 +303,10 @@ impl Conditions {
         }
     }
 
-    /// The whole command with another value for `--where`, if the file has one that is close to it.
-    pub(crate) fn similar(&self, call: &Call, tree: &Tree) -> Option<String> {
-        self.0
-            .iter()
-            .filter(|condition| !condition.is_without)
-            .find_map(|condition| Some(call.did_you_mean(&condition.typed, &condition.similar(tree)?)))
+    /// The tip for a `--where` with a value that the file does not have.
+    pub(crate) fn other_value(&self, call: &Call, tree: &Tree) -> Option<String> {
+        let mut wanted = self.0.iter().filter(|condition| !condition.is_without);
+        wanted.find_map(|condition| condition.other_value(tree)?.tip(call, &condition.typed))
     }
 }
 
@@ -352,13 +389,22 @@ impl Condition {
         if self.is_without { "--where" } else { "--without" }
     }
 
-    /// The same condition with the value of the file that was probably meant.
-    pub(crate) fn similar(&self, tree: &Tree) -> Option<String> {
+    /// `None` if the file has nothing that could have been meant.
+    pub(crate) fn other_value(&self, tree: &Tree) -> Option<OtherValue> {
         let wanted = self.value.as_deref()?;
         let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
         let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
-        let value = similar_value(wanted, &values)?;
-        Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
+        if self.address.has_open_values() {
+            let value = similar_value(wanted, &values)?;
+            return Some(OtherValue::Meant(format!(
+                "{}{value}",
+                self.typed.strip_suffix(wanted)?
+            )));
+        }
+        (!values.is_empty()).then(|| OtherValue::Hidden {
+            path: self.address.clone(),
+            has_several_documents: tree.documents().len() > 1,
+        })
     }
 
     pub(crate) fn is_about_entries(&self, path: &Address) -> bool {

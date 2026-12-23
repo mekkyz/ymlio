@@ -15,6 +15,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::put::Put;
 use crate::template;
+use crate::template::shown_action;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{NodeId, Style, Tree};
 use crate::write::{double_quoted, is_json, is_refused_in_brackets, parse_plain};
@@ -51,7 +52,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
         let place = places.tree.place(action.start);
         let message = format!(
             "{path}: the template action {} on line {} is in a comment of this value",
-            places.tree.raw(*action),
+            shown_action(places.tree.raw(*action)),
             place.line
         );
         return Err(Problem::new("template-action", message, "change the template itself").at(place));

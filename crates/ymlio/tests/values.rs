@@ -140,14 +140,11 @@ fn set_keeps_texts_and_all_other_lines() {
     ran.expect(
         0,
         &actions.replace("x@1f", "x@2e").replace("y@1f", "x@2e"),
-        &[
-            "lines 1, 2, 3: # v7 behind the value stays",
-            "line 4: # v3 behind the value stays",
-        ],
+        &["lines 1, 2, 3, 4: the comment behind the value stays"],
     );
     assert_eq!(
         ran.messages.matches("behind the value stays").count(),
-        2,
+        1,
         "{}",
         ran.messages
     );
@@ -906,6 +903,15 @@ fn braces_without_quotes_are_a_template_action() {
     place
         .run_with("a: {}\n", &["set", "-", "a", "{{ toYaml .Values.a }}"])
         .expect(0, helm, &[]);
+    // a text in an action could be a password
+    let default = "vars:\n  password: {{ pw | default('hunter2') }}\n";
+    let ran = place.run_with(default, &["set", "-", "vars.password", "x"]);
+    ran.expect(
+        2,
+        "",
+        &["the template action {{ pw | default('...') }} on line 2 belongs to this value"],
+    );
+    assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     place
         .run(&["lint", "t.yaml"])
         .expect(0, "", &["t.yaml: template, not checked (line 2"]);

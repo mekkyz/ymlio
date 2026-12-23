@@ -482,7 +482,7 @@ fn a_change_that_finds_nothing_is_an_error() {
                 "services[*].image=nginx:1.72",
             ],
             "compose.yml: none of the 3 entries at services[*] has services[*].image=nginx:1.72",
-            "did you mean ymlio set compose.yml 'services[*].image' nginx:1.29 --where 'services[*].image=nginx:1.27'\n",
+            "tip: ymlio get compose.yml 'services[*].image' shows the values\n",
         ),
         (
             vec!["set", "k8s", "[**].image", "x", "--where", "[**].image=nginx:9"],
@@ -572,12 +572,8 @@ fn a_without_that_leaves_out_nothing_changes_nothing() {
         ("services.restart", star, "services[*].restart"),
         ("services.image=postgres:17", star, "services[*].image=postgres:17"),
         ("services[*].images", star, "services[*].image"),
-        ("services[*].image=postgres", nothing, "services[*].image=postgres:17"),
-        (
-            "services[*].image=Postgres:17",
-            nothing,
-            "services[*].image=postgres:17",
-        ),
+        ("services[*].image=postgres", nothing, ""),
+        ("services[*].image=Postgres:17", nothing, ""),
     ] {
         for arguments in [
             vec!["delete", "compose.yml", "services[*]"],
@@ -586,9 +582,16 @@ fn a_without_that_leaves_out_nothing_changes_nothing() {
             vec!["delete", "compose.yml:3"],
             vec!["delete", ".", "services[*]"],
         ] {
-            let tip = format!("--without '{right}'\n");
             let ran = place.run(&[&arguments[..], &["--without", without]].concat());
-            ran.expect(2, "", &["nothing here has ", message, "did you mean ymlio ", &tip]);
+            ran.expect(2, "", &["nothing here has ", message]);
+            if right.is_empty() {
+                let file = arguments[1].trim_end_matches(":3");
+                let tip = format!("tip: ymlio get {file} 'services[*].image' shows the values\n");
+                ran.says(2, &[&tip]);
+                assert!(!ran.messages.contains("postgres:17"), "{}", ran.messages);
+            } else {
+                ran.says(2, &["did you mean ymlio ", &format!("--without '{right}'\n")]);
+            }
         }
     }
     let change = ["set", "k8s", "[**].image", "x", "--without"];
@@ -615,7 +618,10 @@ fn a_without_that_leaves_out_nothing_changes_nothing() {
     place.run(&[&ask[..], &["services[*].image=postgres"]].concat()).expect(
         0,
         "services.web\nservices.worker\nservices.db\n",
-        &["note: compose.yml: nothing here has services[*].image=postgres, so --without leaves out nothing, did you mean"],
+        &[
+            "note: compose.yml: nothing here has services[*].image=postgres, so --without leaves out nothing, \
+           ymlio get compose.yml 'services[*].image' shows the values\n",
+        ],
     );
     assert_eq!(place.all(), before);
 }
@@ -889,7 +895,7 @@ fn a_condition_that_is_deeper_than_its_star_says_is_named() {
 
 #[test]
 fn a_tip_offers_a_value_that_was_probably_meant() {
-    let text = "a: {image: \"postgres:14\"}\nb: {image: \"postgres:16-alpine\"}\nc: {image: \"redis:7\"}\n";
+    let text = "a: {name: \"postgres:14\"}\nb: {name: \"postgres:16-alpine\"}\nc: {name: \"redis:7\"}\n";
     let place = Workplace::new(&[("a.yml", text)]);
     for (typed, right) in [
         ("postgres:16", Some("postgres:16-alpine")),
@@ -902,12 +908,12 @@ fn a_tip_offers_a_value_that_was_probably_meant() {
         ("redis:77", None),
     ] {
         for flag in ["--where", "--without"] {
-            let condition = format!("[*].image={typed}");
-            let ran = place.run(&["set", "a.yml", "[*].image", "x", flag, &condition]);
+            let condition = format!("[*].name={typed}");
+            let ran = place.run(&["set", "a.yml", "[*].name", "x", flag, &condition]);
             assert_eq!(ran.code, 2, "{}", ran.messages);
             match right {
                 Some(right) => {
-                    let tip = format!("did you mean ymlio set a.yml '[*].image' x {flag} '[*].image={right}'\n");
+                    let tip = format!("did you mean ymlio set a.yml '[*].name' x {flag} '[*].name={right}'\n");
                     assert!(ran.messages.contains(&tip), "{typed}: {}", ran.messages);
                 }
                 None => assert!(!ran.messages.contains("did you mean"), "{typed}: {}", ran.messages),
@@ -915,6 +921,73 @@ fn a_tip_offers_a_value_that_was_probably_meant() {
         }
     }
     assert_eq!(place.read("a.yml"), text);
+}
+
+#[test]
+fn no_message_about_a_condition_or_an_item_shows_a_password() {
+    let secret = "kind: Secret\ndata: {password: hunter2}\nusers:\n  - {name: ada, password: hunter3}\n";
+    let several = format!("{secret}---\n{secret}");
+    let place = Workplace::new(&[("one.yml", secret), ("two.yml", &several), ("k/a.yml", &several)]);
+    let every = "users[*].password";
+    for (file, typed, words) in [
+        ("one.yml", "data.password", "one.yml data.password"),
+        (
+            "two.yml",
+            "data.password",
+            "two.yml data.password --where data.password",
+        ),
+        ("k", "data.password", "k data.password"),
+        ("k/*.yml", "data.password", "'k/*.yml' data.password"),
+        ("two.yml", every, "two.yml 'users[*].password'"),
+        ("k", every, "k 'users[*].password'"),
+    ] {
+        let condition = format!("{typed}=hunter");
+        let path = if typed == every { "users[*].name" } else { "kind" };
+        let command = format!("ymlio get {words} shows the values\n");
+        for call in [
+            vec!["get", file, path, "--where", &condition],
+            vec!["paths", file, path, "--where", &condition],
+            vec!["get", file, path, "--without", &condition],
+            vec!["set", file, path, "x", "--where", &condition],
+            vec!["set", file, path, "x", "--without", &condition],
+            vec!["delete", file, path, "--where", &condition],
+        ] {
+            let ran = place.run(&call);
+            // an entry that is not there can be deleted twice, so that is only a note
+            let has_command = call[0] != "delete" || typed != every;
+            assert_eq!(
+                ran.messages.contains(&command),
+                has_command,
+                "{call:?}: {}",
+                ran.messages
+            );
+            assert!(
+                !ran.messages.contains("hunter2") && !ran.messages.contains("hunter3"),
+                "{call:?}: {}",
+                ran.messages
+            );
+        }
+        // the command works
+        let words: Vec<_> = words.split(' ').map(|word| word.trim_matches('\'')).collect();
+        let shown = place.run(&[&["get"], &words[..]].concat());
+        assert!(
+            shown.code == 0 && shown.output.starts_with("hunter"),
+            "{}",
+            shown.messages
+        );
+    }
+    let ran = place.run_with(secret, &["get", "-", "kind", "--where", "data.password=h"]);
+    ran.expect(0, "", &["note: standard input: nothing found, 1 document looked at\n"]);
+    for (path, message) in [
+        ("users[password=h].name", "no item of the list has this password"),
+        ("users[name=x].password", "the items have the name \"ada\""),
+    ] {
+        for call in [vec!["get", "one.yml", path], vec!["set", "one.yml", path, "x"]] {
+            let ran = place.run(&call);
+            ran.expect(2, "", &[message]);
+            assert!(!ran.messages.contains("hunter"), "{}", ran.messages);
+        }
+    }
 }
 
 #[test]
@@ -1706,8 +1779,9 @@ fn a_change_with_a_deeper_key_keeps_the_question_in_its_tip() {
 
 #[test]
 fn a_question_that_finds_nothing_names_a_value_that_was_probably_meant() {
-    let place = Workplace::new(&[("lab.yml", DEEPER), ("k/a.yml", DEEPER), ("k/b.yml", DEEPER)]);
-    let tip = "--where 'services[*].image=x:1'\n";
+    let text = DEEPER.replace("image: ", "name: ");
+    let place = Workplace::new(&[("lab.yml", &text), ("k/a.yml", &text), ("k/b.yml", &text)]);
+    let tip = "--where 'services[*].name=x:1'\n";
     for (file, start) in [
         (
             "lab.yml",
@@ -1716,13 +1790,13 @@ fn a_question_that_finds_nothing_names_a_value_that_was_probably_meant() {
         ("k", "note: nothing found in 2 files, did you mean ymlio "),
     ] {
         for command in ["get", "paths"] {
-            let ask = |condition| place.run(&[command, file, "services[*].image", "--where", condition]);
-            let ran = ask("services[*].image=x");
+            let ask = |condition| place.run(&[command, file, "services[*].name", "--where", condition]);
+            let ran = ask("services[*].name=x");
             ran.expect(0, "", &[start, tip]);
-            let changed = place.run(&["set", file, "services[*].image", "q", "--where", "services[*].image=x"]);
+            let changed = place.run(&["set", file, "services[*].name", "q", "--where", "services[*].name=x"]);
             changed.expect(2, "", &[tip]);
             // nothing is close to this one
-            assert!(!ask("services[*].image=redis").messages.contains("did you mean"));
+            assert!(!ask("services[*].name=redis").messages.contains("did you mean"));
         }
     }
 }
