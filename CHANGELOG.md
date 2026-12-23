@@ -72,6 +72,8 @@ What changed for users of ymlio, the newest version first.
   one. Before, it was to remove the dash, and then a key was there twice.
 - `set` says it if a `# comment` in VALUE becomes a part of the text, as with `'actions/checkout@v7 # v7'`, and names `--yaml`, which writes a
   comment. It also names a comment that is only a version, such as `# v6`, if only the value in front of it changes.
+- In the interactive view, the tree on the left opens the part that you are in on the right. Before, `d` after `i` and Esc could delete an
+  entry that the tree did not show.
 
 ## 1.0.3, 2026-12-23
 
