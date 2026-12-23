@@ -3680,7 +3680,7 @@ z: 1
 w:
   a: 1
 z: 1
--> like git: the line "# b: 2" would be there once
+-> like git: something new would be above the comment of z
 === tabs behind a value
 a: 1<TAB>
 b: 1
@@ -3790,6 +3790,209 @@ a: 2
 --- # two
 b: 2
 -> fine
+=== a block of keys is replaced, the other side adds a key to the old one
+name: shop
+# mail
+smtp: a
+port: 25
+-> ours
+name: shop
+# queue
+broker: a
+port: 5672
+-> theirs
+name: shop
+# mail
+smtp: a
+port: 25
+from: b
+-> like git: from would be in another part of its block
+=== the same without comments
+name: shop
+smtp: a
+-> ours
+name: shop
+broker: a
+-> theirs
+name: shop
+smtp: a
+from: b
+-> like git: the entry beside from is replaced
+=== the same with the new key in front
+name: shop
+smtp: a
+end: 1
+-> ours
+name: shop
+broker: a
+end: 1
+-> theirs
+name: shop
+from: b
+smtp: a
+end: 1
+-> like git: the entry beside from is replaced
+=== two new keys at one place, only one has a comment
+title: shop
+port: 80
+last: 1
+-> ours
+title: shop
+port: 80
+# only for tests, not in production
+debug: true
+last: 1
+-> theirs
+title: shop
+port: 80
+workers: 4
+last: 1
+-> merged
+title: shop
+port: 80
+workers: 4
+# only for tests, not in production
+debug: true
+last: 1
+=== the same with items
+- name: a
+  v: 1
+-> ours
+- name: a
+  v: 1
+# left the team
+- name: b
+  v: 1
+-> theirs
+- name: a
+  v: 1
+- name: c
+  v: 1
+-> like git: both sides changed the file
+=== a new part of the file, and a new key in the part above
+# Web
+port: 80
+-> ours
+# Web
+port: 80
+
+# Database
+host: db
+-> theirs
+# Web
+port: 80
+timeout: 3
+-> merged
+# Web
+port: 80
+timeout: 3
+
+# Database
+host: db
+=== a note below the last key of a block, and two new keys behind it
+web:
+  image: a
+db: 1
+-> ours
+web:
+  image: a
+cache:
+  image: redis
+db: 1
+-> theirs
+web:
+  image: a
+  # port: 80
+mail: 1
+db: 1
+-> like git: something new would be above the comment of mail
+=== the same with one level more
+web:
+  build:
+    path: .
+db: 1
+-> ours
+web:
+  build:
+    path: .
+  image: a
+db: 1
+-> theirs
+web:
+  build:
+    path: .
+    # target: dev
+mail: 1
+db: 1
+-> like git: something new would be above the comment of mail
+=== the same, and the block goes
+web:
+  image: a
+db: 1
+-> ours
+db: 1
+-> theirs
+web:
+  image: a
+  # port: 80
+mail: 1
+db: 1
+-> like git: a comment beside mail can belong to a changed entry
+=== a comment over two lines, and a new key between them
+a: 1
+z: 1
+-> ours
+a: 1
+n: 1
+z: 1
+-> theirs
+a: 1  # must stay below
+      # the limit of b
+b: 1
+z: 1
+-> like git: something new would be above the comment of b
+=== a part goes with its heading, the other side adds a key to it
+# Web
+port: 80
+
+# Database
+host: db
+-> ours
+# Web
+port: 80
+-> theirs
+# Web
+port: 80
+
+# Database
+host: db
+password: x
+-> like git: password would be in another part of its block
+=== a note about a changed key, and a new key behind it
+image: a:1
+port: 80
+-> ours
+image: a:2
+port: 80
+-> theirs
+image: a:1
+# a:1 is needed for port 80
+
+host: x
+port: 80
+-> like git: a comment beside host can belong to a changed entry
+=== a key goes with its comment, a new key comes below it
+a: 1
+# only for tests
+debug: true
+-> ours
+a: 1
+-> theirs
+a: 1
+# only for tests
+debug: true
+trace: true
+-> like git: trace would be in another part of its block
 === two neighbours in a list without names
 x: 1
 l:
@@ -3815,3 +4018,21 @@ l:
 - d2
 - e
 -> like git: both sides changed the same part, in lines 5 and 6 of the base
+=== a key is replaced, and a new part comes behind it
+a: 1
+old: 1
+-> ours
+a: 1
+new: 1
+-> theirs
+a: 1
+old: 1
+
+# the theme
+theme: x
+-> merged
+a: 1
+new: 1
+
+# the theme
+theme: x

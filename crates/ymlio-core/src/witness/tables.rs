@@ -172,6 +172,17 @@ impl<'a> Tables<'a> {
         writer.lines()?;
         Ok(writer.tables)
     }
+
+    /// The comments directly above an entry in its column.
+    pub(super) fn comments(&self, place: Place) -> &'a [&'a str] {
+        let lines = self.lines.get(&place).copied().unwrap_or_default();
+        let count = lines.iter().take_while(|line| is_comment(line)).count();
+        lines.get(..count).unwrap_or_default()
+    }
+}
+
+pub(super) fn is_comment(line: &&str) -> bool {
+    line.trim_start_matches([' ', '\t']).starts_with('#')
 }
 
 impl<'a> Writer<'a, '_> {

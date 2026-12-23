@@ -247,6 +247,7 @@ const ABOVE: &[&[&str]] = &[
     &[""],
     &["# one", "", "# two"],
     &["# far", ""],
+    &[" # deeper"],
 ];
 const BEHIND: &[&str] = &["", "", "", " # why"];
 
@@ -373,7 +374,8 @@ struct Own {
 type Facts = BTreeMap<Vec<String>, (Vec<String>, Own)>;
 
 fn fact(mut above: Vec<String>, line: String, value: Vec<String>) -> (Vec<String>, Own) {
-    let comment = above.split_off(above.iter().rposition(String::is_empty).map_or(0, |last| last + 1));
+    let is_other = |line: &String| line.is_empty() || line.starts_with(' ');
+    let comment = above.split_off(above.iter().rposition(is_other).map_or(0, |last| last + 1));
     (above, Own { comment, line, value })
 }
 
@@ -407,7 +409,7 @@ fn read_facts(text: &str) -> Option<(Facts, Vec<Vec<String>>)> {
         let indent = line.len() - line.trim_start().len();
         let rest = line.trim_start();
         let last: Option<&Vec<String>> = order.last();
-        if text_from.is_some_and(|from| indent > from) || rest.starts_with("- ") && !rest.starts_with("- name: ") {
+        if text_from.is_some_and(|from| indent > from + 1) || rest.starts_with("- ") && !rest.starts_with("- name: ") {
             all.get_mut(last?)?.1.value.push(rest.to_string());
             continue;
         }
@@ -446,6 +448,56 @@ fn read_facts(text: &str) -> Option<(Facts, Vec<Vec<String>>)> {
         order.push(place);
     }
     above.is_empty().then_some((all, order))
+}
+
+type Place = Vec<String>;
+
+/// The new entries of one side have the same surroundings in the result.
+fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, Vec<Place>)) -> bool {
+    let siblings = |order: &[Place], place: &Place| -> Vec<Place> {
+        let around = place.split_last().map(|(_, around)| around);
+        let order = order
+            .iter()
+            .filter(|other| other.split_last().map(|(_, around)| around) == around);
+        order.cloned().collect()
+    };
+    let starts = |facts: &Facts, place: &Place| !facts[place].0.is_empty() || !facts[place].1.comment.is_empty();
+    // the last entry up to this one with something above it
+    let part = |(facts, order): &(Facts, Vec<Place>), place: &Place| -> Option<(Place, Vec<String>, Vec<String>)> {
+        let siblings = siblings(order, place);
+        let up_to = siblings.iter().take_while(|other| *other != place).chain([place]);
+        let start = up_to.filter(|other| starts(facts, other)).last()?;
+        Some((start.clone(), facts[start].0.clone(), facts[start].1.comment.clone()))
+    };
+    let beside = |(_, order): &(Facts, Vec<Place>), place: &Place| -> [Option<Place>; 2] {
+        let siblings = siblings(order, place);
+        let at = siblings.iter().position(|other| other == place).unwrap();
+        [at.checked_sub(1), at.checked_add(1)].map(|at| siblings.get(at?).cloned())
+    };
+    let above = |order: &[Place], place: &Place| {
+        let at = order.iter().position(|other| other == place)?;
+        at.checked_sub(1).map(|at| order[at].clone())
+    };
+    side.1.iter().filter(|place| !base.contains_key(*place)).all(|place| {
+        let has_note = side.0[place].0.iter().any(|line| !line.is_empty());
+        let note_stays = !has_note || {
+            let before = above(&side.1, place);
+            let own = |facts: &Facts, before: &Place| facts.get(before).map(|(_, own)| own.clone());
+            let is_same = |before: &Place| own(&side.0, before) == own(&result.0, before);
+            above(&result.1, place) == before && before.as_ref().is_none_or(is_same)
+        };
+        let around = &place[..place.len() - 1];
+        if !around.is_empty() && !base.contains_key(around) {
+            return note_stays;
+        }
+        let is_replaced = |(old, new): (&Option<Place>, &Option<Place>)| {
+            old.as_ref().is_some_and(|old| !result.0.contains_key(old))
+                && new.as_ref().is_some_and(|new| !side.0.contains_key(new))
+        };
+        let (here, there) = (beside(side, place), beside(result, place));
+        let stays = starts(&side.0, place) || !here.iter().zip(&there).any(is_replaced);
+        note_stays && stays && part(side, place) == part(result, place)
+    })
 }
 
 /// How a planted mistake changes a merged text.
@@ -519,7 +571,7 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
     for (text, known) in texts.iter().zip(&known) {
         assert_eq!(read_facts(text).as_ref(), Some(known), "the judge misreads {text}");
     }
-    let [(b, _), (o, our_order), (t, their_order)] = &known;
+    let [(b, _), our_facts @ (o, our_order), their_facts @ (t, their_order)] = &known;
     let places: BTreeSet<_> = b.keys().chain(o.keys()).chain(t.keys()).collect();
     let mut wanted = Some(Facts::new());
     for place in places {
@@ -541,11 +593,16 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
         one.iter().filter(|place| other.contains(place)).cloned().collect()
     };
     let is_right = |text: &str| {
-        let Some((all, order)) = read_facts(text) else {
+        let Some(result) = read_facts(text) else {
             return false;
         };
-        let keeps = |side: &[Vec<String>]| shared(&order, side) == shared(side, &order);
-        wanted.as_ref() == Some(&all) && keeps(our_order) && keeps(their_order)
+        let (all, order) = &result;
+        let keeps = |side: &[Vec<String>]| shared(order, side) == shared(side, order);
+        wanted.as_ref() == Some(all)
+            && keeps(our_order)
+            && keeps(their_order)
+            && stays_in_its_part(b, our_facts, &result)
+            && stays_in_its_part(b, their_facts, &result)
     };
     let [base, ours, theirs] = &texts;
     let there = merge(base, ours, theirs);

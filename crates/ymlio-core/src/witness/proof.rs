@@ -1,7 +1,7 @@
 //! The five laws. The names of the texts are base (`b`), ours (`o`), theirs (`t`) and result (`r`).
 
 use super::data::Data;
-use super::tables::{Names, Place, Tables, Text, Value};
+use super::tables::{Names, Place, Tables, Text, Value, is_comment};
 use super::{Change, Doubt, Side, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -33,6 +33,7 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
     }
     for (side, other) in [(o, t), (t, o)] {
         check_comments(b, side, other, r, &names)?;
+        check_parts(b, side, r, &names)?;
         check_new_places(b, side, other, &names)?;
     }
     count_lines(texts)?;
@@ -91,10 +92,6 @@ fn check_order(side: &Tables, result: &Tables) -> Result<(), Doubt> {
     }
 }
 
-fn is_comment(line: &&str) -> bool {
-    line.trim_start_matches([' ', '\t']).starts_with('#')
-}
-
 /// The third law: a comment that belongs to no entry alone stays beside both neighbours, and nothing new comes above it.
 fn check_comments(b: &Tables, side: &Tables, other: &Tables, r: &Tables, names: &Names) -> Result<(), Doubt> {
     let loose = |tables: &Tables<'_>, place: Place| -> Vec<String> {
@@ -118,16 +115,26 @@ fn check_comments(b: &Tables, side: &Tables, other: &Tables, r: &Tables, names: 
         let old = b.lines.get(&place);
         old.is_some() && other.lines.get(&place) != old
     };
+    let above_it: HashMap<Place, Place> = r
+        .order
+        .windows(2)
+        .filter_map(|two| Some((*two.last()?, *two.first()?)))
+        .collect();
     let mut before = None;
     for place in side.order.iter().copied() {
-        if b.lines.contains_key(&place)
-            && loose(side, place) != loose(b, place)
-            && (has_changed(place) || before.is_some_and(has_changed))
-        {
-            return Err(Doubt::new(format!(
-                "a comment beside {} can belong to a changed entry",
-                names.show(place)
-            )));
+        if loose(side, place) != loose(b, place) {
+            if has_changed(place) || before.is_some_and(has_changed) {
+                return Err(Doubt::new(format!(
+                    "a comment beside {} can belong to a changed entry",
+                    names.show(place)
+                )));
+            }
+            if above_it.get(&place) != before.as_ref() {
+                return Err(Doubt::new(format!(
+                    "something new would be above the comment of {}",
+                    names.show(place)
+                )));
+            }
         }
         before = Some(place);
     }
@@ -144,6 +151,74 @@ fn check_comments(b: &Tables, side: &Tables, other: &Tables, r: &Tables, names: 
             )));
         }
         before = Some(place);
+    }
+    Ok(())
+}
+
+/// The neighbours of an entry in its block.
+#[derive(Clone, Copy, Debug)]
+struct Beside {
+    above: Option<Place>,
+    below: Option<Place>,
+    /// The last entry up to this one with a comment or an empty line above it.
+    start: Option<Place>,
+}
+
+fn neighbours(tables: &Tables, names: &Names) -> HashMap<Place, Beside> {
+    let mut found: HashMap<Place, Beside> = HashMap::new();
+    let mut last = HashMap::new();
+    for place in tables.order.iter().copied() {
+        let above = last.insert(names.parent(place), place);
+        let before = above.and_then(|above| found.get_mut(&above));
+        let start = before.and_then(|before| {
+            before.below = Some(place);
+            before.start
+        });
+        let is_start =
+            tables.above.get(&place).is_some_and(|lines| !lines.is_empty()) || !tables.comments(place).is_empty();
+        found.insert(
+            place,
+            Beside {
+                above,
+                below: None,
+                start: if is_start { Some(place) } else { start },
+            },
+        );
+    }
+    found
+}
+
+/// A comment or an empty line starts a new part of a block. A new entry stays in its part, and its neighbours are not replaced.
+fn check_parts(b: &Tables, side: &Tables, r: &Tables, names: &Names) -> Result<(), Doubt> {
+    let (here, there) = (neighbours(side, names), neighbours(r, names));
+    let has_old_block = |place: Place| names.parent(place).is_none_or(|around| b.values.contains_key(&around));
+    let is_new = |place: &Place| !b.lines.contains_key(place) && has_old_block(*place);
+    for place in side.order.iter().copied().filter(is_new) {
+        let (Some(here), Some(there)) = (here.get(&place), there.get(&place)) else {
+            continue;
+        };
+        let is_same_part = match (here.start, there.start) {
+            (Some(one), Some(two)) => {
+                one == two && side.above.get(&one) == r.above.get(&two) && side.comments(one) == r.comments(two)
+            }
+            (one, two) => one == two,
+        };
+        if !is_same_part {
+            return Err(Doubt::new(format!(
+                "{} would be in another part of its block",
+                names.show(place)
+            )));
+        }
+        let is_replaced = |old: Option<Place>, new: Option<Place>| {
+            old.is_some_and(|old| !r.lines.contains_key(&old)) && new.is_some_and(|new| !side.lines.contains_key(&new))
+        };
+        let starts_a_part = here.start == Some(place);
+        if !starts_a_part && (is_replaced(here.above, there.above) || is_replaced(here.below, there.below)) {
+            return Err(Doubt::new(format!(
+                "the entry beside {} is replaced",
+                names.show(place)
+            )));
+        }
     }
     Ok(())
 }
