@@ -1,5 +1,6 @@
 //! Looks for data in a clean result of git that neither side wrote. It only speaks if it is certain.
 
+use super::alike::{Look, marks};
 use super::data::{Data, Key, Title, twice};
 use super::tables::{Names, Place, Tables, Text};
 use super::{Doubt, allowed, rule};
@@ -373,10 +374,15 @@ impl<'data> Search<'data> {
             }
             break;
         }
-        if self.is_right_by_place(lists, group) {
+        let mut counted = count(lists, |one| one.data);
+        let marks = marks(&counted.iter().map(|item| (&item.look, item.before)).collect::<Vec<_>>());
+        for item in &mut counted {
+            let [b, o, t, _] = item.before;
+            item.look.prepare(&marks, b != o || b != t);
+        }
+        if self.is_right_by_place(lists, group, &counted) {
             return None;
         }
-        let mut counted = count(lists, |one| one.data);
         if wanted.is_none() && group == Group::Items && self.is_explained(&mut counted) {
             return None;
         }
@@ -399,7 +405,7 @@ impl<'data> Search<'data> {
         Some(format!("{place} has other items than the two sides wrote"))
     }
 
-    fn is_right_by_place(&mut self, lists: &[List<'data>; 4], group: Group) -> bool {
+    fn is_right_by_place(&mut self, lists: &[List<'data>; 4], group: Group, counted: &[Counted]) -> bool {
         let [b, o, t, r] = lists.each_ref().map(|list| &list.items);
         if [o, t, r].iter().any(|side| side.len() != b.len()) {
             return false;
@@ -411,6 +417,15 @@ impl<'data> Search<'data> {
                 .zip(side.iter())
                 .any(|(old, new)| old.data != new.data && all.contains(&old.data))
         });
+        let places: HashMap<_, _> = counted
+            .iter()
+            .enumerate()
+            .map(|(place, item)| (item.one.data, place))
+            .collect();
+        let is_sure = |side: usize, old: &One, new: &One| {
+            let pair = [old, new].map(|one| places.get(&one.data).copied().unwrap_or_default());
+            old.data == new.data || is_changed_into(counted, side, pair, true)
+        };
         let versions = b.iter().zip(o).zip(t).zip(r).map(|(((b, o), t), r)| [*b, *o, *t, *r]);
         !has_moved
             && versions.enumerate().all(|(number, versions)| {
@@ -421,7 +436,9 @@ impl<'data> Search<'data> {
                     Group::Items => Ok(Typed::Step(Step::Index(number))),
                     Group::Documents => Err(format!("document {}", number + 1)),
                 };
-                is_same && self.below(step, versions).is_none()
+                let [old, ours, theirs, _] = &versions;
+                let is_sure = b == o || b == t || is_sure(1, old, ours) && is_sure(2, old, theirs);
+                is_same && is_sure && self.below(step, versions).is_none()
             })
     }
 
@@ -503,7 +520,11 @@ impl<'data> Search<'data> {
                     .flat_map(|our| theirs.iter().map(move |their| [old, *our, *their, new]))
                 {
                     let versions = places.map(|place| counted.get(place).map_or(One::NOTHING, |item| item.one));
-                    if self.compare(versions).is_none() && !found.contains(&places) {
+                    let [old, our, their, _] = places;
+                    let is_sure = [(1, our), (2, their)]
+                        .iter()
+                        .all(|(side, new)| is_changed_into(counted, *side, [old, *new], false));
+                    if is_sure && self.compare(versions).is_none() && !found.contains(&places) {
                         found.push(places);
                     }
                 }
@@ -541,7 +562,10 @@ impl<'data> Search<'data> {
 struct Counted<'data> {
     one: One<'data>,
     names: NamesOf<'data>,
+    look: Look<'data>,
     counts: [usize; 4],
+    /// The counts before a merge was taken out of them.
+    before: [usize; 4],
 }
 
 impl Counted<'_> {
@@ -558,6 +582,34 @@ impl Counted<'_> {
     }
 }
 
+/// True if `side` can have changed the item `old` into `new`, and no other item fits better.
+fn is_changed_into<'data>(
+    counted: &[Counted<'data>],
+    side: usize,
+    [old, new]: [usize; 2],
+    is_same_place: bool,
+) -> bool {
+    let (Some(one), Some(two)) = (counted.get(old), counted.get(new)) else {
+        return false;
+    };
+    let count = |item: &Counted, list: usize| item.before.get(list).copied().unwrap_or_default();
+    let there = |list: usize| counted.iter().filter(move |item| count(item, list) > 0);
+    if one
+        .look
+        .is_known_as_other(&two.look, there(side).map(|item| &item.look))
+        || two.look.is_known_as_other(&one.look, there(0).map(|item| &item.look))
+    {
+        return false;
+    }
+    let is_better = |place: usize, item: &Counted| {
+        let (before, after) = (count(item, 0), count(item, side));
+        let own = one.look.likeness(&two.look) + usize::from(is_same_place);
+        after > before && place != new && one.look.likeness(&item.look) >= own
+            || after < before && place != old && two.look.likeness(&item.look) >= own
+    };
+    one.look.has_same_mark(&two.look) || !counted.iter().enumerate().any(|(place, item)| is_better(place, item))
+}
+
 /// The different items of all lists.
 fn count<'data>(lists: &[List<'data>; 4], by: impl Fn(&One<'data>) -> Option<&'data Data>) -> Vec<Counted<'data>> {
     let mut places = HashMap::new();
@@ -569,13 +621,16 @@ fn count<'data>(lists: &[List<'data>; 4], by: impl Fn(&One<'data>) -> Option<&'d
                 counted.push(Counted {
                     one: *one,
                     names: NamesOf::item(one.data),
+                    look: Look::of(one.data),
                     counts: [0; 4],
+                    before: [0; 4],
                 });
             }
             let counts = counted.get_mut(place).and_then(|item| item.counts.get_mut(number));
             counts.into_iter().for_each(|count| *count += 1);
         }
     }
+    counted.iter_mut().for_each(|item| item.before = item.counts);
     counted
 }
 
