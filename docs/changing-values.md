@@ -219,8 +219,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 ```
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
-belong to it and stay. So a service that is commented out right below the deleted one can go too. Put a blank line above it if you want to
-keep it, because everything after a blank line stays.
+belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
+above it if you want to keep it, because everything after a blank line stays.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
 
