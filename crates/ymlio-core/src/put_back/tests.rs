@@ -64,6 +64,26 @@ fn nothing_is_left_of_the_first_document() {
 }
 
 #[test]
+fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let end = "%YAML 1.2\n---\nc: 1\n";
+    let last = back("a: 1\n...\n---\nb: 1\n", &options, &[("document-2.yml", "gone")]).unwrap();
+    assert_eq!(last.changed.text, "a: 1\n...\n");
+    for (text, expected) in [
+        ("a: 1\n---\nb: 1\n...\n", "a: 1\n...\n"),
+        ("a: 1\n--- # b\nb: 1\n... # c\n# d\n", "a: 1\n... # c\n# d\n"),
+        ("a: 1\n...\n---\nb: 1\n...\n", "a: 1\n...\n"),
+        ("a: 1\n...\n%YAML 1.2\n---\nb: 1\n...\n", "a: 1\n...\n"),
+    ] {
+        let found = back(&format!("{text}{end}"), &options, &[("document-2.yml", "gone")]).unwrap();
+        assert_eq!(found.changed.text, format!("{expected}{end}"), "{text:?}");
+    }
+}
+
+#[test]
 fn changed_parts_go_back_to_their_place() {
     let services: Path = "services".parse().unwrap();
     let volumes: Path = "volumes".parse().unwrap();
