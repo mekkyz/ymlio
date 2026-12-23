@@ -10,7 +10,7 @@ use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::find_most_yaml;
 use crate::spelling::{Spelling, no_language};
 use ymlio_core::suggest::needs_language;
-use ymlio_core::{Address, Found, Path, Problem, Tree};
+use ymlio_core::{Address, Found, Match, Path, Problem, Tree};
 
 pub(super) struct Question<'call> {
     call: &'call Call,
@@ -115,7 +115,7 @@ impl<'call> Question<'call> {
             .map(|condition| Spelling::of_condition(condition, &self.address))
             .collect();
         let (mut looked_at, mut files_looked_at) = (0, 0);
-        let mut empty = EmptyKeys::default();
+        let (mut empty, mut lacking) = (EmptyKeys::default(), 0);
         let (mut has_start, mut has_answer) = (false, false);
         for name in &files {
             let read = Source::read(self.call, name);
@@ -161,6 +161,7 @@ impl<'call> Question<'call> {
                     .conditions()
                     .add_empty(&mut empty, file, &self.address, place);
             }
+            lacking += self.lacking(&places);
             let found = places.found.into_iter().filter_map(|(document, place)| {
                 Some(Answered {
                     document,
@@ -213,6 +214,10 @@ impl<'call> Question<'call> {
             rest.notes
                 .push(self.nothing_found(looked_at, files_looked_at) + &path.close() + &meant);
         }
+        if lacking > 0 {
+            rest.notes
+                .push(format!("{place}: {}", self.fits_without_value(lacking, has_answer)));
+        }
         rest.notes.extend(empty.notes().map(|note| format!("{place}: {note}")));
         Ok(rest)
     }
@@ -228,6 +233,41 @@ impl<'call> Question<'call> {
             Some(problem) if !self.is_folder => Err(explain(problem.clone())),
             _ => Ok(places),
         }
+    }
+
+    /// How many entries or documents fit the conditions, but do not have the value.
+    fn lacking(&self, places: &Places) -> usize {
+        let star = self.address.count_stars();
+        let mut conditions = self.choice.conditions().iter();
+        if star == 0 {
+            return if self.choice.has_conditions() {
+                places.lacking
+            } else {
+                0
+            };
+        }
+        if !conditions.any(|condition| condition.is_about_entries(&self.address)) {
+            return 0;
+        }
+        let is_lacking = |(_, place): &&(usize, Match)| place.found.is_none() && place.entry(star).is_some();
+        places.found.iter().filter(is_lacking).count()
+    }
+
+    fn fits_without_value(&self, count: usize, has_answer: bool) -> String {
+        let star = self.address.count_stars();
+        let (_, key) = self.address.split_at_star(star);
+        let what = if star > 0 {
+            entries(count)
+        } else {
+            plural(count, "document")
+        };
+        let what = if has_answer {
+            what.replacen(' ', " more ", 1)
+        } else {
+            what
+        };
+        let (fit, have) = if count == 1 { ("fits", "has") } else { ("fit", "have") };
+        format!("{what} {fit}, but {have} no {key}")
     }
 
     fn nothing_found(&self, looked_at: usize, files: usize) -> String {
