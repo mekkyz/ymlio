@@ -39,7 +39,7 @@ What changed for users of ymlio, the newest version first.
 - `set` with `[+]` says how to go on if there is a map or a single value and not a list.
 - More tips name the whole next command: for a new item in the middle of a list, for a value that comes from a merge key such as `<<: *base`,
   for parts that belong into the file behind `-o`, and in `check` for the `--at` of the split.
-- `patch` names both values if a `test` fails, and the operation `add` if `replace` finds no key.
+- `patch` names the command that shows the value if a `test` fails, and the operation `add` if `replace` finds no key.
 
 ### Fixed
 

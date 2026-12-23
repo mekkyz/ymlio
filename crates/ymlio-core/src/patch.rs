@@ -40,22 +40,16 @@ impl Editor<'_> {
             let result = read_operation(&tree, operation);
             let result =
                 result.and_then(|operation| self.step(|places| operation.apply(places, document, most)).map(drop));
-            if let Err(problem) = result {
+            if let Err(mut problem) = result {
+                if problem.code == "test-failed" && self.text() != before.text() {
+                    problem.message.push_str(", after the operations before it");
+                }
                 *self = before;
                 return Err(problem.during(format!("operation {} of the patch", number + 1)));
             }
         }
         Ok(self)
     }
-}
-
-/// A single value as it is written, if it fits into a message.
-fn short_value<'t>(tree: &Tree<'t>, value: NodeId) -> Option<&'t str> {
-    const LONGEST: usize = 40;
-    let node = tree.node(value);
-    let text = tree.raw(node.span);
-    let is_short = !text.is_empty() && text.chars().count() <= LONGEST && !text.contains(char::is_control);
-    (node.kind == Kind::Scalar && is_short).then_some(text)
 }
 
 struct Operation<'p> {
@@ -179,12 +173,9 @@ impl Operation<'_> {
 
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
         let found = places.tree.find(document, &self.path)?;
-        let there = places.tree.resolve(found.value)?;
-        if !is_equal(places.tree, there, self.tree, value) {
-            let mut message = format!("{} has another value than the test wants", self.path.name());
-            if let (Some(there), Some(wanted)) = (short_value(places.tree, there), short_value(self.tree, value)) {
-                message.push_str(&format!(": {there} and not {wanted}"));
-            }
+        if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
+            // the value itself could be a password
+            let message = format!("{} has another value than the test wants", self.path.name());
             let place = places.tree.place_of(found.value);
             return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
         }
@@ -729,13 +720,9 @@ mod tests {
             (r#"{"op": "add"}"#, "a list of operations"),
             (
                 r#"[{"op": "replace", "path": "/a", "value": 5}, {"op": "test", "path": "/a", "value": 1}]"#,
-                "operation 2 of the patch: /a has another",
+                "operation 2 of the patch: /a has another value than the test wants, after the operations before it",
             ),
-            (
-                r#"[{"op": "test", "path": "/a", "value": "1"}]"#,
-                r#"wants: 1 and not "1""#,
-            ),
-            (r#"[{"op": "test", "path": "/a", "value": [1]}]"#, "than the test wants"),
+            (r#"[{"op": "test", "path": "/a", "value": "1"}]"#, "another value"),
             (r#"[{"op": "remove", "path": "/x"}]"#, "there is nothing at /x"),
             (
                 r#"[{"op": "add", "path": "/x/y", "value": 1}]"#,
