@@ -60,7 +60,7 @@ impl Entries {
 }
 
 /// The same path for a JSON Pointer, in which a number can be a key or an item.
-fn without_pointer<'path>(tree: &Tree, document: usize, path: &'path Path) -> Cow<'path, Path> {
+pub(super) fn without_pointer<'path>(tree: &Tree, document: usize, path: &'path Path) -> Cow<'path, Path> {
     if !path.steps().iter().any(|step| matches!(step, Step::Pointer(_))) {
         return Cow::Borrowed(path);
     }
