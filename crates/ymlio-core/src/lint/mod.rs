@@ -15,7 +15,7 @@ use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
-use crate::template::{first_ruby_action, is_go_action};
+use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use exceptions::Exceptions;
@@ -474,13 +474,15 @@ impl<'tree> Linter<'tree, '_> {
             let node = tree.node(id);
             let is_sure = node.span.end as usize <= self.sure_end;
             if let Some(action) = tree.bare_action(id).filter(|_| is_sure) {
-                let shown = shorten(action);
+                let shown = shown_action(action);
+                let shown = shorten(&shown);
+                let quote = if shown.contains('"') { '\'' } else { '"' };
                 let message = format!("{shown} without quotes is a map in a map, and many programs refuse the file.");
                 self.add(
                     Rule::TemplateBraces,
                     node.span,
                     message,
-                    format!("Write \"{shown}\" in quotes."),
+                    format!("Write {quote}{shown}{quote} in quotes."),
                 );
                 walk.leave_out(id);
                 continue;
