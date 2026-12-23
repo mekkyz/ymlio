@@ -564,7 +564,7 @@ web:
     x: 1
     y: 2
 z: 1
--> like git: both sides changed line 5 of the base
+-> like git: both sides changed the same part, in lines 2 and 5 of the base
 === both add the same key with other values
 a: 1
 -> ours
@@ -710,7 +710,7 @@ z: 1
 x:
   - a
 z: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed the same part, in lines 2 and 3 of the base
 === both add the same key in other words at the same place
 a: 1
 -> ours
@@ -949,7 +949,7 @@ services:
   redis:
     restart: "no"
     image: redis:7
--> like git: both sides changed line 3 of the base
+-> like git: both sides changed the same part, in lines 2 and 3 of the base
 === a block is replaced by another one, the other side adds a key to the old one
 hosts:
   hatchling: 1
@@ -985,7 +985,7 @@ with:
   keep: 1
   v10: d
   v11: e
--> like git: both sides changed line 4 of the base
+-> like git: both sides changed the same part, in lines 3 and 4 of the base
 === a new entry has the old value of a changed one
 theme: dark
 z: 1
@@ -1965,7 +1965,7 @@ script: |
   a: 1
   b: 2
 z: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed the same part, in lines 2 and 3 of the base
 === a script, changed far apart
 run: |
   one
@@ -2103,7 +2103,7 @@ l:
 -> theirs
 l:
   - k: "c"
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed line 2 of the base
 === one side sorts the keys, the other one changes a value
 c: 1
 a: 1
@@ -2421,7 +2421,7 @@ b: 1
 -> theirs
 x: 1
 b: 1
--> like git: both sides changed line 3 of the base
+-> like git: both sides changed the same part, in lines 2 and 3 of the base
 === an entry moves into a new block, its neighbour changes
 image: a
 port: 1
@@ -2601,7 +2601,7 @@ d: 1
 -> theirs
 a: 1
 d: 1
--> like git: both sides changed line 3 of the base
+-> like git: both sides changed the same part, in lines 2 and 3 of the base
 === a comment on its own line between two changed entries
 a: 1
 b: 1
@@ -2971,7 +2971,7 @@ a:
 - - 1
   - 8
 - - 3
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed the same part, in lines 2 and 3 of the base
 === the key gets quotes on one side
 a: 1
 b: 1
@@ -3790,3 +3790,28 @@ a: 2
 --- # two
 b: 2
 -> fine
+=== two neighbours in a list without names
+x: 1
+l:
+- a
+- b
+- c
+- d
+- e
+-> ours
+x: 1
+l:
+- a
+- b
+- c2
+- d
+- e
+-> theirs
+x: 1
+l:
+- a
+- b
+- c
+- d2
+- e
+-> like git: both sides changed the same part, in lines 5 and 6 of the base

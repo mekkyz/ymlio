@@ -59,7 +59,7 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
     let same: HashSet<_> = ours.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
     let mut theirs = b.edits_of(&t)?;
     theirs.retain(|edit| !same.contains(&(edit.first, edit.last, &edit.new)));
-    check_apart(&ours, &theirs)?;
+    check_apart(&b, &ours, &theirs)?;
     let mut all = ours;
     all.append(&mut theirs);
     all.sort_by_key(|edit| {
@@ -89,24 +89,30 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
     Ok(text)
 }
 
-fn check_apart(ours: &[Edit], theirs: &[Edit]) -> Result<()> {
+fn check_apart(base: &Version, ours: &[Edit], theirs: &[Edit]) -> Result<()> {
     let mut start = 0;
     for one in ours {
         while theirs.get(start).is_some_and(|two| two.last < one.first) {
             start += 1;
         }
         for two in theirs.iter().skip(start).take_while(|two| two.first <= one.last) {
-            let first = one.first.max(two.first);
             let is_clear = match (one.is_insertion(), two.is_insertion()) {
                 (true, true) => {
                     one.first != two.first || one.depth != two.depth || !one.has_open_end() || !two.has_open_end()
                 }
                 (true, false) => one.first <= two.first || one.first >= two.last,
                 (false, true) => two.first <= one.first || two.first >= one.last,
-                (false, false) => first >= one.last.min(two.last),
+                (false, false) => one.first.max(two.first) >= one.last.min(two.last),
             };
             if !is_clear {
-                return Err(refuse(format!("both sides changed line {} of the base", first + 1)));
+                let mut lines = [one, two].map(|edit| base.first_change(edit) + 1);
+                lines.sort_unstable();
+                let [first, second] = lines;
+                return Err(refuse(if first == second {
+                    format!("both sides changed line {first} of the base")
+                } else {
+                    format!("both sides changed the same part, in lines {first} and {second} of the base")
+                }));
             }
         }
     }
@@ -131,6 +137,13 @@ impl<'text> Version<'text> {
         lines
             .map(<[&str]>::to_vec)
             .ok_or_else(|| refuse("the entries are not clear"))
+    }
+
+    /// The first line that an edit changes. A part in one piece can start above it.
+    fn first_change(&self, edit: &Edit) -> usize {
+        let old = self.lines.get(edit.first..edit.last).unwrap_or_default();
+        let same = old.iter().zip(&edit.new).take_while(|(old, new)| old == new).count();
+        edit.first + if same == old.len() { 0 } else { same }
     }
 
     fn line_of(&self, at: u32) -> usize {
