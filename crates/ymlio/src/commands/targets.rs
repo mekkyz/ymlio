@@ -2,7 +2,7 @@
 
 use super::changes::{Changing, Request, Work};
 use super::one_file::Count;
-use super::questions::{entries, none_has};
+use super::questions::{entries, none_has, none_has_document};
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
@@ -261,8 +261,7 @@ impl Seen {
         if self.documents == 0 && !of_documents.is_empty() {
             let message = match files {
                 None => format!("no document has {of_documents}"),
-                Some(1) => format!("the only file in {word} has no document with {of_documents}"),
-                Some(files) => format!("none of the {files} files has a document with {of_documents}"),
+                Some(files) => none_has_document(word, files, &of_documents),
             };
             return Some(new(message).tip(similar));
         }

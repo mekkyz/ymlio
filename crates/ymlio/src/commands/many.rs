@@ -2,6 +2,7 @@
 
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::one_file::{Count, FileChange, Lacking};
+use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -83,7 +84,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         return Err(mistake.in_file(word));
     }
     let mut missing = count.failures(call, request, (word, Some(files.len())));
-    missing.extend(not_found(call, request, &count, files.len()));
+    missing.extend(not_found(call, request, &count, (word, files.len())));
     Failure::all(missing)?;
     count.say_idle(request, word);
     for change in &changes {
@@ -148,7 +149,7 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
 }
 
 /// The failure if none of the files has one of the paths without a star.
-fn not_found(call: &Call, request: &Request, count: &Count, files: usize) -> Option<Failure> {
+fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str, usize)) -> Option<Failure> {
     let conditions = request.choice.conditions();
     let mut missing = Vec::new();
     for (seen, work) in count.seen.iter().zip(&request.steps) {
@@ -166,22 +167,19 @@ fn not_found(call: &Call, request: &Request, count: &Count, files: usize) -> Opt
             missing.push(typed.as_str());
         }
     }
-    let (files, wanted) = (plural(files, "file"), missing.join(", "));
+    let wanted = missing.join(", ");
     let first = missing.first().copied()?;
     if needs_language(first) {
         return Some(no_language());
     }
     if conditions.is_empty() {
-        let failure = Failure::new(format!("none of the {files} has {wanted}"));
+        let failure = Failure::new(none_has(word, files, &wanted));
         let other = from_other_tools(first).filter(|right| right.count_stars() > 0);
         let tip = other.map(|right| instead_of(call, first, &right));
         return Some(failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into())));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
-        let failure = Failure::new(format!(
-            "none of the {files} has a document with {}",
-            conditions.shown()
-        ));
+        let failure = Failure::new(none_has_document(word, files, &conditions.shown()));
         return Some(failure.tip(count.similar.clone().unwrap_or_default()));
     };
     let failure = Failure::new(format!("no document with {} has {wanted}", conditions.shown()));
