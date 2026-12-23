@@ -85,6 +85,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     let mut missing = count.failures(call, request, (word, Some(files.len())));
     missing.extend(not_found(call, request, &count, files.len()));
     Failure::all(missing)?;
+    count.say_idle(request, word);
     for change in &changes {
         say_notes(&change.place, &change.after.notes);
     }

@@ -399,6 +399,108 @@ fn a_change_that_finds_nothing_is_an_error() {
 }
 
 #[test]
+fn a_without_that_leaves_out_nothing_changes_nothing() {
+    let place = place();
+    let before = place.all();
+    let star = "but there is services[*].";
+    let nothing = "so --without leaves out nothing\n";
+    for (without, message, right) in [
+        ("services.restart", star, "services[*].restart"),
+        ("services.image=postgres:17", star, "services[*].image=postgres:17"),
+        ("services[*].images", star, "services[*].image"),
+        ("services[*].image=postgres", nothing, "services[*].image=postgres:17"),
+        (
+            "services[*].image==postgres:17",
+            nothing,
+            "services[*].image=postgres:17",
+        ),
+        (
+            "services[*].image=Postgres:17",
+            nothing,
+            "services[*].image=postgres:17",
+        ),
+    ] {
+        for arguments in [
+            vec!["delete", "compose.yml", "services[*]"],
+            vec!["set", "compose.yml", EVERY, "always"],
+            vec!["set", "compose.yml", "services.db.image", "x"],
+            vec!["delete", "compose.yml:3"],
+            vec!["delete", ".", "services[*]"],
+        ] {
+            let tip = format!("--without '{right}'\n");
+            let ran = place.run(&[&arguments[..], &["--without", without]].concat());
+            ran.expect(2, "", &["nothing here has ", message, "did you mean ymlio ", &tip]);
+        }
+    }
+    let change = ["set", "k8s", "[**].image", "x", "--without"];
+    for (without, message) in [
+        (
+            "kind=Pod",
+            "error: k8s: nothing here has kind=Pod, so --without leaves out nothing\n\n  \
+             tip: take this --without away if that is right\n",
+        ),
+        (
+            "[**].containers.name=log",
+            "error: k8s: nothing here has [**].containers.name, but there is [**].containers[*].name\n",
+        ),
+    ] {
+        let without = if without.starts_with('[') {
+            vec!["set", "k8s", "[**].containers", "[]", "--yaml", "--without", without]
+        } else {
+            [&change[..], &[without]].concat()
+        };
+        place.run(&without).expect(2, "", &[message]);
+    }
+    // a question shows what it found, so a note is enough
+    let ask = ["get", "--path", "compose.yml", "services[*]", "--without"];
+    place.run(&[&ask[..], &["services[*].image=postgres"]].concat()).expect(
+        0,
+        "services.web\nservices.worker\nservices.db\n",
+        &["note: compose.yml: nothing here has services[*].image=postgres, so --without leaves out nothing, did you mean"],
+    );
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn a_key_that_nobody_has_can_stand_behind_without() {
+    let place = place();
+    let note = "nothing here has ";
+    let same = [
+        "set",
+        "compose.yml",
+        "services[*].init",
+        "true",
+        "--without",
+        "services[*].init",
+    ];
+    let ran = place.run(&same);
+    ran.says(0, &["changed compose.yml (3 lines added"]);
+    assert!(!ran.messages.contains(note), "{}", ran.messages);
+    place
+        .run(&[
+            "delete",
+            "compose.yml",
+            "services[*].init",
+            "--without",
+            "services[*].keep",
+        ])
+        .says(
+            0,
+            &["note: compose.yml: nothing here has services[*].keep, so --without leaves out nothing\n"],
+        );
+    place
+        .run(&["set", "k8s", "[**].image", "x", "--without", "metadata.labels"])
+        .says(
+            0,
+            &["note: k8s: nothing here has metadata.labels, so --without leaves out nothing\n"],
+        );
+    // it is there, but not next to an image
+    let ran = place.run(&["set", "k8s", "[**].image", "y", "--without", "[**].metadata"]);
+    ran.says(0, &["5 values in 2 files changed"]);
+    assert!(!ran.messages.contains(note), "{}", ran.messages);
+}
+
+#[test]
 fn a_change_with_two_meanings_is_refused() {
     let place = place();
     place.write("nest.yml", "labels:\n  labels: x\n  a: 1\n");
