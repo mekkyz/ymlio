@@ -505,7 +505,7 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
                 && new.as_ref().is_some_and(|new| !side.0.contains_key(new))
         };
         let (here, there) = (beside(side, place), beside(result, place));
-        let stays = starts(&side.0, place) || !here.iter().zip(&there).any(is_replaced);
+        let stays = has_heading(&side.0, place) || !here.iter().zip(&there).any(is_replaced);
         note_stays && stays && part(side, place) == part(result, place)
     })
 }

@@ -222,8 +222,8 @@ fn check_parts(b: &Tables, side: &Tables, r: &Tables, names: &Names) -> Result<(
         let is_replaced = |old: Option<Place>, new: Option<Place>| {
             old.is_some_and(|old| !r.lines.contains_key(&old)) && new.is_some_and(|new| !side.lines.contains_key(&new))
         };
-        let starts_a_part = here.start == Some(place);
-        if !starts_a_part && (is_replaced(here.above, there.above) || is_replaced(here.below, there.below)) {
+        let has_heading = here.heading == Some(place);
+        if !has_heading && (is_replaced(here.above, there.above) || is_replaced(here.below, there.below)) {
             return Err(Doubt::new(format!(
                 "the entry beside {} is replaced",
                 names.show(place)
