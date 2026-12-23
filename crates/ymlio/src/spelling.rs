@@ -8,7 +8,7 @@ use crate::input::STANDARD_INPUT;
 use crate::places::Named;
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
-    with_forgotten_star,
+    with_forgotten_star, with_star_for_any_depth,
 };
 use ymlio_core::{Address, Path, Step, Tree};
 
@@ -27,6 +27,9 @@ pub(crate) struct Spelling {
     at_entries: AtEntries,
     /// The way from the entries on, if the key and the value are deeper there.
     deeper: Option<Address>,
+    /// The path and the condition with a `[*]` that ask the same in all files so far. `None` before the first file with such
+    /// places, `Some(None)` if there are none or if nobody needs them.
+    with_star: Option<Option<(Address, Address)>>,
     /// The same `--without` with a value that is there.
     other_value: Option<String>,
     /// What stands behind the address, such as `=nginx:1.27`.
@@ -171,6 +174,7 @@ impl Spelling {
             path: Address::default(),
             at_entries: AtEntries::default(),
             deeper: None,
+            with_star: Some(None),
             other_value: None,
             end: String::new(),
             entries: None,
@@ -200,16 +204,27 @@ impl Spelling {
         }
     }
 
+    /// A condition of a change, whose tip can name another way to ask the same.
+    pub(crate) fn of_changed_places(condition: &Condition, path: &Address) -> Spelling {
+        Spelling {
+            with_star: (!condition.is_without).then_some(None),
+            ..Spelling::of_condition(condition, path)
+        }
+    }
+
     pub(crate) fn look(&mut self, tree: &Tree) {
         if let Some(condition) = &self.condition {
             self.fits = self.fits || condition.is_somewhere(tree);
             self.at_entries = self.at_entries.max(condition.at_entries(tree, &self.path));
-            if self.at_entries == AtEntries::Nothing && self.deeper.is_none() {
-                self.deeper = condition.deeper(tree, &self.path);
+            if self.at_entries == AtEntries::Nothing {
+                self.deeper = self.deeper.take().or_else(|| condition.deeper(tree, &self.path));
             }
             if !self.fits && self.other_value.is_none() {
                 self.other_value = condition.similar(tree);
             }
+        }
+        if self.at_entries == AtEntries::Nothing {
+            self.look_with_star(tree);
         }
         self.is_there = self.is_there || leads_somewhere(tree, &self.address);
         if self.is_there || self.meant.is_some() {
@@ -247,13 +262,37 @@ impl Spelling {
                 None => failure.tip(YQ),
             });
         }
-        if let Some(deeper) = self.deeper() {
-            let message = format!("no entry here has {}{}", self.typed, self.but_deeper());
-            return Some(Failure::new(message).tip(self.tip(call, deeper)));
-        }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         Some(Failure::new(message).tip(self.tip(call, meant)))
+    }
+
+    /// What to say about a condition whose key is only deeper than the entries, and the command with that key.
+    pub(crate) fn only_deeper(&self, call: &Call) -> Option<(String, String)> {
+        let message = format!("no entry here has {}{}", self.typed, self.but_deeper());
+        Some((message, self.tip(call, self.deeper()?)))
+    }
+
+    fn look_with_star(&mut self, tree: &Tree) {
+        let has_places = |number| has_entries(tree, number, &self.path);
+        if self.with_star == Some(None) || !(0..tree.documents().len()).any(has_places) {
+            return;
+        }
+        let with_star = || {
+            let path = with_star_for_any_depth(tree, &self.path)?;
+            let (_, key) = self.address.split_at_star(1);
+            let condition = path.split_at_star(1).0.join(&key);
+            // then the key would look like a mistake there
+            let is_slip = address_without_slips(tree, &condition).is_some();
+            (self.address.count_stars() == 1 && !is_slip).then_some((path, condition))
+        };
+        let here = with_star().filter(|here| self.with_star.as_ref().is_none_or(|known| known.as_ref() == Some(here)));
+        self.with_star = Some(here);
+    }
+
+    /// The path and the condition with a `[*]`, if they ask the same in all files.
+    pub(crate) fn with_star(&self) -> Option<&(Address, Address)> {
+        self.with_star.as_ref()?.as_ref()
     }
 
     fn deeper(&self) -> Option<&Address> {

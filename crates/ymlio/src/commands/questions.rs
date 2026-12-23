@@ -177,9 +177,14 @@ impl<'call> Question<'call> {
             rest.failures.push(mistake.in_file(shown_name(&self.word)));
             return Err(rest.into_failure());
         }
-        for (message, tip) in conditions.iter().filter_map(|condition| condition.idle(self.call)) {
-            let tip = if tip.is_empty() { tip } else { format!(", {tip}") };
-            say_note(format!("{}: {message}{tip}", shown_name(&self.word)));
+        for condition in &conditions {
+            let only_deeper = condition.only_deeper(self.call);
+            // the note names the deeper key already
+            let note = only_deeper.map(|(message, _)| (message, String::new()));
+            if let Some((message, tip)) = note.or_else(|| condition.idle(self.call)) {
+                let tip = if tip.is_empty() { tip } else { format!(", {tip}") };
+                say_note(format!("{}: {message}{tip}", shown_name(&self.word)));
+            }
         }
         if !has_start && needs_language(&typed) {
             rest.failures.push(no_language());
