@@ -90,15 +90,21 @@ pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
     check_actions(places, value, path, is_open)
 }
 
+/// Why a template has no values, although there is text in one of its definitions.
+pub(crate) fn unreadable_definition(tree: &Tree) -> Option<Problem> {
+    let problem = problem_in_definition(tree.text()).filter(|_| tree.is_template())?;
+    let line = problem.place.map_or(1, |place| place.line);
+    let hint = "change the template itself".into();
+    Some(Problem { hint, ..problem }.during(format!("the definition around line {line} cannot be read")))
+}
+
 /// Refuses a text without a value if a definition or an action can have one.
 pub(crate) fn check_empty(places: &Places) -> Result<()> {
     if !places.tree.is_template() {
         return Ok(());
     }
-    if let Some(problem) = problem_in_definition(places.text) {
-        let line = problem.place.map_or(1, |place| place.line);
-        let hint = "change the template itself".into();
-        return Err(Problem { hint, ..problem }.during(format!("the definition around line {line} cannot be read")));
+    if let Some(problem) = unreadable_definition(places.tree) {
+        return Err(problem);
     }
     let actions = find_actions(places.text.as_bytes());
     let writes = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);

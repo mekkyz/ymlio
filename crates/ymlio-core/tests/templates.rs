@@ -362,6 +362,12 @@ fn a_new_key_needs_a_place_that_can_be_read() {
             assert!(problem.message.contains(expected), "{text:?}: {problem}");
         }
     }
+    let tree = parse(definition).valid().unwrap();
+    let problem = tree.find(0, &"b".parse().unwrap()).unwrap_err();
+    assert!(
+        problem.message.starts_with("the definition around line 4 "),
+        "{problem}"
+    );
     for text in [
         "{{/* a: b: c */}}\n",
         "{{- if .x }}\n{{- end }}\n",
