@@ -36,6 +36,23 @@ fn values_are_changed_and_nothing_else() {
         ("keeps single quotes", "a: 'x' # c\n", "a", "it's", "a: 'it''s' # c\n"),
         ("keeps double quotes", "a: \"x\"\n", "a", "y z", "a: \"y z\"\n"),
         ("empty value", "a: # c\nb: 1\n", "a", "5", "a: 5 # c\nb: 1\n"),
+        (
+            "blanks before the comment of a text",
+            "a: |   # c\n  x\n",
+            "a",
+            "|-\n  x\n  y",
+            "a: |-   # c\n  x\n  y\n",
+        ),
+        ("a text in one line", "a: |   # c\n  x\n", "a", "y", "a: y   # c\n"),
+        (
+            "blanks at the end of the first line",
+            "a: >  \n  x\n",
+            "a",
+            "|-\n  x\n  y",
+            "a: |-  \n  x\n  y\n",
+        ),
+        ("blanks behind an anchor", "a: &x   1\n", "a", "2", "a: &x   2\n"),
+        ("blanks in a list", "[&x   1, 2]\n", "[0]", "3", "[&x   3, 2]\n"),
         ("lines at the end", "a: 1", "a", "|\n  x\n", "a: |\n  x\n"),
         (
             "a file with a byte order mark",
@@ -219,6 +236,7 @@ fn a_text_stays_a_text() {
             "the old value is a text, so on is written as a text too",
         ),
         ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+        ("a: !t  &x   |\n  x\n", "z", LikeBefore, "a: !t  &x   z\n", ""),
         // for programs with YAML 1.1 these characters are line breaks
         ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
         ("a: !b x\n", "1\u{2028}2", LikeBefore, "a: !b \"1\\u20282\"\n", ""),

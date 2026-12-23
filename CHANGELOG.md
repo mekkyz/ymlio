@@ -13,6 +13,7 @@
 - `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
 - `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
   several documents.
+- `set` and `patch` keep the blanks behind an anchor, a tag and a `|`, and also the order of the anchor and the tag.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
 
 ## Not released yet
