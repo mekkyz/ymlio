@@ -103,6 +103,9 @@ db.example.org
 The second form needs no quotes. It starts with a `/`, has a `/` between the keys, and a dot is a letter like any other. In `cmd.exe` and
 PowerShell it is the easier one, because quotes inside of quotes are hard to write there.
 
+Git Bash on Windows takes such a path for a folder and changes `/web/image` before ymlio sees it. There, use the form with dots, or write
+`MSYS_NO_PATHCONV=1` before the command.
+
 This form is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901). If a key has a `/` in it, write `~1` for it, and `~0` for a `~`.
 OpenAPI files are full of such keys:
 
