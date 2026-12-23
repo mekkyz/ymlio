@@ -1133,6 +1133,49 @@ fn a_shared_map_does_not_hide_an_entry() {
     assert_eq!(place.all(), before);
 }
 
+/// The files of ESPHome and Home Assistant have such lines, and 1.0 could work with them.
+#[test]
+fn a_merge_key_can_have_a_tag_of_another_program() {
+    let device = "<<: !include common.yaml\nname: a\n";
+    let base = "base: &b\n  x: 1\nweb:\n  <<: *b\n";
+    let place = Workplace::new(&[
+        ("a.yml", device),
+        ("all.yml", "z: 1\n"),
+        ("web.yml", base),
+        ("circle.yml", "<<: << parameters.x >>\n"),
+    ]);
+    place
+        .run(&["combine", "a.yml", "circle.yml", "--stdout", "--short-keys"])
+        .expect(
+            0,
+            "a:\n  <<: !include common.yaml\n  name: a\ncircle:\n  <<: << parameters.x >>\n",
+            &[],
+        );
+    place
+        .run(&["combine", "a.yml", "-o", "all.yml", "--extend"])
+        .expect(0, "", &[]);
+    assert_eq!(
+        place.read("all.yml"),
+        "z: 1\na.yml:\n  <<: !include common.yaml\n  name: a\n"
+    );
+    place.run(&["split", "web.yml", "-o", "parts"]).expect(0, "", &[]);
+    place.write("parts/web.yml", "<<: !include web.yaml\n");
+    place.run(&["combine", "parts", "--into", "web.yml"]).expect(0, "", &[]);
+    assert_eq!(place.read("web.yml"), base.replace("*b", "!include web.yaml"));
+    let value = ["set", "all.yml", "new", "{<<: !include x.yaml}", "--yaml"];
+    place.run(&value).expect(0, "", &["changed all.yml"]);
+    // without a tag, no program could read the file any more
+    place.write("web.yml", base);
+    for value in ["3", "null"] {
+        place.run(&["set", "web.yml", "web.<<", value, "--yaml"]).expect(
+            2,
+            "",
+            &["the merge key << needs a map, and it would have none any more"],
+        );
+    }
+    assert_eq!(place.read("web.yml"), base);
+}
+
 #[test]
 fn conditions_are_about_the_file_before_the_call() {
     let place = place();
