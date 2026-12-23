@@ -240,7 +240,7 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
 ```
 
 A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`. If no item of a list has the
-space, the whole list is one text, and Docker Compose says `must be a array`.
+space, the whole list is one text, and Docker Compose says `must be a array`. `lint` says so in a note.
 
 ### did not find expected ',' or ']'
 

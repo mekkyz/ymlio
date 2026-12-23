@@ -682,6 +682,18 @@ run: |
   echo one
   echo two
 next: 1
+=== a text below a bar that starts with a tab
+run: |
+	echo one
+echo two
+next: 1
+-> 1) 2:1 text-not-indented: the text below this line needs spaces at its start, so that it belongs to this key
+   write 2 spaces and no tab before each line of the text, down to line 3
+-> text
+run: |
+  echo one
+  echo two
+next: 1
 === a long value that goes on at the start of the line
 data:
   key: TFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExT

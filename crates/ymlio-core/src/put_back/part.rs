@@ -372,7 +372,8 @@ fn prove_all(
             .iter()
             .map(|comment| comment.span);
         expected.drop_comments(places, gone);
-        expected.areas.push(range);
+        let content_end = places.end_of_content(part.old).min(range.end as usize);
+        expected.areas.push(Span::new(range.start as usize, content_end));
         expected.comments.extend(tree.comment_texts());
     }
     expected.prove(places, &edits.concat())
@@ -556,11 +557,10 @@ impl ChangedPart<'_, '_> {
         }
         check_value(&parse_plain(&value), "")?;
         let range = self.comment_range(places);
-        let is_document = places.tree.parent(self.old).is_none();
-        let content_end = places.region(self.file.part.document).content_end;
+        let content_end = places.end_of_content(self.old);
         let mut area_end = places.end(self.old);
         for comment in places.comments_between(area_end, range.end as usize) {
-            if is_document && comment.span.start as usize >= content_end {
+            if comment.span.start as usize >= content_end {
                 edits.push(places.removal(comment.span, 0));
             } else {
                 area_end = comment.span.end as usize;

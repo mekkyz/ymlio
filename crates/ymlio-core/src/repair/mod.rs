@@ -14,7 +14,7 @@ mod window;
 use crate::parser::{Options, parse_with};
 use crate::problem::Problem;
 use crate::template::{first_ruby_action, has_lines_with_actions};
-use crate::tree::{Document, Token, TokenKind, Tree};
+use crate::tree::{Document, NodeId, Style, Token, TokenKind, Tree};
 use attempt::{Attempt, Attempts};
 use page::Page;
 use search::Search;
@@ -119,8 +119,27 @@ fn only_for_others(tree: &Tree) -> Option<Mistake> {
                 .find(|document| document.span.start as usize > *end);
             !is_before || next.is_some_and(|next| !next.has_start_mark && !text.starts_with('%'))
         });
-    let (at, code) = alias.into_iter().chain(end.map(|end| (end, "placeholder"))).min()?;
+    let tab = tree
+        .roots()
+        .flat_map(|root| tree.below(root))
+        .find_map(|id| tab_before_text(tree, id));
+    let places = [alias, end.map(|end| (end, "placeholder")), tab.map(|tab| (tab, "tab"))];
+    let (at, code) = places.into_iter().flatten().min()?;
     Some(Mistake { at, code, stop: at })
+}
+
+/// The first line below a `|` starts with a tab, and no number says how many spaces are not part of the text.
+fn tab_before_text(tree: &Tree, id: NodeId) -> Option<usize> {
+    let node = tree.node(id);
+    let text = tree.raw(node.span);
+    let has_number = || text.chars().skip(1).take(2).any(|mark| mark.is_ascii_digit());
+    if !matches!(node.style, Style::Literal | Style::Folded) || has_number() {
+        return None;
+    }
+    let below = text.split_once(['\n', '\r'])?.1.trim_start_matches([' ', '\n', '\r']);
+    below
+        .starts_with('\t')
+        .then(|| node.span.start as usize + text.len() - below.len())
 }
 
 /// All changes worth trying for a mistake, the most likely one first.

@@ -136,6 +136,19 @@ pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymli
     }
 }
 
+/// True if a key `*` is missing. Whoever types it hardly wants a new key with this name.
+pub(crate) fn misses_star(tree: &Tree, document: usize, address: &Address) -> bool {
+    let path = tree.locate(document, address).unwrap_or_default();
+    let mut around = Path::default();
+    for step in path.steps() {
+        around = around.join(step.clone());
+        if tree.find(document, &around).is_err() {
+            return step.as_key() == Some("*");
+        }
+    }
+    false
+}
+
 /// The name that `--document` takes: `kind/name`, or the number if a document has none.
 pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
     if title.kind.is_empty() || title.name.is_empty() {
@@ -277,11 +290,19 @@ impl Choice {
 
     /// The one document and the exact path that are meant.
     pub(crate) fn one(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Path)> {
-        let found = match wanted {
-            Wanted::Line { line, column, .. } => tree.locate_line(*line, *column),
-            Wanted::Path { address, .. } => tree.choose(address, self.document.as_deref()),
+        let wrong = |problem| self.explain(call, source, tree, wanted, problem);
+        let document = self.document.as_deref();
+        let (typed, line, column) = match wanted {
+            Wanted::Line { typed, line, column } => (typed, line, column),
+            Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
         };
-        found.map_err(|problem| self.explain(call, source, tree, wanted, problem))
+        let found = tree.locate_line(*line, *column).map_err(wrong)?;
+        if let Some(document) = document
+            && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
+        {
+            return Err(Failure::new(format!("{typed} is not in document {document}")));
+        }
+        Ok(found)
     }
 
     /// All places that a change is for, more than one only with `--where` or `--all-documents`.
@@ -293,10 +314,18 @@ impl Choice {
         wanted: &Wanted,
         creates: bool,
     ) -> Result<Vec<(usize, Path)>> {
-        let Wanted::Path { typed, address } = wanted else {
-            return Ok(vec![self.one(call, source, tree, wanted)?]);
-        };
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
+        let (typed, address) = match wanted {
+            Wanted::Path { typed, address } => (typed, address),
+            Wanted::Line { typed, .. } => {
+                let found = self.one(call, source, tree, wanted)?;
+                if !self.matching(tree).map_err(wrong)?.contains(&found.0) {
+                    let conditions = self.shown_conditions();
+                    return Err(Failure::new(format!("{typed} is in a document without {conditions}")));
+                }
+                return Ok(vec![found]);
+            }
+        };
         let exact = |number: usize| Ok((number, tree.locate(number, address)?));
         // a new item has no value yet, so its list is looked for
         let list = address.list_of_new_item();
@@ -339,7 +368,9 @@ impl Choice {
         let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
         match similar.first() {
             Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-            None if call.command() == "ymlio set" => failure.tip(format!("{} adds it", call.with("--create"))),
+            None if call.command() == "ymlio set" && !misses_star(tree, first, address) => {
+                failure.tip(format!("{} adds it", call.with("--create")))
+            }
             None => failure,
         }
     }

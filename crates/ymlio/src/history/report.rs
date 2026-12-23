@@ -318,7 +318,7 @@ impl Table<'_> {
 
     fn add_reasons(&self, text: &mut String, change: &Change, indent: usize) {
         let indent = " ".repeat(indent);
-        let mut add = |line: &str| push_line(text, &format!("{indent}{}", self.paint(FAINT, line)));
+        let mut add = |line: &str| push_line(text, &format!("{indent}{line}"));
         if let Some(from) = &change.from {
             add(&format!("guess: {}", reason(&from.matching)));
         }

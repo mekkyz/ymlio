@@ -126,8 +126,10 @@ impl PartOptions {
         let place = self.place(call, source, tree)?;
         self.with(&source.name, place.as_ref(), only, |options| tree.plan_split(options))
             .map_err(|problem| match &self.at {
-                Some(at) => Choice::default().explain(call, source, tree, at, problem),
-                None => Failure::from(problem).in_file(source.shown_name()),
+                Some(at) if problem.code != "several-documents" => {
+                    Choice::default().explain(call, source, tree, at, problem)
+                }
+                _ => Failure::from(problem).in_file(source.shown_name()),
             })
     }
 
