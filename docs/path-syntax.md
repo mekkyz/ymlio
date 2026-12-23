@@ -129,4 +129,4 @@ tab key completes the keys of the file while you type.
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
 A path in ymlio leads to one value, so there is no `*`, no `..` and nothing that computes. `[-1]` for the last item does not exist either.
-One call cannot list all images of a folder. Take [yq](https://github.com/mikefarah/yq) for that, or `ymlio paths` for each file.
+One call cannot list all images of a folder. Use [yq](https://github.com/mikefarah/yq) for that, or `ymlio paths` for each file.

@@ -1,6 +1,6 @@
 # ymlio check
 
-Check that a file and its parts say the same.
+Check that a file and its parts match.
 
 ```text
 ymlio check FILE [DIR] [OPTIONS]

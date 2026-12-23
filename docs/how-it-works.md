@@ -3,7 +3,7 @@
 ymlio finds the place of a value in the text of your file and replaces only these characters.
 
 Most programs read a YAML file, keep the data and write a new file from it, and that is where comments and spaces get lost. ymlio changes
-the text itself. This file has odd spaces, two kinds of quotes and a comment behind the value:
+the text itself. This file has odd spaces, two kinds of quotes and a comment after the value:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -55,7 +55,7 @@ ymlio only trusts such a file if it wrote it itself. To recognise it, it keeps a
 A changed file keeps its owner, its permissions and its extended attributes. Its access list (ACL) is only kept on Linux. A read-only file
 is refused, even with `--force`. If only you can read a file, only you can read the parts that `split` makes of it.
 
-If you name a symbolic link, the link stays and the file behind it is changed. If you name a folder, ymlio leaves out the links in it and
+If you name a symbolic link, the link stays and the file it leads to is changed. If you name a folder, ymlio leaves out the links in it and
 names them. The other names of a hard link keep the old content, and a note says so.
 
 If two commands write into the same folder at the same moment, one of them waits up to 30 seconds for the other, so no change gets lost.

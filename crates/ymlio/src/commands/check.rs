@@ -1,4 +1,4 @@
-//! `ymlio check`: do a file and its parts still say the same?
+//! `ymlio check`: do a file and its parts still match?
 
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, read_part};
 use super::{Entry, Group, json_format, wants_json, yaml_file};
@@ -16,8 +16,8 @@ use ymlio_core::{PlannedFile, json};
 pub(super) const ENTRY: Entry = Entry {
     name: "check",
     group: Some(Group::TakeApart),
-    line: "do a file and its parts still say the same?",
-    summary: "Check that a file and its parts say the same",
+    line: "do a file and its parts still match?",
+    summary: "Check that a file and its parts match",
     text: "
 Compares the parts in DIR with the ones that 'ymlio split' would write. Use the
 same --at, --by and --name as for the split. Without DIR it is this folder.

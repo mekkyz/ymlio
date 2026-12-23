@@ -61,7 +61,7 @@ $ grep nginx compose.yml
 ```
 
 [`set`](docs/changing-values.md) also works [for a whole folder](docs/image-versions.md) and in [Helm templates](docs/templates.md), and
-`ymlio log` shows [who changed a value](docs/log.md). For queries and for JSON, XML or TOML, take [yq](https://github.com/mikefarah/yq).
+`ymlio log` shows [who changed a value](docs/log.md). For queries and for JSON, XML or TOML, use [yq](https://github.com/mikefarah/yq).
 
 ## Find and repair mistakes
 

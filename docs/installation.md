@@ -22,7 +22,7 @@ curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin
 ```
 
 This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by
-Apple. Take the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine ymlio`.
+Apple. Use the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine ymlio`.
 
 ## Homebrew
 

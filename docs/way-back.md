@@ -221,7 +221,7 @@ If you split with `--by` or `--name`, give `check` and `combine` the same flags.
 
 ## Check it yourself
 
-You do not have to believe that the file still means the same. Ask Compose before and after:
+Docker Compose can tell you whether the file still means the same. Ask it before and after:
 
 <!-- not run: needs Docker -->
 ```sh
