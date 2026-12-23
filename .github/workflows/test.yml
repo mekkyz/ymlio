@@ -71,6 +71,7 @@ jobs:
           rustup toolchain install "$oldest" --profile minimal --no-self-update
           RUSTUP_TOOLCHAIN=$oldest cargo check --locked --workspace
 
+  # The playground and the website around it. The rules of the branch main ask for a job with this name.
   playground:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -86,9 +87,23 @@ jobs:
       - run: playground/build.sh
       - run: cargo build --locked --package ymlio
       - run: npm ci --prefix playground --ignore-scripts
-      - name: The page in a browser, and its commands with the real program
+      - run: npm ci --prefix website --ignore-scripts
+      - name: The website, where a dead link is an error
+        run: npm run build --prefix website
+      - name: All pages in a browser, with axe
+        run: npm test --prefix website
+      - name: The playground in a browser, and its commands with the real program
         run: npm test --prefix playground
-        env: { YMLIO: "${{ github.workspace }}/target/debug/ymlio" }
+        env:
+          SITE: ${{ github.workspace }}/website/dist
+          YMLIO: ${{ github.workspace }}/target/debug/ymlio
+      - name: The website also works below a folder of a domain
+        run: |
+          npm run build --prefix website -- --outDir "$SITE"
+          node --test --test-skip-pattern=axe website/tests/*.test.js
+        env:
+          ADDRESS: https://example.org/ymlio/
+          SITE: ${{ runner.temp }}/website
 
   packages:
     runs-on: ubuntu-24.04

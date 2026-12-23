@@ -1,6 +1,6 @@
 # What stays stable
 
-From 1.0.0 on, ymlio follows [semantic versioning](https://semver.org). A script that works with 1.0 works with every 1.x.
+A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [semantic versioning](https://semver.org) from 1.0.0 on.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
@@ -14,8 +14,8 @@ From 1.0.0 on, ymlio follows [semantic versioning](https://semver.org). A script
 
 **A minor version (1.1, 1.2) may add**
 - commands, flags and fields in JSON
-- lint rules, so an update can bring new findings. Pin the version on a build server, as in the example for
-  [GitHub Actions](programs.md#pre-commit-and-github-actions)
+- lint rules, so an update can bring new findings. Name a fixed version on a build server, as in the example
+  for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
 
 **This may change at any time**

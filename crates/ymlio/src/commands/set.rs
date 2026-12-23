@@ -21,24 +21,28 @@ number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 8080 is a number, '[a, b]' is a list. --text and --yaml choose one of the two
 ways for all values.
 
-If only the last key of PATH is missing, it is added at the end of its map. A new
-key that looks like a typo needs --create. [+] adds an item at the end of a list,
-and [name=web] is the item with this name.
+If only the last key of PATH is missing, it is added at the end of its map. A
+new key that looks like a typo needs --create. [+] adds an item at the end of a
+list, and [name=web] is the item with this name.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and the list of them is shown. --where chooses documents,
-and --create needs it for several files.
+in all files, or none, and the list of them is shown. Templates with lines such
+as '{{- if }}' are left out and named. --create needs --where for several files.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this line.",
+--where chooses the documents that have a value. It compares texts, so port=80
+finds 80 and \"80\", but not 0x50.
+
+With - as FILE, the changed text is printed. FILE:LINE is the value on this
+line.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
-  ymlio set compose.yml services.web.image nginx:1.29 services.db.image postgres:18
+  ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
+  ymlio set compose.yml:7 postgres:18   # the value on line 7
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
-  ymlio set 'k8s/*.yml' spec.replicas 3 --where kind=Deployment
-  ymlio set compose.yml:4 nginx:1.29
-  ymlio set - metadata.name test < deployment.yml | kubectl apply -f -",
+  ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
+  ymlio set - metadata.name test < service.yml | kubectl apply -f -",
     define,
     run,
 };
