@@ -95,8 +95,7 @@ any. Each gets `-new` at its end, so only its last line has to change.
 <!-- end of numbers -->
 
 yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools only
-get the text and choose the way of writing themselves. ymlio writes a text behind `>` with `|` or on one line. It does the same with a
-long text over several lines, in quotes or without any.
+get the text and choose the way of writing themselves. ymlio keeps the way that is there.
 
 yqr refuses a block text if one of its lines starts with a space. edikt cannot change a long text over several lines in its place.
 
@@ -109,12 +108,11 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
   its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
 - **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL, `.env` files and JSON with comments. It converts between them,
-  has conditions, calculates, and changes and adds comments. It keeps the `>` of a text. One command sets a key at every service, and
-  with ymlio that takes four programs. It needs less memory than ymlio for small files.
-- **yaml-rt**: changes a value like ymlio, and finds and changes many values at once with JSONPath. It keeps the form of block texts. For
-  files with thousands of lines it is about three times as fast as ymlio, and for very large ones even more. It also needs less memory.
-- **yerba**: changes a value like ymlio, or many at once with `*`. It has conditions, sorts lists and keys, keeps the form of block texts,
-  and can enforce one kind of quotes. With several documents, it only finds values in the first one.
+  has conditions, calculates, and changes and adds comments. It needs less memory than ymlio for small files.
+- **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about three
+  times as fast as ymlio, and for very large ones even more. It also needs less memory.
+- **yerba**: changes one value or many like ymlio. It has conditions, sorts lists and keys, and can enforce one kind of quotes. With
+  several documents, it only finds values in the first one.
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
   changes the value in every document that has the path and cannot choose one, and it refuses files with more than 250,000 keys, values,
   maps and lists.
@@ -391,7 +389,7 @@ kubectl-slice -f f.yml -o parts
 - **Next change**: another change in the file that the tool wrote itself.
 - **Programs to start**: all programs in the command, also mv. The run counts them. A program that a tool starts by itself does not
   count.
-- **ymlio** has no command of its own that finds the services without `restart`, awk does that here.
+- **ymlio** prints `services.web`, and sed makes `web` of it.
 - **yq writes for sed**: this is wrong for a service with an anchor or in `{ }`, and a comment behind the old value is lost.
 - **yqr** is not in the last task. It adds a key in one place at a time, so it needs one start for each service.
 - **The first three tasks** only have tools that write several files by themselves. The others were not tried there.
