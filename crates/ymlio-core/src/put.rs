@@ -353,6 +353,10 @@ fn what_stands_at(text: &str, at: usize) -> u8 {
     }
 }
 
+fn has_blank_line(text: &str, start: usize, end: usize) -> bool {
+    count_breaks(slice(text, start, end)) > 1
+}
+
 pub(crate) fn starts_at_first_column(text: &str) -> bool {
     let first = lines(text).find(|line| !without_break(line).trim_start_matches(' ').is_empty());
     first.is_some_and(|line| !line.starts_with([' ', '#']))
@@ -461,7 +465,8 @@ impl<'t> Put<'t> {
             && new.comments.is_empty()
             && !content.is_empty()
             && count_breaks(content) == 0;
-        let is_below = self.area_end.is_none() && !places.header_comments(self.old).is_empty();
+        let is_apart = has_blank_line(places.text, places.start(self.old), old.span.start as usize);
+        let is_below = self.area_end.is_none() && (is_apart || !places.header_comments(self.old).is_empty());
         (fits && is_below).then(|| self.change(old.span.start as usize, old.span.end as usize, content.into()))
     }
 
@@ -605,8 +610,9 @@ impl<'t> Put<'t> {
             return self.change(mark, end, site.render(value));
         }
         let (start, end) = (self.start, self.end);
-        if !places.comments_between(mark, start).is_empty() {
-            return self.below_comment(value, site);
+        let is_apart = has_blank_line(text, mark, start) && !value.is_block_text();
+        if is_apart || !places.comments_between(mark, start).is_empty() {
+            return self.on_its_own_line(value, site);
         }
         let mut end = self.with_key_comment(end, value, &mut site);
         let header = self.header_lines(site.indent);
@@ -682,7 +688,7 @@ impl<'t> Put<'t> {
         }
     }
 
-    fn below_comment(&self, value: &Value, mut site: Site) -> Vec<Edit> {
+    fn on_its_own_line(&self, value: &Value, mut site: Site) -> Vec<Edit> {
         let text = self.places.text;
         let start = if is_first_on_line(text, self.start) {
             line_start_of_text(text, self.start)
