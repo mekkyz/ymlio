@@ -2,7 +2,7 @@
 """Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
 
 compare.py                      a part of the files, a few minutes
-compare.py --complete           all files, up to an hour
+compare.py --complete           all files, ten minutes or more
 compare.py --write-page FILE    puts the numbers of a results.json into docs/comparison.md
 compare.py --choose             picks the files of the repositories in files.json again by the rule
 """

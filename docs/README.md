@@ -10,7 +10,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Install ymlio](installation.md): on Linux, macOS or Windows
 - [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
 - [How ymlio keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
-- [Why not yq? A comparison with numbers](comparison.md): what ymlio and other tools do with the same 280 real files
+- [Why not yq? A comparison with numbers](comparison.md): what ymlio and other tools do with the same 278 real files
 
 ## Guides
 

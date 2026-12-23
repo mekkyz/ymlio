@@ -3,10 +3,10 @@
 Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, merge or convert: it has a whole
 language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
 
-yq removes blank lines when it writes a file, and the indentation can change, because it writes the whole file again. ymlio leaves
-every other line as it is. So do [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
-[yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr). There are also ways to keep the blank lines
-with yq and a second program. Three of them are in the table.
+yq writes the whole file again. Most blank lines are gone then, and the indentation can change. ymlio leaves every other line as it
+is. So do [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
+[yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr), and also yq if sed makes the change. For large
+files, yaml-rt is about three times as fast as ymlio, and yq with sed about twice as fast.
 
 ## Change one value
 
@@ -81,20 +81,23 @@ yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>
 way of writing themselves. ymlio writes a text behind `>` with `|` or on one line. It does the same with a long text over several
 lines, in quotes or without any.
 
+yqr refuses a block text if one of its lines starts with a space. edikt and yq with sed cannot change a long text over several lines.
+
 ## Where the other tools are better
 
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and JSON, XML, TOML, CSV and more. It is also older and much
   more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
-  its layout is no problem.
+  its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
 - **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and JSON with comments. It has conditions and can
-  calculate. It keeps the `>` of a text. It needs less memory than ymlio for files up to a few thousand lines, and more for larger
-  ones.
+  calculate. It keeps the `>` of a text. One command sets a key at every service, and with ymlio that takes nine programs. It needs
+  less memory than ymlio for small files.
 - **yaml-rt**: changes a value like ymlio, and finds many values at once with JSONPath. You decide how a new text is written,
-  because you give it as YAML. It needs less memory than ymlio.
+  because you give it as YAML, and it keeps the form of block texts best. For files with thousands of lines it is about three times as
+  fast as ymlio. It also needs less memory.
 - **yerba**: changes a value like ymlio, has conditions, sorts lists and keys, and can enforce one kind of quotes. It only changes the
   first of several documents.
-- **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for files up to
-  a few thousand lines, and more for larger ones. It cannot choose one of several documents.
+- **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
+  cannot choose one of several documents, and it refuses files with more than 250,000 keys, values, maps and lists.
 - **ruamel.yaml**: every change that you can write in Python.
 - **yq (Python)**: the language of jq, also for XML and TOML.
 - **dasel**: one way of asking for YAML, JSON, TOML, XML, CSV and more, and it converts between them. It chooses one of several
@@ -103,10 +106,9 @@ lines, in quotes or without any.
   reads whole folders, and keeps the text of the parts.
 - **csplit and cat**: on nearly every Linux, and enough if you only want to cut a file at each `---` and join it again.
 
-ymlio has one command to take a file apart and one to put it back, and it finds the place of each part itself. With yq you write the
-expression for it, as in the examples below. If a file is already there with other content, ymlio stops, and yq and kubectl-slice
-overwrite it. If two parts would get the same file name, ymlio stops, kubectl-slice puts both into one file, and yq keeps only the
-last one.
+ymlio has one command to take a file apart and one to put it back. With yq you write the expressions for it, as in the examples below.
+If a file is already there with other content, ymlio stops, and yq and kubectl-slice overwrite it. If two parts would get the same file
+name, ymlio stops, kubectl-slice puts both into one file, and yq keeps only the last one.
 
 ## More numbers
 
@@ -360,10 +362,14 @@ This comparison is made by the project of ymlio. If a tool is not used well here
 - **Other lines**: the lines that are gone and the lines that are new, without those of the value. The larger of the two numbers
   counts.
 - **Times**: from the start of the program to its end, with the file already in memory. For ruamel.yaml and yq (Python) this includes
-  the start of Python. yq uses several processors, so its computing time can be longer than the time you wait. The way with diff and
-  patch is timed with `yq -I2 -c` and `diff -B`, because that is right for all timed files. A difference of less than about 1.5 times means nothing.
-- **Memory**: that of the largest single program. yq (Python) also starts jq, which is not in the number.
-- **Not measured**: Windows, macOS, files with Windows line ends, adding or deleting keys, and
+  the start of Python. yq uses several processors, so its computing time can be longer than the time you wait. A difference of less
+  than about 1.5 times means nothing.
+- **Times with diff and patch**: the first way has `yq -I2 -c` and `diff -B`, because that is right for all timed files. For yq twice, no
+  layout is right for all of them. It has `yq -I2`. With `-I2 -c` it would be right for the file with 206,202 lines, but not for the
+  other four.
+- **Memory**: that of the largest single program. Programs that run at the same time need more together, such as yq with diff and
+  patch, or yq (Python) with the jq that it starts.
+- **Not measured**: Windows, macOS, files with Windows line ends, deleting keys, adding keys other than `restart`, and
   [yq-keep](https://github.com/Jwrede/yq-keep), a script for the way with yq twice that also checks the result.
 
 [All versions and checksums](../comparison/tools.json)
@@ -376,7 +382,7 @@ downloaded into `target/comparison`.
 <!-- not run: downloads all tools and takes a while -->
 ```sh
 python3.12 comparison/compare.py               # some of the files, a few minutes
-python3.12 comparison/compare.py --complete    # all files, up to an hour
+python3.12 comparison/compare.py --complete    # all files, ten minutes or more
 python3.12 comparison/compare.py --write-page target/comparison/results.json
 ```
 
