@@ -124,17 +124,22 @@ impl<'call> Question<'call> {
                     continue;
                 }
             };
-            let tree = match source.tree() {
-                Ok(tree) => tree,
+            let read = if self.is_folder {
+                source.tree_unless_template()
+            } else {
+                source.tree().map(Some)
+            };
+            let tree = match read {
+                Ok(Some(tree)) => tree,
+                Ok(None) => {
+                    rest.templates.push(name.clone());
+                    continue;
+                }
                 Err(failure) => {
                     rest.failures.push(failure);
                     continue;
                 }
             };
-            if self.is_folder && tree.is_template() {
-                rest.templates.push(name.clone());
-                continue;
-            }
             let places = match self.places(&source, &tree) {
                 Ok(places) => places,
                 Err(failure) => {
