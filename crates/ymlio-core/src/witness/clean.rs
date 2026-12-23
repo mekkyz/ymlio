@@ -2,6 +2,7 @@
 
 use super::alike::{Look, marks};
 use super::data::{Data, Key, Title, twice};
+use super::read::LineKind;
 use super::tables::{Item, Names, Place, Tables, Text};
 use super::{Doubt, allowed, rule};
 use crate::address::Address;
@@ -40,9 +41,8 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
         return Err(Doubt::new(double.show()));
     }
     let texts = [&b, &o, &t, &r];
-    let [Ok(b_lines), Ok(o_lines), Ok(t_lines), Ok(r_lines)] = texts.map(Text::with_aliases) else {
-        return Ok(None);
-    };
+    let [b_lines, o_lines, t_lines, r_lines] = texts.map(Text::with_aliases);
+    let (b_lines, o_lines, t_lines, r_lines) = (b_lines?, o_lines?, t_lines?, r_lines?);
     let mut search = Search::default();
     let mistake = search.documents([
         documents(&b, b_lines.as_deref()),
@@ -59,18 +59,18 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     if sides.iter().any(|text| text.source.versions() != r.source.versions()) {
         return Err(Doubt::other_version());
     }
+    if let Some(double) = double_comment(texts) {
+        return Ok(Some(double));
+    }
     let mut places = Names::default();
     let count = r.documents.len();
     let by_title = count > 1 && texts.iter().all(|text| text.titles().is_some());
     let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
     let tables = texts.map(|text| Tables::of(text, by_title, &mut places));
-    let [Ok(b), Ok(o), Ok(t), Ok(r)] = tables else {
-        return Ok(None);
-    };
-    let tables = [&b, &o, &t, &r];
-    Ok(returned_block(&b, &o, &t, &places)
-        .or_else(|| double_comment(&b, &o, &t, &r, &places))
-        .or_else(|| moved_line(tables, &places).filter(|_| has_same_documents)))
+    let [b, o, t, r] = tables;
+    let tables = [&b?, &o?, &t?, &r?];
+    let moved = returned_block(tables, &places).or_else(|| moved_line(tables, &places));
+    Ok(moved.filter(|_| has_same_documents))
 }
 
 /// A key or an anchor that is there twice, but at this place in none of the sides.
@@ -781,7 +781,7 @@ impl<'data> Named<'data> {
 }
 
 /// Both sides took a block out, and it is at a place now that they do not agree on.
-fn returned_block(b: &Tables, o: &Tables, t: &Tables, names: &Names) -> Option<String> {
+fn returned_block([b, o, t, _]: [&Tables; 4], names: &Names) -> Option<String> {
     let is_block = |data: &Data| data.is_open() || !data.items().is_empty();
     for (gone, data) in b.whole.iter().filter(|(_, data)| is_block(data)) {
         let has_place = |side: &Tables| {
@@ -804,36 +804,56 @@ fn returned_block(b: &Tables, o: &Tables, t: &Tables, names: &Names) -> Option<S
     None
 }
 
-/// Both sides wrote the same new comment, and git kept both.
-fn double_comment(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names) -> Option<String> {
-    let comments = |tables: &Tables<'_>, place: Place| {
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        let above = tables.above.get(&place).copied().unwrap_or_default().iter();
-        for line in above.chain(tables.comments(place)) {
-            let line = line.trim();
-            if line.starts_with('#') {
-                *counts.entry(line.to_string()).or_default() += 1;
+/// Both sides wrote the same new comment, or moved the same old one, and git kept both.
+fn double_comment(texts: [&Text; 4]) -> Option<String> {
+    // the comments between two lines of data, each with its lines
+    let groups = |text: &Text| -> Vec<HashMap<String, Vec<usize>>> {
+        let mut found = vec![HashMap::new()];
+        for (number, (line, kind)) in text.source.lines.iter().zip(&text.source.kinds).enumerate() {
+            match (kind, found.last_mut()) {
+                (LineKind::Comment, Some(group)) if line.contains(char::is_alphanumeric) => {
+                    group
+                        .entry(line.trim().to_string())
+                        .or_insert_with(Vec::new)
+                        .push(number);
+                }
+                (LineKind::Comment | LineKind::Blank, _) => {}
+                _ => found.push(HashMap::new()),
             }
         }
-        counts
+        found.retain(|group| !group.is_empty());
+        found
     };
-    r.order.iter().copied().find_map(|place| {
-        let all = comments(r, place);
-        if all.is_empty() {
-            return None;
+    let [.., result] = texts;
+    let mut counts: HashMap<String, [usize; 4]> = HashMap::new();
+    for (number, text) in texts.iter().enumerate() {
+        for (line, lines) in groups(text).into_iter().flatten() {
+            let count = counts.entry(line).or_default().get_mut(number);
+            count.into_iter().for_each(|count| *count += lines.len());
         }
-        let [old, one, two] = [b, o, t].map(|tables| comments(tables, place));
-        let new = |side: &HashMap<String, usize>| -> HashMap<String, usize> {
-            let count = |line: &String| old.get(line).copied().unwrap_or_default();
-            let more = side
-                .iter()
-                .map(|(line, times)| (line.clone(), times.saturating_sub(count(line))));
-            more.filter(|(_, times)| *times > 0).collect()
+    }
+    let count = |line: &String| counts.get(line).copied().unwrap_or_default();
+    let is_moved = |line: &String| {
+        let [b, o, t, r] = count(line);
+        o <= b && t <= b && r > b
+    };
+    groups(result).iter().find_map(|group| {
+        let is_double = |side: usize| {
+            let is_new = |line: &&String| count(line).get(side) > count(line).first();
+            let mut new = group.keys().filter(is_new).peekable();
+            new.peek().is_some()
+                && new.all(|line| {
+                    let [_, o, t, _] = count(line);
+                    group.get(line).is_some_and(|lines| lines.len() > o.max(t))
+                })
         };
-        let (ours, theirs) = (new(&one), new(&two));
-        let is_double = |line: &String| all.get(line) > one.get(line);
-        let is_found = !ours.is_empty() && ours == theirs && ours.keys().all(is_double);
-        is_found.then(|| format!("the comment above {} is there twice", names.show(place)))
+        let mut lines: Vec<_> = group.iter().collect();
+        lines.sort_by_key(|(_, lines)| *lines);
+        let is_found = is_double(1) || is_double(2);
+        let (line, _) = lines
+            .into_iter()
+            .find(|(line, lines)| is_moved(line) || is_found && lines.len() > 1)?;
+        Some(format!("the comment {} is there twice", excerpt(line)))
     })
 }
 
