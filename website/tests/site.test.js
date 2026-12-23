@@ -183,7 +183,12 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     await tab.keyboard.up("Control");
     await tab.waitForSelector("#starlight__search input:focus");
     await tab.keyboard.type("helm");
-    assert.equal(await tab.$eval("#starlight__search input", (field) => field.value), "helm");
+    const text = () => tab.$eval("#starlight__search input", (field) => field.value);
+    assert.equal(await text(), "helm");
+    await tab.click(".pagefind-ui__search-clear");
+    assert.equal(await text(), "");
+    await tab.keyboard.type("diff");
+    assert.equal(await text(), "diff");
   });
 
   test("the search finds a page, and nothing comes from another server", async () => {
