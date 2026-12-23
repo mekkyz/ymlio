@@ -116,6 +116,13 @@ fn set_keeps_texts_and_all_other_lines() {
         "a: \"3.10\"\n",
         &["use --yaml if it is something else"],
     );
+    let note = "line 1: the quotes of \"hi\" are read as YAML and are not part of the text, use --text to keep them";
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\""])
+        .expect(0, "say: \"hi\"\n", &[note]);
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\"", "--text"])
+        .expect(0, "say: \"\\\"hi\\\"\"\n", &[]);
     place
         .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
         .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);

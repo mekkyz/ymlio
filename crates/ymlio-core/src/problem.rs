@@ -111,6 +111,8 @@ pub enum Advice {
     ReadAsYaml,
     /// Keep the new value as text.
     KeepAsText,
+    /// Keep the quotes around the new value as part of the text.
+    KeepQuotes,
     /// Split by document from now on.
     SplitByDocument,
 }

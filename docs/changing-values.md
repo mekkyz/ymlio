@@ -40,6 +40,8 @@ $ ymlio get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
+Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
