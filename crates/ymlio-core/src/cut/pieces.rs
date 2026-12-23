@@ -444,8 +444,8 @@ impl<'t> Places<'t> {
     fn document_at(&self, at: usize) -> Option<usize> {
         let documents = self.tree.documents();
         documents
-            .iter()
-            .rposition(|document| document.span.start as usize <= at)
+            .partition_point(|document| document.span.start as usize <= at)
+            .checked_sub(1)
     }
 }
 
