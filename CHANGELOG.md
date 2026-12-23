@@ -17,7 +17,8 @@ What changed for users of ymlio, the newest version first.
 - `delete` with such a path ends with 0 if nothing is left to delete, so a script can run it again.
 - `--where` of `set` and `delete` takes a key without a value: `--where spec.replicas` means every document that has it.
 - `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
-  If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing.
+  If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing. `delete` also stops if the
+  key is nowhere.
 - `set` says so if a new text has `\n` as two characters and the old one has several lines.
 - The tab key completes the keys behind `[*]` and `[**]`, such as `services[*].image`.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets the whole command with the path for ymlio
@@ -31,6 +32,11 @@ What changed for users of ymlio, the newest version first.
   text behind `>` was written again behind `|`, and one line behind `|` moved up to its key.
 - `set` and `delete` with `--where` or `--all-documents` list what changed in a file with several documents, and name the documents that do
   not have the value. Before, they did this only for a folder.
+- `set FILE:LINE` and `delete FILE:LINE` say which value was on that line.
+- If several documents have a path, the list of them names the line of the value in each one. Before, it named the line where the document
+  starts, and `set FILE:LINE` with that line changed something else.
+- `set` says so if a new key is further down in the file already, such as `entity_id` in `actions`.
+- `set` with `[+]` says how to go on if there is a map or a single value and not a list.
 
 ### Fixed
 
@@ -42,6 +48,7 @@ What changed for users of ymlio, the newest version first.
 - `--where` is about the file as it is before the call. Before, `set` with two pairs stopped if the first one changed the value that
   `--where` asks for.
 - `delete` in a folder counts an entry only once if its path is named twice.
+- `combine --into --delete` names the line of a removed folder as it is in the file. Before, it could name a line after the end of the file.
 - The list of `set` in a folder has the line of the key for a map or a list, and not the first line in it. `FILE:LINE:COLUMN` with the
   column of a dash is the whole item, not its first value.
 - `ymlio log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04. Before, it

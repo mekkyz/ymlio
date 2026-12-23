@@ -4,8 +4,9 @@ use super::changes::{ChangedValue, Changing, Deleted, LEAVE_OUT, Request, Work, 
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
-use crate::conditions::Fit;
+use crate::conditions::{Condition, Fit};
 use crate::failure::{Failure, Result};
+use crate::input::shown_name;
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
@@ -45,6 +46,8 @@ pub(super) struct Count {
     conditions: Vec<Spelling>,
 }
 
+const TAKE_AWAY: &str = "take this --without away if that is right";
+
 impl Count {
     pub(super) fn new(request: &Request) -> Count {
         let paths = || request.steps.iter().map(|work| work.wanted().address());
@@ -70,10 +73,19 @@ impl Count {
         let idle = |spelling: &Spelling| {
             let (message, tip) = spelling.idle(call)?;
             let tip = Some(tip).filter(|tip| !tip.is_empty());
-            Some(Failure::new(message).tip(tip.unwrap_or_else(|| "take this --without away if that is right".into())))
+            Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
-        let of_condition = |spelling: &Spelling| spelling.mistake(call).or_else(|| idle(spelling));
-        let condition = self.conditions.iter().find_map(of_condition);
+        // what no --where fits is not deleted, and a script can run it again
+        let is_harmless = |condition: &Condition, spelling: &Spelling| {
+            let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
+            only_deletes && !condition.is_without && !spelling.but_deeper().is_empty()
+        };
+        let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
+            let mistake = spelling.mistake(call).filter(|_| !is_harmless(condition, spelling));
+            mistake.or_else(|| idle(spelling))
+        };
+        let mut conditions = self.conditions.iter().zip(request.choice.conditions().iter());
+        let condition = conditions.find_map(of_condition);
         if condition.is_some() || request.options.creates_path {
             return condition;
         }
@@ -88,18 +100,19 @@ impl Count {
         self.paths.iter().zip(&request.steps).find_map(path)
     }
 
-    /// Names each `--without` with a key that is nowhere, unless it asks for the places that get this key.
-    pub(super) fn say_idle(&self, request: &Request, place: &str) {
+    /// What to say about each `--without` with a key that is nowhere, unless it asks for the places that get this key.
+    fn idle(&self, request: &Request) -> impl Iterator<Item = String> {
         let is_new = |address: &Address| {
-            request
-                .steps
-                .iter()
-                .any(|work| work.wanted().address() == Some(address))
+            let mut paths = request.steps.iter().map(|work| work.wanted().address());
+            paths.any(|path| path == Some(address))
         };
-        for (spelling, condition) in self.conditions.iter().zip(request.choice.conditions().iter()) {
-            if let Some(message) = spelling.idle_key().filter(|_| !is_new(&condition.address)) {
-                say_note(format!("{place}: {message}"));
-            }
+        let conditions = self.conditions.iter().zip(request.choice.conditions().iter());
+        conditions.filter_map(move |(spelling, condition)| spelling.idle_key().filter(|_| !is_new(&condition.address)))
+    }
+
+    pub(super) fn say_idle(&self, request: &Request, place: &str) {
+        for message in self.idle(request) {
+            say_note(format!("{place}: {message}"));
         }
     }
 
@@ -125,6 +138,12 @@ impl Count {
     /// What is gone already does not have to be deleted, so this is only a note.
     pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
+        let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
+        let mut works = self.seen.iter().zip(&request.steps);
+        if works.any(|(seen, work)| seen.has_target && matches!(work, Work::Delete { .. })) {
+            let stop = |message| Failure::new(message).in_file(shown_name(place.0)).tip(TAKE_AWAY);
+            failures.extend(self.idle(request).map(stop));
+        }
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
             let Some(spelling) = spelling else { continue };
             let similar = self.similar.clone().unwrap_or_default();
@@ -136,7 +155,7 @@ impl Count {
                     failure
                         .messages
                         .into_iter()
-                        .map(|message| message.text + &spelling.close()),
+                        .map(|message| message.text + &spelling.close() + &deeper),
                 );
             } else {
                 failures.push(failure);

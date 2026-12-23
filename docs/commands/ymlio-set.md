@@ -39,6 +39,7 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 note: compose.yml: services.db.restart is a new key
 changed compose.yml (1 line added, 7 stay exactly as they are)
 $ ymlio set compose.yml:7 postgres:18
+compose.yml:7  services.db.image  postgres:17 -> postgres:18
 changed compose.yml (1 line changed, 7 stay exactly as they are)
 $ ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
 --- compose.yml

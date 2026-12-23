@@ -2,6 +2,7 @@
 
 use crate::address::Address;
 use crate::path::{Path, Step, Typed};
+use crate::several::Match;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::HashSet;
 
@@ -192,6 +193,42 @@ pub fn with_forgotten_star(tree: &Tree, wrong: &Address) -> Option<Address> {
         around
             .any(|id| tree.values_below(id, &rest).is_ok_and(|found| !found.is_empty()))
             .then(|| start.join(&rest))
+    })
+}
+
+/// The same condition with the steps between an entry of `path` and the map in which its own `[**]` found the key, such as
+/// `[**].containers[*].resources.limits` for `[**].limits`. `None` if the key is not below an entry. `is_meant` chooses the values.
+pub fn deeper_below_entries(
+    tree: &Tree,
+    path: &Address,
+    condition: &Address,
+    is_meant: impl Fn(NodeId) -> bool,
+) -> Option<Address> {
+    let shared = path.count_shared_stars(condition);
+    let (_, key) = condition.split_at_star(shared);
+    (shared..=path.count_stars()).rev().find_map(|star| {
+        let ways = (0..tree.documents().len()).flat_map(|document| {
+            let places = |address| tree.matches(document, address).unwrap_or_default().into_iter();
+            let entries: HashSet<Path> = places(path).filter_map(|place| place.entry_path(star)).collect();
+            let found = places(condition).filter(|place| place.found.is_some_and(|found| is_meant(found.value)));
+            let from_entry = |place: Match| {
+                let map = place.entry_path(shared)?;
+                let mut entry = map.clone();
+                while !entries.contains(&entry) {
+                    entry = entry.split_last()?.0;
+                }
+                map.steps().get(entry.steps().len()..).map(<[Step]>::to_vec)
+            };
+            found.filter_map(from_entry).collect::<Vec<_>>()
+        });
+        let way = ways.min_by_key(Vec::len)?;
+        let every = |step| match step {
+            Step::Index(_) => Typed::Every,
+            step => Typed::Step(step),
+        };
+        let way = Address(way.into_iter().map(every).collect());
+        let (entry, _) = path.split_at_star(star);
+        Some(entry.join(&way).join(&key))
     })
 }
 
