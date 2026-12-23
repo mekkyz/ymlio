@@ -521,10 +521,10 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
         for (const key of keys.toReversed()) await tab.keyboard.up(key);
         await until(tab, look, expected);
       };
-      await press(["PageDown"], [rows, rows, rows, end, 0]);
+      await press(["PageDown"], [rows, rows, rows - 1, end - 1, 0]);
       await press(["PageUp"], [1, 1, 1, rows, 0]);
       // the note about the trap in line 1 does not bring the first screen back
-      await press(["Shift", "PageDown"], [1, rows, rows, end, 0]);
+      await press(["Shift", "PageDown"], [1, rows, rows - 1, end - 1, 0]);
       await press(["Shift", "PageUp"], [1, 1, 1, rows, 0]);
       await tab.keyboard.down("Control");
       await tab.keyboard.press("End");
@@ -865,6 +865,12 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       return { left: one.left - two.left, top: one.top - two.top, same, cut: field.scrollWidth - field.clientWidth };
     });
     assert.deepEqual(difference, { left: 0, top: 0, same: true, cut: 0 });
+  });
+
+  page("the coloured letters are as wide as the ones in the field", async (tab) => {
+    const [painted, typed] = await tab.$$eval("#whole :is(.paint, textarea)", (both) => both.map((one) => getComputedStyle(one).letterSpacing));
+    assert.notEqual(painted, "normal");
+    assert.equal(typed, painted);
   });
 
   page("a click into a line with many values lands at its letter, also with a zoom of 110 %", async (tab) => {

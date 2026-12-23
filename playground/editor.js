@@ -60,6 +60,8 @@ export class Editor {
   #drawn = "";
   #first = 0;
   #wanted = 1;
+  /** Where the last page key put the cursor, and the column that it had at first. */
+  #paged = {};
 
   constructor(box, placeholder = "") {
     this.box = box;
@@ -319,22 +321,25 @@ export class Editor {
     const line = Math.min(Math.max(from + by, 1), this.#starts.length);
     const start = this.#starts[line - 1];
     const end = (this.#starts[line] ?? this.#text.length + 1) - 1;
-    const before = this.#text.slice(start, Math.min(start + cursor - this.#starts[from - 1], end));
+    // a short line on the way does not change the column
+    const column = this.#paged.to === cursor ? this.#paged.column : cursor - this.#starts[from - 1];
+    const before = this.#text.slice(start, Math.min(start + column, end));
     // not into the middle of an emoji
     const to = start + before.replace(/[\ud800-\udbff]$/, "").length;
+    this.#paged = { to, column };
     const other = !isSelecting ? to : cursor === selectionStart ? selectionEnd : selectionStart;
     field.setSelectionRange(Math.min(to, other), Math.max(to, other), to < other ? "backward" : "forward");
     box.scrollTop += by * height;
     this.#follow();
   }
 
-  /** Scrolls only as far as the cursor needs it. */
+  /** Scrolls only as far as the cursor needs it, with one line around it. */
   #follow() {
     const { box } = this;
     const height = this.#lineHeight();
     const line = this.#lineOf(this.#cursor);
     const top = (line - 1) * height;
-    box.scrollTop = Math.min(Math.max(box.scrollTop, top + height - box.clientHeight), top);
+    box.scrollTop = Math.min(Math.max(box.scrollTop, top + 2 * height - box.clientHeight), top - height);
     const before = div("line", `${this.#text.slice(this.#starts[line - 1], this.#cursor)}|`);
     this.lines.append(before);
     const left = endOf(before) - this.sheet.getBoundingClientRect().left;
@@ -356,7 +361,9 @@ export class Editor {
     }
     if (line === this.#under) return;
     this.#under = line;
-    this.explain(line || (this.field === document.activeElement ? this.line : 0));
+    const { scrollTop } = this.box;
+    this.explain(line || (this.field === document.activeElement ? this.#lineOf(this.#cursor) : 0));
+    if (!line) this.box.scrollTop = scrollTop;
   }
 
   /** How many letters two texts have in common at the start and at the end. */
