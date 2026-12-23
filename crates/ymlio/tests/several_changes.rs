@@ -415,6 +415,18 @@ fn only_a_call_that_works_is_a_tip() {
 }
 
 #[test]
+fn a_new_entry_in_a_new_item_has_the_line_that_it_had_before() {
+    for text in ["kind: A\n", "kind: A\nspec:\n  users:\n    - {name: a}\n"] {
+        let place = Workplace::new(&[("d/x.yml", text)]);
+        let set = ["set", "d", "spec.users[+].name", "x", "--where", "kind=A", "--create"];
+        place
+            .run(&[&set[..], &["-n"]].concat())
+            .expect(0, "d/x.yml:1  spec.users[+].name  new:\n", &[]);
+        place.run(&set).says(0, &["d/x.yml:1  spec.users[+].name  new\n"]);
+    }
+}
+
+#[test]
 fn a_new_item_needs_only_its_list() {
     let place = Workplace::new(&[
         ("a/1.yml", "web:\n  ports:\n    - 1\ndb: {image: x}\n"),
