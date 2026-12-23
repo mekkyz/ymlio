@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## Not released yet
+
+### Fixed
+
+- `ymlio log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04. Before, it
+  stopped with `unexpected end of file`.
+
 ## 1.0.3, 2026-12-23
 
 ### Fixed
@@ -33,7 +40,8 @@ What changed for users of ymlio, the newest version first.
 - `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
   several documents.
 - `set` and `patch` keep the blanks behind an anchor, a tag and a `|`, and also the order of the anchor and the tag.
-- `set` and `patch` keep a blank line between a key and its value.
+- `set` and `patch` keep a blank line between a key and its value if nothing but a comment stands behind the key and the new value does not
+  start with `|` or `>`.
 - A suggested repair for the text below a `|` no longer starts with a tab, because many programs refuse that.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
 - `patch` with `move` takes only the comments along that belong to the entry. Before, the ones at the top of the file could be there twice.
