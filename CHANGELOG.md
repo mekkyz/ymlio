@@ -2,7 +2,20 @@
 
 What changed for users of ymlio, the newest version first.
 
-## Not released yet
+## 1.0.1, 2026-12-23
+
+### Added
+
+- ymlio is also on npm, PyPI and crates.io, and there are packages for Homebrew and Scoop, see
+  [how to install it](docs/installation.md).
+- The documentation is a [website](https://ymlio.com/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
+- The [page to try ymlio in the browser](https://ymlio.com/playground/) shows a file and one of its parts side by side. A copied link can
+  carry the file.
+
+### Changed
+
+- The help texts say more, for example which comments `delete` takes along, and how `combine --dry-run` shows a changed comment that
+  `check` leaves out.
 
 ### Fixed
 
@@ -13,7 +26,6 @@ What changed for users of ymlio, the newest version first.
 - One tab too many after the right indentation gets the right suggestion.
 - `combine --into` can put a document of only comments back again, also if it has a `...` above its line with `%YAML` or `%TAG`.
 - `edit` puts a key such as `:b` in quotes if it has to stand in brackets, because many programs cannot read it there.
-- `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
 - A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
   they read one line less.
 
