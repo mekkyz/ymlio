@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::string_slice, reason = "a test may panic")]
 
 /// The file shows invisible characters as `<TAB>` and `<U+00A0>`.
-fn text_of(written: &str) -> String {
+pub(crate) fn text_of(written: &str) -> String {
     let mut text = written.replace("<TAB>", "\t").replace("<NBSP>", "<U+00A0>");
     while let Some(start) = text.find("<U+") {
         let end = start + text[start..].find('>').unwrap();

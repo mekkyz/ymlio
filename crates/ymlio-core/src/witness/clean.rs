@@ -1,0 +1,1209 @@
+//! Looks for data and comments in a clean result of git that neither side wrote.
+
+use super::alike::{Lone, Look, Pair, count_names, pairs};
+use super::data::{Data, DoubleKey, Key, NAMING_FIELDS, Title, twice};
+use super::read::LineKind;
+use super::tables::{Item, Names, Place, Tables, Text, is_comment};
+use super::{Doubt, allowed, rule};
+use crate::address::Address;
+use crate::path::{Step, Typed};
+use crate::text::excerpt;
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// More comparisons than this are not made for one file.
+const MOST_STEPS: usize = 2_000_000;
+const MOST_TRIES: usize = 500_000;
+
+/// What a text has that git joined.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Finding {
+    /// Neither side wrote it like this.
+    Mistake(String),
+    /// It is right as far as anybody can tell, but both sides changed the same place in it.
+    Look(String),
+}
+
+/// What is said about a text without a mistake.
+#[derive(Debug, Default)]
+struct Told {
+    /// What both sides changed.
+    places: Vec<String>,
+    double_key: Option<String>,
+}
+
+/// Judges a text that git joined from the lines of both sides. `Err` if not everything in it can be judged.
+pub(crate) fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<Finding>, Doubt> {
+    let mut told = Told::default();
+    if let Some(mistake) = find_mistake([base, ours, theirs], joined, &mut told)? {
+        return Ok(Some(Finding::Mistake(mistake)));
+    }
+    let Told { mut places, double_key } = told;
+    places.dedup();
+    let Some(first) = places.first() else {
+        return double_key.map_or(Ok(None), |double| Err(Doubt(double)));
+    };
+    let more = match places.len() {
+        1 => String::new(),
+        2 => " (and one more place)".into(),
+        count => format!(" (and {} more places)", count - 1),
+    };
+    let doubt = double_key.map(|double| format!(", and ymlio could not check all lines: {double}"));
+    Ok(Some(Finding::Look(format!(
+        "{first}{more}{}",
+        doubt.unwrap_or_default()
+    ))))
+}
+
+/// The first mistake.
+fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) -> Result<Option<String>, Doubt> {
+    let [b, o, t] = [base, ours, theirs].map(Text::read);
+    let (o, t) = (o?, t?);
+    if o.documents.is_empty() || t.documents.is_empty() {
+        return Err(Doubt::no_data());
+    }
+    let r = match Text::read(joined) {
+        Ok(text) => text,
+        Err(doubt) => {
+            return Ok(Some(format!("the result cannot be used: {}", doubt.0)));
+        }
+    };
+    if r.documents.is_empty() {
+        return Ok(Some("no entry is left".into()));
+    }
+    if let Some(double) = new_double([&o, &t], &r) {
+        return Ok(Some(double));
+    }
+    let b = b?;
+    if b.documents.is_empty() {
+        return Err(Doubt::no_data());
+    }
+    let sides = [&b, &o, &t];
+    let texts = [&b, &o, &t, &r];
+    let [b_lines, o_lines, t_lines, r_lines] = texts.map(Text::with_aliases);
+    let (b_lines, o_lines, t_lines, r_lines) = (b_lines?, o_lines?, t_lines?, r_lines?);
+    let mut search = Search::default();
+    let mistake = search.documents([
+        documents(&b, b_lines.as_deref()),
+        documents(&o, o_lines.as_deref()),
+        documents(&t, t_lines.as_deref()),
+        documents(&r, r_lines.as_deref()),
+    ]);
+    if search.steps > MOST_STEPS || search.tries > MOST_TRIES {
+        return Err(Doubt::new("its lists are too long"));
+    }
+    if mistake.is_some() {
+        return Ok(mistake);
+    }
+    if sides.iter().any(|text| text.source.versions() != r.source.versions()) {
+        return Err(Doubt::other_version());
+    }
+    if let Some(double) = double_comment(texts) {
+        return Ok(Some(double));
+    }
+    let mut names = Names::default();
+    let count = r.documents.len();
+    let by_title = count > 1 && texts.iter().all(|text| text.titles().is_some());
+    let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
+    let tables = texts.map(|text| Tables::of(text, by_title, &mut names));
+    let [b, o, t, r] = tables;
+    let tables = [&b?, &o?, &t?, &r?];
+    let moved = returned_block(tables, &names).or_else(|| moved_line(tables, &names));
+    if let Some(moved) = moved.filter(|_| has_same_documents) {
+        return Ok(Some(moved));
+    }
+    told.places = search.places;
+    told.double_key = sides
+        .iter()
+        .find_map(|text| text.double_keys.first())
+        .map(DoubleKey::show);
+    Ok(None)
+}
+
+/// A key or an anchor that is there twice, but not in one of the sides.
+fn new_double(sides: [&Text; 2], r: &Text) -> Option<String> {
+    // the place of a key does not say in which item it is, so an old one can have the same
+    let mut old = HashSet::new();
+    let mut counts: HashMap<&Vec<String>, [usize; 2]> = HashMap::new();
+    let written = |text: &Text, double: &DoubleKey| double.lines.map(|line| text.source.line(line).trim().to_string());
+    for (text, count) in sides.iter().zip(0..) {
+        for double in &text.double_keys {
+            old.insert((&double.place, written(text, double)));
+            let count = counts.entry(&double.place).or_default().get_mut(count);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    let mut left: HashMap<_, usize> = counts.iter().map(|(place, [o, t])| (*place, o + t)).collect();
+    let mut one_more = None;
+    for double in &r.double_keys {
+        if !old.contains(&(&double.place, written(r, double))) {
+            return Some(double.show());
+        }
+        match left.get_mut(&double.place).filter(|left| **left > 0) {
+            Some(left) => *left -= 1,
+            None => one_more = one_more.or(Some(double)),
+        }
+    }
+    if let Some(double) = one_more {
+        return Some(double.show());
+    }
+    let old: HashSet<&String> = sides
+        .iter()
+        .flat_map(|text| &text.source.double_anchors)
+        .map(|(name, _)| name)
+        .collect();
+    let double = r.source.double_anchors.iter().find(|(name, _)| !old.contains(name));
+    double.map(|(name, lines)| twice("anchor", name, *lines))
+}
+
+/// What the lines at a place say, with their aliases and merge keys as they stand.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Written<'data> {
+    Here(Option<&'data Data>),
+    /// The data comes out of this alias, or out of these merge keys.
+    Elsewhere(&'data Data),
+}
+
+impl<'data> Written<'data> {
+    /// What is written below, if `find` looks for it.
+    fn below(self, find: impl FnOnce(&'data Data) -> Option<&'data Data>) -> Written<'data> {
+        match self {
+            Written::Here(Some(data)) if data.is_alias() => Written::Elsewhere(data),
+            Written::Here(Some(data)) => match (find(data), data.merge_keys()) {
+                (None, Some(merged)) => Written::Elsewhere(merged),
+                (found, _) => Written::Here(found),
+            },
+            Written::Here(None) | Written::Elsewhere(_) => self,
+        }
+    }
+
+    /// True if no change at another place can change this.
+    fn is_complete(self) -> bool {
+        match self {
+            Written::Here(data) => data.is_none_or(|data| !data.has_aliases()),
+            Written::Elsewhere(_) => false,
+        }
+    }
+}
+
+/// An entry in one of the four texts.
+#[derive(Clone, Copy, Debug)]
+struct One<'data> {
+    data: Option<&'data Data>,
+    written: Written<'data>,
+}
+
+impl<'data> One<'data> {
+    const NOTHING: One<'static> = One {
+        data: None,
+        written: Written::Here(None),
+    };
+
+    fn entry(self, key: &Key) -> One<'data> {
+        One {
+            data: self.data.and_then(|data| data.entry(key)),
+            written: self.written.below(|data| data.entry(key)),
+        }
+    }
+
+    fn items(self) -> List<'data> {
+        let item = |(number, data)| One {
+            data: Some(data),
+            written: self.written.below(|data| data.items().get(number)),
+        };
+        List {
+            items: self
+                .data
+                .map(Data::items)
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .map(item)
+                .collect(),
+            missing: One {
+                data: None,
+                written: self.written.below(|_| None),
+            },
+        }
+    }
+}
+
+/// The items of a list, or the documents of a text.
+#[derive(Debug)]
+struct List<'data> {
+    items: Vec<One<'data>>,
+    /// Stands for an item that is not in it.
+    missing: One<'data>,
+}
+
+fn documents<'data>(text: &'data Text, with_aliases: Option<&'data [Data]>) -> List<'data> {
+    let written = with_aliases.unwrap_or(&text.documents);
+    let documents = text.documents.iter().zip(written).map(|(data, written)| One {
+        data: Some(data),
+        written: Written::Here(Some(written)),
+    });
+    List {
+        // nothing stands behind the last `---`
+        items: documents.filter(|one| !one.data.is_some_and(Data::is_null)).collect(),
+        missing: One::NOTHING,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Group {
+    Items,
+    Documents,
+}
+
+/// The names that a side can have changed.
+fn new_names(entries: &[Entry]) -> Vec<Pair> {
+    let is_in = |entry: &Entry, list: usize| entry.versions.get(list).is_some_and(|one| one.data.is_some());
+    let only_in = |list: usize, other: usize| -> Vec<Lone> {
+        let entries = entries.iter().enumerate();
+        let lone = entries.filter(|(_, entry)| is_in(entry, list) && !is_in(entry, other));
+        let lone = lone.map(|(place, entry)| Lone {
+            place,
+            number: entry.numbers.get(list).copied(),
+            look: Look::with_name(entry.versions.get(list).and_then(|one| one.data), entry.name),
+        });
+        lone.collect()
+    };
+    let sides = [1, 2].map(|side| pairs(&only_in(0, side), &only_in(side, 0)));
+    sides.concat()
+}
+
+/// The versions of an entry in the base, ours, theirs and the result.
+type Versions<'data> = [One<'data>; 4];
+
+/// An entry with a name: a key of a map, an item, or a document.
+struct Entry<'name, 'data> {
+    name: &'name str,
+    /// A document if it is `Err`.
+    step: Result<Typed, String>,
+    versions: Versions<'data>,
+    /// False if it is only known by its first entry.
+    is_named: bool,
+    /// Its number in each list. The keys of a map are sorted.
+    numbers: [usize; 4],
+}
+
+#[derive(Debug, Default)]
+struct Search<'data> {
+    /// Empty if there is only one.
+    document: String,
+    path: Vec<Typed>,
+    /// The entries around this one.
+    around: Vec<Versions<'data>>,
+    /// The answers for lists that were compared before. In lists of lists, each of them is met many times.
+    lists: HashMap<[Option<*const Data>; 4], Option<String>>,
+    steps: usize,
+    /// The attempts to explain an item as a merge.
+    tries: usize,
+    /// What both sides changed although the result can be right.
+    places: Vec<String>,
+    /// An item could be explained as a merge, but not for sure.
+    looks_alike: bool,
+}
+
+impl<'data> Search<'data> {
+    fn place(&self) -> String {
+        let path = Address::from_steps(self.path.clone()).to_string();
+        match (self.document.is_empty(), path.is_empty()) {
+            (true, true) => "the file".into(),
+            (true, false) => path,
+            (false, true) => self.document.clone(),
+            (false, false) => format!("{}: {path}", self.document),
+        }
+    }
+
+    fn documents(&mut self, lists: [List<'data>; 4]) -> Option<String> {
+        if let [[b], [o], [t], [r]] = lists.each_ref().map(|list| list.items.as_slice()) {
+            self.compare([*b, *o, *t, *r])
+        } else {
+            self.items(&lists, Group::Documents)
+        }
+    }
+
+    /// Compares the versions of one entry, whose step is a document if it is `Err`.
+    fn below(&mut self, step: Result<Typed, String>, versions: Versions<'data>) -> Option<String> {
+        let depth = self.path.len();
+        match step {
+            Ok(step) => self.path.push(step),
+            Err(document) => self.document = document,
+        }
+        let found = self.compare(versions);
+        self.path.truncate(depth);
+        found
+    }
+
+    /// The first place whose data neither side wrote.
+    fn compare(&mut self, versions: Versions<'data>) -> Option<String> {
+        self.steps += 1;
+        let [b, o, t, r] = versions.map(|one| one.data);
+        let wanted = rule(b, o, t);
+        if wanted == Some(r) || self.steps > MOST_STEPS {
+            return None;
+        }
+        if [b, o, t, r].contains(&Some(&Data::Unclear)) {
+            return None;
+        }
+        let (Some(o), Some(t), Some(r)) = (o, t, r) else {
+            return self.wrong(versions);
+        };
+        let data = [b.unwrap_or(o), o, t, r];
+        if rule(data[0].tag(), o.tag(), t.tag()) != Some(r.tag()) {
+            return self.wrong(versions);
+        }
+        if data.iter().all(|data| matches!(data, Data::Map { .. })) {
+            let keys: BTreeSet<&Key> = data.into_iter().flat_map(Data::keys).collect();
+            self.around.push(versions);
+            let entries = keys.into_iter().enumerate().map(|(number, key)| Entry {
+                name: &key.text,
+                step: Ok(Typed::Step(Step::Key(key.text.clone()))),
+                versions: versions.map(|one| one.entry(key)),
+                is_named: true,
+                numbers: [number; 4],
+            });
+            let found = self.entries(&entries.collect::<Vec<_>>());
+            self.around.pop();
+            return found;
+        }
+        if data.iter().all(|data| matches!(data, Data::List { .. })) {
+            let same = versions.map(|one| one.data.map(std::ptr::from_ref));
+            if let Some(known) = self.lists.get(&same) {
+                return known.clone();
+            }
+            let known = self.places.len();
+            self.around.push(versions);
+            let mut found = self.items(&versions.map(One::items), Group::Items);
+            self.around.pop();
+            if self.is_as_written(versions) {
+                self.places.truncate(known);
+                found = None;
+            }
+            self.lists.insert(same, found.clone());
+            return found;
+        }
+        if let [
+            Data::Text { value: old, .. },
+            Data::Text { value: ours, .. },
+            Data::Text { value: theirs, .. },
+            Data::Text { value: new, .. },
+        ] = data
+            && wanted.is_none()
+            && data
+                .iter()
+                .any(|data| matches!(data, Data::Text { value, .. } if value.contains(is_gap)))
+            && is_joined([if b.is_some() { old } else { "" }, ours, theirs, new])
+        {
+            // a longer text that git joined by lines
+            return None;
+        }
+        self.wrong(versions)
+    }
+
+    /// Names the place, except if a side wrote it like this and the other one only changed what an alias led to before.
+    fn wrong(&mut self, versions: Versions<'data>) -> Option<String> {
+        let [.., r] = versions;
+        if self.is_as_written(versions) {
+            return None;
+        }
+        if !r.written.is_complete() && (follows(versions) || self.is_inside_of_one_change()) {
+            self.uses_changed_anchor();
+            return None;
+        }
+        Some(self.reason(versions))
+    }
+
+    fn uses_changed_anchor(&mut self) {
+        let place = self.place();
+        self.places
+            .push(format!("{place} uses an anchor that the other side changed"));
+    }
+
+    fn is_as_written(&self, versions: Versions<'data>) -> bool {
+        let [.., r] = versions;
+        r.written.is_complete() && (follows(versions) || r.data.is_some() && self.is_inside_of_one_change())
+    }
+
+    fn reason(&self, versions: Versions<'data>) -> String {
+        let place = self.place();
+        let [b, o, t, r] = versions.map(|one| one.data);
+        match (rule(b, o, t), r) {
+            (None, _) if o.is_some() && t.is_some() => format!("both sides changed {place}"),
+            (None, _) => format!("one side took {place} out, the other one changed it"),
+            (Some(None), Some(_)) => format!("{place} is there again"),
+            (Some(Some(_)), None) => format!("{place} is lost"),
+            _ => format!("{place} is not as the two sides wrote it"),
+        }
+    }
+
+    fn is_inside_of_one_change(&self) -> bool {
+        self.around.iter().any(|around| follows(*around))
+    }
+
+    /// Compares entries that have names. One that got another name on a side is still the same entry.
+    fn entries(&mut self, entries: &[Entry<'_, 'data>]) -> Option<String> {
+        let mut known: HashSet<usize> = HashSet::new();
+        let mut pairs = None;
+        for (place, entry) in entries.iter().enumerate() {
+            if known.contains(&place) {
+                continue;
+            }
+            if let Some(mistake) = self.below(entry.step.clone(), entry.versions) {
+                let pairs = pairs.get_or_insert_with(|| new_names(entries));
+                let mut pairs = pairs.iter().filter(|pair| pair.places.contains(&place));
+                let Some(pair) = pairs.find(|pair| self.is_same_entry(entries, **pair)) else {
+                    return Some(mistake);
+                };
+                known.extend(pair.places);
+            }
+        }
+        None
+    }
+
+    /// True if the result is right with the old and the new name of this entry.
+    fn is_same_entry(&mut self, entries: &[Entry<'_, 'data>], pair: Pair) -> bool {
+        let [Some(before), Some(after)] = pair.places.map(|place| entries.get(place)) else {
+            return false;
+        };
+        let newer = |old: One<'data>, new: One<'data>| if new.data.is_some() { new } else { old };
+        let ([b, o, t, gone], [_, ours, theirs, r]) = (before.versions, after.versions);
+        let count = self.places.len();
+        let is_right =
+            gone.data.is_none() && r.data.is_some() && self.compare([b, newer(o, ours), newer(t, theirs), r]).is_none();
+        if !is_right {
+            self.places.truncate(count);
+        } else if (ours.data.is_none() || theirs.data.is_none()) && (before.is_named || pair.has_more) {
+            let depth = self.path.len();
+            let document = self.document.clone();
+            match before.step.clone() {
+                Ok(step) => self.path.push(step),
+                Err(old) => self.document = old,
+            }
+            let old = self.place();
+            self.path.truncate(depth);
+            self.document = document;
+            let new = after.name;
+            self.places.push(format!(
+                "{old} is gone on one side, and what the other side changed in it is in {new} now"
+            ));
+        }
+        is_right
+    }
+
+    /// Fine if one explanation holds: by names, by place, or by counting equal items.
+    fn items(&mut self, lists: &[List<'data>; 4], group: Group) -> Option<String> {
+        let [b, o, t, r] = lists
+            .each_ref()
+            .map(|list| list.items.iter().map(|one| one.data).collect::<Vec<_>>());
+        // there is only something to explain if both sides changed the list
+        let wanted = rule(&b, &o, &t);
+        if wanted == Some(&r) {
+            return None;
+        }
+        let place = self.place();
+        self.looks_alike = false;
+        let mut mistake = None;
+        let ways: Vec<By> = match group {
+            Group::Items => NAMING_FIELDS
+                .map(By::Field)
+                .into_iter()
+                .chain([By::FirstEntry])
+                .collect(),
+            Group::Documents => vec![By::Title],
+        };
+        for by in ways {
+            let named = lists.each_ref().map(|list| Named::of(list, by));
+            let [Ok(b), Ok(o), Ok(t), r] = named else {
+                continue;
+            };
+            let r = match (r, by) {
+                (Ok(r), _) => r,
+                (Err(None), _) => continue,
+                (Err(Some(_)), By::Field(field)) => {
+                    return Some(format!("{place} has two items with the same {field}"));
+                }
+                (Err(Some(_)), By::Title) => return Some(format!("{place} has the same document twice")),
+                // two new ones can start alike
+                (Err(Some(name)), By::FirstEntry) if !b.items.contains_key(&name) => continue,
+                (Err(Some(name)), By::FirstEntry) => {
+                    return Some(format!(
+                        "{place} has the item {} twice, which neither side wrote",
+                        excerpt(&name)
+                    ));
+                }
+            };
+            let named = [&b, &o, &t, &r];
+            let known: BTreeSet<&String> = named.iter().flat_map(|named| &named.order).collect();
+            let entries = known.into_iter().map(|name| Entry {
+                name,
+                step: match by {
+                    By::Field(field) => Ok((field, name.as_str())),
+                    By::FirstEntry => name.split_once(": ").ok_or_else(|| name.clone()),
+                    By::Title => Err(name.clone()),
+                }
+                .map(|(key, value)| Typed::Item {
+                    key: key.into(),
+                    value: value.into(),
+                }),
+                versions: named.map(|named| named.item(name)),
+                is_named: match by {
+                    By::FirstEntry => name
+                        .split_once(": ")
+                        .is_some_and(|(key, _)| NAMING_FIELDS.contains(&key)),
+                    By::Field(_) | By::Title => true,
+                },
+                numbers: named.map(|named| named.numbers.get(name).copied().unwrap_or_default()),
+            });
+            let told = self.places.len();
+            mistake = self.entries(&entries.collect::<Vec<_>>());
+            if mistake.is_none() {
+                let order = rule(&b.order, &o.order, &t.order);
+                let is_other = order.is_some_and(|order| *order != r.order);
+                return is_other.then(|| format!("{place} has another order than the two sides wrote"));
+            }
+            self.places.truncate(told);
+            break;
+        }
+        let mut counted = count(lists, |one| one.data);
+        let mut looks = Vec::new();
+        for item in &mut counted {
+            let [b, o, t, _] = item.before;
+            if b != o || b != t {
+                item.look.count_words();
+            }
+            looks.push((&mut item.look, [b, o, t]));
+        }
+        count_names(&mut looks);
+        let known = self.places.len();
+        if self.is_right_by_place(lists, group, &counted) {
+            return None;
+        }
+        self.places.truncate(known);
+        if wanted.is_none() && mistake.is_none() {
+            // if both sides have the same items, the result has to have them too
+            let is_same = counted.iter().all(|item| matches!(item.before, [_, o, t, _] if o == t));
+            let is_complete = |item: &Counted| matches!(item.before, [_, o, _, r] if o == r);
+            let is_explained = if is_same {
+                counted.iter().all(is_complete)
+            } else {
+                group == Group::Items && self.is_explained(&mut counted) || counted.iter().all(Counted::is_right)
+            };
+            if is_explained {
+                return None;
+            }
+            if is_same && !counted.iter().any(Counted::is_double) {
+                return Some(format!("{place} has lost an item that both sides kept"));
+            }
+        }
+        if mistake.is_some() {
+            return mistake;
+        }
+        if let Some(double) = counted.iter().find(|item| item.is_double()) {
+            return Some(show_double(double, &place, group));
+        }
+        if counted.iter().all(Counted::is_right) {
+            // the ones that are not counted can be the reason
+            let is_clear = |one: &One| one.data != Some(&Data::Unclear);
+            let are_clear = lists.iter().flat_map(|list| &list.items).all(is_clear);
+            return are_clear.then(|| format!("{place} has another order than the two sides wrote"));
+        }
+        // only what an alias leads to can differ from what a side wrote
+        let as_written = lists
+            .each_ref()
+            .map(|list| list.items.iter().map(|one| one.written).collect::<Vec<_>>());
+        let [b, o, t, r] = &as_written;
+        let is_right = match rule(b, o, t) {
+            Some(wanted) => wanted == r,
+            None => count(lists, |one| match one.written {
+                Written::Here(data) => data,
+                Written::Elsewhere(_) => None,
+            })
+            .iter()
+            .all(Counted::is_right),
+        };
+        if is_right && as_written.iter().flatten().any(|one| !one.is_complete()) {
+            if r.iter().any(|one| !one.is_complete()) {
+                self.uses_changed_anchor();
+            }
+            return None;
+        }
+        let one = if group == Group::Items { "item" } else { "document" };
+        Some(if self.looks_alike {
+            format!("in {place}, more than one {one} can be the changed one")
+        } else {
+            format!("{place} has other {one}s than the two sides wrote")
+        })
+    }
+
+    fn is_right_by_place(&mut self, lists: &[List<'data>; 4], group: Group, counted: &[Counted]) -> bool {
+        let [b, o, t, r] = lists.each_ref().map(|list| &list.items);
+        if [o, t, r].iter().any(|side| side.len() != b.len()) {
+            return false;
+        }
+        // an item that moved is not known by its place
+        let has_moved = [o, t].iter().any(|side| {
+            let all: HashSet<Option<&Data>> = side.iter().map(|one| one.data).collect();
+            b.iter()
+                .zip(side.iter())
+                .any(|(old, new)| old.data != new.data && all.contains(&old.data))
+        });
+        let places: HashMap<_, _> = counted
+            .iter()
+            .enumerate()
+            .map(|(place, item)| (item.one.data, place))
+            .collect();
+        let place_of = |one: &One| places.get(&one.data).copied().unwrap_or_default();
+        let versions = b.iter().zip(o).zip(t).zip(r).map(|(((b, o), t), r)| [*b, *o, *t, *r]);
+        !has_moved
+            && versions.enumerate().all(|(number, versions)| {
+                let [b, o, t, _] = versions.map(|one| one.data);
+                let is_same =
+                    b == o || b == t || o == t || NamesOf::item(o).fit(&NamesOf::item(t)) && title(o) == title(t);
+                let step = match group {
+                    Group::Items => Ok(Typed::Step(Step::Index(number))),
+                    Group::Documents => Err(format!("document {}", number + 1)),
+                };
+                let [old, ours, theirs, _] = versions.each_ref().map(place_of);
+                let mut is_sure = |side, new| old == new || self.is_changed_into(counted, side, [old, new], true);
+                let is_sure = b == o || b == t || is_sure(1, ours) && is_sure(2, theirs);
+                is_same && is_sure && self.below(step, versions).is_none()
+            })
+    }
+
+    /// Each item is there as often as both sides together want it, or it is the merge of two changes of one item.
+    fn is_explained(&mut self, counted: &mut [Counted<'data>]) -> bool {
+        let mut merges = HashMap::new();
+        for odd in (0..counted.len()).filter(|place| !counted.get(*place).is_some_and(Counted::is_right)) {
+            let found = self.merges_with(counted, odd);
+            if found.is_empty() {
+                return false;
+            }
+            merges.insert(odd, found);
+        }
+        self.fit_together(counted, &mut merges)
+    }
+
+    /// Takes the four items of a merge out of the count until nothing is odd any more.
+    fn fit_together(&mut self, counted: &mut [Counted<'data>], merges: &mut HashMap<usize, Vec<[usize; 4]>>) -> bool {
+        let Some(odd) = counted.iter().position(|item| !item.is_right()) else {
+            return true;
+        };
+        let found = match merges.get(&odd) {
+            Some(found) => found.clone(),
+            None => self.merges_with(counted, odd),
+        };
+        merges.insert(odd, found.clone());
+        for places in found {
+            self.tries += 1;
+            if self.tries > MOST_TRIES {
+                return false;
+            }
+            if take(counted, places) {
+                if self.fit_together(counted, merges) {
+                    return true;
+                }
+                put_back(counted, places);
+            }
+        }
+        false
+    }
+
+    /// All ways in which an item can be one of the four: the old one, that of each side, and the merge of them.
+    fn merges_with(&mut self, counted: &[Counted<'data>], item: usize) -> Vec<[usize; 4]> {
+        let places = |is_wanted: fn([usize; 4]) -> bool| -> Vec<usize> {
+            let items = counted.iter().enumerate();
+            let wanted = items.filter(|(_, item)| is_wanted(item.counts));
+            wanted.map(|(place, _)| place).collect()
+        };
+        let roles = [
+            places(|[b, o, t, _]| b > o && b > t),
+            places(|[b, o, _, _]| o > b),
+            places(|[b, _, t, _]| t > b),
+            places(|[b, _, _, r]| r > b),
+        ];
+        let mut found = Vec::new();
+        for role in 0..roles.len() {
+            let mut roles = roles.clone();
+            match roles.get_mut(role).filter(|places| places.contains(&item)) {
+                Some(places) => *places = vec![item],
+                None => continue,
+            }
+            let [olds, ours, theirs, news] = &roles;
+            for (old, new) in olds.iter().flat_map(|old| news.iter().map(move |new| (*old, *new))) {
+                let mut fitting = |side: &[usize]| -> Vec<usize> {
+                    let side = side.iter().copied();
+                    side.filter(|one| self.fits(counted, [old, *one, new])).collect()
+                };
+                // the shorter one first, because mostly nothing fits
+                let is_shorter = theirs.len() < ours.len();
+                let one = fitting(if is_shorter { theirs } else { ours });
+                let two = if one.is_empty() {
+                    Vec::new()
+                } else {
+                    fitting(if is_shorter { ours } else { theirs })
+                };
+                let [ours, theirs] = if is_shorter { [two, one] } else { [one, two] };
+                for places in ours
+                    .iter()
+                    .flat_map(|our| theirs.iter().map(move |their| [old, *our, *their, new]))
+                {
+                    let versions = places.map(|place| counted.get(place).map_or(One::NOTHING, |item| item.one));
+                    let [old, our, their, _] = places;
+                    let is_sure = [(1, our), (2, their)]
+                        .iter()
+                        .all(|(side, new)| self.is_changed_into(counted, *side, [old, *new], false));
+                    let count = self.places.len();
+                    let is_right = self.compare(versions).is_none();
+                    self.looks_alike |= is_right && !is_sure;
+                    if is_right && is_sure && !found.contains(&places) {
+                        found.push(places);
+                    } else {
+                        self.places.truncate(count);
+                    }
+                }
+                if self.tries > MOST_TRIES {
+                    return found;
+                }
+            }
+        }
+        found
+    }
+
+    /// True if `side` can have changed the item `old` into `new`, and no other item fits better.
+    fn is_changed_into(
+        &mut self,
+        counted: &[Counted],
+        side: usize,
+        [old, new]: [usize; 2],
+        is_same_place: bool,
+    ) -> bool {
+        const COMPARED_IN_ONE_TRY: usize = 4;
+        let (Some(one), Some(two)) = (counted.get(old), counted.get(new)) else {
+            return false;
+        };
+        if let Some(is_same) = one.look.is_same(&two.look, side) {
+            return is_same;
+        }
+        self.tries += counted.len() / COMPARED_IN_ONE_TRY;
+        let own = one.look.likeness(&two.look) + usize::from(is_same_place);
+        self.tries <= MOST_TRIES
+            && counted.iter().enumerate().all(|(place, item)| {
+                let count = |list: usize| item.before.get(list).copied().unwrap_or_default();
+                let other = match count(side).cmp(&count(0)) {
+                    Ordering::Greater if place != new => one.look.likeness(&item.look),
+                    Ordering::Less if place != old => two.look.likeness(&item.look),
+                    _ => return true,
+                };
+                other < own
+            })
+    }
+
+    /// True if a merge of the first item can be the last one, as far as this side can say.
+    fn fits(&mut self, counted: &[Counted<'data>], places: [usize; 3]) -> bool {
+        self.tries += 1;
+        let [Some(old), Some(side), Some(new)] = places.map(|place| counted.get(place)) else {
+            return false;
+        };
+        let (Some(old_data), Some(side_data), Some(new_data)) = (old.one.data, side.one.data, new.one.data) else {
+            return false;
+        };
+        let is_open = |data: &Data| match data {
+            Data::Text { value, .. } => value.contains(is_gap),
+            _ => true,
+        };
+        let is_kept = |key: &Key| {
+            let value = side_data.entry(key);
+            value == old_data.entry(key) || value == new_data.entry(key) || value.is_some_and(is_open)
+        };
+        old.names.fit(&side.names) && is_open(side_data) && old_data.keys().chain(side_data.keys()).all(is_kept)
+    }
+}
+
+/// An item with how often each list has it.
+#[derive(Debug)]
+struct Counted<'data> {
+    one: One<'data>,
+    names: NamesOf<'data>,
+    look: Look<'data>,
+    counts: [usize; 4],
+    /// The counts before a merge was taken out of them.
+    before: [usize; 4],
+}
+
+impl Counted<'_> {
+    /// A new item of both sides is there once.
+    fn is_right(&self) -> bool {
+        let [b, o, t, r] = self.counts;
+        allowed([b, o, t]).contains(&r) && r <= o.max(t)
+    }
+
+    /// Neither side has it as often as the result.
+    fn is_double(&self) -> bool {
+        let [_, o, t, r] = self.counts;
+        r > 1 && r > o.max(t)
+    }
+}
+
+/// The different items of all lists.
+fn count<'data>(lists: &[List<'data>; 4], by: impl Fn(&One<'data>) -> Option<&'data Data>) -> Vec<Counted<'data>> {
+    let mut places = HashMap::new();
+    let mut counted: Vec<Counted> = Vec::new();
+    for (number, list) in lists.iter().enumerate() {
+        // nobody knows what is in a map with a key that is there twice
+        for one in list.items.iter().filter(|one| one.data != Some(&Data::Unclear)) {
+            let place = *places.entry(by(one)).or_insert(counted.len());
+            if place == counted.len() {
+                counted.push(Counted {
+                    one: *one,
+                    names: NamesOf::item(one.data),
+                    look: Look::of(one.data),
+                    counts: [0; 4],
+                    before: [0; 4],
+                });
+            }
+            let counts = counted.get_mut(place).and_then(|item| item.counts.get_mut(number));
+            counts.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    counted.iter_mut().for_each(|item| item.before = item.counts);
+    counted
+}
+
+/// False if one of the four is not left.
+fn take(counted: &mut [Counted], places: [usize; 4]) -> bool {
+    let counts = |(role, place): (usize, usize)| counted.get(place).and_then(|item| item.counts.get(role));
+    let has_all = places
+        .into_iter()
+        .enumerate()
+        .all(|at| counts(at).is_some_and(|count| *count > 0));
+    if has_all {
+        change_counts(counted, places, |count| count - 1);
+    }
+    has_all
+}
+
+fn put_back(counted: &mut [Counted], places: [usize; 4]) {
+    change_counts(counted, places, |count| count + 1);
+}
+
+fn change_counts(counted: &mut [Counted], places: [usize; 4], change: impl Fn(usize) -> usize) {
+    for (role, place) in places.into_iter().enumerate() {
+        if let Some(count) = counted.get_mut(place).and_then(|item| item.counts.get_mut(role)) {
+            *count = change(*count);
+        }
+    }
+}
+
+fn show_double(double: &Counted, place: &str, group: Group) -> String {
+    let [.., count] = double.counts;
+    let text = |data: &Data| match data {
+        Data::Text { value, .. } => Some(value.clone()),
+        _ => None,
+    };
+    let item = double.one.data.and_then(|data| {
+        let key = data.keys().next().filter(|_| data.only_value().is_some());
+        let entry = key.and_then(|key| Some(format!("{}: {}", key.text, text(data.only_value()?)?)));
+        text(data).or(entry)
+    });
+    let shown = match item {
+        _ if group == Group::Documents => "the same document".into(),
+        Some(item) => format!("the item {}", excerpt(&item)),
+        None => "the same item".into(),
+    };
+    let times = if count == 2 {
+        "twice".into()
+    } else {
+        format!("{count} times")
+    };
+    format!("{place} has {shown} {times}, which neither side wrote")
+}
+
+/// True if the lines are as the rule wants them, whatever their aliases lead to.
+fn follows(versions: Versions) -> bool {
+    let [b, o, t, r] = versions.map(|one| one.written);
+    rule(b, o, t) == Some(r)
+}
+
+/// Between two words.
+fn is_gap(letter: char) -> bool {
+    letter.is_whitespace() || letter == ','
+}
+
+/// True if a longer text has the words of both sides.
+fn is_joined(texts: [&str; 4]) -> bool {
+    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
+    for (number, text) in texts.into_iter().enumerate() {
+        for word in text.split('\n').flat_map(words_with_indentation) {
+            let count = counts.entry(word).or_default().get_mut(number);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    counts.values().all(|[b, o, t, r]| allowed([*b, *o, *t]).contains(r))
+}
+
+/// The first word keeps the blanks in front of it, because they are a part of the text.
+fn words_with_indentation(line: &str) -> impl Iterator<Item = &str> {
+    let indentation = line.len() - line.trim_start().len();
+    let mut words = line.split(is_gap).filter(|word| !word.is_empty());
+    let first = words.next().and_then(|word| line.get(..indentation + word.len()));
+    first.into_iter().chain(words)
+}
+
+/// The name of an item, which can stand one level deeper as in `- job: {name: web}`.
+fn name_of<'data>(data: &'data Data, field: &str) -> Option<&'data str> {
+    data.field(field).or_else(|| data.only_value()?.field(field))
+}
+
+/// All names of an item, and those one level deeper if it has only one entry.
+#[derive(Debug)]
+struct NamesOf<'data> {
+    own: Vec<Option<&'data str>>,
+    deeper: Option<Vec<Option<&'data str>>>,
+}
+
+impl<'data> NamesOf<'data> {
+    fn item(data: Option<&'data Data>) -> NamesOf<'data> {
+        let names = |data: &'data Data| NAMING_FIELDS.iter().map(|field| data.field(field)).collect();
+        NamesOf {
+            own: data.map(names).unwrap_or_default(),
+            deeper: data.and_then(Data::only_value).map(names),
+        }
+    }
+
+    /// False if they show that these are two items. One of them can have a name that the other one did not get.
+    fn fit(&self, other: &NamesOf) -> bool {
+        let is_same = |one: &[Option<&str>], two: &[Option<&str>]| {
+            let mut names = one.iter().zip(two);
+            names.all(|(one, two)| one.is_none() || two.is_none() || one == two)
+        };
+        let deeper = self.deeper.as_deref().zip(other.deeper.as_deref());
+        is_same(&self.own, &other.own) && deeper.is_none_or(|(one, two)| is_same(one, two))
+    }
+}
+
+fn title(data: Option<&Data>) -> Option<Title> {
+    data.and_then(Data::title)
+}
+
+/// What tells the items of a list or the documents of a file apart.
+#[derive(Clone, Copy, Debug)]
+enum By {
+    Field(&'static str),
+    FirstEntry,
+    Title,
+}
+
+/// The items by one of their fields, or documents by their titles.
+struct Named<'data> {
+    order: Vec<String>,
+    numbers: HashMap<String, usize>,
+    items: HashMap<String, One<'data>>,
+    missing: One<'data>,
+}
+
+impl<'data> Named<'data> {
+    /// An error if this does not tell them apart, with the name that is there twice.
+    fn of(list: &List<'data>, by: By) -> Result<Named<'data>, Option<String>> {
+        let mut named = Named {
+            order: Vec::new(),
+            numbers: HashMap::new(),
+            items: HashMap::new(),
+            missing: list.missing,
+        };
+        for one in &list.items {
+            let name = one.data.and_then(|data| match by {
+                By::Field(field) => name_of(data, field).map(String::from),
+                By::FirstEntry => data.known_by().map(|(key, value)| format!("{key}: {value}")),
+                By::Title => data.title().map(|title| title.show()),
+            });
+            let name = name.ok_or(None)?;
+            named.numbers.insert(name.clone(), named.order.len());
+            named.order.push(name.clone());
+            if named.items.insert(name.clone(), *one).is_some() {
+                return Err(Some(name));
+            }
+        }
+        Ok(named)
+    }
+
+    fn item(&self, name: &str) -> One<'data> {
+        self.items.get(name).copied().unwrap_or(self.missing)
+    }
+}
+
+/// Both sides took a block out, and it is at a place now that they do not agree on.
+fn returned_block([b, o, t, _]: [&Tables; 4], names: &Names) -> Option<String> {
+    let is_block = |data: &Data| data.is_open() || !data.items().is_empty();
+    for (gone, data) in b.whole.iter().filter(|(_, data)| is_block(data)) {
+        let has_place = |side: &Tables| {
+            let around = names.parent(*gone);
+            !side.values.contains_key(gone) && around.is_some_and(|around| side.values.contains_key(&around))
+        };
+        if !has_place(o) || !has_place(t) {
+            continue;
+        }
+        let is_moved = |(place, new): &(&Place, &&Data)| {
+            !b.values.contains_key(place) && names.has_same_name(**place, *gone) && *new == data
+        };
+        let [ours, theirs] = [o, t]
+            .map(|side| -> HashSet<&Place> { side.whole.iter().filter(is_moved).map(|(place, _)| place).collect() });
+        if ours.len() + theirs.len() > 0 && ours.is_disjoint(&theirs) {
+            let gone = names.show(*gone);
+            return Some(format!("both sides took {gone} out, and it is at another place again"));
+        }
+    }
+    None
+}
+
+/// Both sides wrote the same new comment, or moved the same old one, and git kept both.
+fn double_comment(texts: [&Text; 4]) -> Option<String> {
+    let [base, .., result] = texts;
+    let mut counts: HashMap<String, [usize; 4]> = HashMap::new();
+    // between two lines of data
+    let mut most: HashMap<String, [usize; 4]> = HashMap::new();
+    let old: HashSet<&str> = base.source.lines.iter().copied().collect();
+    for (number, text) in texts.iter().enumerate() {
+        for (group, below) in comments_between(text) {
+            // a comment above something new was not moved there
+            if number == 3 && below.is_some_and(|line| !old.contains(line)) {
+                continue;
+            }
+            for (line, lines) in group {
+                let most = most.entry(line.clone()).or_default().get_mut(number);
+                most.into_iter().for_each(|most| *most = lines.len().max(*most));
+                let count = counts.entry(line).or_default().get_mut(number);
+                count.into_iter().for_each(|count| *count += lines.len());
+            }
+        }
+    }
+    let count = |line: &String| counts.get(line).copied().unwrap_or_default();
+    let is_moved = |line: &String| {
+        let [b, o, t, r] = count(line);
+        o <= b && t <= b && r > b
+    };
+    comments_between(result).iter().find_map(|(group, _)| {
+        let is_double = |side: usize| {
+            let is_new = |line: &&String| count(line).get(side) > count(line).first();
+            let mut new = group.keys().filter(is_new).peekable();
+            new.peek().is_some()
+                && new.all(|line| {
+                    let [_, o, t, _] = most.get(line).copied().unwrap_or_default();
+                    group.get(line).is_some_and(|lines| lines.len() > o.max(t))
+                })
+        };
+        let mut lines: Vec<_> = group.iter().collect();
+        lines.sort_by_key(|(_, lines)| *lines);
+        let is_found = is_double(1) || is_double(2);
+        let (line, _) = lines
+            .into_iter()
+            .find(|(line, lines)| is_moved(line) || is_found && lines.len() > 1)?;
+        Some(format!("the comment {} is there twice", excerpt(line)))
+    })
+}
+
+/// The comments between two lines of data with the numbers of their lines, and the line of data below them.
+type Comments<'text> = (HashMap<String, Vec<usize>>, Option<&'text str>);
+
+fn comments_between<'text>(text: &Text<'text>) -> Vec<Comments<'text>> {
+    let mut found: Vec<Comments> = vec![(HashMap::new(), None)];
+    for (number, (line, kind)) in text.source.lines.iter().zip(&text.source.kinds).enumerate() {
+        let Some((group, below)) = found.last_mut() else {
+            continue;
+        };
+        match kind {
+            LineKind::Comment if line.contains(char::is_alphanumeric) => {
+                group.entry(line.trim().to_string()).or_default().push(number);
+            }
+            LineKind::Comment | LineKind::Blank => {}
+            _ => {
+                *below = Some(line);
+                found.push((HashMap::new(), None));
+            }
+        }
+    }
+    found.retain(|(group, _)| !group.is_empty());
+    found
+}
+
+/// Only one side changed the lines of an entry or an item, and git changed another one that looks alike.
+fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
+    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
+    for (number, table) in tables.iter().enumerate() {
+        for line in table.lines.values().chain(table.above.values()).copied().flatten() {
+            let count = counts.entry(line).or_default().get_mut(number);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    let is_changed = |line: &str, by: [bool; 2]| {
+        let [b, o, t, _] = counts.get(line).copied().unwrap_or_default();
+        line.contains(char::is_alphanumeric) && (by[0] && b != o || by[1] && b != t)
+    };
+    let find = |place: Place, versions: [&[&str]; 4]| {
+        let [old, ours, theirs, found] = versions.map(without_marks);
+        let wanted = rule(old, ours, theirs).filter(|wanted| *wanted != found)?;
+        // a side that only took something out beside it did not write its comments
+        let by = [ours != old || wanted == old, theirs != old || wanted == old];
+        let mut missing: HashMap<&str, isize> = HashMap::new();
+        wanted.iter().for_each(|line| *missing.entry(line).or_default() += 1);
+        found.iter().for_each(|line| *missing.entry(line).or_default() -= 1);
+        let mut lines = wanted.iter().chain(found);
+        let odd = lines.find(|line| missing.get(**line) != Some(&0) && is_changed(line, by))?;
+        let (place, line) = (names.show(place), excerpt(odd.trim()));
+        Some(format!("a change at {place} is at another place: {line}"))
+    };
+    // the lines of an entry in one piece hold everything inside of it
+    let is_divided = |table: &Tables, place: Place| {
+        let below = table.below.get(&place);
+        below.is_some_and(|below| below.iter().any(|place| table.lines.contains_key(place)))
+    };
+    let is_same_kind = |place: Place| {
+        let [b, others @ ..] = tables.map(|table| is_divided(table, place));
+        others == [b; 3]
+    };
+    let [.., result] = tables;
+    let entry = result.order.iter().copied().find_map(|place| {
+        let lines = tables.map(|table| table.lines.get(&place).copied().zip(table.above.get(&place).copied()));
+        let [Some(b), Some(o), Some(t), Some(r)] = lines else {
+            return None;
+        };
+        let own = find(place, [b.0, o.0, t.0, r.0]).filter(|_| is_same_kind(place));
+        own.or_else(|| find(place, [b.1, o.1, t.1, r.1]))
+    });
+    let items = tables.map(items_with_lines);
+    let mut order = result.items.iter().filter(|((place, _), _)| is_same_kind(*place));
+    entry.or_else(|| {
+        order.find_map(|(item, _)| {
+            let [b, o, t, r] = items.each_ref().map(|items| items.get(item).copied().flatten());
+            find(item.0, [b?, o?, t?, r?])
+        })
+    })
+}
+
+/// The lines of the first entry of a document, without `---` and the comments that belong to the whole document.
+fn without_marks<'a, 'text>(lines: &'a [&'text str]) -> &'a [&'text str] {
+    let is_mark = |line: &&str| line.starts_with(['%', '-', '.']) && !line.starts_with("- ");
+    if !lines.first().is_some_and(is_mark) {
+        return lines;
+    }
+    let is_free = |line: &&&str| is_mark(line) || line.trim().is_empty() || is_comment(line);
+    let start = lines.iter().take_while(is_free).count();
+    let column = |line: &str| line.len() - line.trim_start().len();
+    let above = lines.get(..start).unwrap_or_default().iter().rev();
+    let own =
+        above.take_while(|line| is_comment(line) && Some(column(line)) == lines.get(start).map(|line| column(line)));
+    lines.get(start - own.count()..).unwrap_or_default()
+}
+
+/// The lines of each item, `None` if the same one is there twice.
+fn items_with_lines<'a>(tables: &Tables<'a>) -> HashMap<Item<'a>, Option<&'a [&'a str]>> {
+    let mut found = HashMap::new();
+    for (item, lines) in &tables.items {
+        found
+            .entry(*item)
+            .and_modify(|lines| *lines = None)
+            .or_insert(Some(*lines));
+    }
+    found
+}

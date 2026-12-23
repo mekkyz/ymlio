@@ -58,9 +58,13 @@ pub mod suggest;
 mod tabs;
 mod template;
 pub mod text;
+#[cfg(feature = "second-opinion")]
+pub mod three_way;
 mod tree;
 mod value;
 pub mod why;
+#[cfg(feature = "second-opinion")]
+mod witness;
 mod write;
 
 pub use address::Address;

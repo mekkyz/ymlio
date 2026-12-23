@@ -1,0 +1,657 @@
+//! Merging two changed versions of a file, and the proof of the result.
+#![cfg(feature = "second-opinion")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test may panic"
+)]
+
+#[expect(dead_code, reason = "the other half is for texts with one answer")]
+mod examples_file;
+mod held;
+#[path = "examples_file/merges.rs"]
+mod merges;
+#[path = "held/merging.rs"]
+mod merging;
+
+use merges::Answer;
+use merging::{Known, known_changes};
+use ymlio_core::three_way::{Finding, Side, judge, merge, prove};
+
+/// Why a result is not proved, empty if it is.
+fn doubt(base: &str, ours: &str, theirs: &str, result: &str) -> String {
+    prove(base, ours, theirs, result).map_or_else(|problem| problem.message, |_| String::new())
+}
+
+#[track_caller]
+fn merged(base: &str, ours: &str, theirs: &str) -> String {
+    merge(base, ours, theirs).unwrap().text
+}
+
+#[test]
+fn changes_of_neighbours_are_both_taken() {
+    for (base, ours, theirs, result) in [
+        ("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n", "a: 2\nb: 2\n"),
+        ("a: 1\n", "a: 1\nb: 1\n", "a: 1\nc: 1\n", "a: 1\nb: 1\nc: 1\n"),
+        ("a: 1\r\nb: 1\r\n", "a: 1\r\n", "a: 2\r\nb: 1\r\n", "a: 2\r\n"),
+        (
+            "\u{FEFF}a: 1\nb: 1",
+            "\u{FEFF}n: 1\na: 1\nb: 1",
+            "\u{FEFF}a: 1\nb: 2",
+            "\u{FEFF}n: 1\na: 1\nb: 2",
+        ),
+        (
+            "jobs:\n- name: a\n  run: x\n- name: b\n  run: y\n",
+            "jobs:\n- name: a\n  run: z\n- name: b\n  run: y\n",
+            "jobs:\n- name: a\n  run: x\n  if: q\n- name: b\n  run: y\n- name: c\n",
+            "jobs:\n- name: a\n  run: z\n  if: q\n- name: b\n  run: y\n- name: c\n",
+        ),
+        (
+            "a: 1\n---\nkind: A\nmetadata: {name: x}\n",
+            "a: 2\n---\nkind: A\nmetadata: {name: x}\n",
+            "a: 1\nb: 1\n---\nkind: A\nmetadata: {name: x}\n",
+            "",
+        ),
+    ] {
+        let found = merge(base, ours, theirs).map_or_else(|_| String::new(), |merged| merged.text);
+        assert_eq!(found, result);
+    }
+}
+
+#[test]
+fn the_changes_have_a_place_and_a_side() {
+    let base = "a: 1\nold: {x: 1}\nlist:\n  - name: one\n    v: 1\nsame: 1\n";
+    let ours = "a: 2\nlist:\n  - name: one\n    v: 1\nsame: 2\n";
+    let theirs =
+        "a: 1\nold: {x: 1}\nlist:\n  - name: one\n    v: 2\n  - name: two\n    v: 1\nnew key:\n  deep: 1\nsame: 2\n";
+    let changes = merge(base, ours, theirs).unwrap().changes;
+    let shown: Vec<_> = changes
+        .iter()
+        .map(|change| (change.place.as_str(), change.by))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("a", Side::Ours),
+            ("list[name=one].v", Side::Theirs),
+            ("list[name=two]", Side::Theirs),
+            ("\"new key\"", Side::Theirs),
+            ("same", Side::Both),
+            ("old", Side::Ours),
+        ]
+    );
+}
+
+#[test]
+fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
+    let two_documents = "a: 1\n---\nb: 1\n";
+    for (base, ours, theirs, result, reason) in [
+        // a value
+        ("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n", "a: 2\nb: 2\n", ""),
+        (
+            "a: 1\nb: 1\n",
+            "a: 2\nb: 1\n",
+            "a: 1\nb: 2\n",
+            "a: 2\nb: 1\n",
+            "b would not be as either side wrote it",
+        ),
+        ("a: 1\n", "a: 2\n", "a: 3\n", "a: 2\n", "both sides changed a"),
+        (
+            "a: &x 1\nb: 1\n",
+            "a: &x 2\nb: 1\n",
+            "a: &x 1\nb: *x\n",
+            "a: &x 2\nb: *x\n",
+            "b would not be",
+        ),
+        (
+            "a: &x 1\nb: *x\nc: 1\n",
+            "a: &x 2\nb: *x\nc: 1\n",
+            "a: &x 1\nb: *x\nc: 2\n",
+            "a: &x 2\nb: *x\nc: 2\n",
+            "",
+        ),
+        (
+            "- name: a\n  v: 1\n",
+            "- name: a\n",
+            "a:\n- name: a\n",
+            "a:\n- name: a\n",
+            "both sides changed the file",
+        ),
+        // a line
+        (
+            "a: 1\nb: 1\n",
+            "a: 1 # x\nb: 1\n",
+            "a: 1\nb: 2\n",
+            "a: 1 # x\nb: 2\n",
+            "",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "a: 1 # x\nb: 1\n",
+            "a: 1\nb: 2\n",
+            "a: 1\nb: 2\n",
+            "a would not be",
+        ),
+        // an empty line
+        ("a: 1\nb: 1\n", "a: 1\n\nb: 1\n", "a: 2\nb: 1\n", "a: 2\n\nb: 1\n", ""),
+        (
+            "a: 1\nb: 1\n",
+            "a: 1\n\nb: 1\n",
+            "a: 2\nb: 1\n",
+            "a: 2\nb: 1\n",
+            "b would not be",
+        ),
+        // the order
+        (
+            "a: 1\nb: 1\n",
+            "n: 1\na: 1\nb: 1\n",
+            "a: 1\nb: 2\n",
+            "n: 1\na: 1\nb: 2\n",
+            "",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "n: 1\na: 1\nb: 1\n",
+            "a: 1\nb: 2\n",
+            "a: 1\nn: 1\nb: 2\n",
+            "another order",
+        ),
+        // a comment that belongs to both neighbours
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 1\n# x\n\nb: 1\nc: 1\n",
+            "a: 1\nb: 1\nc: 2\n",
+            "a: 1\n# x\n\nb: 1\nc: 2\n",
+            "",
+        ),
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 1\n# x\n\nb: 1\nc: 1\n",
+            "a: 2\nb: 1\nc: 1\n",
+            "a: 2\n# x\n\nb: 1\nc: 1\n",
+            "a comment beside b",
+        ),
+        // nothing new above the comment of another entry
+        (
+            "a: 1\nb: 1\n",
+            "a: 1\nn: 1\nb: 1\n",
+            "a: 1\n# x\nb: 1\n",
+            "a: 1\nn: 1\n# x\nb: 1\n",
+            "above the comment of b",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "n: 1\na: 1\nb: 1\n",
+            "a: 1\n# x\nb: 1\n",
+            "n: 1\na: 1\n# x\nb: 1\n",
+            "",
+        ),
+        // a new entry stays in its part of a block, below the same heading
+        (
+            "# x\na: 1\n",
+            "# x\na: 1\n\n# y\nb: 1\n",
+            "# x\na: 1\n\nn: 1\n",
+            "# x\na: 1\n\nn: 1\n\n# y\nb: 1\n",
+            "",
+        ),
+        (
+            "# x\na: 1\n",
+            "# x\na: 1\n\n# y\nb: 1\n",
+            "# x\na: 1\n\nn: 1\n",
+            "# x\na: 1\n\n# y\nb: 1\n\nn: 1\n",
+            "n would be in another part",
+        ),
+        ("a: 1\n", "a: 1\n\nb: 1\n", "a: 1\nn: 1\n", "a: 1\nn: 1\n\nb: 1\n", ""),
+        (
+            "a: 1\n",
+            "a: 1\n\nb: 1\n",
+            "a: 1\nn: 1\n",
+            "a: 1\n\nb: 1\nn: 1\n",
+            "n would be in another part",
+        ),
+        (
+            "# x\na: 1\n",
+            "# y\na: 1\n",
+            "# x\na: 1\nn: 1\n",
+            "# y\na: 1\nn: 1\n",
+            "n would be in another part",
+        ),
+        (
+            "z: 1\n# x\n\na: 1\n",
+            "z: 1\n# y\n\na: 1\n",
+            "z: 1\n# x\n\na: 1\nn: 1\n",
+            "z: 1\n# y\n\na: 1\nn: 1\n",
+            "n would be in another part",
+        ),
+        // and beside the entry that it was written to
+        (
+            "a: 1\nz: 1\n",
+            "b: 1\nz: 1\n",
+            "a: 1\nz: 1\nn: 1\n",
+            "b: 1\nz: 1\nn: 1\n",
+            "",
+        ),
+        (
+            "a: 1\nz: 1\n",
+            "a: 1\ny: 1\n",
+            "a: 1\nz: 1\nn: 1\n",
+            "a: 1\ny: 1\nn: 1\n",
+            "the entry beside n is replaced",
+        ),
+        (
+            "a: 1\nz: 1\n",
+            "a: 1\ny: 1\n",
+            "a: 1\nz: 1\n\nn: 1\n",
+            "a: 1\ny: 1\n\nn: 1\n",
+            "the entry beside n is replaced",
+        ),
+        (
+            "a: 1\nz: 1\n",
+            "a: 1\ny: 1\n",
+            "a: 1\nz: 1\n# x\nn: 1\n",
+            "a: 1\ny: 1\n# x\nn: 1\n",
+            "",
+        ),
+        // a new name
+        ("a: 1\nz: 1\n", "b: 1\nz: 1\n", "a: 1\nz: 2\n", "b: 1\nz: 2\n", ""),
+        (
+            "a: 1\nz: 1\n",
+            "b: 1\nz: 1\n",
+            "z: 1\n",
+            "b: 1\nz: 1\n",
+            "both sides took a out",
+        ),
+        // a new place
+        (
+            "a:\n  x: 1\nb:\n  y: 1\nc: 1\n",
+            "a:\n  y: 1\n  x: 1\nc: 1\n",
+            "a:\n  x: 1\nb:\n  y: 1\nc: 1\nn: 1\n",
+            "a:\n  y: 1\n  x: 1\nc: 1\nn: 1\n",
+            "",
+        ),
+        (
+            "a:\n  x: 1\nb: 1\nc: 1\n",
+            "a:\n  x: 1\n  b: 1\nc: 1\n",
+            "a:\n  x: 1\nb: 1\nc: 1\nn: 1\n",
+            "a:\n  x: 1\n  b: 1\nc: 1\nn: 1\n",
+            "one side moved b to a.b",
+        ),
+        // documents
+        ("a: 1\n", "a: 1\n---\nb: 1\n", "a: 2\n", "a: 2\n---\nb: 1\n", ""),
+        (
+            two_documents,
+            "a: 2\n---\nb: 1\n",
+            "a: 1\n---\nb: 2\n",
+            "a: 2\n---\nb: 2\n",
+            "several documents",
+        ),
+        // what is refused before
+        (
+            "on: 1\n",
+            "on: 1\ntrue: 1\n",
+            "on: 2\n",
+            "on: 2\ntrue: 1\n",
+            "the key true is there twice (lines 1 and 2)",
+        ),
+        (
+            "16: 1\n",
+            "16: 1\n0x10: 1\n",
+            "16: 2\n",
+            "16: 2\n0x10: 1\n",
+            "the key 0x10 is there twice",
+        ),
+        (
+            "n: 1\n",
+            "n: 1\n\"n\": 1\n",
+            "n: 2\n",
+            "n: 2\n\"n\": 1\n",
+            "the key n is there twice",
+        ),
+        (
+            "a: &x 1\n",
+            "a: &x 1\nb: &x 1\n",
+            "a: &x 2\n",
+            "a: &x 2\nb: &x 1\n",
+            "the anchor x is there twice",
+        ),
+        (
+            "? [a]\n: 1\nb: 1\n",
+            "? [a]\n: 1\nb: 2\n",
+            "? [a]\n: 2\nb: 1\n",
+            "? [a]\n: 2\nb: 2\n",
+            "is no plain word",
+        ),
+        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "the line breaks"),
+        ("a: [\n", "a: 1\n", "a: 2\n", "a: 1\n", "cannot be read"),
+    ] {
+        let found = doubt(base, ours, theirs, result);
+        assert!(
+            found.contains(reason) && found.is_empty() == reason.is_empty(),
+            "{result:?}: {found:?} is not {reason:?}"
+        );
+        assert_eq!(
+            doubt(base, theirs, ours, result).is_empty(),
+            reason.is_empty(),
+            "{result:?} with the sides swapped"
+        );
+    }
+}
+
+/// Each kind of mistake that a merge can make. The proof has to find it without knowing how the text was made.
+#[test]
+fn a_broken_merge_is_never_proved() {
+    let base = "# head\nimage:\n  tag: 1 # why\n  pull: x\n\n# how many\nreplicas: 1\n\nold: 1\nenv:\n  - name: A\n    value: 1\n  - name: B\n    value: 1\nend: 1\n";
+    let ours = "# head\nimage:\n  tag: 2 # why\n  pull: x\n\n# how many\nreplicas: 1\n\nlimit: 5\nenv:\n  - name: A\n    value: 1\n  - name: B\n    value: 1\nend: 1\n";
+    let theirs = "# head\nimage:\n  tag: 1 # why\n  pull: x\n\n# how many, at least\nreplicas: 3\n\nold: 1\nenv:\n  - name: A\n    value: 7\n  - name: B\n    value: 1\n  - name: C\n    value: 1\nend: 1\n";
+    let right = "# head\nimage:\n  tag: 2 # why\n  pull: x\n\n# how many, at least\nreplicas: 3\n\nlimit: 5\nenv:\n  - name: A\n    value: 7\n  - name: B\n    value: 1\n  - name: C\n    value: 1\nend: 1\n";
+    assert_eq!(merged(base, ours, theirs), right);
+    assert_eq!(merged(base, theirs, ours), right);
+    for (mistake, from, to) in [
+        ("a change of ours is lost", "tag: 2", "tag: 1"),
+        ("a change of theirs is lost", "value: 7", "value: 1"),
+        ("a new entry is lost", "limit: 5\n", ""),
+        ("a new item is lost", "  - name: C\n    value: 1\n", ""),
+        ("an entry is there twice", "limit: 5\n", "limit: 5\nlimit: 5\n"),
+        (
+            "an item is there twice",
+            "  - name: C\n    value: 1\n",
+            "  - name: C\n    value: 1\n  - name: C\n    value: 1\n",
+        ),
+        ("a removed entry is back", "limit: 5\n", "limit: 5\nold: 1\n"),
+        ("a new entry is in another block", "limit: 5\n", "  limit: 5\n"),
+        ("a new entry is at another place", "limit: 5\nenv:", "env:"),
+        (
+            "two entries changed places",
+            "  tag: 2 # why\n  pull: x\n",
+            "  pull: x\n  tag: 2 # why\n",
+        ),
+        (
+            "two values changed places",
+            "value: 7\n  - name: B\n    value: 1",
+            "value: 1\n  - name: B\n    value: 7",
+        ),
+        (
+            "two items changed places",
+            "  - name: B\n    value: 1\n  - name: C\n",
+            "  - name: C\n    value: 1\n  - name: B\n",
+        ),
+        ("a changed comment is lost", "# how many, at least", "# how many"),
+        ("a comment is lost", " # why", ""),
+        ("the comment above is lost", "# head\n", ""),
+        (
+            "a comment is there twice",
+            "# how many, at least\n",
+            "# how many\n# how many, at least\n",
+        ),
+        (
+            "a comment is at another entry",
+            "\n# how many, at least\nreplicas: 3\n",
+            "\nreplicas: 3\n# how many, at least\n",
+        ),
+        ("an empty line is lost", "\n\n", "\n"),
+        ("an empty line is new", "end: 1\n", "\nend: 1\n"),
+        ("a value nobody wrote", "replicas: 3", "replicas: 4"),
+        ("other quotes", "replicas: 3", "replicas: '3'"),
+        ("a blank at the end of a line", "replicas: 3", "replicas: 3 "),
+        ("the last line break is lost", "end: 1\n", "end: 1"),
+    ] {
+        let wrong = right.replacen(from, to, 1);
+        assert!(wrong != right, "{mistake}");
+        assert!(!doubt(base, ours, theirs, &wrong).is_empty(), "{mistake} is proved");
+        assert!(
+            !doubt(base, theirs, ours, &wrong).is_empty(),
+            "{mistake} is proved with the sides swapped"
+        );
+    }
+    for (what, text) in [("the base", base), ("ours", ours), ("theirs", theirs)] {
+        assert!(
+            !doubt(base, ours, theirs, text).is_empty(),
+            "{what} is proved as the result"
+        );
+    }
+}
+
+#[test]
+fn a_joined_text_that_neither_side_wrote_is_found() {
+    for (base, ours, theirs, joined, found) in [
+        ("a: 1\n", "a: 2\n", "a: 1\n", "a: 2\n", ""),
+        (
+            "a: 1\nb: 1\n",
+            "n: 1\na: 1\nb: 1\n",
+            "a: 1\nb: 1\nn: 2\n",
+            "n: 1\na: 1\nb: 1\nn: 2\n",
+            "the key n is there twice (lines 1 and 4)",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "a: &x 1\nb: 1\n",
+            "a: 1\nb: &x 1\n",
+            "a: &x 1\nb: &x 1\n",
+            "the anchor x is there twice (lines 1 and 2)",
+        ),
+        (
+            "a: &x 1\nb: 1\n",
+            "a: &x 2\nb: 1\n",
+            "a: &x 1\nb: *x\n",
+            "a: &x 2\nb: *x\n",
+            "b uses an anchor that the other side changed",
+        ),
+        (
+            "- name: a\n  v: 1\n",
+            "- name: n\n  v: 1\n- name: a\n  v: 1\n",
+            "- name: a\n  v: 1\n- name: n\n  v: 2\n",
+            "- name: n\n  v: 1\n- name: a\n  v: 1\n- name: n\n  v: 2\n",
+            "the file has two items with the same name",
+        ),
+        (
+            "- job:\n    name: a\n    v: 1\n    w: 1\n- job:\n    name: b\n",
+            "- job:\n    name: n\n- job:\n    name: a\n    v: 2\n    w: 1\n- job:\n    name: b\n",
+            "- job:\n    name: a\n    v: 2\n    w: 2\n- job:\n    name: b\n",
+            "- job:\n    name: n\n- job:\n    name: a\n    v: 2\n    w: 2\n- job:\n    name: b\n",
+            "",
+        ),
+        (
+            "- job:\n    name: a\n",
+            "- job:\n    name: n\n- job:\n    name: a\n",
+            "- job:\n    name: a\n- job:\n    name: n\n",
+            "- job:\n    name: n\n- job:\n    name: a\n- job:\n    name: n\n",
+            "the file has two items with the same name",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "a: 1\nb: 1\n",
+            "a: 1\nb: 1\n",
+            "a: 1\n b: 1\n",
+            "the result cannot be used",
+        ),
+        (
+            "- x\n- y\n",
+            "- x\n- y\n- z\n",
+            "- w\n- x\n- y\n",
+            "- w\n- x\n- y\n- z\n",
+            "",
+        ),
+        (
+            "- name: a\n- name: b\n- name: c\n",
+            "- name: c\n- name: a\n- name: b\n",
+            "- name: c\n- name: a\n- name: b\n",
+            "- name: a\n- name: c\n- name: b\n",
+            "the file has another order than the two sides wrote",
+        ),
+        (
+            "p: [1, 2]\n",
+            "p: [1, 2]\n",
+            "p:\n- x\n- z\n",
+            "p:\n- z\n- x\n",
+            "p has another order than the two sides wrote",
+        ),
+        (
+            "v: &v 1\nl:\n- a\n- b\n",
+            "v: &v 2\nl:\n- a\n- b\n",
+            "v: &v 1\nl:\n- a\n- *v\n- b\n",
+            "v: &v 2\nl:\n- *v\n- a\n- b\n",
+            "l has other items than the two sides wrote",
+        ),
+        (
+            "a: |\n  x one\n  y two\n",
+            "a: |\n  x 1\n  y two\n",
+            "a: |\n  x one\n  y 2\n",
+            "a: |\n  x 1\n  y 2\n",
+            "",
+        ),
+        (
+            "a: |\n  x one\n  y two\n",
+            "a: |\n  x 1\n  y two\n",
+            "a: |\n  x one\n  y 2\n",
+            "a: |\n  x 1\n  y two\n",
+            "both sides changed a",
+        ),
+        (
+            "- x\n- job:\n    name: a\n    v: 1\n    w: 1\n",
+            "- x\n- job:\n    name: b\n    v: 2\n    w: 1\n",
+            "- x\n- job:\n    name: a\n    v: 1\n    w: 2\n",
+            "- x\n- job:\n    name: b\n    v: 2\n    w: 2\n",
+            "the file has other items",
+        ),
+    ] {
+        let mistake = match judge(base, ours, theirs, joined).unwrap() {
+            Some(Finding::Mistake(mistake)) => mistake,
+            other => other.map(|look| format!("{look:?}")).unwrap_or_default(),
+        };
+        assert!(
+            mistake.contains(found) && mistake.is_empty() == found.is_empty(),
+            "{joined:?}: {mistake}"
+        );
+    }
+    assert!(judge("a: 1\na: 1\n", "a: 1\na: 2\n", "a: 1\na: 1\n", "a: 1\na: 2\n").is_err());
+    assert!(
+        judge(
+            "a: {{ x }}\n",
+            "a: {{ x }}\nb: 1\n",
+            "a: {{ x }}\n",
+            "a: {{ x }}\nb: 1\n"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn large_and_deep_files_are_left_to_git() {
+    let deep = |last: &str| {
+        (0..120)
+            .map(|depth| format!("{}a:\n", " ".repeat(depth)))
+            .collect::<String>()
+            + last
+    };
+    assert!(merge(&deep("b: 1\n"), &deep("b: 2\n"), &deep("b: 1\nc: 1\n")).is_err());
+    let long = |last: &str| format!("a: {}\n{last}", "x".repeat(5_000_000));
+    assert!(merge(&long("b: 1\nc: 1\n"), &long("b: 2\nc: 1\n"), &long("b: 1\nc: 2\n")).is_err());
+    let mut laughs = String::from("a0: &a0 [x, x]\n");
+    for number in 1..40 {
+        laughs += &format!("a{number}: &a{number} [*a{0}, *a{0}]\n", number - 1);
+    }
+    let with = |last: &str| format!("{laughs}{last}");
+    assert!(merge(&with("b: 1\nc: 1\n"), &with("b: 2\nc: 1\n"), &with("b: 1\nc: 2\n")).is_err());
+}
+
+/// Each list was compared again for every list around it, so 25 of them were too many.
+#[test]
+fn lists_in_lists_are_compared_once() {
+    const LEVELS: usize = 25;
+    let nested = |first: u8, last: u8| {
+        let outer: String = (0..LEVELS).map(|level| "    ".repeat(level) + "- l:\n").collect();
+        let pad = "    ".repeat(LEVELS);
+        format!("{outer}{pad}- name: a\n{pad}  first: {first}\n{pad}  b: 1\n{pad}  c: 1\n{pad}  last: {last}\n")
+    };
+    let look = |joined: &str| judge(&nested(1, 1), &nested(2, 1), &nested(1, 2), joined).unwrap();
+    assert_eq!(look(&nested(2, 2)), None);
+    assert!(look(&nested(2, 3)).is_some());
+}
+
+#[test]
+fn known_changes_come_out_as_they_are_or_not_at_all() {
+    // enough for all decisions of one merge
+    const DECISIONS: usize = 250;
+    let mut state = 1_u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        state.to_be_bytes()[0]
+    };
+    let mut merged = 0;
+    for _ in 0..400 {
+        let input: Vec<u8> = (0..DECISIONS).map(|_| next()).collect();
+        merged += usize::from(known_changes(&[held::OURSELVES], &input) == Known::Merged);
+    }
+    assert!(merged > 50, "only {merged} of these merges were proved");
+}
+
+#[test]
+fn every_case_has_its_answer_from_both_sides() {
+    let cases = merges::read(include_str!("merges.txt"));
+    assert!(cases.len() > 200);
+    for case in cases {
+        for is_swapped in [false, true] {
+            let (ours, theirs) = if is_swapped {
+                (&case.theirs, &case.ours)
+            } else {
+                (&case.ours, &case.theirs)
+            };
+            // the other way round the reason can name the other one of two places
+            let shown = |said: &str| {
+                if is_swapped {
+                    said.split(':').next().unwrap().to_string()
+                } else {
+                    said.into()
+                }
+            };
+            let refused = |problem: ymlio_core::Problem| shown(&format!("like git: {}", problem.message));
+            let (found, expected) = match &case.answer {
+                Answer::Merged(one, two) => (
+                    merge(&case.base, ours, theirs),
+                    if is_swapped { two } else { one }.clone(),
+                ),
+                Answer::LikeGit(reason) => (merge(&case.base, ours, theirs), shown(&format!("like git: {reason}"))),
+                Answer::Joined(text, said) => {
+                    let found = match judge(&case.base, ours, theirs, text) {
+                        Ok(None) => "fine".into(),
+                        Ok(Some(Finding::Look(place))) => format!("look: {place}"),
+                        Ok(Some(Finding::Mistake(mistake))) => format!("stop: {mistake}"),
+                        Err(problem) => format!("nobody can say: {}", problem.message),
+                    };
+                    assert_eq!(shown(&found), shown(said), "{}", case.title);
+                    continue;
+                }
+            };
+            let found = found.map_or_else(refused, |merged| merged.text);
+            assert_eq!(found, expected, "{} (swapped: {is_swapped})", case.title);
+        }
+    }
+}
+
+/// The proof would believe a mistake of the merge if both used the same code.
+#[test]
+fn the_proof_shares_nothing_with_the_merge() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/witness");
+    let mut count = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let file = file.unwrap().path();
+        let code = std::fs::read_to_string(&file).unwrap();
+        let names = code.split("crate::").skip(1);
+        for name in names.filter(|name| !name.starts_with("three_way)")) {
+            count += 1;
+            let is_known = ["address::Address", "path::", "reader::", "text::excerpt"]
+                .iter()
+                .any(|known| name.starts_with(known));
+            assert!(
+                is_known,
+                "{} uses crate::{}",
+                file.display(),
+                name.lines().next().unwrap()
+            );
+        }
+    }
+    assert!(count > 3);
+}

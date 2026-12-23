@@ -21,6 +21,7 @@ every path with its value.
 - [split](ymlio-split.md): one file for each key or document
 - [combine](ymlio-combine.md): the parts back into one file
 - [check](ymlio-check.md): do a file and its parts still match?
+- [merge](ymlio-merge.md): two changed versions of a file into one, also for git
 
 ### Look and change
 

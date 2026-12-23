@@ -48,7 +48,7 @@ pub(crate) struct PrivateFile {
 }
 
 impl PrivateFile {
-    pub(crate) fn new(name: &str, text: &str) -> Result<PrivateFile> {
+    pub(crate) fn new(name: &str, content: impl AsRef<[u8]>) -> Result<PrivateFile> {
         let folder = private_folder()?;
         let file = folder.join(name);
         let private = PrivateFile { folder, file };
@@ -56,12 +56,16 @@ impl PrivateFile {
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(&private.file)?.write_all(text.as_bytes())?;
+        options.open(&private.file)?.write_all(content.as_ref())?;
         Ok(private)
     }
 
     pub(crate) fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.file
     }
 
     /// Waits until the editor ends. `line` counts from 1.
