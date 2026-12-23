@@ -7,7 +7,7 @@ A script can read the answers of ymlio from its exit code and from JSON. For who
 
 | Code | Meaning |
 |---|---|
-| 0 | fine. For `get`, `paths` and `delete` also if a path with `[*]` or `[**]` finds nothing |
+| 0 | fine. For `get`, `paths` and `delete` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
 | 1 | a difference, a finding or a failed test of a patch |
 | 2 | wrong use or an error, nothing was written |
 
@@ -40,8 +40,8 @@ exit code 1
 
 ## Stop if something is missing
 
-If `[*]` finds nothing, the output is empty, a note says so and the exit code is 0. So a script looks at the output. This one stops if a
-service has no `restart`:
+If `[*]` finds nothing, the output is empty, a note says so and the exit code is 0. It is 2 if `services` is missing, or if the key is
+most likely a typo. So a script looks at the output. This one stops if a service has no `restart`:
 
 <!-- file: server.yml -->
 ```yaml
