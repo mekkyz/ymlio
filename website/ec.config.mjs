@@ -1,7 +1,7 @@
 import { definePlugin, ExpressiveCodeAnnotation, InlineStyleAnnotation } from "@astrojs/starlight/expressive-code";
 import { h, select } from "@astrojs/starlight/expressive-code/hast";
 import { dark, light } from "./src/code-theme.js";
-import { flags } from "./src/flags.js";
+import { wholeWords } from "./src/flags.js";
 
 const isCommand = (line) => line.startsWith("$ ");
 const sessions = new WeakSet();
@@ -55,15 +55,16 @@ const session = definePlugin({
 });
 
 class Whole extends ExpressiveCodeAnnotation {
-  render = ({ nodesToTransform }) => nodesToTransform.map((node) => h("span.whole", node));
+  // one element around all parts, because a line can break between two
+  render = ({ nodesToTransform: [...parts] }) => parts.map((_, place) => (place ? h(null) : h("span.whole", parts)));
 }
-const wholeFlags = definePlugin({
-  name: "whole-flags",
+const wholeInCode = definePlugin({
+  name: "whole-words",
   hooks: {
     annotateCode: ({ codeBlock }) => {
       for (const line of codeBlock.getLines()) {
-        for (const { index, 0: flag } of line.text.matchAll(flags())) {
-          line.addAnnotation(new Whole({ inlineRange: { columnStart: index, columnEnd: index + flag.length }, renderPhase: "latest" }));
+        for (const { index, 0: word } of line.text.matchAll(wholeWords())) {
+          line.addAnnotation(new Whole({ inlineRange: { columnStart: index, columnEnd: index + word.length }, renderPhase: "latest" }));
         }
       }
     },
@@ -72,7 +73,7 @@ const wholeFlags = definePlugin({
 
 export default {
   themes: [dark, light],
-  plugins: [session, wholeFlags],
+  plugins: [session, wholeInCode],
   frames: { extractFileNameFromCode: false },
   minSyntaxHighlightingColorContrast: 4.5,
   defaultProps: { wrap: true, overridesByLang: { "sh,text,powershell": { frame: "none", preserveIndent: false }, yaml: { hangingIndent: 2 } } },
