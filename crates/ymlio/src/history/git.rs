@@ -42,7 +42,7 @@ const SETTINGS: [&str; 8] = [
     "protocol.allow=never",
 ];
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Git {
     program: PathBuf,
     folder: PathBuf,
@@ -101,6 +101,12 @@ impl Git {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
+    /// True for a copy made with `--filter`, which lacks some contents.
+    fn is_partial(&self) -> bool {
+        const MARK: &str = r"^(remote\..*\.promisor|extensions\.partialclone)$";
+        self.run(&["config", "--get-regexp", MARK]).is_ok()
+    }
+
     /// The ids behind many names such as `COMMIT:folder/file`.
     pub(super) fn ids_of(&self, names: &[String]) -> Result<Vec<Option<String>>> {
         let mut child = self.start(&["cat-file", "--batch-check=%(objectname)"])?;
@@ -130,7 +136,13 @@ impl Git {
         let input = child.stdin.take();
         let output = child.stdout.take();
         let output = output.map(|output| BufReader::with_capacity(BUFFER, output));
-        Ok(Objects { child, input, output })
+        let git = self.clone();
+        Ok(Objects {
+            git,
+            child,
+            input,
+            output,
+        })
     }
 }
 
@@ -185,6 +197,7 @@ pub(super) enum ObjectKind {
 /// A running `git cat-file --batch`.
 #[derive(Debug)]
 pub(super) struct Objects {
+    git: Git,
     child: Child,
     input: Option<ChildStdin>,
     output: Option<BufReader<ChildStdout>>,
@@ -197,8 +210,15 @@ impl Objects {
         if name.contains('\n') {
             return Ok(None);
         }
-        self.ask(name)
-            .map_err(|error| Problem::new("git-failed", format!("git stopped while it was read: {error}"), ""))
+        match self.ask(name) {
+            // some versions of git end at a missing content
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof && self.git.is_partial() => {
+                *self = self.git.objects()?;
+                Ok(None)
+            }
+            answer => answer
+                .map_err(|error| Problem::new("git-failed", format!("git stopped while it was read: {error}"), "")),
+        }
     }
 
     fn ask(&mut self, name: &str) -> std::io::Result<Option<Object>> {
