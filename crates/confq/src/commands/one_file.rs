@@ -390,6 +390,7 @@ impl Changing<'_> {
                 continue;
             }
             if is_set {
+                deleted.check_new(self.source.shown_name(), &found)?;
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
                 continue;
             }
