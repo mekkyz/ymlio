@@ -7628,3 +7628,36 @@ services:
     mem_limit: 256M
     init: true
 -> look: services.web is gone on one side, and what the other side changed in it is in web2 now
+=== every item has an old double key, and both sides add one
+l:
+- name: a
+  x: 1
+  x: 1
+-> ours
+l:
+- name: b
+  x: 1
+  x: 1
+- name: a
+  x: 1
+  x: 1
+-> theirs
+l:
+- name: a
+  x: 1
+  x: 1
+- name: c
+  x: 1
+  x: 1
+-> git joins them
+l:
+- name: b
+  x: 1
+  x: 1
+- name: a
+  x: 1
+  x: 1
+- name: c
+  x: 1
+  x: 1
+-> nobody can say: the key x is there twice (lines 3 and 4)
