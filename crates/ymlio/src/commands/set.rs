@@ -24,7 +24,7 @@ ways for all values. A text over several lines keeps its form and its lines.
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a
-list, [name=web] is the item with this name, and [*] is every entry.
+list, [name=web] is the item with this name, [*] every entry of all documents.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
 in all files, or none, and a list shows them. --create then needs --where or a

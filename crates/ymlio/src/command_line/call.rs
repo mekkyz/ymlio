@@ -62,6 +62,12 @@ impl Call {
         corrected(&self.arguments, wrong, right)
     }
 
+    /// The same without one flag.
+    pub(crate) fn corrected_without(&self, flag: &str, wrong: &str, right: &str) -> String {
+        let others = self.arguments.iter().filter(|word| *word != flag).cloned();
+        corrected(&others.collect::<Vec<_>>(), wrong, right)
+    }
+
     pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
         let failure = Failure::wrong_use(message);
         match closest(typed, known.iter().copied()) {

@@ -39,6 +39,7 @@ All commands take the same forms:
 | `web.env[PORT=]` | the item that starts with `PORT=`, here `PORT=80` |
 | `services[*].image` | the image of every service, [several values at once](#several-values-at-once) |
 | `[**].image` | every image, however deep |
+| `services[**].image` | every image below `services`, however deep |
 | `containers[+]` | a new item at the end, only for `set` |
 | `''` | the whole document |
 
@@ -64,8 +65,8 @@ containers[0].image	nginx:1.27
 containers[1].image	fluent-bit:3.1
 ```
 
-`get`, `paths`, `set` and `delete` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`. `--where` keeps the entries
-in which a condition is true, and `--without` the others:
+`get`, `paths`, `set` and `delete` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`. If a file has several
+documents, it is about all of them. `--where` keeps the entries in which a condition is true, and `--without` the others:
 
 ```console
 $ ymlio get --path shop.yml 'containers[*]' --where 'containers[*].image=nginx:1.27'

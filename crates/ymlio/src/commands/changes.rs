@@ -17,6 +17,7 @@ use ymlio_core::{
     is_go_action, json, parse,
 };
 
+#[derive(Clone)]
 pub(super) enum Work {
     Set { wanted: Wanted, value: String },
     Delete { wanted: Wanted },
@@ -56,6 +57,29 @@ pub(super) struct Request {
 impl Request {
     pub(super) fn has_star(&self) -> bool {
         self.steps.iter().any(Work::has_star)
+    }
+
+    /// The same change at another path, and only where something is there.
+    pub(super) fn with_other_path(&self, path: &Address, other: &Address) -> Request {
+        let mut steps = self.steps.clone();
+        for work in &mut steps {
+            let (Work::Set { wanted, .. } | Work::Delete { wanted }) = work;
+            if wanted.address() == Some(path) {
+                *wanted = Wanted::Path {
+                    typed: other.to_string(),
+                    address: other.clone(),
+                };
+            }
+        }
+        Request {
+            steps,
+            choice: self.choice.clone(),
+            options: SetOptions {
+                creates_path: false,
+                ..self.options
+            },
+            is_trial: self.is_trial,
+        }
     }
 
     pub(super) fn check_conditions(&self) -> Result<()> {
@@ -322,7 +346,7 @@ pub(super) fn check_value(
         Ok(found) => {
             check_action(call, source, tree, path, found.value, options.read_as)?;
             if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
-                check_collection(call, source, tree, path, found.value, value)?;
+                check_collection(call, source, tree, path, found.value, (wanted, value))?;
             }
             Ok(())
         }
@@ -355,7 +379,14 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
         .tip(format!("{} replaces it", call.with("--yaml"))))
 }
 
-fn check_collection(call: &Call, source: &Source, tree: &Tree, path: &Path, old: NodeId, value: &str) -> Result<()> {
+fn check_collection(
+    call: &Call,
+    source: &Source,
+    tree: &Tree,
+    path: &Path,
+    old: NodeId,
+    (wanted, value): (&Wanted, &str),
+) -> Result<()> {
     let (what, count) = match tree.node(old).kind {
         Kind::Map => ("a map", plural(tree.entries(old).count(), "key")),
         Kind::List => ("a list", plural(tree.children(old).count(), "item")),
@@ -366,9 +397,12 @@ fn check_collection(call: &Call, source: &Source, tree: &Tree, path: &Path, old:
     }
     let value = one_line(value, 30);
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
-    Err(Failure::new(message)
-        .in_file(source.shown_name())
-        .tip(format!("{} replaces it", call.with("--yaml"))))
+    let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
+        "leave it out with --where or --without, such as --where kind=Deployment".to_string()
+    } else {
+        format!("{} replaces it", call.with("--yaml"))
+    };
+    Err(Failure::new(message).in_file(source.shown_name()).tip(tip))
 }
 
 fn check_new_key(

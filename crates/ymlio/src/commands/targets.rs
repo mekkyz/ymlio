@@ -1,13 +1,14 @@
 //! What a path with `[*]` or `[**]` means for `set` and `delete`.
 
 use super::changes::{Changing, Request, Work};
+use super::one_file::Count;
 use super::questions::{entries, none_has};
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::places::Wanted;
 use crate::spelling::Spelling;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use ymlio_core::{Address, Editor, Match, NodeId, Path, Tree};
 
 /// What was seen at one path, in all files together.
@@ -71,7 +72,6 @@ impl Changing<'_> {
         let (targets, lacking): (Vec<_>, Vec<_>) = places.found.into_iter().partition(|(_, place)| counts(place));
         seen.has_target |= !targets.is_empty();
         seen.lacking += lacking.len();
-        self.check_documents(tree, &targets, work)?;
         let targets: Vec<Target> = targets
             .into_iter()
             .map(|(document, place)| target(tree, address, document, place))
@@ -85,26 +85,6 @@ impl Changing<'_> {
                 .map(|(document, place)| (document, place.path))
                 .collect(),
         })
-    }
-
-    /// Several documents only change if somebody asked for it.
-    fn check_documents(&self, tree: &Tree, targets: &[(usize, Match)], work: &Work) -> Result<()> {
-        const ALL: &str = "--all-documents changes all of them";
-        let choice = &self.request.choice;
-        let documents: BTreeSet<usize> = targets.iter().map(|(document, _)| *document).collect();
-        if documents.len() < 2 || choice.has_conditions() || choice.has_all() || choice.has_document() {
-            return Ok(());
-        }
-        if self.is_one_of_several {
-            return Err(several_documents(documents.len(), work).in_file(self.source.shown_name()));
-        }
-        match tree.only_document(documents.into_iter().collect()) {
-            Ok(_) => Ok(()),
-            Err(problem) => {
-                let failure = choice.explain(self.call, self.source, tree, work.wanted(), problem);
-                Err(failure.tip(ALL))
-            }
-        }
     }
 
     /// A value can be reached several times through aliases, but it changes only once.
@@ -134,18 +114,29 @@ impl Changing<'_> {
         trial.set(document, &path, value, self.request.options).is_ok() && trial.text() == editor.text()
     }
 
-    /// Adds the call that leaves out the entries at which this one stops, if it finds something.
+    /// Adds the call that leaves out the entries at which this one stops, if it works in this file.
     pub(super) fn with_only_existing(&self, failure: Failure, address: &Address) -> Failure {
         let other = address.only_existing();
-        let leads_somewhere = |document| self.tree.matches(document, &other).is_ok_and(|found| !found.is_empty());
         // [**] needs a key behind it
-        if other == *address
-            || other.to_string().parse::<Address>().is_err()
-            || !(0..self.tree.documents().len()).any(leads_somewhere)
-        {
+        if other == *address || other.to_string().parse::<Address>().is_err() {
             return failure;
         }
-        let command = self.call.corrected(&address.to_string(), &other.to_string());
+        let trial = self.request.with_other_path(address, &other);
+        let changing = Changing {
+            request: &trial,
+            ..*self
+        };
+        let works =
+            trial.check_conditions().is_ok() && matches!(changing.prepare(&mut Count::new(&trial)), Ok(Some(_)));
+        if !works {
+            return failure;
+        }
+        let typed = |work: &Work| match work.wanted() {
+            Wanted::Path { typed, address: path } if path == address => Some(typed.clone()),
+            _ => None,
+        };
+        let typed = self.request.steps.iter().find_map(typed).unwrap_or_default();
+        let command = self.call.corrected_without("--create", &typed, &other.to_string());
         failure.tip(format!("{command} changes only the ones that are there, however deep"))
     }
 }
