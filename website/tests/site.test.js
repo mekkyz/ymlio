@@ -36,7 +36,11 @@ describe("for search engines", () => {
   test("the list of all addresses is complete, and robots.txt names it", () => {
     const listed = [...read("sitemap-0.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, address]) => address);
     assert.deepEqual(listed.sort(), pages.map(({ path }) => site + path).sort());
-    assert.equal(read("robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${site}sitemap-index.xml\n`);
+    assert.ok(read("robots.txt").endsWith(`User-agent: *\nAllow: /\n\nSitemap: ${site}sitemap-index.xml\n`));
+  });
+
+  test("the search engines take the pages, and not their Markdown copies", () => {
+    assert.match(read("robots.txt"), /^User-agent: Googlebot\nUser-agent: Bingbot\nDisallow: \/\*\.md\$\n\n/);
   });
 
   test("the facts about the program are the ones of Cargo.toml", () => {
