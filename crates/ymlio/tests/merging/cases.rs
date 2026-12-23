@@ -59,8 +59,13 @@ fn check(cases: &[Case]) -> [usize; 3] {
                 Answer::Joined(text, said) if alone.code == 0 && alone.content == text.as_bytes() => {
                     let has_mistake = said.starts_with("stop: ");
                     counts[2] += usize::from(has_mistake);
-                    let is_told = messages.contains("git joined the lines, but ");
-                    assert_eq!(is_told, has_mistake, "{title}: {messages}");
+                    for (start, told) in [
+                        ("stop: ", "git joined the lines, but "),
+                        ("look: ", "git joined the lines, have a look: "),
+                        ("nobody can say: ", "ymlio could not check all of them: "),
+                    ] {
+                        assert_eq!(messages.contains(told), said.starts_with(start), "{title}: {messages}");
+                    }
                     (i32::from(has_mistake), alone.content)
                 }
                 _ if alone.code > 127 => (1, fs::read(place.0.path(ours)).unwrap()),

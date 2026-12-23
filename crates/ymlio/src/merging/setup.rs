@@ -5,13 +5,13 @@ use crate::files::{Options, Problems, read_file, write_file};
 use std::path::{Path, PathBuf};
 use ymlio_core::{Problem, Result};
 
-/// Whatever happens to ymlio, git gets a whole file, and an end with 0 or 1. Without the algorithm of `git merge`, which
-/// `git merge-file` knows since 2.44, it could join other lines.
+/// Whatever happens to ymlio, git gets a whole file, and an end with 0 or 1. Without ymlio, a git before 2.44 can join other
+/// lines than `git merge`, so its result is always a conflict.
 const DRIVER: &str = "if command -v ymlio >/dev/null 2>&1; then ymlio merge -o %A.new --git %O %A %B %L %P %S %X %Y; \
                       code=$?; if [ $code -le 1 ] && mv -f %A.new %A 2>/dev/null; then exit $code; fi; rm -f %A.new; \
                       fi; set -- --marker-size=%L -L ours -L base -L theirs %A %O %B; \
                       git merge-file --diff-algorithm=histogram \"$@\" 2>/dev/null; code=$?; \
-                      if [ $code -eq 129 ]; then git merge-file \"$@\"; code=$?; fi; [ $code -eq 0 ] || exit 1";
+                      if [ $code -eq 129 ]; then git merge-file \"$@\"; fi; [ $code -eq 0 ] || exit 1";
 
 /// A section without a driver stops every merge, so the driver comes first.
 const SETTINGS: [(&str, &str); 3] = [

@@ -170,8 +170,9 @@ fn told(outcome: &Outcome) -> String {
         Outcome::OneSide(Some(Side::Both)) => "both sides are the same".into(),
         Outcome::OneSide(Some(Side::Ours)) => "only ours changed something".into(),
         Outcome::OneSide(Some(Side::Theirs)) => "only theirs changed something".into(),
-        Outcome::Lines => "git joined the lines, and ymlio found no mistake".into(),
-        Outcome::Unchecked(reason) => format!("git joined the lines, and ymlio could not check them: {reason}"),
+        Outcome::Lines => "git joined the lines without a conflict".into(),
+        Outcome::Look(place) => format!("git joined the lines, have a look: {place}"),
+        Outcome::Unchecked(reason) => format!("git joined the lines, and ymlio could not check all of them: {reason}"),
         Outcome::Conflict(reason) => format!("a conflict is left: {reason}"),
         Outcome::Entries(changes) => {
             format!("joined by entries, git alone has a conflict: {}", show_changes(changes))
@@ -217,7 +218,9 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         .map_err(|error| Failure::new(format!("the result cannot be written: {error}")))?;
     let shown = one_line(name);
     match &merged.outcome {
-        Outcome::Entries(_) | Outcome::Binary => say(format!("{shown}: {}", told(&merged.outcome))),
+        Outcome::Entries(_) | Outcome::Look(_) | Outcome::Unchecked(_) | Outcome::Binary => {
+            say(format!("{shown}: {}", told(&merged.outcome)))
+        }
         Outcome::Mistake(_) => {
             say(format!("{shown}: {}", told(&merged.outcome)));
             say(format!("  look at the file, then: git add {}", shell_word(&shown)));

@@ -11,7 +11,7 @@ use crate::output::one_line;
 use git::Git;
 use std::path::PathBuf;
 use ymlio_core::text::decode;
-use ymlio_core::three_way::{Change, Side, find_mistake, merge};
+use ymlio_core::three_way::{Change, Finding, Side, judge, merge};
 use ymlio_core::{Problem, Result};
 
 /// One of the three versions.
@@ -34,9 +34,11 @@ pub(crate) enum Outcome {
     OneSide(Option<Side>),
     /// git has a conflict, and the entries fit together.
     Entries(Vec<Change>),
-    /// git joined the lines, and each value is from one of the sides.
+    /// git joined the lines.
     Lines,
-    /// git joined the lines, and nobody checked them for this reason.
+    /// git joined the lines, and both sides changed this place.
+    Look(String),
+    /// git joined the lines, and not all of them could be checked for this reason.
     Unchecked(String),
     /// git joined the lines into something that neither side wrote.
     Mistake(String),
@@ -93,9 +95,10 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             }
             Err(problem) => Outcome::Conflict(problem.message),
         },
-        Ok([base, ours, theirs, text]) => match find_mistake(base, ours, theirs, text) {
+        Ok([base, ours, theirs, text]) => match judge(base, ours, theirs, text) {
             Ok(None) => Outcome::Lines,
-            Ok(Some(mistake)) => Outcome::Mistake(mistake),
+            Ok(Some(Finding::Look(place))) => Outcome::Look(place),
+            Ok(Some(Finding::Mistake(mistake))) => Outcome::Mistake(mistake),
             Err(problem) => unchecked(problem.message),
         },
         Err(_) if joined.has_conflict => Outcome::Conflict(NOT_UTF8.into()),
