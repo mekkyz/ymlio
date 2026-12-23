@@ -538,6 +538,20 @@ fn large_and_deep_files_are_left_to_git() {
     assert!(merge(&with("b: 1\nc: 1\n"), &with("b: 2\nc: 1\n"), &with("b: 1\nc: 2\n")).is_err());
 }
 
+/// Each list was compared again for every list around it, so 25 of them were too many.
+#[test]
+fn lists_in_lists_are_compared_once() {
+    const LEVELS: usize = 25;
+    let nested = |first: u8, last: u8| {
+        let outer: String = (0..LEVELS).map(|level| "    ".repeat(level) + "- l:\n").collect();
+        let pad = "    ".repeat(LEVELS);
+        format!("{outer}{pad}- name: a\n{pad}  first: {first}\n{pad}  b: 1\n{pad}  c: 1\n{pad}  last: {last}\n")
+    };
+    let look = |joined: &str| find_mistake(&nested(1, 1), &nested(2, 1), &nested(1, 2), joined).unwrap();
+    assert_eq!(look(&nested(2, 2)), None);
+    assert!(look(&nested(2, 3)).is_some());
+}
+
 #[test]
 fn known_changes_come_out_as_they_are_or_not_at_all() {
     // enough for all decisions of one merge
