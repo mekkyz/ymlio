@@ -6,7 +6,8 @@ made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.b
 - The files in `docs` stay as they are. While building, title and description are read from the heading and the first paragraph, and a link
   to another file becomes a link to its page. A link that leads nowhere stops the build.
 - The lists in [docs/README.md](../docs/README.md) are the menu, in the same groups and order. A page that is missing there stops the build
-  too. The commands come from [docs/commands/ymlio.md](../docs/commands/ymlio.md).
+  too. The commands come from [docs/commands/ymlio.md](../docs/commands/ymlio.md). Their pages have the examples right after the first
+  paragraph.
 - The start page reads its three examples and "Is it safe?" from the [README.md](../README.md) of the project, and the commands to install
   from [docs/installation.md](../docs/installation.md). If one of the headings has another name, the build stops.
 - `install.sh` of the project is at <https://ymlio.com/install.sh>.
