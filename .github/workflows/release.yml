@@ -202,7 +202,8 @@ jobs:
 
   other-repositories:
     needs: github
-    if: contains(vars.PUBLISH_TO, 'homebrew')
+    # a skipped job further up would skip this one too
+    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' && contains(vars.PUBLISH_TO, 'homebrew') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
