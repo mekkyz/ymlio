@@ -155,11 +155,11 @@ textarea::selection { background: var(--selected); color: transparent; }
 .gone { box-shadow: inset 0 2px var(--old-words); }
 
 .note { position: absolute; z-index: 2; width: max-content; font: var(--words)/var(--height) var(--sans); pointer-events: none; }
-.note del { display: block; padding: 0 1ch; }
+.note del { display: block; padding: 0 1ch; word-break: break-all; }
 .note.between { background: var(--sheet); box-shadow: 0 0 0 1px var(--line); }
 .note.between p { padding: 0 0.5ch; }
-.note del, .row { font: var(--size)/var(--height) var(--mono); text-decoration: none; white-space: pre-wrap; word-break: break-all; }
-.row { display: flex; gap: 1ch; padding: 0 var(--side); }
+.note del, .row { font: var(--size)/var(--height) var(--mono); text-decoration: none; white-space: pre-wrap; }
+.row { display: flex; gap: 1ch; padding: 0 var(--side); overflow-wrap: anywhere; }
 .row > :first-child { flex: none; width: 1ch; }
 
 /* what is wrong, instead of the part or below it */
