@@ -87,6 +87,28 @@ dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 
 The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line.
 
+## A text over several lines
+
+For a multiline text, use `--text` too. Here it is the content of `notice.txt`:
+
+<!-- run
+printf 'We close at 6.\nClosed on Mondays.\n' > notice.txt
+-->
+```console
+$ ymlio set compose.yml x-notice "$(cat notice.txt)" --text --dry-run
+note: compose.yml: x-notice is a new key
+--- compose.yml
++++ compose.yml (changed)
+@@ -8,3 +8,6 @@
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+   db:
+     image: postgres:18
++x-notice: |-
++  We close at 6.
++  Closed on Mondays.
+dry run, nothing was written (3 lines added, 10 stay exactly as they are)
+```
+
 ## Add a key or a list item
 
 If only the last key of the path is missing, it is added below the others. `[+]` adds an item at the end of a list:
@@ -201,6 +223,11 @@ belong to it and stay. So a service that is commented out right below the delete
 keep it, because everything after a blank line stays.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
+
+## Rename a key
+
+Open the map around the key, here with `ymlio edit compose.yml services`, and write `frontend:` in place of `web:`. The rest stays as it is,
+also other places that name the service, such as `depends_on`. Change those yourself.
 
 ## If another tool fits better
 
