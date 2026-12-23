@@ -216,6 +216,18 @@ nav.sidebar .caret {
   opacity: 0.6;
 }
 
+/* on phones the menu starts with the links and the colours */
+.sl-menu-button {
+  background: none !important;
+  color: var(--sl-color-gray-1);
+}
+.mobile-preferences {
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 0.5rem;
+}
+
 .right-sidebar {
   border: 0;
 }
@@ -275,6 +287,13 @@ site-search dialog::backdrop {
 }
 .expressive-code .has-title .copy {
   inset-block-start: 0.125rem;
+}
+/* where the button is always there, it is as high as one line */
+@media (hover: none) {
+  .expressive-code .frame:not(.has-title) .copy button {
+    width: 2.25rem;
+    height: 1.5rem;
+  }
 }
 
 /* on phones a block of code takes the whole width */
