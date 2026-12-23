@@ -1,0 +1,114 @@
+//! Values as JSON, for `get` and `paths`.
+
+use super::questions::{Answered, Answers, Question};
+use crate::failure::{Answer, Failure, Result};
+use crate::output::{plural, print_bytes, say_note};
+use crate::places::document_names;
+use std::borrow::Cow;
+use ymlio_core::{JsonWriter, Kind, NodeId, Path, Position, Step, Tree, json};
+
+/// The list, one line for each value.
+#[derive(Default)]
+pub(super) struct Entries {
+    lines: Vec<String>,
+    lost_tags: usize,
+}
+
+impl Entries {
+    /// Adds these values of a file, or none if one of them cannot be written.
+    pub(super) fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) -> ymlio_core::Result<()> {
+        let names = document_names(tree);
+        let mut writer = JsonWriter::new(tree);
+        let mut lines = Vec::with_capacity(found.len());
+        let word = |text: Option<Cow<str>>| text.map_or_else(|| "null".into(), |text| json::string(&text));
+        for Answered { document, path, found } in found {
+            let value = tree.resolve(found.value)?;
+            let name = names.get(*document).filter(|_| names.len() > 1);
+            lines.push(format!(
+                "  {{\"file\": {}, \"document\": {}, \"path\": {}, \"line\": {}, \"type\": {}, \"value\": {}, \"data\": {}}}",
+                json::string(file),
+                word(name.map(Cow::from)),
+                json::string(&without_pointer(tree, *document, path).to_string()),
+                tree.line_number(found),
+                json::string(&tree.type_name(value)),
+                word(text_of(tree, value)),
+                writer.write(value, path)?,
+            ));
+        }
+        self.lines.append(&mut lines);
+        self.lost_tags += writer.lost_tags();
+        Ok(())
+    }
+
+    pub(super) fn print(self) -> Result<Answer> {
+        let list = match self.lines.as_slice() {
+            [] => "[]\n".into(),
+            lines => format!("[\n{}\n]\n", lines.join(",\n")),
+        };
+        print_bytes(list.as_bytes())?;
+        if self.lost_tags > 0 {
+            let (tags, verb) = (
+                plural(self.lost_tags, "tag"),
+                if self.lost_tags == 1 { "is" } else { "are" },
+            );
+            say_note(format!(
+                "{tags} such as !Ref {verb} left out in data, because JSON has none"
+            ));
+        }
+        Ok(Answer::Fine)
+    }
+}
+
+/// The same path for a JSON Pointer, in which a number can be a key or an item.
+fn without_pointer<'path>(tree: &Tree, document: usize, path: &'path Path) -> Cow<'path, Path> {
+    if !path.steps().iter().any(|step| matches!(step, Step::Pointer(_))) {
+        return Cow::Borrowed(path);
+    }
+    let mut plain = Path::default();
+    for step in path.steps() {
+        let around = tree.find(document, &plain).and_then(|found| tree.resolve(found.value));
+        let is_list = around.is_ok_and(|around| tree.node(around).kind == Kind::List);
+        let step = match (step, step.as_position()) {
+            (Step::Pointer(_), Some(Position::At(index))) if is_list => Step::Index(index),
+            (Step::Pointer(key), _) => Step::Key(key.clone()),
+            _ => step.clone(),
+        };
+        plain = plain.join(step);
+    }
+    Cow::Owned(plain)
+}
+
+/// As in `log`: without quotes, empty for null, and `None` for a map or a list.
+fn text_of<'tree>(tree: &'tree Tree, value: NodeId) -> Option<Cow<'tree, str>> {
+    let node = tree.node(value);
+    match tree.bare_action(value) {
+        Some(action) => Some(action.into()),
+        None if node.is_plain() && tree.is_tagged(value, "null") => Some("".into()),
+        None => (node.kind == Kind::Scalar).then(|| tree.value(value)),
+    }
+}
+
+/// In a folder, a file with a value that cannot be written does not stop the others.
+pub(super) fn answer_as_json(
+    question: &Question,
+    add: impl Fn(&mut Entries, &Answers) -> ymlio_core::Result<()>,
+) -> Result<Answer> {
+    let mut entries = Entries::default();
+    let mut failures = Vec::new();
+    let mut rest = question.ask(|file| match add(&mut entries, file) {
+        Ok(()) => Ok(()),
+        Err(problem) => {
+            let failure = Failure::from(problem).in_file(file.name);
+            if question.is_folder {
+                failures.push(failure);
+                return Ok(());
+            }
+            Err(failure)
+        }
+    })?;
+    failures.into_iter().for_each(|failure| rest.add(failure));
+    if question.is_folder || !rest.has_failures() {
+        entries.print()?;
+    }
+    rest.finish()
+}

@@ -9,6 +9,7 @@ mod diff;
 mod docs;
 mod edit;
 mod get;
+mod json_values;
 mod lint;
 mod log;
 pub(crate) mod look;

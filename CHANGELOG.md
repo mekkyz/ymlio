@@ -4,6 +4,11 @@ What changed for users of ymlio, the newest version first.
 
 ## After 1.1, not released yet
 
+### Added
+
+- `get` can print [JSON](docs/programs.md#json) with `--format json`: a list with the file, the document, the path, the line, the type, the
+  text and the data of each value.
+
 ### Changed
 
 - In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
