@@ -17,7 +17,8 @@ What changed for users of ymlio, the newest version first.
 - `delete` with such a path ends with 0 if nothing is left to delete, so a script can run it again.
 - `--where` of `set` and `delete` takes a key without a value: `--where spec.replicas` means every document that has it.
 - `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
-  If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing.
+  If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing. `delete` also stops if the
+  key is nowhere.
 - `set` says so if a new text has `\n` as two characters and the old one has several lines.
 - The tab key completes the keys behind `[*]` and `[**]`, such as `services[*].image`.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets the whole command with the path for ymlio

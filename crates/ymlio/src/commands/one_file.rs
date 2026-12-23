@@ -6,6 +6,7 @@ use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
 use crate::conditions::{Condition, Fit};
 use crate::failure::{Failure, Result};
+use crate::input::shown_name;
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
@@ -138,6 +139,11 @@ impl Count {
     pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
+        let mut works = self.seen.iter().zip(&request.steps);
+        if works.any(|(seen, work)| seen.has_target && matches!(work, Work::Delete { .. })) {
+            let stop = |message| Failure::new(message).in_file(shown_name(place.0)).tip(TAKE_AWAY);
+            failures.extend(self.idle(request).map(stop));
+        }
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
             let Some(spelling) = spelling else { continue };
             let similar = self.similar.clone().unwrap_or_default();

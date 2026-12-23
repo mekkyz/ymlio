@@ -77,7 +77,7 @@ containers[1]
 
 With no value after it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
 those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it
-would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note.
+would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
 
 If a condition starts with the same `[*]` as the path, it is about the same entry. With the same `[**]`, it is about the map in which the
 key was found, so `'[**].image' --without '[**].restart'` finds each image that has no `restart` next to it. If that key is only deeper,
