@@ -30,7 +30,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 
 - `set` tells you if a new key looks like the one beside it, such as `replica` next to `replicas`, or is further down in the file already. It
   also does so if a `# comment` or a `\n` becomes a part of the text, and if an old version such as `# v6` stays behind the new value.
-- `set` and `delete` list what changed in a file with several documents too, and for `FILE:LINE` they say which value it was.
+- `set` and `delete` list what changed in a file with several documents too, and for `FILE:LINE` they say which value it was. After a
+  change, the list has the line and the path and no value any more, because that could be a password in a public log. `-n` still shows it.
 - If several documents have a path, the list of them has the line of each value. Before, it was the line where the document starts.
 - More tips name the whole next command, for example for a new item in the middle of a list or for a value from a merge key such as
   `<<: *base`. The same note about several lines comes only once.

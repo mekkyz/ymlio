@@ -91,12 +91,11 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         say_notes(&change.place, &change.after.notes);
     }
     say_lacking(&count.lacking, request);
-    let list = as_list(&changes);
     if request.is_trial {
-        print_bytes(list.as_bytes())?;
+        print_bytes(as_list(&changes, with_values).as_bytes())?;
     } else if !changes.is_empty() {
         write(&folder, &changes)?;
-        say_line(list.trim_end_matches('\n'));
+        say_changes(&changes);
     }
     if changes.is_empty() {
         count.say_left_out(request, word);
@@ -208,8 +207,18 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
     similar.first().map(ToString::to_string)
 }
 
+/// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
+pub(super) fn say_changes(changes: &[FileChange]) {
+    let word = |value: &ChangedValue| match (&value.old, &value.new) {
+        (Some(_), Some(_)) => "changed".into(),
+        (None, _) => "new".into(),
+        (Some(_), None) => "removed".into(),
+    };
+    say_line(as_list(changes, word).trim_end_matches('\n'));
+}
+
 /// One line for each value, such as `k8s/shop.yml:12  spec.replicas  1 -> 3`.
-pub(super) fn as_list(changes: &[FileChange]) -> String {
+fn as_list(changes: &[FileChange], what_changed: fn(&ChangedValue) -> String) -> String {
     let in_file = |change: &'_ FileChange| {
         let place = change.place.clone();
         let rows = change.values.iter();
@@ -235,7 +244,7 @@ pub(super) fn as_list(changes: &[FileChange]) -> String {
 
 const LONGEST: usize = 60;
 
-fn what_changed(value: &ChangedValue) -> String {
+fn with_values(value: &ChangedValue) -> String {
     match (&value.old, &value.new) {
         (Some(old), Some(new)) => old_and_new(old, new),
         (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),

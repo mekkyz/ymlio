@@ -5,7 +5,7 @@ use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{one_line, plural, print_text, say_line, say_note, say_notes};
+use crate::output::{one_line, plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Wanted, document_names, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
@@ -178,7 +178,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         return finish(&source, &tree, same, request.is_trial);
     };
     if !request.is_trial {
-        say_line(many::as_list(std::slice::from_ref(&change)).trim_end_matches('\n'));
+        many::say_changes(std::slice::from_ref(&change));
     }
     finish(&source, &tree, change.after, request.is_trial)
 }

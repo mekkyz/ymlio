@@ -1160,11 +1160,11 @@ fn the_list_of_documents_has_the_lines_of_the_value() {
 fn a_changed_line_says_which_value_it_was() {
     let text = "- alias: one\n  mode: single\n- alias: two\n";
     for (arguments, message) in [
-        (vec!["delete", "a.yml:1"], "a.yml:1  [0].alias  removed: one\n"),
-        (vec!["delete", "a.yml:3:1"], "a.yml:3:1  [1]  removed: alias: two\n"),
+        (vec!["delete", "a.yml:1"], "a.yml:1  [0].alias  removed\n"),
+        (vec!["delete", "a.yml:3:1"], "a.yml:3:1  [1]  removed\n"),
         (
             vec!["set", "a.yml:2", "queued"],
-            "a.yml:2  [0].mode  single -> queued\nchanged a.yml (1 line changed",
+            "a.yml:2  [0].mode  changed\nchanged a.yml (1 line changed",
         ),
         (
             vec!["set", "a.yml:2", "single"],
