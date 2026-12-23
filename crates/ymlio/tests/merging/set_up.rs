@@ -19,14 +19,14 @@ fn write_at_home(place: &Place, name: &str, content: &str) {
     fs::write(file, content).unwrap();
 }
 
-/// Every file at home, without the notes that ymlio makes for itself, and the settings of the repository.
+/// Every file at home, without the one that ymlio keeps for itself, and the settings of the repository.
 fn everything(place: &Place) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     let mut open = vec![place.0.home()];
     while let Some(folder) = open.pop() {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
-            if path.ends_with(".local") {
+            if path.ends_with("ymlio/key") {
                 continue;
             }
             if path.is_dir() {
