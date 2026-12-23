@@ -1,6 +1,8 @@
 # What stays stable
 
 A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [semantic versioning](https://semver.org) from 1.0.0 on.
+Version 1.1 makes one exception: `FILE:LINE:COLUMN` with exactly the column of a dash now means the whole list item, also in `set` and
+`delete`. In 1.0, it meant the first value in the item.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
