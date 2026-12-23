@@ -15,6 +15,12 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
             "the byte order mark, the line breaks or the end of the last line differ",
         ));
     }
+    if others
+        .iter()
+        .any(|text| text.source.versions() != first.source.versions())
+    {
+        return Err(Doubt::other_version());
+    }
     if let Some((name, lines)) = texts.iter().find_map(|text| text.source.double_anchor.as_ref()) {
         return Err(Doubt::new(super::data::twice("anchor", name, *lines)));
     }

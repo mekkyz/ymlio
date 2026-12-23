@@ -111,6 +111,19 @@ impl<'text> Source<'text> {
         Ok(source)
     }
 
+    /// The lines that set the version, which decides what `yes` and `010` are.
+    pub(super) fn versions(&self) -> Vec<&'text str> {
+        let marks = self
+            .lines
+            .iter()
+            .zip(&self.kinds)
+            .filter(|(_, kind)| **kind == LineKind::Mark);
+        marks
+            .map(|(line, _)| *line)
+            .filter(|line| line.starts_with("%YAML"))
+            .collect()
+    }
+
     pub(super) fn node(&self, number: usize) -> Option<&Node> {
         self.nodes.get(number)
     }

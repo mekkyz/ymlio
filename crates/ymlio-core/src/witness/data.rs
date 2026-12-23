@@ -127,9 +127,11 @@ pub(super) fn titles(documents: &[Data]) -> Option<Vec<Title>> {
 enum Reading<'text> {
     Text(&'text str),
     Null,
-    Boolean(bool),
+    /// Also true and false, which are 1 and 0 in Python.
     Whole(i128),
     Fraction(u64),
+    /// Seconds, and the digits behind the point.
+    Time(i64, &'text str),
 }
 
 /// All readings of a key.
@@ -139,9 +141,10 @@ fn readings(text: &str, is_plain: bool) -> Vec<Reading<'_>> {
         let reading = read(text);
         let others = [reading.yaml11, reading.yaml12].map(|meaning| match meaning {
             Meaning::Null => Some(Reading::Null),
-            Meaning::Boolean(is_true) => Some(Reading::Boolean(is_true)),
+            Meaning::Boolean(is_true) => Some(Reading::Whole(is_true.into())),
             Meaning::Integer(Some(number)) => Some(Reading::Whole(number)),
             Meaning::Float(number) => Some(fraction(number)),
+            Meaning::Date => time(text),
             _ => None,
         });
         for reading in others.into_iter().flatten() {
@@ -165,6 +168,53 @@ fn fraction<'text>(number: f64) -> Reading<'text> {
     } else {
         Reading::Fraction(number.to_bits())
     }
+}
+
+/// The same for each way to write a time.
+fn time(word: &str) -> Option<Reading<'_>> {
+    const PRECISION: usize = 6;
+    let is_blank = [' ', '\t'];
+    let (date, rest) = word.split_once(['T', 't', ' ', '\t']).unwrap_or((word, ""));
+    let rest = rest.trim_start_matches(is_blank);
+    let zone_start = rest.find(['Z', '+', '-', ' ', '\t']).unwrap_or(rest.len());
+    let (clock, zone) = rest.split_at_checked(zone_start)?;
+    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, ""));
+    let numbers = |text: &str, separator: char| -> Vec<i64> {
+        text.split(separator).filter_map(|part| part.parse().ok()).collect()
+    };
+    let seconds = |parts: &[i64]| {
+        parts
+            .iter()
+            .zip([3600, 60, 1])
+            .map(|(part, unit)| part * unit)
+            .sum::<i64>()
+    };
+    let [year, month, day] = numbers(date, '-').try_into().ok()?;
+    // March is the first month here, so that a leap day is the last one
+    let (year, month) = if month < 3 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let days = 365 * year + year / 4 - year / 100 + year / 400 + (month * 306 + 5) / 10 + day;
+    let zone = zone.trim_start_matches(is_blank);
+    let offset = zone.trim_start_matches(['Z', '+', '-']);
+    let offset = match offset
+        .len()
+        .checked_sub(2)
+        .and_then(|middle| offset.split_at_checked(middle))
+    {
+        Some((hours, minutes)) if !offset.contains(':') && !hours.is_empty() => {
+            seconds(&numbers(&format!("{hours}:{minutes}"), ':'))
+        }
+        _ => seconds(&numbers(offset, ':')),
+    };
+    let offset = if zone.starts_with('-') { -offset } else { offset };
+    let fraction = fraction.get(..PRECISION).unwrap_or(fraction).trim_end_matches('0');
+    Some(Reading::Time(
+        days * 86_400 + seconds(&numbers(clock, ':')) - offset,
+        fraction,
+    ))
 }
 
 /// Reads a key. Other nodes than single values are no keys that an address can have.
