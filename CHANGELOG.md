@@ -14,7 +14,7 @@ The most important changes:
 - Three mistakes are repaired that could lead you to the wrong place: in a tip, in `lint` and in the interactive view. They are the first
   ones below "Fixed".
 
-A script for 1.0 works with 1.1 too, with [four small exceptions](docs/stability.md).
+A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability.md).
 
 ### Added
 

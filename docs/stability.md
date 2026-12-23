@@ -2,13 +2,16 @@
 
 A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [semantic versioning](https://semver.org) from 1.0.0 on.
 
-**Version 1.1 makes four exceptions**
+**Version 1.1 makes five exceptions**
 - `FILE:LINE:COLUMN` with exactly the column of a dash means the whole list item, also in `set` and `delete`. In 1.0, it meant the first
   value in the item.
 - In a folder, `set -n` and `delete -n` list a map or a list with the line of its key, and an item that is a map with its column too, as in
   `k8s/web.yml:9:5`. In 1.0, it was the first line inside. An entry that is named twice is listed once.
 - The last column of `paths` is a number if another document has the same kind and name. In 1.0, it was the name, but `--document` refused it.
 - A change is refused if a merge key such as `<<: *base` would have no map any more, because other programs cannot read such a file.
+- `set` writes a value such as `{{ name }}` in quotes, also where no text was before, because many programs cannot read the file without
+  them. In 1.0, it wrote the value without quotes there. `--yaml` still does. A file with an action of Helm, such as
+  `image: {{ .Values.image }}`, gets none.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
