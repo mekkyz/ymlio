@@ -1018,6 +1018,9 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     const isCut = (selector) => tab.$eval(selector, (name) => name.scrollWidth > name.clientWidth);
     assert.deepEqual([await isCut("#file b"), await isCut("#names b")], [false, false]);
     assert.equal(await tab.$eval("#changes span", (words) => words.innerText), "1 changed");
+    const [height, below] = await tab.$eval("#changes", (button) => [button.offsetHeight, button.children[1].getBoundingClientRect().top - button.getBoundingClientRect().bottom]);
+    assert.equal(height, 44);
+    assert.ok(below >= 0, `the rest of the sentence is ${below}px below the button`);
     assert.deepEqual(await outside(tab), []);
     // without the font of the website the words can be wider
   }, { width: process.env.SITE ? 360 : 412, height: 740, isPhone: true });
