@@ -357,24 +357,26 @@ impl Deleted {
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
     pub(super) fn delete(self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
         let before = editor.clone();
-        let mut delete = |from_end: bool| {
+        let mut delete = |rounds: Vec<Vec<(usize, Path)>>| {
             *editor = before.clone();
-            let mut rounds = if from_end {
-                self.in_one_round()
-            } else {
-                self.in_rounds()
-            }
-            .into_iter();
-            rounds.try_for_each(|places| editor.delete_in_documents(&places).map(drop))
+            let mut rounds = rounds.iter();
+            rounds.try_for_each(|places| editor.delete_in_documents(places).map(drop))
         };
-        delete(has_star)
-            .or_else(|first| delete(!has_star).map_err(|_| first))
+        let (from_end, rounds) = (vec![self.in_one_round()], self.in_rounds());
+        let (first, second) = if has_star {
+            // thousands of entries in rounds of their own would take minutes
+            (from_end, vec![rounds.concat()])
+        } else {
+            (rounds, from_end)
+        };
+        delete(first)
+            .or_else(|problem| delete(second).map_err(|_| problem))
             .map_err(|(_, problem)| problem)
     }
 
     /// The numbers of the other list items stay right, and no entry becomes the first one too early.
-    fn in_one_round(&self) -> Vec<Vec<(usize, Path)>> {
-        vec![self.0.values().cloned().collect()]
+    fn in_one_round(&self) -> Vec<(usize, Path)> {
+        self.0.values().cloned().collect()
     }
 
     /// In rounds with one place of each document.

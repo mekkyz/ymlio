@@ -2189,3 +2189,20 @@ fn a_new_key_in_a_merged_map_does_not_stop_the_other_entries() {
     );
     shared.says(2, &["b.x comes from the alias on line 2"]);
 }
+
+/// Entry by entry, this takes most of a minute.
+#[test]
+fn a_refused_delete_with_a_star_is_fast() {
+    let anchor = |number: usize| if number == 300 { "&x " } else { "" };
+    let entry = |number: usize| format!("  s{number}:\n    k: 1\n    a: {}1\n", anchor(number));
+    let text = format!("l:\n{}u: *x\n", (0..2500).map(entry).collect::<String>());
+    let place = Workplace::new(&[("c.yml", &text)]);
+    let start = std::time::Instant::now();
+    let refused = place.run(&["delete", "c.yml", "l[*].a"]);
+    refused.expect(
+        2,
+        "",
+        &["l.s300.a cannot be deleted: line 5004 uses the anchor &x in it"],
+    );
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+}
