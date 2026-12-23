@@ -23,7 +23,12 @@ export default defineConfig({
       pagination: false,
       favicon: "/playground/icon.svg",
       customCss: ["./src/site.css"],
-      components: { SocialIcons: "./src/components/Links.astro" },
+      components: {
+        Search: "./src/components/Search.astro",
+        Sidebar: "./src/components/Sidebar.astro",
+        SocialIcons: "./src/components/Links.astro",
+        ThemeSelect: "./src/components/ThemeSelect.astro",
+      },
       markdown: { processedDirs: [".."] },
       sidebar: menu(new URL("../", import.meta.url)),
       head: [

@@ -1,0 +1,15 @@
+---
+import ThemeSelect from "@astrojs/starlight/components/ThemeSelect.astro";
+---
+
+<ThemeSelect />
+
+<script>
+  // a page from the memory of the browser does not know what was chosen after it
+  addEventListener("pageshow", ({ persisted }) => {
+    if (!persisted) return;
+    const select = document.querySelector("starlight-theme-select select") as HTMLSelectElement;
+    select.value = localStorage.getItem("starlight-theme") || "auto";
+    select.dispatchEvent(new Event("change"));
+  });
+</script>

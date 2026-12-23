@@ -1,0 +1,16 @@
+---
+import Search from "@astrojs/starlight/components/Search.astro";
+---
+
+<Search {...Astro.props} />
+
+<script>
+  // the field comes later than the button that opens the dialog
+  const dialog = document.querySelector("site-search dialog") as HTMLDialogElement;
+  new MutationObserver((_, observer) => {
+    const field = dialog.querySelector("input");
+    if (!field) return;
+    observer.disconnect();
+    if (dialog.open) field.focus();
+  }).observe(dialog, { childList: true, subtree: true });
+</script>

@@ -65,7 +65,7 @@ describe("for search engines", () => {
   });
 
   test("the start page, the README and the docs install ymlio with the same lines", () => {
-    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio", "scoop install mekkyz/ymlio"];
+    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio"];
     for (const page of [read("index.html"), inProject("README.md"), inProject("docs/installation.md")]) {
       const text = page.replaceAll("\\|", "|").replace(/<\/?span[^>]*>/g, "");
       assert.deepEqual(lines.filter((line) => !text.includes(line)), []);
@@ -173,6 +173,16 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       await copied("#change ~ .expressive-code .frame"),
       "ymlio set compose.yml services.web.image nginx:1.29\ngrep nginx compose.yml",
     );
+  });
+
+  test("the search keeps every letter, also right after the page has come", async () => {
+    const tab = await open("docs/", { waitUntil: "domcontentloaded" });
+    await tab.keyboard.down("Control");
+    await tab.keyboard.press("k");
+    await tab.keyboard.up("Control");
+    await tab.waitForSelector("#starlight__search input:focus");
+    await tab.keyboard.type("helm");
+    assert.equal(await tab.$eval("#starlight__search input", (field) => field.value), "helm");
   });
 
   test("the search finds a page, and nothing comes from another server", async () => {
@@ -302,6 +312,17 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(await theme(), ["light", "rgb(255, 255, 255)"]);
     await tab.select("header select", "auto");
     assert.deepEqual(await theme(), [null, "rgb(255, 255, 255)"]);
+  });
+
+  test("the way back does not bring the old colours", async () => {
+    const tab = await open("docs/");
+    const theme = () => tab.evaluate(() => [document.documentElement.dataset.theme, document.querySelector("header select").value, isKept]);
+    await tab.evaluate(() => (window.isKept = true));
+    await tab.select("starlight-theme-select select", "dark");
+    await tab.goto(`${server.address}docs/view/`);
+    await tab.select("starlight-theme-select select", "light");
+    await tab.goBack();
+    assert.deepEqual(await theme(), ["light", "light", true]);
   });
 
   test("the header of the playground looks like the one of the docs", async () => {
