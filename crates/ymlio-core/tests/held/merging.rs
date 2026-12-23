@@ -462,12 +462,19 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
         order.cloned().collect()
     };
     let starts = |facts: &Facts, place: &Place| !facts[place].0.is_empty() || !facts[place].1.comment.is_empty();
-    // the last entry up to this one with something above it
-    let part = |(facts, order): &(Facts, Vec<Place>), place: &Place| -> Option<(Place, Vec<String>, Vec<String>)> {
+    let has_heading = |facts: &Facts, place: &Place| {
+        let (above, own) = &facts[place];
+        above.iter().chain(&own.comment).any(|line| !line.is_empty())
+    };
+    // the last entry up to this one with something above it, and the last one with a comment
+    let part = |(facts, order): &(Facts, Vec<Place>), place: &Place| {
         let siblings = siblings(order, place);
-        let up_to = siblings.iter().take_while(|other| *other != place).chain([place]);
-        let start = up_to.filter(|other| starts(facts, other)).last()?;
-        Some((start.clone(), facts[start].0.clone(), facts[start].1.comment.clone()))
+        let last = |is_start: fn(&Facts, &Place) -> bool| {
+            let up_to = siblings.iter().take_while(|other| *other != place).chain([place]);
+            up_to.filter(|other| is_start(facts, other)).last().cloned()
+        };
+        let above = |start: Place| (facts[&start].0.clone(), facts[&start].1.comment.clone(), start);
+        (last(starts).map(above), last(has_heading))
     };
     let beside = |(_, order): &(Facts, Vec<Place>), place: &Place| -> [Option<Place>; 2] {
         let siblings = siblings(order, place);
@@ -482,7 +489,10 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
         let has_note = side.0[place].0.iter().any(|line| !line.is_empty());
         let note_stays = !has_note || {
             let before = above(&side.1, place);
-            let own = |facts: &Facts, before: &Place| facts.get(before).map(|(_, own)| own.clone());
+            let own = |facts: &Facts, before: &Place| {
+                let (_, own) = facts.get(before)?;
+                Some((own.line.clone(), own.value.clone()))
+            };
             let is_same = |before: &Place| own(&side.0, before) == own(&result.0, before);
             above(&result.1, place) == before && before.as_ref().is_none_or(is_same)
         };

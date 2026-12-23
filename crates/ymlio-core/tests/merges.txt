@@ -4597,6 +4597,28 @@ image: a:1
 host: x
 port: 80
 -> like git: a comment beside host can belong to a changed entry
+=== an empty line is no heading, and the new part of the other side has one
+# web
+port: 80
+-> ours
+# web
+port: 80
+
+# database
+host: db
+-> theirs
+# web
+port: 80
+
+timeout: 3
+-> merged
+# web
+port: 80
+
+timeout: 3
+
+# database
+host: db
 === a key goes with its comment, a new key comes below it
 a: 1
 # only for tests

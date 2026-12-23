@@ -154,4 +154,4 @@ This check is careful. Sometimes it stops although the result can be right:
   what git joined either. By hand, it says why. If a key was there twice before, it still names a new one.
 
 ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
-result.
+result. It does not know what a comment means either.
