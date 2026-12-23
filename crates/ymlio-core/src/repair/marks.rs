@@ -1,6 +1,6 @@
 //! Attempts with colons, dashes, commas and brackets.
 
-use super::attempt::{Attempt, Attempts, LINE};
+use super::attempt::{Attempt, Attempts, LINE, Move};
 use super::page::{Line, before_comment, is_quoted, is_word};
 use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
@@ -20,6 +20,7 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     attempts.add_everywhere(number, stray_sign);
     missing_colon(attempts, number, &line);
     missing_dash(attempts, number, &line);
+    first_item_without_dash(attempts, number, &line);
     extra_dash(attempts, &line);
     list_on_key_line(attempts, &line);
     map_on_key_line(attempts, &line);
@@ -264,6 +265,40 @@ fn missing_dash(attempts: &mut Attempts, number: usize, line: &Line) {
         130
     };
     attempts.add(Attempt::new(line.at(), "missing-dash", cost, message, hint).insert(line.at(), "- "));
+}
+
+/// A second entry got a dash and the first one has none. Both have the same key, so they cannot be one map.
+fn first_item_without_dash(attempts: &mut Attempts, number: usize, line: &Line) {
+    let Some(pair) = line.pair().filter(|_| line.is_item()) else {
+        return;
+    };
+    let page = attempts.page;
+    let lines = page.before(number).filter_map(|above| Some((above, page.line(above)?)));
+    let keys: Vec<(usize, Line)> = lines
+        .take_while(|(_, above)| above.column >= line.column)
+        .filter(|(_, above)| above.column == line.column)
+        .take_while(|(_, above)| !above.is_item() && above.pair().is_some())
+        .collect();
+    let is_same = |(_, above): &(usize, Line)| above.pair().is_some_and(|above| above.key == pair.key);
+    let Some((first, top)) = keys.last().filter(|_| keys.iter().any(is_same)) else {
+        return;
+    };
+    let width = line.body().0 - line.column;
+    let message = "this line belongs to the first item of the list below, but it has no dash";
+    let dash = |hint| {
+        let attempt = Attempt::new(top.at(), "missing-dash", 100, message, hint);
+        attempt.insert(top.at(), format!("-{}", spaces(width - 1)))
+    };
+    attempts.add(if first + 1 < number {
+        dash("write - and a space before it, and indent its other lines too").move_lines(Move {
+            first: first + 1,
+            last: number - 1,
+            from: 0,
+            to: width,
+        })
+    } else {
+        dash("write - and a space before it")
+    });
 }
 
 /// `- name: a, port: 80`, which needs braces.

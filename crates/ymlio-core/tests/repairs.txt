@@ -1057,6 +1057,36 @@ table: [ ${self:custom.table}, name ]
    put quotes around it
 -> text
 table: [ "${self:custom.table}", name ]
+=== a second entry got a dash, but the first one has none
+triggers:
+  trigger: state
+  # the lamp
+  to: x
+
+  - trigger: sun
+    at: 5
+-> 1) 2:3 missing-dash: this line belongs to the first item of the list below, but it has no dash
+   write - and a space before it, and indent its other lines too
+-> text
+triggers:
+  - trigger: state
+    # the lamp
+    to: x
+
+  - trigger: sun
+    at: 5
+=== the same with one key
+env:
+  name: A
+  - name: B
+  - name: C
+-> 1) 2:3 missing-dash: this line belongs to the first item of the list below, but it has no dash
+   write - and a space before it
+-> text
+env:
+  - name: A
+  - name: B
+  - name: C
 === keys below the dash of two items, one space too few
 steps:
   - name: one
