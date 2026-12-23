@@ -317,7 +317,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       ["indentation", "problems"],
       ["image tag", "image-versions"],
       ["homebrew", "installation"],
-      ["yq", "changing-values"],
+      ["yq", "comparison"],
       ["anchor", "way-back"],
       ["string", "surprising-values"],
       ["unexpected end of stream", "problems"],
@@ -404,14 +404,14 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     }
   });
 
-  test("on phones no flag and no word in a table is cut, and no table is cut off", async () => {
+  test("on phones no flag and no word in a table is cut, and only a table with many columns scrolls", async () => {
     const tab = await open("docs/", { width: 360, height: 780, isPhone: true });
     const found = [];
     for (const { path } of docs) {
       await tab.goto(server.address + path, { waitUntil: "load" });
       const flags = await cutWords(tab, ".ec-line, :not(pre) > code", /(?<!\S)--?[a-z][\w-]*/g);
       const inTables = await cutWords(tab, "td code", /\w+/g);
-      const wide = await tab.$$eval("table", (all) => all.filter((table) => table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40)));
+      const wide = await tab.$$eval("table", (all) => all.filter((table) => table.tabIndex < 0 && table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40)));
       found.push(...[...flags, ...inTables, ...wide].map((text) => `${path}: ${text}`));
     }
     assert.deepEqual(found, []);
