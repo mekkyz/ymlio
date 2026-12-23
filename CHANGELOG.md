@@ -11,6 +11,8 @@ What changed for users of ymlio, the newest version first.
   `get`, `delete` and `edit` too.
 - `set` with the text that is there already changes nothing, also if it stands behind `>` or `|-`, goes over several lines or is written like
   `"\u00e4"`.
+- `set FILE:LINE` and `delete FILE:LINE` stop if the line is in another document than `--where` or `--document` says. Before, they did not
+  look at these flags.
 - The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
   that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
 - `combine --into --delete` can remove a document above a line with `%YAML` or `%TAG`. Before, the message was about a value that starts with
