@@ -151,7 +151,8 @@ If both sides changed the same place and the result can still be right, the exit
 
 This is a check and no proof. A change can still stand at the wrong place, as with git alone. ymlio cannot see it if
 
-- nothing tells two items or documents apart, or only the order of single words in a list is wrong,
+- nothing tells two items or documents apart, neither a name nor their first entry, or only the order of single words is wrong,
+- it is a comment in brackets, at the end of a block, or at an item without a `name` that changed too,
 - it is inside of a text over several lines,
 - the two branches merged each other before. git then makes the common version itself, sometimes with marks of a conflict in it.
 
@@ -159,7 +160,7 @@ Sometimes ymlio stops although the result can be right:
 
 - One side moved an entry below another key or made two out of it, and the other one changed something in it.
 - Both sides added the same item to a list, but at different places. It is then there twice.
-- Both sides changed an item without a name, and a new item is as much like the old one.
+- Both sides changed the same item, and nothing tells it apart from a new one that looks like it.
 
 ## What is left to git
 
