@@ -66,6 +66,13 @@ fn values_are_changed_and_nothing_else() {
             "a:\n\n  3\nb: 2\n",
         ),
         (
+            "a blank line above a value further in",
+            "a:\n\n      1 # c\nb: 2\n",
+            "a",
+            "3",
+            "a:\n\n      3 # c\nb: 2\n",
+        ),
+        (
             "a blank line above a map",
             "-\n\n  a: 1\n",
             "[0]",
