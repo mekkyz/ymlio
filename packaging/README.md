@@ -9,8 +9,16 @@ same files and the programs have started on Linux, macOS and Windows.
    `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. Tag this commit on `main` and push the tag.
+4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the version, the address and the checksum of the
+   new ymlio into [tools.json](../comparison/tools.json), and start the workflow [comparison](../.github/workflows/comparison.yml). Then put
+   the numbers of its `results.json` into the page:
 
-If a job fails, press "Re-run failed jobs". It skips what is already public.
+<!-- not run: needs the results of the workflow -->
+```sh
+python3.12 comparison/compare.py --write-page results.json
+```
+
+If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
 ## Places
 
