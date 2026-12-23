@@ -183,6 +183,43 @@ class Choice(unittest.TestCase):
         self.assertIsNone(case("a: {{ x }}\nb: 1\n"))
 
 
+class Commands(unittest.TestCase):
+    def test_only_a_text_is_given_to_ymlio_as_a_text(self):
+        for text, has_flag in (("a: one\n", True), ("a: 1\n", False)):
+            self.assertEqual("--text" in compare.change_commands(case(text), "2")["ymlio"][0], has_flag)
+
+    def test_yerba_has_a_star_for_a_key_with_a_dot(self):
+        self.assertEqual(compare.selector(("a", 1, "b.c", "d")), "a[1].*.d")
+        self.assertEqual(compare.selector(("b.c",)), "*")
+
+    def test_yerba_gets_a_long_text_as_it_stands_in_the_file(self):
+        text = case("a: 'one\n\n  two'\n", sort=compare.LONG_TEXT)
+        self.assertEqual(compare.change_commands(text, text.new)["yerba"], [["yerba", "set", "--plain", "--", "f.yml", "a", "'one\n\n  two-new'"]])
+
+    def with_sed(self, text, line, column=1, sort=compare.SHORT):
+        """The file after the command, with a yq that only gives the place."""
+        found = case(text, sort=sort)
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, "f.yml").write_text(text)
+            script = f"yq() {{ printf '%s\\n' {line} {column}; }}; " + compare.with_sed(found, found.new)
+            subprocess.run(["bash", "-c", script], cwd=folder, check=True)
+            return pathlib.Path(folder, "f.yml").read_text()
+
+    def test_sed_changes_the_text_at_its_place(self):
+        self.assertEqual(self.with_sed("a: a # a\n", 1, 3), "a: a-new # a\n")
+        self.assertEqual(self.with_sed("[x, 'it''s']\n".replace("x, ", ""), 1, 1), "['it''s-new']\n")
+
+    def test_sed_changes_the_last_line_of_a_text(self):
+        for text, line, sort in (
+            ("a: |\n  }\n  }\nb: 1\n", 3, compare.BLOCK),
+            ("a: >\n  x }\n  }\nb: 1\n", "1", compare.BLOCK),
+            ("a: 'x }\n\n  }' # }\nb: 1\n", "1", compare.LONG_TEXT),
+        ):
+            with self.subTest(text):
+                before, end, rest = text.rpartition("\n  }")
+                self.assertEqual(self.with_sed(text, line, "", sort), before + end + "-new" + rest)
+
+
 class OneOfSeveralDocuments(unittest.TestCase):
     def told_by(self, *texts, number=0):
         return compare.told_by(compare.compose("\n---\n".join(texts).encode(), "1.1"), number)
@@ -228,7 +265,7 @@ class Tools(StandIns):
         return {row["task"]: row for row in compare.change_task(self.case) if row["tool"] == tool}
 
     def test_a_careful_ymlio(self):
-        found = self.judge('sed -i "s/^a: .*/a: $5/" f.yml')
+        found = self.judge('sed -i "s/^a: .*/a: $6/" f.yml')
         self.assertEqual(
             {task: (row["result"], row["other lines"]) for task, row in found.items()},
             dict.fromkeys(["change", "same", "again"], ("right", 0)),
@@ -236,14 +273,14 @@ class Tools(StandIns):
         self.assertTrue(found["same"]["same bytes"])
 
     def test_a_careless_ymlio(self):
-        found = self.judge('printf "a: %s\\nb:\\n  - 1\\n  - 2\\n" "$5" > f.yml')
+        found = self.judge('printf "a: %s\\nb:\\n  - 1\\n  - 2\\n" "$6" > f.yml')
         self.assertEqual(found["change"]["result"], "right")
         self.assertEqual((found["change"]["other lines"], found["change"]["comments lost"], found["change"]["blank lines lost"]), (3, 1, 1))
         self.assertFalse(found["same"]["same bytes"])
         self.assertEqual(found["again"]["other lines"], 0)
 
     def test_an_ymlio_that_changes_something_else(self):
-        self.assertEqual(self.judge('sed -i "s/one/$5/; s/2/3/" f.yml')["change"]["result"], "wrong")
+        self.assertEqual(self.judge('sed -i "s/one/$6/; s/2/3/" f.yml')["change"]["result"], "wrong")
 
     def test_a_program_that_reads_its_input(self):
         found = self.judge("""[[ $4 =~ \\"(one.*)\\"$ ]] && sed "s/^a: .*/a: ${BASH_REMATCH[1]}/" """, "dasel")
@@ -363,6 +400,8 @@ class Tasks(StandIns):
     compose = case("# top\nservices:\n  web:\n    image: a # x\n\n  db:\n    image: b\n    restart: always\n")
     objects = case("# top\nkind: A\nmetadata:\n  name: a\n---\nkind: B\nmetadata:\n  name: b # c\n", kind="kubernetes")
 
+    paths = "[[ $1 == paths ]] && exec printf 'services.web.image\\ta\\nservices.db.image\\tb\\nservices.db.restart\\talways\\n'\n"
+
     def result(self, tool, script, rows):
         self.write_program(tool, script)
         return next((row["result"], row.get("other lines"), row["programs"]) for row in rows if row["tool"] == tool)
@@ -398,19 +437,19 @@ class Tasks(StandIns):
         self.assertEqual(self.result("yq", "echo web", rows(self.compose)), ("right", None, 1))
         self.assertEqual(self.result("yq", "echo web; echo db", rows(self.compose)), ("wrong", None, 1))
         self.assertEqual(self.result("yaml-rt", """echo '"/services/web": {}'""", rows(self.compose)), ("right", None, 2))
+        self.assertEqual(self.result("ymlio", self.paths, rows(self.compose)), ("right", None, 2))
         self.assertEqual(self.result("yq", "echo a warning >&2; echo web", rows(self.compose)), ("right", None, 1))
         nobody = case("services:\n  a:\n    restart: x\n")
         self.assertEqual(self.result("yq", "echo no >&2; exit 1", rows(nobody)), ("wrong", None, 1))
         self.assertEqual(self.result("yaml-rt", "true", rows(nobody)), ("right", None, 2))
 
     def test_every_service(self):
-        paths = "[[ $1 == paths ]] && exec printf 'services.web.image\\ta\\nservices.db.image\\tb\\nservices.db.restart\\talways\\n'\n"
-        paths += '[[ $* == "set f.yml services.db.restart unless-stopped services.web.restart unless-stopped" ]] || exit 1\n'
+        paths = self.paths + '[[ $* == "set f.yml services.web.restart unless-stopped services.db.restart unless-stopped" ]] || exit 1\n'
         careful = "sed -i 's/always/unless-stopped/; s/^    image: a.*/&\\n    restart: unless-stopped/' f.yml"
         for script, result in (
-            (careful, ("right", 0, 9)),
-            (careful + "; echo '# new' >> f.yml", ("right", 1, 9)),
-            ("sed -i 's/always/unless-stopped/' f.yml", ("wrong", 0, 9)),
+            (careful, ("right", 0, 4)),
+            (careful + "; echo '# new' >> f.yml", ("right", 1, 4)),
+            ("sed -i 's/always/unless-stopped/' f.yml", ("wrong", 0, 4)),
         ):
             with self.subTest(script):
                 rows = (row for row in compare.list_tasks(self.compose) if row["task"] == "every service")
@@ -424,7 +463,7 @@ class Tasks(StandIns):
 
 class Times(StandIns):
     def test_time_and_memory(self):
-        self.write_program("ymlio", '[[ $1 == get ]] && exit 1; sleep 0.2; sed -i "s/^a: .*/a: $5/" f.yml')
+        self.write_program("ymlio", '[[ $1 == get ]] && exit 1; sleep 0.2; sed -i "s/^a: .*/a: $6/" f.yml')
         self.write_program("edikt", "sed -i 's/one/two/' f.yml")
         rows, written = compare.measure(Tools.case, 3, 20)
         found = {(row["task"], row["tool"]): row for row in rows}
@@ -450,6 +489,14 @@ class Times(StandIns):
             compare.run(compare.change_commands(Tools.case, "one-new")["dasel"][0], folder)
             self.assertNotIn("bash", pathlib.Path(folder, "parent").read_text())
             self.assertIn("a: one-new", pathlib.Path(folder, "f.yml").read_text())
+
+    def test_a_program_that_only_gives_the_place_is_measured_too(self):
+        self.write_program("yq", "printf '2\\n3\\n'; for i in {1..60000}; do :; done")
+        rows, written = compare.measure(Tools.case, 1, 20)
+        (row,) = (row for row in rows if row["tool"] == "yq for the place, then sed")
+        self.assertIn(b"a: one-new", written[row["tool"]])
+        (alone,) = (row for row in rows if row["tool"] == "bash alone")
+        self.assertGreater(row["computing"][0], alone["computing"][0] + 0.03)
 
     def test_other_work_is_noticed(self):
         busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(2)]
@@ -518,6 +565,10 @@ class Ruamel(unittest.TestCase):
         text = "a:\n  - b:\n      - 1\n"
         self.assertEqual(self.change(text, ["a", 0, "b", 0], 2, 2, 2), text.replace("1", "2"))
 
+    def test_null_stays_as_it_is_written(self):
+        text = "a: 1\nb: null\nc: ~\nd:\ne: 'null'\n"
+        self.assertEqual(self.change(text, ["a"], 2, 2, 0), text.replace("1", "2"))
+
     def test_the_first_dashes(self):
         for text, dashes in (("# one\n\n# two\n---\na: 1\n", True), ("\n" * 40 + "# one\na: 1\n", False), ("a: 1 # ---\n", False)):
             with self.subTest(text):
@@ -558,13 +609,9 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.cells(compare.lines_table(rows)), [["x", "4", "4", "1 of 2"]])
 
     def test_texts(self):
-        rows = [self.row("x"), self.row("sed")]
+        rows = [self.row("x"), self.row("x", task="long", **{"other lines": 2})]
         rows += [self.row("x", task="block", **{"only the last line": value}) for value in (True, False)]
-        rows += [self.row("sed", task="block", result="cannot"), self.row("x", task="long", **{"other lines": 2})]
-        rows += [self.row("sed", task="long", **{"only the last line": value}) for value in (True, False, False)]
-        sed, x = self.cells(compare.text_table(rows))
-        self.assertEqual(sed, ["sed", "one line only", "-", "-", "3 of 3", "3 of 3", "1 of 3"])
-        self.assertEqual(x, ["x", "2 of 2", "2 of 2", "1 of 2", "1 of 1", "0 of 1", "0 of 1"])
+        self.assertEqual(self.cells(compare.text_table(rows)), [["x", "2 of 2", "2 of 2", "1 of 2", "1 of 1", "0 of 1", "0 of 1"]])
 
     def test_more_about_a_change(self):
         rows = [self.row("x"), self.row("x", documents=2, **{"other lines": 1}), self.row("y"), self.row("y", documents=2, result="cannot")]

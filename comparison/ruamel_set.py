@@ -23,6 +23,13 @@ def without_offset(output):
     return "\n".join(line.removeprefix(" " * lists) for line in output.split("\n"))
 
 
+class Null:
+    """null, ~ or nothing, as it stands in the file. Without this, ruamel.yaml writes nothing for each of them."""
+
+    def __init__(self, text):
+        self.text = text
+
+
 yaml = YAML()
 if layout:
     maps, lists = map(int, layout)
@@ -31,6 +38,10 @@ if layout:
     yaml.indent(mapping=maps, sequence=lists + 2, offset=lists)
     yaml.explicit_start = starts_with_dashes()
     yaml.line_break = "\r\n" if "\r\n" in text else None
+    # the constructor only sees the settings from before its first use
+    null = "tag:yaml.org,2002:null"
+    yaml.constructor.add_constructor(null, lambda _, node: Null(node.value))
+    yaml.representer.add_representer(Null, lambda representer, found: representer.represent_scalar(null, found.text))
 
 documents = list(yaml.load_all(text))
 place = documents[int(document)]

@@ -58,6 +58,12 @@
     "address": "https://files.pythonhosted.org/packages/fd/38/cca2b04f284c788ded19a9401e3049fd1f82d0467c1d6bd361915a77c063/yq-4.4.5-py3-none-any.whl",
     "sha256": "4e8b4e54979b26554c72a7e669009017a7fdd3fb00bbae0b26f82a86636c289f"
   },
+  "yq-keep": {
+    "version": "0.1.0",
+    "address": "https://github.com/Jwrede/yq-keep/archive/a87433d73afdcfbbd5eec0beff2a6ada83e12c3c.tar.gz",
+    "sha256": "65c8be80d8f40440800755d5aff704637c0d7426c469d073e7bed38f816be418",
+    "folder": "yq-keep-a87433d73afdcfbbd5eec0beff2a6ada83e12c3c/src"
+  },
   "tomlkit": {
     "version": "0.15.3",
     "address": "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl",

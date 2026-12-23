@@ -2,7 +2,7 @@
 """Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
 
 compare.py                      a part of the files, a few minutes
-compare.py --complete           all files, ten minutes or more
+compare.py --complete           all files, a quarter of an hour or more
 compare.py --write-page FILE    puts the numbers of a results.json into docs/comparison.md
 compare.py --choose             picks the files of the repositories in files.json again by the rule
 """
@@ -125,6 +125,7 @@ import yaml  # noqa: E402
 
 PYTHON_PROGRAMS = {
     "python-yq": (["python-yq", "PyYAML", "tomlkit", "xmltodict", "argcomplete"], "from yq import cli; cli()"),
+    "yq-keep": (["yq-keep"], f"import os; os.environ['YQ'] = {str(OUTPUT / 'programs/yq')!r}; from yq_keep.cli import main; sys.exit(main())"),
     "ruamel_set.py": (["ruamel.yaml"], f"import runpy; runpy.run_path({str(HERE / 'ruamel_set.py')!r}, run_name='__main__')"),
 }
 
@@ -142,7 +143,7 @@ def install():
         if "program" in tool:
             (programs / name).symlink_to(unpack(name) / tool["program"])
     for name, (packages, start) in PYTHON_PROGRAMS.items():
-        folders = [str(unpack(package)) for package in packages]
+        folders = [str(unpack(package) / TOOLS[package].get("folder", "")) for package in packages]
         code = f"import sys; sys.path[:0] = {folders}; {start}"
         (programs / name).write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -c {shlex.quote(code)} "$@"\n')
         (programs / name).chmod(0o755)
@@ -562,8 +563,8 @@ def pointer(path):
 
 
 def selector(path):
-    """yerba has no way to write a key with a dot."""
-    return "".join(f"[{step}]" if isinstance(step, int) else f".{step}" for step in path).removeprefix(".")
+    """yerba has no way to write a key with a dot, but a star fits every key."""
+    return "".join(f"[{step}]" if isinstance(step, int) else ".*" if "." in step else f".{step}" for step in path).removeprefix(".")
 
 
 def in_rt(case, value):
@@ -589,17 +590,36 @@ class Piped:
     new_file: bool = False
 
 
-def in_dasel(case, change=""):
+def in_dasel(case, change="", others="$this"):
     """dasel chooses a document by its content, it has no number for it."""
     place = "$this" + dots(case.path)[1:] + change
     if case.documents == 1:
         return place
     tests = [f"($this{dots(path)[1:]} ?? \"\") == {json.dumps(text, ensure_ascii=False)}" for path, text in case.told_by]
-    return f"if ({' && '.join(tests)}) {{ {place} }} else {{ $this }}"
+    return f"if ({' && '.join(tests)}) {{ {place} }} else {{ {others} }}"
 
 
 def for_sed(text):
     return re.sub(r"([\\.*\[\]^$|&])", r"\\\1", text)
+
+
+def with_sed(case, value):
+    """yq finds the place, and sed changes the text there."""
+    if len(case.own) == 1:
+        # not with <( ), because then nobody would count the time and the memory of yq
+        place = shlex.quote(f"{in_yq(case)} | (line, column - 1)")
+        old, new = (for_sed(text) for text in (case.written, case.rewritten(value)))
+        start, rest = shlex.quote(r"s|^\(.\{"), shlex.quote(rf"\}}{case.quote}\){old}|\1{new}|")
+        return f'at=($(yq {place} {FILE})) && sed -i "${{at[0]}}"{start}"${{at[1]}}"{rest} {FILE}'
+    # only the last line of the text gets longer
+    more = for_sed(value.rstrip("\n").removeprefix(case.old.rstrip("\n")))
+    if case.written.startswith("|"):
+        place, change = r'line + (sub("\n+$", "") | split("\n") | length)', f"s|$|{more}|"
+    else:
+        last = for_sed(case.written.rstrip().rpartition("\n")[2].strip())
+        end = "$" if case.sort == BLOCK else case.quote
+        place, change = "line", rf",\|^ *{last}{end}|s|^\( *{last}\){end}|\1{more}{case.quote}|"
+    return f'line=$(yq {shlex.quote(f"{in_yq(case)} | {place}")} {FILE}) && sed -i "$line"{shlex.quote(change)} {FILE}'
 
 
 def with_layouts(command):
@@ -613,20 +633,19 @@ def change_commands(case, value):
     in_ymlio = [] if alone else ["--document", str(case.number + 1)]
     rt_document = [] if alone else ["--doc", str(case.number)]
     with_yq = f"({in_yq(case)}) = " + (f"strenv({CHOSEN})" if case.is_text else value)
-    line_change = shlex.quote(f"s|{for_sed(case.written)}|{for_sed(case.rewritten(value))}|")
-    for_yerba = ["--plain"] if case.sort == BLOCK or not case.is_text else []
-    in_yerba = case.rewritten(value).rstrip() if case.sort == BLOCK else value
+    in_quotes = case.quote + case.rewritten(value) + case.quote
+    for_yerba = [] if case.is_text and case.sort == SHORT else ["--plain"]
+    in_yerba = value if case.sort == SHORT else in_quotes.rstrip()
     one_yq, patch = shlex.quote(with_yq), f"patch -s --no-backup-if-mismatch {FILE}"
     python_yq = ["python-yq", "-i", "-Y", "-w", "0", "--yml-out-ver", "1.2"]
     in_jq = [f"{place} = {literal}"] if alone else ["-s", f"(.[{case.number}]{place[1:]} = {literal}) | .[]"]
     ruamel = ["ruamel_set.py", FILE, str(case.number), json.dumps(case.path), json.dumps(value if case.is_text else int(value))]
     return {
-        "ymlio": [["ymlio", "set", *in_ymlio, "--", FILE, pointer(case.path), value]],
+        "ymlio": [["ymlio", "set", *in_ymlio, *(["--text"] if case.is_text else []), "--", FILE, pointer(case.path), value]],
         "yq": [["yq", "-i", with_yq, FILE]],
         "yq, best layout": [["yq", "-i", *flags, with_yq, FILE] for flags in YQ_LAYOUTS],
-        "yq for the line, then sed": None
-        if case.sort == BLOCK
-        else [f'line=$(yq {shlex.quote(in_yq(case) + " | line")} {FILE}) && sed -i "$line"{line_change} {FILE}'],
+        "yq for the place, then sed": [with_sed(case, value)],
+        "yq-keep": [["yq-keep", with_yq, FILE]],
         "yq, then diff and patch": [
             command for flags in ("-Bw", "-B") for command in with_layouts(f"yq LAYOUT {one_yq} {FILE} | diff {flags} {FILE} - | {patch}")
         ],
@@ -656,15 +675,17 @@ def read_commands(case):
         "yaml-rt": ["yaml-rt", "get", *([] if alone else ["--doc", str(case.number)]), "--", pointer(case.path), FILE],
         "yerba": ["yerba", "get", "--raw", "--", FILE, selector(case.path)] if alone else None,
         "yq (Python)": ["python-yq", "-r", *([place] if alone else ["-s", f".[{case.number}]{place[1:]}"]), FILE],
-        "dasel": Piped(("dasel", "-i", "yaml", "-o", "plain", in_dasel(case))) if alone else None,
+        "dasel": Piped(("dasel", *([] if alone else ["--unstable"]), "-i", "yaml", "-o", "plain", in_dasel(case, others="ignore()")))
+        if alone or case.told_by
+        else None,
     }
 
 
 SERVICES_TO_PARTS = {
     "ymlio": [f"ymlio split {FILE} --at services -o parts && ymlio combine parts --into {FILE} --at services"],
     "yq": with_layouts(
-        f"""yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services | to_entries | .[] """
-        f"""| {{"services": {{.key: .value}}}}' {FILE} && yq ea -i LAYOUT '. as $part ireduce ({{}}; . * $part)' {FILE} parts/*.yml"""
+        f"""yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services[] | {{"services": {{key: .}}}}' {FILE} """
+        f"""&& yq ea -i LAYOUT '. as $part ireduce ({{}}; . * $part)' {FILE} parts/*.yml"""
     ),
 }
 DOCUMENTS_TO_PARTS = {
@@ -679,22 +700,41 @@ OBJECTS_TO_FILES = {
     "yq": with_layouts(f"""yq LAYOUT --no-doc -s '"parts/" + .kind + "-" + .metadata.name' {FILE}"""),
     "kubectl-slice": [f"kubectl-slice -f {FILE} -o parts"],
 }
+# the start of a line of `ymlio paths`: a service, also with a dot in its name
+SERVICE = r"""match($0, /^services\.("[^"]*"|[^.[\t]+)/)"""
 WITHOUT_RESTART = {
-    "ymlio": None,
-    "yq": [f"yq '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
+    "ymlio": [
+        f"""ymlio paths {FILE} services | awk '{SERVICE} {{ name = substr($0, 10, RLENGTH - 9); if (!(name in has)) names[++n] = name; """
+        r"""has[name] += substr($0, RLENGTH + 1) ~ /^\.restart\t/ } END { for (i = 1; i <= n; i++) if (!has[names[i]]) print names[i] }'"""
+    ],
+    "yq": [f"yq '.services[] | select(has(\"restart\") | not) | key' {FILE}"],
     "yq (Python)": [f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
     "edikt": [f"""edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""],
     "yaml-rt": [f"""yaml-rt query '$.services[?!@.restart]' {FILE} | grep -oP '^"/services/\\K[^"]*'"""],
+    "yerba": [
+        f"""yerba get {FILE} 'services.*' --condition ".restart not_contains ''" --select '.*' --raw """
+        """| grep -oP '"__selector":"services\\.\\K[^"]*'"""
+    ],
+    "yqr": [
+        f"paste <(yqr -r '.services | to_entries[] | .key' {FILE}) <(yqr -r '.services[].restart' {FILE}) "
+        """| awk '$2 == "null" { print $1 }'"""
+    ],
     "dasel": [
         f"""dasel -i yaml -o plain 'services.entries().filter(value.has("restart") == false).map(key).join("\\n")' < {FILE}""",
     ],
 }
 ALL_RESTART = {
     "ymlio": [
-        f"""ymlio paths {FILE} services | cut -f 1 | grep -oE '^services\\.("[^"]*"|[^.[]+)' | sort -u | sed 's/$/.restart/' """
-        f"""| xargs -d '\\n' printf '%s\\nunless-stopped\\n' | xargs -d '\\n' ymlio set {FILE}"""
+        f"""ymlio paths {FILE} services | awk '{SERVICE} {{ name = substr($0, 1, RLENGTH); """
+        f"""if (!seen[name]++) print name ".restart\\nunless-stopped" }}' | xargs -d '\\n' ymlio set {FILE}"""
     ],
     "yq": with_layouts(f"yq -i LAYOUT '.services[].restart = \"unless-stopped\"' {FILE}"),
+    "yq writes for sed": [
+        """yq '.services[] | ((select(has("restart")) | .restart | (line | tostring) + "s/: .*/: unless-stopped/"), """
+        """(select(has("restart") | not) | (line | tostring) + "i\\\\" + (" " * (column - 1)) + "restart: unless-stopped"))' """
+        f"{FILE} | sed -i -f - {FILE}"
+    ],
+    "yq-keep": [f"yq-keep '.services[].restart = \"unless-stopped\"' {FILE}"],
     "yq (Python)": [
         f'python-yq -i -Y -w 0 {flag}\'(.services[] | select(type == "object")).restart = "unless-stopped"\' {FILE}'
         for flag in ("", "--indentless ")
@@ -704,12 +744,17 @@ ALL_RESTART = {
         f"""yaml-rt query '$.services[*]' {FILE} | sed -n 's|^"\\(/services/[^"]*\\)": .*|- {{op: add, path: "\\1/restart", value: unless-stopped}}|p' """
         f"> patch.yml && yaml-rt patch -i --patch-file patch.yml {FILE}"
     ],
+    "yerba": [
+        f"""yerba get {FILE} 'services.*' --select '.*' --raw | sed "s|.*\\"__selector\\":\\"\\([^\\"]*\\)\\".*"""
+        """|- insert: {selector: \\1.restart, value: unless-stopped, condition: \\".restart not_contains ''\\"}"""
+        f"""\\n- set: {{selector: \\1.restart, value: unless-stopped}}|; 1s|^|pipeline:\\n|" > Yerbafile && yerba apply {FILE}"""
+    ],
     "dasel": [
         f"""dasel -i yaml --root 'services = services.mapValues({{$this..., "restart": "unless-stopped"}})' < {FILE} > new.yml && mv new.yml {FILE}"""
     ],
 }
 # all programs of Linux that the commands use
-USUAL_PROGRAMS = ("cat", "csplit", "cut", "diff", "grep", "mv", "patch", "printf", "sed", "sort", "xargs")
+USUAL_PROGRAMS = ("awk", "cat", "csplit", "diff", "grep", "mv", "paste", "patch", "sed", "xargs")
 TIME = "/usr/bin/time"  # bash has a time of its own that shows no memory
 USUAL_PLACES = "/usr/bin:/bin"
 
@@ -1190,7 +1235,8 @@ def lines_table(rows):
     result = [
         [tool, *middle_and_most(found), share(again.get(tool, []), is_exact)] for tool, found in in_order_of_result(rows).items()
     ]
-    return table(["Tool", "Other lines changed, middle file", "In 9 of 10 files at most", "Next change: only this line"], result)
+    head = ["Tool", "Other lines changed: half of the files have at most", "9 of 10 files have at most", "Next change: only this line"]
+    return table(head, result)
 
 
 def text_table(rows):
@@ -1198,12 +1244,7 @@ def text_table(rows):
     of_sort = {sort: by_tool(rows, task=sort) for sort in (BLOCK, LONG_TEXT)}
     result = []
     for tool in in_order_of_result(rows):
-        block, long = (of_sort[sort].get(tool, []) for sort in (BLOCK, LONG_TEXT))
-        if any(row["result"] == "cannot" for row in block):
-            cells = ["one line only", "-", "-"]
-        else:
-            cells = text_cells(block)
-        result.append([tool, *cells, *text_cells(long)])
+        result.append([tool, *(cell for sort in (BLOCK, LONG_TEXT) for cell in text_cells(of_sort[sort].get(tool, [])))])
     same = ["Rest of the file the same", "In the text only its last line changed"]
     return table(["Tool", "Block text: data right", *same, "Long text: data right", *same], result)
 
@@ -1312,7 +1353,8 @@ def examples(rows):
             found.setdefault((row["task"], row["tool"]), row["command"])
     parts = [f"# {TASKS.get(task, task)}: {tool}\n{command}" for (task, tool), command in found.items() if task in ("change", "read", *TASKS)]
     name = next(row["file"] for row in rows if row["task"] == "change" and row["documents"] == 1)
-    about = f"In the commands that change or read one value, {FILE} is {linked(name)}.\n"
+    about = f"In the commands that change or read one value, {FILE} is {linked(name)}. A script writes the paths\n"
+    about += "so that they fit every key. By hand, a short path such as `.services.web.image` is enough for nearly all tools.\n"
     about += "python-yq is yq (Python), and ruamel_set.py is in [comparison](../comparison/ruamel_set.py).\n"
     commands = "```text\n" + "\n\n".join(parts) + "\n```\n"
     return f"<details><summary>One example of every command</summary>\n\n{about}\n{commands}\n</details>\n"
@@ -1333,8 +1375,9 @@ def blocks(results):
         len({row["file"] for row in rows if row["documents"] == 1 and row["task"] == task}) for task in ("change", BLOCK, LONG_TEXT)
     )
     is_complete = about["mode"] == "complete"
-    kind = "The complete run" if is_complete else f"A quick run with {about['files']} of the {about['all files']} files"
-    about_files = f"{kind}, {about['date']}, {about['machine']}. This table: {single} files with one document."
+    kind = "The complete run" if is_complete else "A quick run"
+    about_files = f"{kind}, {about['date']}, {about['machine']}: {about['files']} files, {single} with one document in this table and "
+    about_files += f"{about['files'] - single} with several further below."
     if about["left out"]:
         number = f"{len(about['left out'])} of the {about['all files']} files"
         about_files += f" {number} are left out, because they are templates or have no value that fits."
