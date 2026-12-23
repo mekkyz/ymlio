@@ -15,22 +15,22 @@ Real files from Docker Compose, Kubernetes, GitHub Actions, OpenAPI, Helm, Ansib
 <!-- numbers: change, written by comparison/compare.py -->
 | Tool | Data right | Only this line changed | Files that lost blank lines | Files with comments lost or moved |
 | --- | --- | --- | --- | --- |
-| edikt | 32 of 32 | 32 of 32 | 0 of 26 | 0 of 22 |
-| yaml-rt | 32 of 32 | 32 of 32 | 0 of 26 | 0 of 22 |
-| ymlio | 32 of 32 | 32 of 32 | 0 of 26 | 0 of 22 |
-| yq for the line, then sed | 32 of 32 | 32 of 32 | 0 of 26 | 0 of 22 |
-| yqr | 32 of 32 | 32 of 32 | 0 of 26 | 0 of 22 |
-| yq twice, then diff and patch | 31 of 32 | 31 of 32 | 0 of 25 | 0 of 21 |
-| ruamel.yaml, best layout | 32 of 32 | 29 of 32 | 0 of 26 | 0 of 22 |
-| yerba | 29 of 32 | 29 of 32 | 0 of 23 | 0 of 20 |
-| yq, then diff and patch | 32 of 32 | 25 of 32 | 6 of 26 | 0 of 22 |
-| yq, best layout | 32 of 32 | 8 of 32 | 23 of 26 | 0 of 22 |
-| yq | 32 of 32 | 7 of 32 | 23 of 26 | 0 of 22 |
-| yq (Python) | 31 of 32 | 4 of 32 | 26 of 26 | 3 of 22 |
-| ruamel.yaml | 30 of 32, 2 more for YAML 1.2 only | 2 of 32 | 0 of 26 | 0 of 22 |
-| dasel | 31 of 32 | 0 of 32 | 26 of 26 | 22 of 22 |
+| ymlio | 249 of 249 | 249 of 249 | 0 of 185 | 0 of 161 |
+| yqr | 249 of 249 | 249 of 249 | 0 of 185 | 0 of 161 |
+| edikt | 248 of 249 | 248 of 249 | 0 of 185 | 0 of 161 |
+| yq for the line, then sed | 248 of 249 | 248 of 249 | 0 of 185 | 0 of 161 |
+| yaml-rt | 247 of 249 | 247 of 249 | 0 of 183 | 0 of 159 |
+| yerba | 241 of 249 | 241 of 249 | 0 of 177 | 0 of 156 |
+| yq twice, then diff and patch | 235 of 249 | 235 of 249 | 0 of 178 | 0 of 155 |
+| ruamel.yaml, best layout | 249 of 249 | 188 of 249 | 2 of 185 | 2 of 161 |
+| yq, then diff and patch | 249 of 249 | 171 of 249 | 49 of 185 | 1 of 161 |
+| yq, best layout | 249 of 249 | 50 of 249 | 176 of 185 | 1 of 161 |
+| yq | 249 of 249 | 44 of 249 | 176 of 185 | 1 of 161 |
+| yq (Python) | 230 of 249 | 31 of 249 | 185 of 185 | 46 of 161 |
+| ruamel.yaml | 226 of 249, 23 more for YAML 1.2 only | 11 of 249 | 2 of 185 | 2 of 161 |
+| dasel | 242 of 249 | 0 of 249 | 184 of 184 | 160 of 160 |
 
-A quick run with 35 of the 280 files, 2026-12-22, a computer with 20 processors. This table: 32 files with one document. 2 of the 280 files are left out, because they are templates or have no value that fits.
+The complete run, 2026-12-23, a GitHub machine with 4 processors. This table: 249 files with one document. 2 of the 280 files are left out, because they are templates or have no value that fits.
 <!-- end of numbers -->
 
 - **yq, best layout**: with `-I2` or `-I4`, with and without `-c`. The best result for each file counts, here and in the two ways
@@ -59,22 +59,22 @@ any. Each gets `-new` at its end, so only its last line has to change.
 <!-- numbers: texts, written by comparison/compare.py -->
 | Tool | Block text: data right | Rest of the file the same | In the text only its last line changed | Long text: data right | Rest of the file the same | In the text only its last line changed |
 | --- | --- | --- | --- | --- | --- | --- |
-| edikt | 14 of 14 | 14 of 14 | 14 of 14 | 12 of 14 | 12 of 14 | 12 of 14 |
-| yaml-rt | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 14 of 14 | 12 of 14 |
-| ymlio | 14 of 14 | 14 of 14 | 10 of 14 | 14 of 14 | 14 of 14 | 12 of 14 |
-| yq for the line, then sed | one line only | - | - | 11 of 14 | 11 of 14 | 11 of 14 |
-| yqr | 10 of 14 | 10 of 14 | 6 of 14 | 14 of 14 | 13 of 14 | 11 of 14 |
-| yq twice, then diff and patch | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 | 12 of 14 |
-| ruamel.yaml, best layout | 14 of 14 | 12 of 14 | 12 of 14 | 14 of 14 | 12 of 14 | 12 of 14 |
-| yerba | 12 of 14 | 12 of 14 | 12 of 14 | 14 of 14 | 14 of 14 | 12 of 14 |
-| yq, then diff and patch | 14 of 14 | 10 of 14 | 10 of 14 | 14 of 14 | 7 of 14 | 7 of 14 |
-| yq, best layout | 14 of 14 | 3 of 14 | 3 of 14 | 14 of 14 | 1 of 14 | 1 of 14 |
-| yq | 14 of 14 | 2 of 14 | 2 of 14 | 14 of 14 | 1 of 14 | 1 of 14 |
-| yq (Python) | 11 of 14 | 1 of 14 | 1 of 14 | 14 of 14 | 1 of 14 | 1 of 14 |
-| ruamel.yaml | 12 of 14, 2 more for YAML 1.2 only | 2 of 14 | 1 of 14 | 13 of 14, 1 more for YAML 1.2 only | 0 of 14 | 0 of 14 |
-| dasel | 13 of 14 | 0 of 14 | 0 of 14 | 14 of 14 | 0 of 14 | 0 of 14 |
+| ymlio | 80 of 80 | 80 of 80 | 58 of 80 | 40 of 40 | 40 of 40 | 35 of 40 |
+| yqr | 42 of 80 | 42 of 80 | 24 of 80 | 40 of 40 | 40 of 40 | 34 of 40 |
+| edikt | 80 of 80 | 80 of 80 | 72 of 80 | 35 of 40 | 35 of 40 | 35 of 40 |
+| yq for the line, then sed | one line only | - | - | 35 of 40 | 35 of 40 | 35 of 40 |
+| yaml-rt | 80 of 80 | 79 of 80 | 79 of 80 | 40 of 40 | 40 of 40 | 35 of 40 |
+| yerba | 68 of 80 | 68 of 80 | 68 of 80 | 39 of 40 | 39 of 40 | 34 of 40 |
+| yq twice, then diff and patch | 60 of 80 | 60 of 80 | 60 of 80 | 34 of 40 | 34 of 40 | 34 of 40 |
+| ruamel.yaml, best layout | 80 of 80 | 62 of 80 | 62 of 80 | 40 of 40 | 29 of 40 | 28 of 40 |
+| yq, then diff and patch | 80 of 80 | 53 of 80 | 45 of 80 | 40 of 40 | 27 of 40 | 26 of 40 |
+| yq, best layout | 80 of 80 | 10 of 80 | 9 of 80 | 40 of 40 | 4 of 40 | 3 of 40 |
+| yq | 80 of 80 | 8 of 80 | 7 of 80 | 40 of 40 | 3 of 40 | 3 of 40 |
+| yq (Python) | 71 of 80 | 8 of 80 | 7 of 80 | 39 of 40 | 1 of 40 | 1 of 40 |
+| ruamel.yaml | 67 of 80, 13 more for YAML 1.2 only | 8 of 80 | 7 of 80 | 37 of 40, 3 more for YAML 1.2 only | 0 of 40 | 0 of 40 |
+| dasel | 79 of 80 | 0 of 80 | 0 of 80 | 39 of 40 | 0 of 40 | 0 of 40 |
 
-14 files with a block text and 14 with a long text, each with one document. 2 of the long texts stand on several lines.
+80 files with a block text and 40 with a long text, each with one document. 5 of the long texts stand on several lines.
 <!-- end of numbers -->
 
 yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`. The other tools only get the text and choose the
@@ -113,149 +113,164 @@ last one.
 <!-- numbers: more, written by comparison/compare.py -->
 | Tool | Other lines changed, middle file | In 9 of 10 files at most | Next change: only this line |
 | --- | --- | --- | --- |
-| edikt | 0 | 0 | 32 of 32 |
-| yaml-rt | 0 | 0 | 32 of 32 |
-| ymlio | 0 | 0 | 32 of 32 |
-| yq for the line, then sed | 0 | 0 | 32 of 32 |
-| yqr | 0 | 0 | 32 of 32 |
-| yq twice, then diff and patch | 0 | 0 | 31 of 32 |
-| ruamel.yaml, best layout | 0 | 0 | 32 of 32 |
-| yerba | 0 | 0 | 29 of 29 |
-| yq, then diff and patch | 0 | 1 | 27 of 32 |
-| yq, best layout | 3 | 12 | 32 of 32 |
-| yq | 3 | 26 | 32 of 32 |
-| yq (Python) | 4 | 12 | 30 of 31 |
-| ruamel.yaml | 11 | 92 | 31 of 32 |
-| dasel | 36 | 111 | 31 of 31 |
+| ymlio | 0 | 0 | 249 of 249 |
+| yqr | 0 | 0 | 249 of 249 |
+| edikt | 0 | 0 | 248 of 248 |
+| yq for the line, then sed | 0 | 0 | 248 of 248 |
+| yaml-rt | 0 | 0 | 247 of 247 |
+| yerba | 0 | 0 | 241 of 241 |
+| yq twice, then diff and patch | 0 | 0 | 235 of 249 |
+| ruamel.yaml, best layout | 0 | 10 | 243 of 249 |
+| yq, then diff and patch | 0 | 4 | 208 of 249 |
+| yq, best layout | 4 | 20 | 246 of 249 |
+| yq | 5 | 41 | 246 of 249 |
+| yq (Python) | 6 | 35 | 214 of 230 |
+| ruamel.yaml | 19 | 78 | 234 of 249 |
+| dasel | 41 | 220 | 242 of 242 |
 
 | Tool | In one of several documents: only this line changed | Set to the same value: same bytes | Read a value |
 | --- | --- | --- | --- |
-| edikt | 3 of 3 | 34 of 35 | 35 of 35 |
-| yaml-rt | 3 of 3 | 35 of 35 | 28 of 35, 7 more in quotes |
-| ymlio | 3 of 3 | 35 of 35 | 35 of 35 |
-| yq for the line, then sed | 3 of 3 | 35 of 35 | - |
-| yqr | cannot choose one | 32 of 32 | 32 of 32 |
-| yq twice, then diff and patch | 3 of 3 | 35 of 35 | - |
-| ruamel.yaml, best layout | 2 of 3 | 31 of 35 | - |
-| yerba | cannot choose one | 29 of 32 | 29 of 32 |
-| yq, then diff and patch | 0 of 3 | 30 of 35 | - |
-| yq, best layout | 0 of 3 | 8 of 35 | - |
-| yq | 0 of 3 | 7 of 35 | 35 of 35 |
-| yq (Python) | 0 of 3 | 4 of 35 | 35 of 35 |
-| ruamel.yaml | 0 of 3 | 2 of 35 | - |
-| dasel | 0 of 3 | 0 of 35 | 32 of 32 |
+| ymlio | 29 of 29 | 277 of 278 | 278 of 278 |
+| yqr | cannot choose one | 249 of 249 | 249 of 249 |
+| edikt | 29 of 29 | 275 of 278 | 278 of 278 |
+| yq for the line, then sed | 29 of 29 | 277 of 278 | - |
+| yaml-rt | 29 of 29 | 275 of 278 | 231 of 278, 44 more in quotes |
+| yerba | cannot choose one | 239 of 249 | 240 of 249 |
+| yq twice, then diff and patch | 29 of 29 | 278 of 278 | - |
+| ruamel.yaml, best layout | 26 of 29 | 211 of 278 | - |
+| yq, then diff and patch | 11 of 29 | 221 of 278 | - |
+| yq, best layout | 9 of 29 | 59 of 278 | - |
+| yq | 0 of 29 | 44 of 278 | 278 of 278 |
+| yq (Python) | 4 of 29 | 35 of 278 | 278 of 278 |
+| ruamel.yaml | 4 of 29 | 15 of 278 | - |
+| dasel | 0 of 29 | 0 of 278 | 245 of 249 |
 
 | Task | Tool | Right | No other line changed | Programs to start |
 | --- | --- | --- | --- | --- |
-| Compose file into one file for each service, and back | ymlio | 5 of 5 | 5 of 5 | 2 |
-|  | yq | 5 of 5 | 1 of 5 | 2 |
-| File with several documents into one file for each, and back | csplit and cat | 3 of 3 | 3 of 3 | 2 |
-|  | ymlio | 3 of 3 | 3 of 3 | 2 |
-|  | yq | 3 of 3 | 0 of 3 | 2 |
-| One file for each Kubernetes object | kubectl-slice | 1 of 1 | 1 of 1 | 1 |
-|  | ymlio | 1 of 1 | 1 of 1 | 1 |
-|  | yq | 1 of 1 | 1 of 1 | 1 |
-| Which services have no `restart`? | dasel | 5 of 5 | - | 1 |
-|  | edikt | 5 of 5 | - | 1 |
-|  | yq | 5 of 5 | - | 1 |
-|  | yq (Python) | 5 of 5 | - | 1 |
-|  | yaml-rt | 5 of 5 | - | 2 |
+| Compose file into one file for each service, and back | ymlio | 40 of 40 | 40 of 40 | 2 |
+|  | yq | 40 of 40 | 7 of 40 | 2 |
+| File with several documents into one file for each, and back | csplit and cat | 29 of 29 | 29 of 29 | 2 |
+|  | ymlio | 29 of 29 | 29 of 29 | 2 |
+|  | yq | 29 of 29 | 9 of 29 | 2 |
+| One file for each Kubernetes object | kubectl-slice | 13 of 13 | 13 of 13 | 1 |
+|  | ymlio | 13 of 13 | 13 of 13 | 1 |
+|  | yq | 13 of 13 | 11 of 13 | 1 |
+| Which services have no `restart`? | dasel | 40 of 40 | - | 1 |
+|  | edikt | 40 of 40 | - | 1 |
+|  | yq | 40 of 40 | - | 1 |
+|  | yq (Python) | 40 of 40 | - | 1 |
+|  | yaml-rt | 40 of 40 | - | 2 |
 |  | ymlio | no command for it | - | - |
-| Set `restart` at every service | edikt | 5 of 5 | 5 of 5 | 1 |
-|  | yaml-rt | 5 of 5 | 5 of 5 | 3 |
-|  | ymlio | 5 of 5 | 5 of 5 | 9 |
-|  | yq | 5 of 5 | 1 of 5 | 1 |
-|  | yq (Python) | 5 of 5 | 0 of 5 | 1 |
-|  | dasel | 5 of 5 | 0 of 5 | 2 |
+| Set `restart` at every service | edikt | 40 of 40 | 40 of 40 | 1 |
+|  | yaml-rt | 40 of 40 | 40 of 40 | 3 |
+|  | ymlio | 40 of 40 | 40 of 40 | 9 |
+|  | yq | 40 of 40 | 7 of 40 | 1 |
+|  | yq (Python) | 40 of 40 | 3 of 40 | 1 |
+|  | dasel | 40 of 40 | 0 of 40 | 2 |
 
-There are no times here, because the computer was busy with other work. The complete run has them.
+| Time to change one value | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
+| --- | --- | --- | --- | --- | --- |
+| yaml-rt | 1.1 ms (1.0 ms to 1.3 ms) | 2.8 ms (2.8 ms to 2.9 ms) | 80 ms (80 ms to 81 ms) | 191 ms (190 ms to 193 ms) | 245 ms (242 ms to 246 ms) |
+| edikt | 1.3 ms (1.2 ms to 1.4 ms) | 6.6 ms (6.5 ms to 6.8 ms) | 225 ms (224 ms to 228 ms) | 746 ms (732 ms to 747 ms) | 1.1 s (1.1 s to 1.1 s) |
+| yqr | 1.6 ms (1.5 ms to 1.7 ms) | 12 ms (12 ms to 12 ms) | cannot choose the document | refused | refused |
+| ymlio | 1.6 ms (1.5 ms to 2.5 ms) | 8.1 ms (7.9 ms to 8.2 ms) | 260 ms (259 ms to 264 ms) | 651 ms (650 ms to 652 ms) | 899 ms (896 ms to 910 ms) |
+| dasel | 3.1 ms (2.9 ms to 3.5 ms) | 11 ms (11 ms to 12 ms) | 318 ms (317 ms to 319 ms) | 1.1 s (1.1 s to 1.1 s), right for YAML 1.2 | 1.6 s (1.6 s to 1.7 s), right for YAML 1.2 |
+| yq | 3.6 ms (3.3 ms to 3.9 ms) | 11 ms (11 ms to 11 ms) | 251 ms (251 ms to 255 ms) | 943 ms (932 ms to 957 ms) | 1.4 s (1.4 s to 1.4 s) |
+| yq, then diff and patch | 4.7 ms (4.3 ms to 4.8 ms) | 13 ms (13 ms to 13 ms) | 275 ms (266 ms to 275 ms) | 985 ms (971 ms to 1.0 s) | 1.5 s (1.4 s to 1.5 s) |
+| yq for the line, then sed | 5.3 ms (4.9 ms to 5.6 ms) | 9.3 ms (9.1 ms to 9.7 ms) | 117 ms (114 ms to 118 ms) | 336 ms (335 ms to 349 ms) | 467 ms (464 ms to 471 ms) |
+| yq twice, then diff and patch | 7.6 ms (7.3 ms to 7.9 ms) | 23 ms (22 ms to 23 ms), wrong | 520 ms (507 ms to 521 ms), wrong | refused | refused |
+| ruamel.yaml, best layout | 39 ms (38 ms to 40 ms) | 202 ms (202 ms to 204 ms) | 7.0 s (7.0 s to 7.0 s) | 25 s (one run) | 36 s (one run) |
+| yq (Python) | 48 ms (47 ms to 49 ms) | 152 ms (151 ms to 153 ms) | 4.1 s (4.1 s to 4.1 s) | 13 s (13 s to 13 s), right for YAML 1.2 | 19 s (19 s to 19 s), right for YAML 1.2 |
+| yerba | refused | 7.0 ms (6.8 ms to 7.1 ms) | cannot choose the document | refused | 1.2 s (1.2 s to 1.2 s) |
 
-| Memory to change one value | 55 lines | 2,780 lines |
-| --- | --- | --- |
-| yaml-rt | 2.0 MB | 3.1 MB |
-| edikt | 2.5 MB | 4.3 MB |
-| yqr | 2.7 MB | 4.4 MB |
-| ymlio | 5.5 MB | 6.5 MB |
-| dasel | 10 MB | 16 MB |
-| yq for the line, then sed | 11 MB | 14 MB |
-| yq | 11 MB | 18 MB |
-| yq, then diff and patch | 11 MB | 18 MB |
-| yq twice, then diff and patch | 11 MB | 18 MB |
-| ruamel.yaml, best layout | 15 MB | 19 MB |
-| yq (Python) | 18 MB | 20 MB |
-| yerba | refused | 6.6 MB |
+The rows with sed and patch start several programs with bash. bash alone takes 1.1 ms of that.
+
+| Computing time and memory | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
+| --- | --- | --- | --- | --- | --- |
+| yaml-rt | 0.88 ms, 2.1 MB | 2.6 ms, 3.2 MB | 79 ms, 43 MB | 189 ms, 103 MB | 244 ms, 144 MB |
+| edikt | 1.0 ms, 2.7 MB | 6.3 ms, 4.3 MB | 224 ms, 72 MB | 745 ms, 205 MB | 1.1 s, 307 MB |
+| yqr | 1.3 ms, 2.8 MB | 12 ms, 4.6 MB | cannot choose the document | refused | refused |
+| ymlio | 1.3 ms, 5.3 MB | 7.7 ms, 6.5 MB | 258 ms, 55 MB | 649 ms, 157 MB | 898 ms, 223 MB |
+| dasel | 3.4 ms, 13 MB | 15 ms, 19 MB | 583 ms, 96 MB | 1.9 s, 541 MB | 2.8 s, 813 MB |
+| yq | 3.9 ms, 15 MB | 16 ms, 21 MB | 411 ms, 59 MB | 1.6 s, 776 MB | 2.4 s, 1131 MB |
+| yq, then diff and patch | 6.5 ms, 16 MB | 20 ms, 22 MB | 435 ms, 60 MB | 1.6 s, 736 MB | 2.4 s, 1164 MB |
+| yq for the line, then sed | 5.6 ms, 15 MB | 11 ms, 18 MB | 159 ms, 31 MB | 487 ms, 191 MB | 665 ms, 266 MB |
+| yq twice, then diff and patch | 9.9 ms, 15 MB | 34 ms, 22 MB | 842 ms, 62 MB | refused | refused |
+| ruamel.yaml, best layout | 38 ms, 14 MB | 202 ms, 18 MB | 7.0 s, 78 MB | 25 s, 471 MB | 36 s, 691 MB |
+| yq (Python) | 49 ms, 18 MB | 155 ms, 21 MB | 4.1 s, 66 MB | 13 s, 259 MB | 19 s, 379 MB |
+| yerba | refused | 6.9 ms, 6.8 MB | cannot choose the document | refused | 1.2 s, 291 MB |
 
 <details><summary>One example of every command</summary>
 
-In the commands that change or read one value, f.yml is [coollabsio/coolify/templates/compose/openwa-with-postgresql-and-redis.yaml](https://github.com/coollabsio/coolify/blob/c7834a0c050871e89dbb89a9b265768973da71b2/templates/compose/openwa-with-postgresql-and-redis.yaml).
+In the commands that change or read one value, f.yml is [coollabsio/coolify/templates/compose/martin.yaml](https://github.com/coollabsio/coolify/blob/c7834a0c050871e89dbb89a9b265768973da71b2/templates/compose/martin.yaml).
 python-yq is yq (Python), and ruamel_set.py is in [comparison](../comparison/ruamel_set.py).
 
 ```text
 # change: ymlio
-ymlio set -- f.yml /services/openwa/tmpfs/0 /tmp-new
+ymlio set -- f.yml /services/postgresql/healthcheck/test/0 CMD-SHELL-new
 
 # change: yq
-NEW=/tmp-new yq -i '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml
+NEW=CMD-SHELL-new yq -i '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml
 
 # change: yq, best layout
-NEW=/tmp-new yq -i -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml
+NEW=CMD-SHELL-new yq -i -I2 '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml
 
 # change: yq for the line, then sed
-line=$(yq '.["services"]["openwa"]["tmpfs"][0] | line' f.yml) && sed -i "$line"'s|/tmp|/tmp-new|' f.yml
+line=$(yq '.["services"]["postgresql"]["healthcheck"]["test"][0] | line' f.yml) && sed -i "$line"'s|CMD-SHELL|CMD-SHELL-new|' f.yml
 
 # change: yq, then diff and patch
-NEW=/tmp-new yq -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml | diff -Bw f.yml - | patch -s --no-backup-if-mismatch f.yml
+NEW=CMD-SHELL-new yq -I2 '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml | diff -Bw f.yml - | patch -s --no-backup-if-mismatch f.yml
 
 # change: yq twice, then diff and patch
-NEW=/tmp-new yq -I2 '(.["services"]["openwa"]["tmpfs"][0]) = strenv(NEW)' f.yml > new.yml && yq -I2 . f.yml | diff -B - new.yml | patch -s --no-backup-if-mismatch f.yml
+NEW=CMD-SHELL-new yq -I2 '(.["services"]["postgresql"]["healthcheck"]["test"][0]) = strenv(NEW)' f.yml > new.yml && yq -I2 . f.yml | diff -B - new.yml | patch -s --no-backup-if-mismatch f.yml
 
 # change: yqr
-yqr -i '.["services"]["openwa"]["tmpfs"][0] = "/tmp-new"' f.yml
+yqr -i '.["services"]["postgresql"]["healthcheck"]["test"][0] = "CMD-SHELL-new"' f.yml
 
 # change: edikt
-edikt -i '.["services"]["openwa"]["tmpfs"][0] = "/tmp-new"' f.yml
+edikt -i '.["services"]["postgresql"]["healthcheck"]["test"][0] = "CMD-SHELL-new"' f.yml
 
 # change: yaml-rt
-yaml-rt replace -i --value=/tmp-new -- /services/openwa/tmpfs/0 f.yml
+yaml-rt replace -i '--value="CMD-SHELL-new"' -- /services/postgresql/healthcheck/test/0 f.yml
 
 # change: yerba
-yerba set -- f.yml 'services.openwa.tmpfs[0]' /tmp-new
+yerba set -- f.yml 'services.postgresql.healthcheck.test[0]' CMD-SHELL-new
 
 # change: yq (Python)
-python-yq -i -Y -w 0 --yml-out-ver 1.2 '.["services"]["openwa"]["tmpfs"][0] = "/tmp-new"' f.yml
+python-yq -i -Y -w 0 --yml-out-ver 1.2 '.["services"]["postgresql"]["healthcheck"]["test"][0] = "CMD-SHELL-new"' f.yml
 
 # change: ruamel.yaml
-ruamel_set.py f.yml 0 '["services", "openwa", "tmpfs", 0]' '"/tmp-new"'
+ruamel_set.py f.yml 0 '["services", "postgresql", "healthcheck", "test", 0]' '"CMD-SHELL-new"'
 
 # change: ruamel.yaml, best layout
-ruamel_set.py f.yml 0 '["services", "openwa", "tmpfs", 0]' '"/tmp-new"' 2 2
+ruamel_set.py f.yml 0 '["services", "postgresql", "healthcheck", "test", 0]' '"CMD-SHELL-new"' 2 2
 
 # change: dasel
-dasel -i yaml --root '$this["services"]["openwa"]["tmpfs"][0] = "/tmp-new"' < f.yml > new.yml && mv new.yml f.yml
+dasel -i yaml --root '$this["services"]["postgresql"]["healthcheck"]["test"][0] = "CMD-SHELL-new"' < f.yml > new.yml && mv new.yml f.yml
 
 # read: ymlio
-ymlio get -- f.yml /services/openwa/tmpfs/0
+ymlio get -- f.yml /services/postgresql/healthcheck/test/0
 
 # read: yq
-yq '.["services"]["openwa"]["tmpfs"][0]' f.yml
+yq '.["services"]["postgresql"]["healthcheck"]["test"][0]' f.yml
 
 # read: yqr
-yqr -r '.["services"]["openwa"]["tmpfs"][0]' f.yml
+yqr -r '.["services"]["postgresql"]["healthcheck"]["test"][0]' f.yml
 
 # read: edikt
-edikt -r '.["services"]["openwa"]["tmpfs"][0]' f.yml
+edikt -r '.["services"]["postgresql"]["healthcheck"]["test"][0]' f.yml
 
 # read: yaml-rt
-yaml-rt get -- /services/openwa/tmpfs/0 f.yml
+yaml-rt get -- /services/postgresql/healthcheck/test/0 f.yml
 
 # read: yerba
-yerba get --raw -- f.yml 'services.openwa.tmpfs[0]'
+yerba get --raw -- f.yml 'services.postgresql.healthcheck.test[0]'
 
 # read: yq (Python)
-python-yq -r '.["services"]["openwa"]["tmpfs"][0]' f.yml
+python-yq -r '.["services"]["postgresql"]["healthcheck"]["test"][0]' f.yml
 
 # read: dasel
-dasel -i yaml -o plain '$this["services"]["openwa"]["tmpfs"][0]' < f.yml
+dasel -i yaml -o plain '$this["services"]["postgresql"]["healthcheck"]["test"][0]' < f.yml
 
 # Compose file into one file for each service, and back: ymlio
 ymlio split f.yml --at services -o parts && ymlio combine parts --into f.yml --at services
