@@ -89,8 +89,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     for change in &changes {
         say_notes(&change.place, &change.after.notes);
     }
-    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
-    say_lacking(&count.lacking, if adds { ", --create adds it" } else { "" });
+    say_lacking(&count.lacking, request);
     let list = as_list(&changes);
     if request.is_trial {
         print_bytes(list.as_bytes())?;
@@ -110,8 +109,11 @@ pub(super) fn say_templates(templates: &[String]) {
     }
 }
 
-fn say_lacking(documents: &[Lacking], advice: &str) {
+/// Names the documents and entries that are meant and do not have the value.
+pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
     const MOST_SHOWN: usize = 5;
+    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
+    let advice = if adds { ", --create adds it" } else { "" };
     for lacking in documents.iter().take(MOST_SHOWN) {
         let line = lacking.line.map(|line| format!(":{line}")).unwrap_or_default();
         let place = match &lacking.entry {

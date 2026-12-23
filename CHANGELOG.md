@@ -25,6 +25,8 @@ What changed for users of ymlio, the newest version first.
 
 - `set` keeps the form of a text over several lines, such as `>`, `|` or quotes, and every line in which nothing changed. Before, a changed
   text behind `>` was written again behind `|`, and one line behind `|` moved up to its key.
+- `set` and `delete` with `--where` or `--all-documents` list what changed in a file with several documents, and name the documents that do
+  not have the value. Before, they did this only for a folder.
 
 ### Fixed
 

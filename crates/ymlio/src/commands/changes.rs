@@ -131,7 +131,9 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         request,
         is_one_of_several: false,
     };
-    if !request.has_star() {
+    let choice = &request.choice;
+    let is_for_several = tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
+    if !request.has_star() && !is_for_several {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
         count.say_idle(request, source.shown_name());
@@ -140,6 +142,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     let change = changing.prepare(&mut count)?;
     Failure::all(count.failures(call, request, (name, None)))?;
     count.say_idle(request, source.shown_name());
+    many::say_lacking(&count.lacking, request);
     let Some(change) = change else {
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
         return finish(&source, &tree, same, request.is_trial);
