@@ -1,6 +1,6 @@
 # ymlio get
 
-Print one value.
+Print values.
 
 ```text
 ymlio get FILE PATH [OPTIONS]
@@ -10,6 +10,8 @@ ymlio get FILE:LINE[:COLUMN] [OPTIONS]
 A single value is printed without its quotes, a map or a list as it is in the file. Values that come from aliases and merge keys (`<<`) are found too. If an alias in a map leads out of it, its value is written out in full.
 
 Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0]` or `ports.0`, or `containers[name=web]` for the item with this name. Keys with dots need double quotes. A path that starts with `/` is a JSON Pointer.
+
+`[*]` is every entry of a map or a list, and `[**]` is any depth. Then, and for a folder or a pattern in quotes as `FILE`, each value is one line, from all documents. If nothing is found, a note says so, and the exit code is 0.
 
 `FILE:LINE` is the value on this line, and `--path` prints the path that leads there. If several documents (`---`) have the path, `--document` chooses one. In a template (Helm, Jinja), only values without a template action can be printed.
 
@@ -24,6 +26,7 @@ services:
     environment: {DEBUG: no}
   db:
     image: postgres:17
+    restart: always
 ```
 
 ```console
@@ -63,6 +66,58 @@ $ ymlio get k8s.yml spec --document Service/web
 ports: [{port: 80}]
 ```
 
+`[*]` is every entry, here every service. Each value is one line, and `--path` prints where the values are. `--without` leaves only the
+services without this key:
+
+```console
+$ ymlio get compose.yml 'services[*].image'
+nginx:1.27
+postgres:17
+$ ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'
+services.web
+```
+
+`[**]` finds a key however deep it is, and `FILE` can be a folder:
+
+<!-- file: k8s/shop.yml -->
+```yaml
+kind: Deployment
+metadata: {name: web}
+spec:
+  template:
+    spec:
+      initContainers:
+        - {name: wait, image: busybox:1.36}
+      containers:
+        - {name: web, image: nginx:1.27}
+```
+
+<!-- file: k8s/backup.yml -->
+```yaml
+kind: CronJob
+metadata: {name: backup}
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - {name: backup, image: nginx:1.27}
+```
+
+```console
+$ ymlio get k8s '[**].image'
+nginx:1.27
+busybox:1.36
+nginx:1.27
+$ ymlio get --path k8s '[**].image'
+k8s/backup.yml:9	spec.jobTemplate.spec.template.spec.containers[0].image
+k8s/shop.yml:7	spec.template.spec.initContainers[0].image
+k8s/shop.yml:9	spec.template.spec.containers[0].image
+$ ymlio get k8s metadata.name --where '[**].image=busybox:1.36'
+web
+```
+
 A key with a dot needs double quotes, and single quotes around them for the shell:
 
 <!-- file: config.yml -->
@@ -96,3 +151,15 @@ Print the path and not the value.
 `--document <NUMBER|NAME>`
 
 One of several documents: a number, or a name such as `Deployment/web`.
+
+### `--where`
+
+`--where <PATH=VALUE>`
+
+Only where this value is, such as `kind=Deployment`. It can be given again.
+
+### `--without`
+
+`--without <PATH[=VALUE]>`
+
+Only where this key or value is not.

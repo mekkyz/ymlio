@@ -49,6 +49,21 @@ fn every_command_has_a_help_with_examples() {
 }
 
 #[test]
+fn no_help_has_more_than_52_lines() {
+    let place = Workplace::new(&[]);
+    for name in COMMANDS {
+        // these two are longer since 1.0 and may not grow
+        let most = match *name {
+            "split" => 60,
+            "combine" => 57,
+            _ => 52,
+        };
+        let lines = place.run(&[name, "--help"]).output.lines().count();
+        assert!(lines <= most, "the help of {name} has {lines} lines");
+    }
+}
+
+#[test]
 fn only_the_name_is_wrong_use_in_a_script() {
     let place = Workplace::new(&[]);
     let front = place.run(&["help"]);
@@ -252,7 +267,8 @@ fn mistakes_come_with_the_whole_corrected_command() {
             ],
         ),
         (vec!["completion", "tcsh"], vec!["SHELL is one of bash"]),
-        (vec!["get", ".", "a"], vec![". is a folder", "name a file in it"]),
+        (vec!["why", ".", "a"], vec![". is a folder", "name a file in it"]),
+        (vec!["get", ".", "a"], vec!["the only file in . has no a"]),
     ] {
         place.run(&arguments).expect(2, "", &messages);
     }

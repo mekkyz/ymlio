@@ -4,6 +4,14 @@ What changed for users of ymlio, the newest version first.
 
 ## Not released yet
 
+### Added
+
+- A path can lead to several values: `services[*].image` is the image of every service, and `[**].image` is every image, however deep.
+- `get` prints one line for each of them, and also takes a folder or a pattern in quotes: `ymlio get k8s '[**].image'` lists the images of
+  all manifests. `paths` does the same with the file and the line in front.
+- `get` and `paths` have `--where PATH=VALUE` and `--without PATH[=VALUE]`:
+  `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
+
 ### Changed
 
 - `set` keeps the form of a text over several lines, such as `>`, `|` or quotes, and every line in which nothing changed. Before, a changed
@@ -26,6 +34,8 @@ What changed for users of ymlio, the newest version first.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
 - `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
+- The last column of `paths` is the number of a document if another one has the same kind and name, because `--document` needs the   number
+  then.
 
 ## 1.0.0, 2026-12-22
 

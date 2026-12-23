@@ -24,7 +24,7 @@ every path with its value.
 
 ### Look and change
 
-- [get](ymlio-get.md): print one value
+- [get](ymlio-get.md): print values
 - [set](ymlio-set.md): change or add values
 - [delete](ymlio-delete.md): remove entries
 - [edit](ymlio-edit.md): open one part in your editor
