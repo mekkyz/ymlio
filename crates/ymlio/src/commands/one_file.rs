@@ -1,7 +1,7 @@
 //! The changes of one file, alone or as one of several.
 
 use super::changes::{
-    ChangedValue, Changing, Deleted, LEAVE_OUT, Request, Work, check_value, close_key, say_typed_break, there_is,
+    ChangedValue, Changing, Deleted, Request, Work, check_value, close_key, leave_out, say_typed_break, there_is,
 };
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
@@ -317,7 +317,10 @@ impl Changing<'_> {
             let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");
             let failure = self.cannot_set(now, work, &places, (document, problem));
             match wanted.address().filter(|_| work.has_star()) {
-                Some(address) if is_missing => self.with_only_existing(failure, address).tip(LEAVE_OUT),
+                Some(address) if is_missing => {
+                    let tip = leave_out(now, address, &places);
+                    self.with_only_existing(failure, address).tip(tip)
+                }
                 Some(address) if needs_steps => self.with_only_existing(failure, address),
                 _ => failure,
             }

@@ -172,6 +172,24 @@ note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
+To put an item in the middle, give `ymlio patch` the operation `add`. The number at the end of its path is the place of the new item, and
+the first place is `0`:
+
+```console
+$ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | ymlio patch compose.yml - --dry-run
+--- compose.yml
++++ compose.yml (changed)
+@@ -4,6 +4,7 @@
+     image: 'python:3.12' # the slim one is too small
+     ports:
+       - 80
++      - 9090
+       # - 443
+       - 8080
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+dry run, nothing was written (1 line added, 12 stay exactly as they are)
+```
+
 If there is a key beside it with one letter more or less at its end, such as `replicas` for a new `replica`, the new one is still added, and
 a note names the other one. If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 

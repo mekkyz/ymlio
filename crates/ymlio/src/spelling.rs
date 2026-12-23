@@ -1,15 +1,16 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::conditions::{AtEntries, Condition};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
+use crate::input::STANDARD_INPUT;
 use crate::places::Named;
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
     with_forgotten_star,
 };
-use ymlio_core::{Address, Step, Tree};
+use ymlio_core::{Address, Path, Step, Tree};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
@@ -45,6 +46,37 @@ pub(crate) fn with_other_start(tree: &Tree, path: &Address) -> Option<Address> {
     closest_address(tree, &start).map(|start| start.join(&rest))
 }
 
+/// The command that puts an item in the middle of a list, for a path such as `ports[+1]` or `ports[0+]`.
+fn insert_command(call: &Call, typed: &str) -> Option<String> {
+    let (list, inside) = typed.strip_suffix(']')?.rsplit_once('[')?;
+    let position = match (inside.strip_prefix('+'), inside.strip_suffix('+')) {
+        (Some(number), None) => number.parse::<usize>().ok()?,
+        (None, Some(number)) => number.parse::<usize>().ok()?.checked_add(1)?,
+        _ => return None,
+    };
+    let mut pointer = String::new();
+    for step in list.parse::<Path>().ok()?.steps() {
+        let name = match step {
+            Step::Index(index) => index.to_string(),
+            _ => step.as_key()?.to_string(),
+        };
+        let is_simple = |letter: char| letter.is_alphanumeric() || "_-.".contains(letter);
+        if name.is_empty() || !name.chars().all(is_simple) {
+            return None;
+        }
+        pointer = format!("{pointer}/{name}");
+    }
+    let file = call.value("file").filter(|file| Named::read(file).line.is_none())?;
+    let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && !std::path::Path::new(&file).is_dir();
+    is_set.then(|| {
+        format!(
+            "[+] adds an item at the end, and this puts one in front of [{position}]: \
+             echo '[{{op: add, path: {pointer}/{position}, value: VALUE}}]' | ymlio patch {} -",
+            shell_word(&file)
+        )
+    })
+}
+
 /// Reads a path of the command line. `end` stands behind it in the same word, such as `=nginx:1.27`.
 pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> {
     let problem = match typed.parse() {
@@ -69,7 +101,7 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
         return Err(if needs_language(typed) {
             no_language()
         } else {
-            failure.tip(problem.hint)
+            failure.tip(insert_command(call, typed).unwrap_or(problem.hint))
         });
     };
     let is_there = is_known(&Some(right.clone()));
