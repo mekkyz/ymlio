@@ -62,7 +62,7 @@ header :is(div, label, a, .icon) { display: flex; align-items: center; }
 div.header { justify-content: space-between; height: 100%; }
 .right-group, .social-icons { gap: 1rem; }
 header a { color: var(--letters); text-decoration: none; }
-header .site-title { color: var(--key); font-family: var(--mono); font-weight: 600; }
+header .site-title { color: light-dark(#0f4c6e, #7fb6d1); }
 .social-icons::after { height: 2rem; border-right: 1px solid var(--line); content: ""; }
 header label { position: relative; }
 header label:hover { color: var(--key); }
