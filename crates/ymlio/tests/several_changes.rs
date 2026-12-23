@@ -1687,6 +1687,8 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
             ("true", "true"),
             ("x, y", "\"x, y\""),
             ("[1, 2]", "[1, 2]"),
+            ("5 # c", "5"),
+            ("[1, 2] # c", "[1, 2]"),
         ] {
             let patch = format!("[{{op: add, path: /0/l/{position}, value: {shown}}}]");
             let command = format!("echo '{patch}' | ymlio patch a.yml -\n");
@@ -1716,7 +1718,7 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
         assert!(ran.code == 2 && ran.messages.contains(command), "{}", ran.messages);
     }
     // no safe command for these
-    for value in ["a: b", "- x", "*x", "&a b"] {
+    for value in ["a: b", "- x", "*x", "&a b", "[{{ a }}]", "{a: {{ b }}}"] {
         let ran = place.run(&["set", "a.yml", "[0].l[+1]", value]);
         assert!(
             ran.code == 2 && !ran.messages.contains("VALUE") && !ran.messages.contains("echo"),
