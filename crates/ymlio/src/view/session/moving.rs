@@ -11,6 +11,7 @@ impl Session {
 
     /// Moves both sides to an entry.
     pub(crate) fn choose(&mut self, entry: EntryId) {
+        let entry = self.outline.shown(entry);
         self.open_around(entry);
         self.here = Some(entry);
         self.line = self.outline.lines_of(entry).0;
