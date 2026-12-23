@@ -68,9 +68,9 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
   with it. It also names the right line of a removed folder.
 - The lists of `set` and `delete` in a folder and of `paths` name some places in another way, see
   [the exceptions](docs/stability.md).
-- `delete` keeps a comment at the end of the file if it has fewer spaces in front than the deleted entry above it, also if this entry is a
-  text behind `|` or `>`. Before, such a comment could be lost without a word. A comment directly below in the same column still goes with
-  the entry, and a note says so.
+- `delete` and `patch` keep a comment below the deleted entry if it has fewer spaces in front, also if this entry is a text behind `|` or
+  `>`. Before, such a comment could be lost without a word, at the end of the file or above a blank line. A comment directly below in the
+  same column still goes with the entry, and a note says so.
 - `delete` with several paths also works if one of them has an anchor that another one uses. Before, it could stop with an error.
 - `set` and `delete` with `-` always read standard input, also next to a folder with this name.
 - If the first entry of a list has no dash, as often with `trigger:` in Home Assistant, the suggested repair adds it.
