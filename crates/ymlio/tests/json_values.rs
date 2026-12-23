@@ -1,4 +1,4 @@
-//! `--format json` for `get`.
+//! `--format json` for `get`, and large files for `get` and `paths`.
 
 #[cfg(test)]
 mod workplace;
@@ -179,14 +179,28 @@ fn get_refuses_the_same_values_of_a_template_as_without_json() {
     assert_eq!(entries(&ran.output), ["site.yml:1 a = {{ name }}"]);
 }
 
-#[test]
-fn json_is_quick_for_a_large_file() {
+/// 40,000 keys below each other, the same on one line, and 5,000 documents.
+fn large_files() -> Workplace {
     let keys: String = (0..40_000).map(|number| format!("k{number}: {number}\n")).collect();
     let documents: String = (0..5_000)
         .map(|number| format!("---\nkind: A\nmetadata: {{name: n{number}}}\n"))
         .collect();
     let line = format!("{{{}}}\n", keys.trim_end().replace('\n', ", "));
-    let place = Workplace::new(&[("keys.yml", &keys), ("documents.yml", &documents), ("line.yml", &line)]);
+    Workplace::new(&[("keys.yml", &keys), ("documents.yml", &documents), ("line.yml", &line)])
+}
+
+#[test]
+fn paths_is_quick_for_a_large_file_on_one_line() {
+    let place = large_files();
+    let start = Instant::now();
+    let ran = place.run(&["paths", "line.yml"]);
+    assert_eq!(ran.output.lines().count(), 40_000, "{}", ran.messages);
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+}
+
+#[test]
+fn json_is_quick_for_a_large_file() {
+    let place = large_files();
     for (file, path, count) in [
         ("keys.yml", "[*]", 40_000),
         ("documents.yml", "[**].name", 5_000),

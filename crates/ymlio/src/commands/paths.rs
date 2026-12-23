@@ -10,7 +10,7 @@ use crate::places::{Choice, Named, Wanted, document_names};
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::text::visible;
-use ymlio_core::{Kind, NodeId, Path, Step, Tree};
+use ymlio_core::{Found, Kind, NodeId, Path, Step, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "paths",
@@ -178,7 +178,7 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
         };
         if below.is_empty() {
             found.push(Line {
-                number: tree.place(node.outer_start).line,
+                number: tree.line_number(&found_at(id)),
                 path: visible(&steps.iter().cloned().collect::<Path>().to_string()).into_owned(),
                 value: shown_value(tree, id),
             });
@@ -188,6 +188,14 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
         }
     }
     found
+}
+
+fn found_at(value: NodeId) -> Found {
+    Found {
+        key: None,
+        value,
+        alias: None,
+    }
 }
 
 /// No path leads to a map or a list as a key, so it is shown as it is written.
