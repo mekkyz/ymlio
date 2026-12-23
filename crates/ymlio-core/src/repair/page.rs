@@ -54,6 +54,12 @@ impl<'text> Line<'text> {
         self.text.len() - self.text.trim_start_matches([' ', '\t']).len()
     }
 
+    /// The width of the leading blanks if a tab is so many columns wide.
+    pub(super) fn width(&self, tab: usize) -> usize {
+        let blanks = self.text.bytes().take(self.margin());
+        blanks.map(|byte| if byte == b'\t' { tab } else { 1 }).sum()
+    }
+
     /// The offset after the last character that is not a blank.
     pub(super) fn end(&self) -> usize {
         self.start + self.text.trim_end_matches([' ', '\t']).len()

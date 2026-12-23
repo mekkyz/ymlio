@@ -360,19 +360,12 @@ fn beside_dash(attempts: &mut Attempts, number: usize, line: &Line) {
 fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
     let message = "a tab is used for the indentation, but YAML allows only spaces there";
     let page = attempts.page;
-    let width = move |line: &Line, tab: usize| {
-        let before = line.text.get(..line.margin()).unwrap_or_default();
-        before
-            .bytes()
-            .map(|byte| if byte == b'\t' { tab } else { 1 })
-            .sum::<usize>()
-    };
     for (place, tab) in [page.step, 2, 4, 8].into_iter().enumerate() {
         let cost = 60 + 3 * u32::try_from(place).unwrap_or(0);
         attempts.add_everywhere(number, move |line| {
             let attempt = Attempt::new(line.at(), "tab", cost, message, "write spaces and no tab");
             line.has_tab()
-                .then(|| attempt.replace(line.start, line.content_at(), spaces(width(line, tab))))
+                .then(|| attempt.replace(line.start, line.content_at(), spaces(line.width(tab))))
         });
     }
     // a tab can mean any column, most likely that of the line above
