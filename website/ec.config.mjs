@@ -1,6 +1,7 @@
-import { definePlugin, InlineStyleAnnotation } from "@astrojs/starlight/expressive-code";
-import { select } from "@astrojs/starlight/expressive-code/hast";
+import { definePlugin, ExpressiveCodeAnnotation, InlineStyleAnnotation } from "@astrojs/starlight/expressive-code";
+import { h, select } from "@astrojs/starlight/expressive-code/hast";
 import { dark, light } from "./src/code-theme.js";
+import { flags } from "./src/flags.js";
 
 const isCommand = (line) => line.startsWith("$ ");
 const sessions = new WeakSet();
@@ -53,12 +54,28 @@ const session = definePlugin({
   },
 });
 
+class Whole extends ExpressiveCodeAnnotation {
+  render = ({ nodesToTransform }) => nodesToTransform.map((node) => h("span.whole", node));
+}
+const wholeFlags = definePlugin({
+  name: "whole-flags",
+  hooks: {
+    annotateCode: ({ codeBlock }) => {
+      for (const line of codeBlock.getLines()) {
+        for (const { index, 0: flag } of line.text.matchAll(flags())) {
+          line.addAnnotation(new Whole({ inlineRange: { columnStart: index, columnEnd: index + flag.length }, renderPhase: "latest" }));
+        }
+      }
+    },
+  },
+});
+
 export default {
   themes: [dark, light],
-  plugins: [session],
+  plugins: [session, wholeFlags],
   frames: { extractFileNameFromCode: false },
   minSyntaxHighlightingColorContrast: 4.5,
-  defaultProps: { wrap: true, overridesByLang: { "sh,text,powershell": { frame: "none", preserveIndent: false } } },
+  defaultProps: { wrap: true, overridesByLang: { "sh,text,powershell": { frame: "none", preserveIndent: false }, yaml: { hangingIndent: 2 } } },
   styleOverrides: {
     borderRadius: "0.25rem",
     borderColor: "var(--line)",

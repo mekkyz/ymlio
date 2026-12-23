@@ -241,6 +241,33 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     }
   });
 
+  test("on phones no flag and no word in a table is cut, and no table is cut off", async () => {
+    const tab = await open("docs/", { width: 360, height: 780, isPhone: true });
+    const found = [];
+    for (const { path } of docs) {
+      await tab.goto(server.address + path, { waitUntil: "load" });
+      const cut = await tab.evaluate(() => {
+        const range = document.createRange();
+        const top = ([node, place]) => {
+          range.setStart(node, place);
+          range.setEnd(node, place + 1);
+          return range.getBoundingClientRect().top;
+        };
+        const cutIn = (selector, pattern) =>
+          [...document.querySelectorAll(selector)].flatMap((part) => {
+            const letters = [];
+            const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+            for (let node; (node = walker.nextNode()); ) letters.push(...[...node.data].map((_, place) => [node, place]));
+            return [...part.textContent.matchAll(pattern)].filter(({ index, 0: text }) => top(letters[index + text.length - 1]) > top(letters[index]) + 5).map(([text]) => text);
+          });
+        const wide = [...document.querySelectorAll("table")].filter((table) => table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40));
+        return [...cutIn(".ec-line, :not(pre) > code", /(?<!\S)--?[a-z]+/g), ...cutIn("td code", /\w+/g), ...wide];
+      });
+      found.push(...cut.map((text) => `${path}: ${text}`));
+    }
+    assert.deepEqual(found, []);
+  });
+
   test("a wrong address leads to a page with a way out", async () => {
     const tab = await open("nothing/here/");
     const links = await tab.$$eval("main a", (all) => all.map((link) => link.pathname));

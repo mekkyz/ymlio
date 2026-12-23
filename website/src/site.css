@@ -163,11 +163,8 @@ nav.sidebar .large {
   color: var(--sl-color-gray-3);
   font-size: var(--sl-text-label);
 }
-/* a table of commands breaks between the words */
-.sl-markdown-content td code {
-  overflow-wrap: anywhere;
-}
-.sl-markdown-content td .short {
+.sl-markdown-content td .short,
+.whole {
   white-space: nowrap;
 }
 
