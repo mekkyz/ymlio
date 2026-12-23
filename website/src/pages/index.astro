@@ -132,7 +132,9 @@ const facts = {
   new IntersectionObserver(([entry], observer) => {
     if (!entry.isIntersecting) return;
     observer.disconnect();
-    live.src = live.dataset.address!;
+    // no step of its own for the way back
+    live.contentWindow!.location.replace(live.dataset.address!);
+    live.dataset.isLoaded = "yes";
   }).observe(live);
 
   const video = document.querySelector(".recording video") as HTMLVideoElement;
@@ -182,6 +184,11 @@ const facts = {
   .page > header.header site-search > button {
     border-color: #5f8da6;
     background: #0a3751;
+  }
+  .page > header.header :focus-visible,
+  .page .sl-menu-button:focus-visible,
+  .top :focus-visible {
+    outline: 2px solid #fff;
   }
   .page .main-frame {
     overflow-x: clip;
@@ -302,13 +309,20 @@ const facts = {
     color: inherit;
   }
 
+  @media (scripting: none) {
+    .live {
+      display: none;
+    }
+  }
   /* on a phone the page itself is better than a small copy of it */
+  @media (max-width: 54rem) {
+    .live :is(.frame, .wide) {
+      display: none;
+    }
+  }
   @media (max-width: 50rem) {
     section {
       margin-top: 3rem;
-    }
-    .live :is(.frame, .wide) {
-      display: none;
     }
     .job,
     .proof {

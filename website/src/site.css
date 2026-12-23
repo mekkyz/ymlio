@@ -166,6 +166,12 @@ nav.sidebar .large {
 .whole {
   white-space: nowrap;
 }
+/* a phone with a large zoom */
+@media (max-width: 18rem) {
+  .whole {
+    white-space: inherit;
+  }
+}
 
 footer .meta {
   margin-top: 1.5rem;
