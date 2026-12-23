@@ -14,6 +14,7 @@ What changed for users of ymlio, the newest version first.
   `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
 - `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
   set compose.yml 'services[*].restart' always`. Either all of them change or none. Such a path is about all documents of a file.
+- `delete` with such a path ends with 0 if nothing is left to delete, so a script can run it again.
 - `--where` of `set` and `delete` takes a key without a value: `--where spec.replicas` means every document that has it.
 - `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
   If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing.

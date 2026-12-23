@@ -414,22 +414,6 @@ fn a_change_that_finds_nothing_is_an_error() {
             "",
         ),
         (
-            vec!["delete", "compose.yml", "services[*].privileged"],
-            "compose.yml: none of the 3 entries at services[*] has services[*].privileged",
-            "",
-        ),
-        (
-            vec![
-                "delete",
-                "compose.yml",
-                "services[*].privileged",
-                "--where",
-                "services[*].build=.",
-            ],
-            "compose.yml: the only entry at services[*] with services[*].build=. has no services[*].privileged",
-            "",
-        ),
-        (
             vec!["set", "compose.yml", "[**].privileged", "true"],
             "compose.yml: nothing here has [**].privileged",
             "",
@@ -543,6 +527,69 @@ fn a_without_that_leaves_out_nothing_changes_nothing() {
         &["note: compose.yml: nothing here has services[*].image=postgres, so --without leaves out nothing, did you mean"],
     );
     assert_eq!(place.all(), before);
+}
+
+#[test]
+fn what_is_gone_can_be_deleted_again() {
+    let place = place();
+    for (arguments, again) in [
+        (
+            vec!["delete", "compose.yml", EVERY],
+            "note: compose.yml: none of the 3 entries at services[*] has services[*].restart\n",
+        ),
+        (
+            vec![
+                "delete",
+                "compose.yml",
+                "services[*]",
+                "--where",
+                "services[*].image=nginx:1.27",
+            ],
+            "note: compose.yml: none of the 2 entries at services[*] has services[*].image=nginx:1.27\n",
+        ),
+        (
+            vec!["delete", "compose.yml", "services[*]"],
+            "note: compose.yml: services has no entries\n",
+        ),
+        (
+            vec!["delete", "k8s", "[**].containers[*].name"],
+            "note: none of the 4 entries at [**].containers[*] has [**].containers[*].name\n",
+        ),
+        (
+            vec!["delete", "k8s", "[**].image"],
+            "note: none of the 2 files has [**].image\n",
+        ),
+        (
+            vec!["delete", "k8s", "[*]", "--where", "kind=Service"],
+            "note: none of the 2 files has a document with kind=Service\n",
+        ),
+    ] {
+        let before = place.all();
+        place.run(&arguments).says(0, &["removed: "]);
+        let after = place.all();
+        assert_ne!(after, before);
+        let ran = place.run(&arguments);
+        ran.expect(0, "", &[again]);
+        assert!(!ran.messages.contains("did you mean"), "{}", ran.messages);
+        assert_eq!(place.all(), after);
+    }
+    // a mistake is still an error, and then nothing is said about the other path
+    let place = self::place();
+    for (path, message) in [
+        (
+            "services[*].imgae",
+            "error: compose.yml: nothing here has services[*].imgae, but there is",
+        ),
+        (
+            "service[*].image",
+            "error: compose.yml: there is nothing at service: the keys are services\n",
+        ),
+        ("services.gone", "error: compose.yml: there is nothing at services.gone"),
+    ] {
+        let ran = place.run(&["delete", "compose.yml", "services[*].privileged", path]);
+        ran.expect(2, "", &[message]);
+        assert!(!ran.messages.contains("privileged has"), "{}", ran.messages);
+    }
 }
 
 #[test]

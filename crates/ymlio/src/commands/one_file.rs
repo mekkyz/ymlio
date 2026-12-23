@@ -104,13 +104,30 @@ impl Count {
     }
 
     /// Why nothing changes at one of the paths with a star. `files` is `None` for one file.
+    /// What is gone already does not have to be deleted, so this is only a note.
     pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
-        let steps = self.seen.iter().zip(&self.paths).zip(&request.steps);
-        let failure = |((seen, spelling), work): ((&Seen, &Option<Spelling>), &Work)| {
+        let (mut failures, mut gone) = (Vec::new(), Vec::new());
+        for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
+            let Some(spelling) = spelling else { continue };
             let similar = self.similar.clone().unwrap_or_default();
-            seen.failure(call, request, work, place, spelling.as_ref()?, similar)
-        };
-        steps.filter_map(failure).collect()
+            let Some(failure) = seen.failure(call, request, work, place, spelling, similar) else {
+                continue;
+            };
+            if seen.has_start && matches!(work, Work::Delete { .. }) {
+                gone.extend(
+                    failure
+                        .messages
+                        .into_iter()
+                        .map(|message| message.text + &spelling.close()),
+                );
+            } else {
+                failures.push(failure);
+            }
+        }
+        if failures.is_empty() {
+            gone.iter().for_each(say_note);
+        }
+        failures
     }
 }
 
