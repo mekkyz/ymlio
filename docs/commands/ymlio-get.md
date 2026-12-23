@@ -113,9 +113,9 @@ nginx:1.27
 busybox:1.36
 nginx:1.27
 $ ymlio get --path k8s '[**].image'
-k8s/backup.yml:9	spec.jobTemplate.spec.template.spec.containers[0].image
-k8s/shop.yml:7	spec.template.spec.initContainers[0].image
-k8s/shop.yml:9	spec.template.spec.containers[0].image
+k8s/backup.yml:9:30	spec.jobTemplate.spec.template.spec.containers[0].image
+k8s/shop.yml:7:24	spec.template.spec.initContainers[0].image
+k8s/shop.yml:9:23	spec.template.spec.containers[0].image
 $ ymlio get k8s metadata.name --where '[**].image=busybox:1.36'
 web
 ```

@@ -474,7 +474,7 @@ fn get_leaves_out_maps_and_lists_between_single_values() {
 #[test]
 fn a_folder_answers_for_all_its_files() {
     let place = place();
-    let paths = "k8s/backup.yml:9\tspec.jobTemplate.spec.containers[0].image\nk8s/shop.yml:6\tspec.initContainers[0].image\n\
+    let paths = "k8s/backup.yml:9\tspec.jobTemplate.spec.containers[0].image\nk8s/shop.yml:6:20\tspec.initContainers[0].image\n\
                  k8s/shop.yml:9\tspec.containers[0].image\nk8s/shop.yml:11\tspec.containers[1].image\n";
     for word in ["k8s", "k8s/", "k8s/*.yml"] {
         place
@@ -787,13 +787,10 @@ fn printed_paths_lead_to_the_same_values() {
     let values = place.run(&["get", "k", "[**].name"]).output;
     let paths = place.run(&["get", "--path", "k", "[**].name"]).output;
     for (value, line) in values.lines().zip(paths.lines()) {
-        // several values on one line need their column
         let (place_of_value, _) = line.split_once('\t').unwrap();
-        let one = place.run(&["get", place_of_value]);
-        assert!(
-            one.output.trim_end() == value || one.messages.contains("has 2 values"),
-            "{line}"
-        );
+        place
+            .run(&["get", place_of_value])
+            .expect(0, &format!("{value}\n"), &[]);
         count += 1;
     }
     assert_eq!((count, singles), (27, 20));
@@ -817,16 +814,11 @@ fn printed_lines_lead_back_to_the_printed_path() {
         for line in place.run(&["get", "--path", "k", path]).output.lines() {
             let (place_of_value, path) = line.split_once('\t').unwrap();
             let one = place.run(&["get", "--path", place_of_value]);
-            // several values on a line need a column, and the message has it
-            if one.code == 2 && one.messages.contains(" values: ") && one.messages.contains(&format!("{path} (column "))
-            {
-                continue;
-            }
             assert_eq!((one.code, one.output.trim_end()), (0, path), "{line}: {}", one.messages);
             count += 1;
         }
     }
-    assert_eq!(count, 61);
+    assert_eq!(count, 65);
     place.run(&["get", "--path", "k", "services[*]"]).expect(
         0,
         "k/compose.yml:2\tservices.web\nk/compose.yml:6\tservices.worker\nk/compose.yml:11\tservices.db\n\

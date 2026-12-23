@@ -158,7 +158,7 @@ $ ymlio get shop.yml:6:23
 
 `get --path` and the lists of `set` and `delete` name a value in a folder in the same way. For a map or a list, this is the line of its
 key or its dash. If a value stands on this line, as in `- name: web`, the column is there too. For a key, as in
-`web: {image: nginx:1.27}`, only `get --path` has it.
+`web: {image: nginx:1.27}`, and for one of several values in brackets, as in `[80, 443]`, only `get --path` has it.
 
 For standard input it is `-:5`.
 
