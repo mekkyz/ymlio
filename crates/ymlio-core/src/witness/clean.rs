@@ -369,8 +369,8 @@ impl<'data> Search<'data> {
             self.lists.insert(same, found.clone());
             return found;
         }
-        let kinds = [data[0], o, t].map(std::mem::discriminant);
-        if wanted.is_none() && kinds != [kinds[0]; 3] {
+        let [old, ours, theirs, new] = data.map(std::mem::discriminant);
+        if wanted.is_none() && (old != ours || old != theirs) && [ours, theirs].contains(&new) {
             self.places.push(format!("both sides changed {}", self.place()));
             return None;
         }
@@ -580,11 +580,24 @@ impl<'data> Search<'data> {
         if is_same {
             return Some(format!("{place} has lost an item that both sides kept"));
         }
-        let as_written = count(lists, |one| match one.written {
-            Written::Here(data) => data,
-            Written::Elsewhere => None,
-        });
-        if as_written.iter().all(Counted::is_right) {
+        if counted.iter().all(Counted::is_right) {
+            return Some(format!("{place} has another order than the two sides wrote"));
+        }
+        // only what an alias leads to can differ from what a side wrote
+        let as_written = lists
+            .each_ref()
+            .map(|list| list.items.iter().map(|one| one.written).collect::<Vec<_>>());
+        let [b, o, t, r] = &as_written;
+        let is_right = match rule(b, o, t) {
+            Some(wanted) => wanted == r,
+            None => count(lists, |one| match one.written {
+                Written::Here(data) => data,
+                Written::Elsewhere => None,
+            })
+            .iter()
+            .all(Counted::is_right),
+        };
+        if is_right && as_written.iter().flatten().any(|one| !one.is_complete()) {
             self.uses_changed_anchor();
             return None;
         }

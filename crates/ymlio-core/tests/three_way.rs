@@ -480,6 +480,20 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "the file has another order than the two sides wrote",
         ),
         (
+            "p: [1, 2]\n",
+            "p: [1, 2]\n",
+            "p:\n- x\n- z\n",
+            "p:\n- z\n- x\n",
+            "p has another order than the two sides wrote",
+        ),
+        (
+            "v: &v 1\nl:\n- a\n- b\n",
+            "v: &v 2\nl:\n- a\n- b\n",
+            "v: &v 1\nl:\n- a\n- *v\n- b\n",
+            "v: &v 2\nl:\n- *v\n- a\n- b\n",
+            "l has other items than the two sides wrote",
+        ),
+        (
             "a: |\n  x one\n  y two\n",
             "a: |\n  x 1\n  y two\n",
             "a: |\n  x one\n  y 2\n",
