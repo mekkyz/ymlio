@@ -218,7 +218,7 @@ nav.sidebar .caret {
 
 /* on phones the menu starts with the links and the colours */
 .sl-menu-button {
-  background: none !important;
+  background: none;
   color: var(--sl-color-gray-1);
 }
 .mobile-preferences {

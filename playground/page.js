@@ -258,7 +258,7 @@ const showWhole = (answer) => {
   const pieces = change?.summary.split(/(?=, )/) ?? [];
   // the first piece is never cut, and on a phone it has no " line"
   byId("changes").style.setProperty("--first", pieces[0]?.length);
-  byId("changes").style.setProperty("--long", pieces[0]?.match(/ lines?/)[0].length);
+  byId("changes").style.setProperty("--long", pieces[0]?.match(/ lines?|$/)[0].length);
   byId("changes").replaceChildren(...pieces.map((words) => create("span", {}, ...words.split(/( lines?)/).map((word) => (word.startsWith(" line") ? create("span", { className: "long" }, word) : word)))));
   byId("traps").hidden = !findings.length && !remark;
   byId("traps").textContent = findings.length ? plural(findings.length, "trap") : "template";
