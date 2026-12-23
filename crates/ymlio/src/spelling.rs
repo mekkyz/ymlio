@@ -30,7 +30,7 @@ pub(crate) struct Spelling {
     /// The path and the condition with a `[*]` that ask the same in all files so far. `None` before the first file with such
     /// places, `Some(None)` if there are none or if nobody needs them.
     with_star: Option<Option<(Address, Address)>>,
-    /// The same `--without` with a value that is there.
+    /// The same condition with a value that is there.
     other_value: Option<String>,
     /// What stands behind the address, such as `=nginx:1.27`.
     end: String,
@@ -293,6 +293,12 @@ impl Spelling {
     /// The path and the condition with a `[*]`, if they ask the same in all files.
     pub(crate) fn with_star(&self) -> Option<&(Address, Address)> {
         self.with_star.as_ref()?.as_ref()
+    }
+
+    /// The command with another value for a `--where` that nothing fits.
+    pub(crate) fn meant_value(&self, call: &Call) -> Option<String> {
+        let condition = self.condition.as_ref().filter(|one| !one.is_without && !self.fits)?;
+        Some(call.did_you_mean_everywhere(&condition.typed, self.other_value.as_ref()?))
     }
 
     fn deeper(&self) -> Option<&Address> {

@@ -198,7 +198,9 @@ impl<'call> Question<'call> {
             return Err(rest.into_failure());
         }
         if !has_answer {
-            rest.note = Some(self.nothing_found(looked_at, files_looked_at) + &path.close());
+            let meant = conditions.iter().find_map(|condition| condition.meant_value(self.call));
+            let meant = meant.map(|tip| format!(", {tip}")).unwrap_or_default();
+            rest.note = Some(self.nothing_found(looked_at, files_looked_at) + &path.close() + &meant);
         }
         Ok(rest)
     }
