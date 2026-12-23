@@ -1103,3 +1103,29 @@ fn the_list_of_documents_has_the_lines_of_the_value() {
         }
     }
 }
+
+#[test]
+fn a_changed_line_says_which_value_it_was() {
+    let text = "- alias: one\n  mode: single\n- alias: two\n";
+    for (arguments, message) in [
+        (vec!["delete", "a.yml:1"], "a.yml:1  [0].alias  removed: one\n"),
+        (vec!["delete", "a.yml:3:1"], "a.yml:3:1  [1]  removed: alias: two\n"),
+        (
+            vec!["set", "a.yml:2", "queued"],
+            "a.yml:2  [0].mode  single -> queued\nchanged a.yml (1 line changed",
+        ),
+        (
+            vec!["set", "a.yml:2", "single"],
+            "a.yml stays as it is, nothing is different",
+        ),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let ran = place.run(&arguments);
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert!(
+            ran.output.is_empty() && ran.messages.contains(message),
+            "{}",
+            ran.messages
+        );
+    }
+}
