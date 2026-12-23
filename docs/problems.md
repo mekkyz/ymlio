@@ -407,7 +407,7 @@ a file with its parts.
 ### a run of ymlio was stopped in the middle of writing
 
 ymlio was killed, or the computer went off, while it wrote several files. The next change with ymlio in this folder
-[puts everything back first](how-it-works.md#what-happens-before-a-file-is-written).
+[puts everything back first](files.md#if-a-run-is-stopped).
 
 ---
 

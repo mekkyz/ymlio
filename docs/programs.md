@@ -43,7 +43,7 @@ exit code 1
 | `CI` | no colours, and `ymlio compose.yml` prints paths |
 | `TERM=dumb` | no colours, and the interactive view works line by line |
 | `YMLIO_PLAIN` | the interactive view works line by line |
-| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](how-it-works.md#what-happens-before-a-file-is-written) |
+| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](files.md#if-a-run-is-stopped) |
 | `TMPDIR` | the folder for the text that is open in your editor |
 
 ## JSON
