@@ -651,11 +651,53 @@ fn a_path_for_yq_gets_the_one_for_ymlio() {
             "",
             &[
                 "error: ymlio has paths, but no language like the one of yq\n",
+                "tip: for entries that have a key or a value, or do not, see --where and --without in 'ymlio get --help'\n",
                 "tip: https://github.com/mikefarah/yq can do this\n",
             ],
         );
     }
     assert_eq!(place.all(), before);
+}
+
+#[test]
+fn a_pattern_without_quotes_is_explained() {
+    let place = place();
+    let tip = |command: &str| format!("put a pattern for several files in quotes: ymlio {command} '*.yml' PATH …\n");
+    for command in ["get", "paths"] {
+        for arguments in [
+            vec![command, "k8s/backup.yml", "k8s/shop.yml", "[**].image"],
+            vec![command, "k8s/backup.yml", "k8s/shop.yml"],
+            vec![command, "compose.yml", "empty.yml", "k8s/shop.yml", "[**].image"],
+        ] {
+            let message = format!("error: {} is a file and not a path\n", arguments[2]);
+            place.run(&arguments).expect(2, "", &[&message, &tip(command)]);
+        }
+    }
+    place
+        .run(&["get", "compose.yml", "services", "web"])
+        .expect(2, "", &["error: \"web\" is one argument too many\n"]);
+    // a path can look like the name of a file
+    place.write("a.yml", "a: {yml: 1}\n");
+    place.write("b.yml", "a: {yml: 1}\n");
+    place.run(&["get", "b.yml", "a.yml"]).expect(0, "1\n", &[]);
+}
+
+#[test]
+fn wrong_flags_and_stars_get_a_tip_that_helps() {
+    let place = place();
+    let ask = ["get", "--path", "compose.yml", "services[*]"];
+    place
+        .run(&[&ask[..], &["--with", "services[*].image"]].concat())
+        .expect(
+            2,
+            "",
+            &["did you mean ymlio get --path compose.yml 'services[*]' --without 'services[*].image'\n"],
+        );
+    for path in ["services[***].image", "services[ * ].image"] {
+        place
+            .run(&["get", "compose.yml", path])
+            .expect(2, "", &["[*] is every entry, and [**] is any depth\n"]);
+    }
 }
 
 #[test]

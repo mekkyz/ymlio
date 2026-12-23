@@ -13,6 +13,8 @@ Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0
 
 `[*]` is every entry of a map or a list, and `[**]` is any depth. Then, and for a folder or a pattern in quotes as `FILE`, each value is one line, from all documents. Maps and lists between them are left out, and a note says so. If nothing is found, a note says that, and the exit code is 0.
 
+`--where` and `--without` choose documents, or entries if they start with the same `[*]` as `PATH`.
+
 `FILE:LINE` is the value on this line, and `--path` prints the path that leads there. If several documents (`---`) have the path, `--document` chooses one. In a template (Helm, Jinja), only values without a template action can be printed.
 
 ## Examples

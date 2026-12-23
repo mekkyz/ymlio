@@ -5,7 +5,7 @@ use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{one_line, plural, print_text, say_line, say_notes};
+use crate::output::{one_line, plural, print_text, say_line, say_note, say_notes};
 use crate::places::{Choice, Wanted, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
@@ -132,7 +132,8 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         is_one_of_several: false,
     };
     let choice = &request.choice;
-    let is_for_several = tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
+    let is_for_several = choice.conditions().has_without()
+        || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
     if !request.has_star() && !is_for_several {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
@@ -144,6 +145,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     count.say_idle(request, source.shown_name());
     many::say_lacking(&count.lacking, request);
     let Some(change) = change else {
+        count.say_left_out(request, source.shown_name());
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
         return finish(&source, &tree, same, request.is_trial);
     };
@@ -201,6 +203,7 @@ impl Changing<'_> {
                     for (document, path) in &found {
                         check_value(call, source, now, (*document, path), wanted, value, request.options)?;
                     }
+                    say_typed_break(source, now, &found, value, request.options);
                     let result = editor.set_in_documents(&found, value, request.options).map(drop);
                     result.map_err(|place| self.cannot_set(now, step, &found, place))?;
                 }
@@ -355,6 +358,25 @@ pub(super) fn check_value(
         }
         Err(_) if options.creates_path => Ok(()),
         Err(_) => check_new_key(call, source, tree, (document, path), wanted),
+    }
+}
+
+/// In normal quotes, a shell leaves `\\n` as it is.
+pub(super) fn say_typed_break(
+    source: &Source,
+    tree: &Tree,
+    places: &[(usize, Path)],
+    value: &str,
+    options: SetOptions,
+) {
+    let has_lines = |(document, path): &(usize, Path)| {
+        let found = tree.find(*document, path).and_then(|found| tree.resolve(found.value));
+        found.is_ok_and(|value| tree.node(value).kind == Kind::Scalar && tree.value(value).contains('\n'))
+    };
+    let is_typed = options.read_as != ReadAs::Yaml && value.contains("\\n") && !value.contains('\n');
+    if is_typed && places.iter().any(has_lines) {
+        let message = "\\n stays two characters here, and in bash and zsh $'...' makes line breaks of it";
+        say_note(format!("{}: {message}", source.shown_name()));
     }
 }
 

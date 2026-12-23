@@ -306,6 +306,61 @@ fn a_file_with_several_documents_is_answered_like_a_folder() {
 }
 
 #[test]
+fn a_change_that_without_leaves_out_says_so() {
+    let place = place();
+    let before = place.all();
+    for (arguments, note) in [
+        (
+            vec!["set", "compose.yml", "services[*]", "x", "--without", "services"],
+            "note: compose.yml: all 3 entries are left out by --without\n",
+        ),
+        (
+            vec!["delete", "compose.yml", EVERY, "--without", EVERY],
+            "note: compose.yml: 2 entries are left out by --without\n",
+        ),
+        (
+            vec!["set", "compose.yml", "version", "3", "--without", "services"],
+            "note: compose.yml: 1 document is left out by --without\n",
+        ),
+        (
+            vec!["delete", "k8s", "metadata[*]", "--without", "metadata.name"],
+            "note: k8s: all 3 entries are left out by --without\n",
+        ),
+    ] {
+        place.run(&arguments).expect(0, "", &[note]);
+    }
+    assert_eq!(place.all(), before);
+    let ran = place.run(&["delete", "compose.yml", EVERY, "--without", "services[*].restart=no"]);
+    assert!(!ran.messages.contains("left out"), "{}", ran.messages);
+}
+
+#[test]
+fn a_typed_line_break_gets_a_note() {
+    let place = Workplace::new(&[(
+        "a.yml",
+        "a: {run: \"x\\ny\"}\nb:\n  run: |\n    x\n    y\nc: {run: z}\n",
+    )]);
+    let note = "note: a.yml: \\n stays two characters here, and in bash and zsh $'...' makes line breaks of it\n";
+    for (path, value, flags, has_note) in [
+        ("b.run", r"npm ci\nnpm test", vec![], true),
+        ("[*].run", r"npm ci\nnpm test", vec!["--text"], true),
+        ("c.run", r"npm ci\nnpm test", vec![], false),
+        ("b.run", "npm ci\nprintf '\\n'", vec![], false),
+        ("b.run", "\"npm ci\\nnpm test\"", vec!["--yaml"], false),
+    ] {
+        let arguments = [&["set", "a.yml", path, value, "--dry-run"], &flags[..]].concat();
+        let ran = place.run(&arguments);
+        ran.says(0, &[]);
+        assert_eq!(
+            ran.messages.matches(note).count(),
+            usize::from(has_note),
+            "{path} {}",
+            ran.messages
+        );
+    }
+}
+
+#[test]
 fn only_a_call_that_works_is_a_tip() {
     let place = Workplace::new(&[
         (
@@ -929,7 +984,7 @@ fn calls_without_a_star_mean_the_same_as_before() {
     );
     place
         .run(&["set", "comment.yml", "a", "1", "--without", "a"])
-        .says(0, &["note: comment.yml: a is a new key\n"]);
+        .says(0, &["comment.yml:2  a  new: 1\n"]);
     for (arguments, old, new) in [
         (
             vec!["set", "a.yml", "cors.*.allow", "2"],

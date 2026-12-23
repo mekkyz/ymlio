@@ -166,8 +166,11 @@ fn no_number(path: &str, inside: &str) -> Problem {
     let is_from_end = inside
         .strip_prefix('-')
         .is_some_and(|number| number.parse::<usize>().is_ok());
+    let is_star = !inside.is_empty() && inside.bytes().all(|byte| matches!(byte, b'*' | b' '));
     let hint = if is_from_end {
         "items count from the first one, which is [0]"
+    } else if is_star {
+        "[*] is every entry, and [**] is any depth"
     } else {
         "put a key with brackets in double quotes"
     };

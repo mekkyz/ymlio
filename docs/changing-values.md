@@ -204,8 +204,9 @@ k8s/web.yml:4        spec.replicas  1 -> 3
 2 values in 2 files changed
 ```
 
-A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed.
-But templates with lines such as `{{- if }}` are only left out and named, so [change those one by one](templates.md).
+A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed. Then
+repair this file, or name a folder below or a pattern that leaves it out, such as `'k8s/web/*.yml'`. But templates with lines such as
+`{{- if }}` are only left out and named, so [change those one by one](templates.md).
 
 A pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
 your shell leaves it alone.

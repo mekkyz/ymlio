@@ -118,7 +118,9 @@ pub(crate) fn instead_of(call: &Call, typed: &str, right: &Address) -> String {
 const YQ: &str = "https://github.com/mikefarah/yq can do this";
 
 pub(crate) fn no_language() -> Failure {
-    Failure::wrong_use("ymlio has paths, but no language like the one of yq").tip(YQ)
+    Failure::wrong_use("ymlio has paths, but no language like the one of yq")
+        .tip("for entries that have a key or a value, or do not, see --where and --without in 'ymlio get --help'")
+        .tip(YQ)
 }
 
 impl Spelling {
