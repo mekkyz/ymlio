@@ -5,7 +5,7 @@ use crate::find::Found;
 use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
-use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
+use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, break_length, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
@@ -247,8 +247,10 @@ impl Tree<'_> {
         let entry = match column {
             Some(column) => {
                 let content = self.text().get(range.clone()).unwrap_or_default();
+                // it is no column, see Lines::place
+                let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
                 let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
-                at_place(&on_line, range.start + before)
+                at_place(&on_line, range.end - content.len() + before)
             }
             None => {
                 let mut values = on_line.iter().filter(|entry| entry.is_single);
@@ -643,6 +645,15 @@ mod tests {
                 .starts_with("none of the 2 documents has this path, document 1: "),
             "{problem}"
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let tree = parse("\u{FEFF}a: [{b: 1, web: {c: 2}}]\n").valid().unwrap();
+        let path: Path = "a[0].web".parse().unwrap();
+        let (line, column) = tree.line_of(&tree.find(0, &path).unwrap());
+        assert_eq!((line, column), (1, Some(12)));
+        assert_eq!(tree.locate_line(line, column).unwrap(), (0, path));
     }
 
     #[test]

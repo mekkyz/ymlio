@@ -61,6 +61,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 - `set` stops if a merge key such as `<<: *base` would get something else than a map, because other programs cannot read such a file.
 - `--where` is about the file before the call, also if `set` gets several pairs. Before, `set` stopped if the first pair changed the value
   that `--where` asks for, or it left out a document without a word. A new `appVersion` is no typo of `apiVersion` any more.
+- In a file that starts with a byte order mark, as some Windows editors write it, a place with a column on line 1 leads to the value that
+  `get --path` printed it for. Before, it could be the one next to it.
 - `combine --into --delete` names a comment at the top of the file, such as a copyright line, and one at the end of a document, if they go
   with it. It also names the right line of a removed folder.
 - The lists of `set` and `delete` in a folder and of `paths` name some places in another way, see
