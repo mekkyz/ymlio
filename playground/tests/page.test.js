@@ -319,6 +319,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual([await value(tab, "whole"), await isHidden(tab, "#command")], [before, false]);
     // it stays broken while other places change
     await withControl(tab, "z");
+    await until(tab, () => isHidden(tab, "#cause"), false);
     await untilText(tab, "#cause", /Repair it$/);
     await tab.select("#names select", "db.yml");
     await untilText(tab, "#cause", /^web\.yml, line 3 /);
@@ -527,6 +528,29 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual([(await all(tab, "#whole .is-template")).length, await text(tab, "#traps"), await isHidden(tab, "#path")], [3, "template", true]);
     await drop(tab, [["a.yml", 'public void start() {\n  log("web: " + port);\n  run("a: b");\n}\n']]);
     await untilText(tab, "#cause", /This is not YAML, it looks like program code/);
+  });
+
+  page("a part that is chosen right after a step back is opened", async (tab) => {
+    await type(tab, "part", "80:80", "81:80");
+    await tab.evaluate(() => {
+      const [field, names] = ["#part textarea", "#names select"].map((selector) => document.querySelector(selector));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+      names.value = "db.yml";
+      names.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await untilPart(tab, "db.yml");
+    await untilText(tab, "#changes", start);
+    await untilPart(tab, "db.yml");
+  });
+
+  page("a second copy right after the first one has the new text", async (tab, browser) => {
+    await browser.defaultBrowserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+    await tab.click("#copy");
+    await untilText(tab, "#copy", "Copied");
+    await drop(tab, [["other.yml", "a: 1\nb: 2\n"]]);
+    await tab.click("#copy");
+    await until(tab, () => tab.evaluate(() => navigator.clipboard.readText()), "a: 1\nb: 2\n");
+    await untilText(tab, "#copy", "Copy");
   });
 
   page("the file, the command and a link can be copied", async (tab, browser) => {
