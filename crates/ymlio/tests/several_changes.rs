@@ -732,18 +732,17 @@ fn a_key_that_nobody_has_can_stand_behind_without() {
     let ran = place.run(&same);
     ran.says(0, &["changed compose.yml (3 lines added"]);
     assert!(!ran.messages.contains(note), "{}", ran.messages);
-    place
-        .run(&[
-            "delete",
-            "compose.yml",
-            "services[*].init",
-            "--without",
-            "services[*].keep",
-        ])
-        .says(
-            0,
-            &["note: compose.yml: nothing here has services[*].keep, so --without leaves out nothing\n"],
-        );
+    let delete = [
+        "delete",
+        "compose.yml",
+        "services[*].init",
+        "--without",
+        "services[*].keep",
+    ];
+    place.run(&delete).says(
+        0,
+        &["note: compose.yml: nothing here has services[*].keep, so --without leaves out nothing\n"],
+    );
     place
         .run(&["set", "k8s", "[**].image", "x", "--without", "metadata.labels"])
         .says(
@@ -751,9 +750,104 @@ fn a_key_that_nobody_has_can_stand_behind_without() {
             &["note: k8s: nothing here has metadata.labels, so --without leaves out nothing\n"],
         );
     // it is there, but not next to an image
-    let ran = place.run(&["set", "k8s", "[**].image", "y", "--without", "[**].metadata"]);
-    ran.says(0, &["5 values in 2 files changed"]);
-    assert!(!ran.messages.contains(note), "{}", ran.messages);
+    place
+        .run(&["set", "k8s", "[**].image", "y", "--without", "[**].metadata"])
+        .says(
+            0,
+            &[
+                "note: k8s: no entry here has [**].metadata, so --without leaves out nothing\n",
+                "5 values in 2 files changed",
+            ],
+        );
+}
+
+#[test]
+fn a_condition_that_is_deeper_than_its_star_says_stops() {
+    let pod = "kind: Pod\nspec:\n  securityContext: {runAsUser: 1}\n  containers:\n    - name: good\n      image: a\n      \
+               resources: {limits: {memory: 1Gi}}\n      ports:\n        - {name: web}\n    - name: bad\n      image: b\n";
+    let place = Workplace::new(&[("k/pod.yml", pod), ("k/other.yml", "kind: Service\n")]);
+    let before = place.all();
+    for (path, condition, right) in [
+        (
+            "[**].containers[*].name",
+            "[**].limits.memory",
+            "[**].containers[*].resources.limits.memory",
+        ),
+        (
+            "[**].containers[*].name",
+            "[**].limits.memory=1Gi",
+            "[**].containers[*].resources.limits.memory=1Gi",
+        ),
+        ("[**].image", "[**].limits", "[**].resources.limits"),
+        (
+            "[**].containers[*].image",
+            "[**].name=web",
+            "[**].containers[*].ports[*].name=web",
+        ),
+        (
+            "[**].containers[*].name",
+            "[**].runAsUser",
+            "[**].securityContext.runAsUser",
+        ),
+    ] {
+        for file in ["k/pod.yml", "k"] {
+            for flag in ["--where", "--without"] {
+                let works = place.run(&["get", file, path, flag, right]);
+                assert_eq!(works.code, 0, "{}", works.messages);
+                for start in [vec!["get"], vec!["paths"], vec!["delete"], vec!["set"]] {
+                    let value = if start == ["set"] { vec!["x"] } else { vec![] };
+                    let ran = place.run(&[&start[..], &[file, path], &value, &[flag, condition]].concat());
+                    let there = format!("but there is {right}\n");
+                    if start == ["delete"] && flag == "--where" {
+                        // nothing goes, and a script can run it again
+                        ran.says(0, &["note: ", &there]);
+                    } else {
+                        ran.expect(2, "", &[&there, &format!("{flag} '{right}'\n")]);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(place.all(), before);
+    // the key is next to one of them, so the others are really without it
+    let ran = place.run(&["get", "k/pod.yml", "[**].image", "--without", "[**].resources"]);
+    ran.expect(0, "b\n", &[]);
+    // what is typed stays, and a key above the entries is no tip
+    for (path, condition, message) in [
+        (
+            "[**].containers",
+            "[**].ports[0]",
+            "error: k/pod.yml: no entry here has [**].ports[0], but there is [**].containers[*].ports[0]\n",
+        ),
+        (
+            "[**].limits.memory",
+            "[**].resources",
+            "note: k/pod.yml: no entry here has [**].resources, so --without leaves out nothing\n",
+        ),
+    ] {
+        let ran = place.run(&[
+            "set",
+            "k/pod.yml",
+            path,
+            "x",
+            "--yaml",
+            "--without",
+            condition,
+            "--dry-run",
+        ]);
+        assert!(ran.messages.starts_with(message), "{}", ran.messages);
+    }
+    // or it has another value there, so only the value is wrong
+    let ask = ["get", "k/pod.yml", "[**].image", "--where", "[**].name=web"];
+    place
+        .run(&ask)
+        .expect(0, "", &["note: k/pod.yml: nothing found, 2 entries looked at\n"]);
+    let set = ["set", "k/pod.yml", "[**].image", "x", "--without", "[**].name=web"];
+    place.run(&set).expect(
+        2,
+        "",
+        &["error: k/pod.yml: no entry here has [**].name=web, so --without leaves out nothing\n"],
+    );
 }
 
 #[test]
