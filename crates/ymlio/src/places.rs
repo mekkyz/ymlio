@@ -446,7 +446,7 @@ impl Choice {
 
     /// None of the documents that `--where` chooses has the value.
     fn nothing_to_change(&self, call: &Call, tree: &Tree, first: usize, typed: &str, address: &Address) -> Failure {
-        let failure = Failure::new(format!("no document with {} has {typed}", self.conditions.shown()));
+        let failure = Failure::new(self.conditions.no_document_has(typed));
         let path = tree.locate(first, address).ok().or_else(|| typed.parse().ok());
         let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
         match similar.first() {

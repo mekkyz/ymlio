@@ -276,16 +276,16 @@ fn a_file_with_several_documents_is_answered_like_a_folder() {
     for word in ["k/all.yml", "k"] {
         place.write("k/all.yml", &text);
         let ran = place.run(&[&["set", word], &set[..]].concat());
-        ran.expect(
-            0,
-            "",
+        let notes: &[&str] = if word == "k" {
             &[
                 "note: k/all.yml:7 does not have this value and stays as it is, --create adds it\n",
                 "note: k/all.yml:27 does not have this value",
                 "note: 2 more do not have it\n",
-                "k/all.yml:5  spec.replicas  changed\n",
-            ],
-        );
+            ]
+        } else {
+            &["note: k/all.yml: 7 documents with kind=Deployment have no spec.replicas and stay as they are\n"]
+        };
+        ran.expect(0, "", &[notes, &["k/all.yml:5  spec.replicas  changed\n"]].concat());
         assert!(!ran.messages.contains("Service"), "{}", ran.messages);
         let ran = place.run(&[&["set", word], &set[..], &["--create"]].concat());
         ran.says(
@@ -546,7 +546,7 @@ fn a_change_that_finds_nothing_is_an_error() {
                 "--without",
                 "kind=Deployment",
             ],
-            "k8s/shop.yml: no document with no kind=Deployment has spec.replicas",
+            "k8s/shop.yml: none of the documents without kind=Deployment has spec.replicas",
             "--create adds it\n",
         ),
         (
@@ -1688,4 +1688,133 @@ fn a_question_that_finds_nothing_names_a_value_that_was_probably_meant() {
             assert!(!ask("services[*].image=redis").messages.contains("did you mean"));
         }
     }
+}
+
+const THREE: &str = "kind: A\nn: 1\n---\nkind: B\nn: 2\n---\nkind: C\nn: 3\n";
+
+#[test]
+fn documents_that_without_leaves_out_are_counted_in_one_file_too() {
+    let place = Workplace::new(&[
+        ("k.yml", THREE),
+        ("k/k.yml", THREE),
+        ("two.yml", &format!("{THREE}---\nkind: D\n")),
+    ]);
+    for (file, count) in [("k.yml", 3), ("k", 3), ("two.yml", 3)] {
+        for start in [vec!["set", file, "n", "x"], vec!["delete", file, "n"]] {
+            let ran = place.run(&[&start[..], &["--without", "kind"]].concat());
+            ran.expect(
+                0,
+                "",
+                &[&format!("note: {file}: {count} documents are left out by --without\n")],
+            );
+        }
+    }
+    // none of them has the value
+    let ran = place.run(&["set", "k.yml", "m", "x", "--without", "kind"]);
+    ran.says(0, &["note: k.yml: 3 documents are left out by --without\n"]);
+}
+
+#[test]
+fn a_template_that_is_left_out_does_not_count_as_a_file() {
+    let template = "a: {{ x }}\n{{ if y }}\nb: 1\n{{ end }}\n";
+    let place = Workplace::new(&[("f/t.yml", template), ("f/o.yml", "a: 1\n"), ("t/t.yml", template)]);
+    for (arguments, message) in [
+        (vec!["get", "f", "nope"], "error: the only file in f has no nope\n"),
+        (vec!["set", "f", "nope", "1"], "error: the only file in f has no nope\n"),
+        (vec!["delete", "f", "nope"], "error: the only file in f has no nope\n"),
+        (
+            vec!["set", "f", "nope[*].x", "1"],
+            "error: the only file in f has no nope\n",
+        ),
+        (
+            vec!["set", "f", "a", "2", "--where", "b=1"],
+            "error: the only file in f has no document with b=1\n",
+        ),
+        (
+            vec!["set", "t", "nope", "1"],
+            "error: no file in t could be looked at\n",
+        ),
+        (
+            vec!["delete", "t", "a", "--where", "b=1"],
+            "error: no file in t could be looked at\n",
+        ),
+        (
+            vec!["set", "t", "nope[*].x", "1"],
+            "error: no file in t could be looked at\n",
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[message]);
+    }
+    let same = place.run(&["set", "f", "a", "1", "--without", "a"]);
+    same.says(0, &["nothing to change in 1 file\n"]);
+}
+
+#[test]
+fn conditions_are_named_in_words() {
+    let text = "kind: Service\nspec: {x: 1}\n---\nkind: Deployment\nspec: {x: 2}\n---\nkind: Job\n";
+    let place = Workplace::new(&[("n.yml", text), ("k/n.yml", text), ("k/o.yml", "kind: Service\n")]);
+    let (where_, without) = (["--where", "kind=Deployment"], ["--without", "kind=Service"]);
+    for file in ["n.yml", "k"] {
+        for (conditions, message) in [
+            (vec![where_], "no document with kind=Deployment has spec.paused\n"),
+            (
+                vec![without],
+                "none of the documents without kind=Service has spec.paused\n",
+            ),
+            (
+                vec![where_, without],
+                "no document with kind=Deployment and without kind=Service has spec.paused\n",
+            ),
+            (
+                vec![without, ["--without", "kind=Job"]],
+                "none of the documents without kind=Service or kind=Job has spec.paused\n",
+            ),
+        ] {
+            let conditions = conditions.concat();
+            place
+                .run(&[&["set", file, "spec.paused", "1"], &conditions[..]].concat())
+                .says(2, &[message]);
+            place
+                .run(&[&["delete", file, "spec.paused"], &conditions[..]].concat())
+                .says(2, &[message]);
+        }
+    }
+    let gone = place.run(&["set", "k", "spec.x", "1", "--where", "kind=Pod", "--without", "spec.y"]);
+    gone.says(
+        2,
+        &["none of the 2 files has a document with kind=Pod and without spec.y\n"],
+    );
+}
+
+#[test]
+fn one_note_counts_the_documents_of_a_file_that_lack_the_value() {
+    let lacking = "---\nkind: A\nspec: {y: 1}\n".repeat(7);
+    let text = format!("kind: A\nspec: {{x: 1}}\n{lacking}---\nkind: B\nspec: {{y: 1}}\n");
+    let place = Workplace::new(&[
+        ("d.yml", &text),
+        ("one.yml", "kind: A\nspec: {x: 1}\n---\nkind: A\nspec: {}\n"),
+    ]);
+    let ask = |start: &[&str]| place.run(&[start, &["--where", "kind=A", "--dry-run"]].concat());
+    let ran = ask(&["set", "d.yml", "spec.x", "5"]);
+    ran.says(
+        0,
+        &["note: d.yml: 7 documents with kind=A have no spec.x and stay as they are\n"],
+    );
+    assert_eq!(ran.messages.matches("note: ").count(), 1);
+    ask(&["set", "one.yml", "spec.x", "5"]).says(
+        0,
+        &["note: one.yml: 1 document with kind=A has no spec.x and stays as it is\n"],
+    );
+    for file in ["d.yml", "one.yml"] {
+        assert!(!ask(&["delete", file, "spec.x"]).messages.contains("note: "));
+    }
+    let two = ask(&["set", "d.yml", "spec.x", "5", "spec.y", "2"]);
+    two.says(
+        0,
+        &[
+            "7 documents with kind=A have no spec.x and",
+            "1 document with kind=A has no spec.y and",
+        ],
+    );
+    assert!(!two.messages.contains("--create"));
 }

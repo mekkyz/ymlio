@@ -171,7 +171,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     let change = changing.prepare(&mut count)?;
     Failure::all(count.failures(call, request, (name, None)))?;
     count.say_idle(request, source.shown_name());
-    many::say_lacking(&count.lacking, request);
+    count.say_lacking_in_file(request, source.shown_name());
     let Some(change) = change else {
         count.say_left_out(request, source.shown_name());
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;

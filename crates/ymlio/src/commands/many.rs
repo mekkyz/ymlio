@@ -59,8 +59,10 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         return Err(Failure::new(format!("there are no .yml or .yaml files in {word}")));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
+    let mut links = 0;
     for file in &files {
         if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
+            links += 1;
             say_note(format!(
                 "{} is a symbolic link and is left out, name it alone to change it",
                 file.place
@@ -73,6 +75,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         }
     }
     say_templates(&count.templates);
+    let looked_at = files.len() - links - count.templates.len();
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -83,8 +86,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if let Some(mistake) = count.mistake(call, request) {
         return Err(mistake.in_file(word));
     }
-    let mut missing = count.failures(call, request, (word, Some(files.len())));
-    missing.extend(not_found(call, request, &count, (word, files.len())));
+    let mut missing = count.failures(call, request, (word, Some(looked_at)));
+    missing.extend(not_found(call, request, &count, (word, looked_at)));
     Failure::all(missing)?;
     count.say_idle(request, word);
     for change in &changes {
@@ -100,7 +103,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if changes.is_empty() {
         count.say_left_out(request, word);
     }
-    say(summary(&changes, &count, request, files.len()));
+    say(summary(&changes, &count, request, looked_at));
     Ok(Answer::Fine)
 }
 
@@ -178,10 +181,10 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         return Some(failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into())));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
-        let failure = Failure::new(none_has_document(word, files, &conditions.shown()));
+        let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));
         return Some(failure.tip(count.similar.clone().unwrap_or_default()));
     };
-    let failure = Failure::new(format!("no document with {} has {wanted}", conditions.shown()));
+    let failure = Failure::new(conditions.no_document_has(&wanted));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
     let tree = parse(&text);
@@ -303,7 +306,7 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request, files: usiz
         } else if conditions.has_without() || request.has_star() {
             "nothing to change".to_string()
         } else {
-            format!("no document with {}", conditions.shown())
+            format!("no document {}", conditions.in_words())
         };
         parts.push(format!("{} {verb} {what}", plural(count.other_files, "file")));
     }

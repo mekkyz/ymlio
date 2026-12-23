@@ -104,17 +104,30 @@ impl Conditions {
         self.0.iter()
     }
 
-    /// Such as `kind=Deployment and no spec.replicas`.
-    pub(crate) fn shown(&self) -> String {
-        Conditions::list(self.0.iter())
+    /// Such as `with kind=Deployment and without spec.replicas`.
+    pub(crate) fn in_words(&self) -> String {
+        let without = self.0.iter().filter(|one| one.is_without);
+        let without: Vec<_> = without.map(|one| one.typed.as_str()).collect();
+        let parts = [("with", self.wanted()), ("without", without.join(" or "))];
+        let parts = parts.iter().filter(|(_, conditions)| !conditions.is_empty());
+        parts
+            .map(|(word, conditions)| format!("{word} {conditions}"))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    }
+
+    pub(crate) fn no_document_has(&self, path: &str) -> String {
+        let who = if self.wanted().is_empty() {
+            "none of the documents"
+        } else {
+            "no document"
+        };
+        format!("{who} {} has {path}", self.in_words())
     }
 
     fn list<'conditions>(conditions: impl Iterator<Item = &'conditions Condition>) -> String {
-        let show = |condition: &Condition| {
-            let no = if condition.is_without { "no " } else { "" };
-            format!("{no}{}", condition.typed)
-        };
-        conditions.map(show).collect::<Vec<_>>().join(" and ")
+        let typed = conditions.map(|condition| condition.typed.as_str());
+        typed.collect::<Vec<_>>().join(" and ")
     }
 
     /// Only the ones with `--where`.
