@@ -6,7 +6,7 @@ use super::changes::{
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
-use crate::conditions::{Condition, Fit};
+use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::output::{plural, say_note};
@@ -44,6 +44,7 @@ pub(super) struct Count {
     pub(super) similar: Option<String>,
     /// One for each path.
     pub(super) seen: Vec<Seen>,
+    pub(super) empty: EmptyKeys,
     /// One for each path, `None` without a star.
     paths: Vec<Option<Spelling>>,
     conditions: Vec<Spelling>,
@@ -110,7 +111,7 @@ impl Count {
     }
 
     pub(super) fn say_idle(&self, request: &Request, place: &str) {
-        for message in self.idle(request) {
+        for message in self.idle(request).chain(self.empty.notes()) {
             say_note(format!("{place}: {message}"));
         }
     }
@@ -297,7 +298,7 @@ impl Changing<'_> {
             self.check_spelling(count)?;
         }
         let targets = if work.has_star() {
-            self.targets(again, work, editor, seen)?
+            self.targets(again, work, editor, seen, &mut count.empty)?
         } else if self.is_one_of_several {
             self.documents(now, work, seen)?
         } else {
@@ -307,6 +308,13 @@ impl Changing<'_> {
             let lacking = self.documents_without(work, &found)?;
             Targets { found, lacking }
         };
+        if let Some(address) = work.wanted().address().filter(|_| !work.has_star()) {
+            for document in self.documents_left_out(now, work, address)? {
+                let conditions = self.request.choice.conditions();
+                let file = (self.source.shown_name(), self.tree);
+                conditions.add_empty(&mut count.empty, file, address, (document, None));
+            }
+        }
         seen.has_target |= !targets.found.is_empty();
         if let Some(all) = count.seen.get_mut(number) {
             all.add(seen);
@@ -409,6 +417,29 @@ impl Changing<'_> {
         Ok(not_among(meant, found))
     }
 
+    /// The documents that would change if `--without` did not leave them out.
+    fn documents_left_out(&self, now: &Tree, work: &Work, address: &Address) -> Result<Vec<usize>> {
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.source.shown_name());
+        // a new item has no value yet, so its list is looked for
+        let list = address.list_of_new_item();
+        let creates = if self.is_one_of_several {
+            self.request.options.creates_path
+        } else {
+            work.creates(self.request)
+        };
+        let conditions = self.request.choice.conditions();
+        let mut found = Vec::new();
+        for document in conditions
+            .documents(self.tree, address, Fit::LeftOut)
+            .map_err(in_file)?
+        {
+            if creates || has_value(now, document, list.as_ref().unwrap_or(address)).map_err(in_file)? {
+                found.push(document);
+            }
+        }
+        Ok(found)
+    }
+
     /// The documents of one of several files that a path without a star means.
     fn documents(&self, now: &Tree, work: &Work, seen: &mut Seen) -> Result<Targets> {
         let Wanted::Path { address, .. } = work.wanted() else {
@@ -431,12 +462,7 @@ impl Changing<'_> {
                 _ => {}
             }
         }
-        for document in conditions
-            .documents(self.tree, address, Fit::LeftOut)
-            .map_err(in_file)?
-        {
-            seen.left_out += usize::from(creates || has(document)?);
-        }
+        seen.left_out = self.documents_left_out(now, work, address)?.len();
         seen.lacking = targets.lacking.len();
         if targets.found.len() > 1 && !choice.has_conditions() && !choice.has_all() {
             return Err(several_documents(targets.found.len(), work).in_file(self.source.shown_name()));

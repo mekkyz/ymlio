@@ -76,8 +76,10 @@ containers[1]
 ```
 
 With no value after it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
-those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it
-would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
+those that have none. A key with `null` or nothing behind it is there too, and a note says how many of these a `--without` leaves out.
+
+`=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it would leave out nothing.
+Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
 
 What a condition is about depends on how it starts:
 
