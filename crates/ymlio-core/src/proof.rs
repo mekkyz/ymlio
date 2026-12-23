@@ -55,7 +55,7 @@ impl Proof {
     /// Refuses a text that no program can read. Mistakes that were there before may stay.
     pub(crate) fn written(self, before: &Unreadable, after: &Tree) -> Result<Proof> {
         after.check()?;
-        match after.new_unreadable(before) {
+        match after.new_unreadable(before).or_else(|| after.lost_map(before)) {
             Some(problem) => Err(problem.without_place()),
             None => self.with(after),
         }

@@ -1311,6 +1311,49 @@ fn a_merge_key_can_have_a_tag_of_another_program() {
 }
 
 #[test]
+fn a_merge_key_needs_its_map_only_at_the_end_of_a_call() {
+    let text = "base: &base {a: 1}\none:\n  <<: *base\n  b: 2\n";
+    let place = Workplace::new(&[
+        (
+            "patch.json",
+            r#"[{"op": "replace", "path": "/base", "value": 1}, {"op": "remove", "path": "/one/<<"}]"#,
+        ),
+        ("half.json", r#"[{"op": "replace", "path": "/base", "value": 1}]"#),
+    ]);
+    for (arguments, expected) in [
+        (
+            vec!["patch", "a.yml", "patch.json"],
+            Some("base: &base 1\none:\n  b: 2\n"),
+        ),
+        (
+            vec!["set", "a.yml", "base", "1", "base", "{c: 3}", "--yaml"],
+            Some("base: &base {c: 3}\none:\n  <<: *base\n  b: 2\n"),
+        ),
+        (
+            vec!["set", "a.yml", "base", "1", "one.<<", "{x: 1}", "--yaml"],
+            Some("base: &base 1\none:\n  <<: {x: 1}\n  b: 2\n"),
+        ),
+        (vec!["patch", "a.yml", "half.json"], None),
+        (vec!["set", "a.yml", "base", "1", "one.b", "3", "--yaml"], None),
+        (vec!["set", ".", "base", "1", "--yaml"], None),
+    ] {
+        place.write("a.yml", text);
+        let ran = place.run(&arguments);
+        assert_eq!(
+            place.read("a.yml"),
+            expected.unwrap_or(text),
+            "{arguments:?}: {}",
+            ran.messages
+        );
+        let message = "the merge key << needs a map, and it would have none any more";
+        assert_eq!(
+            (ran.code == 0, ran.messages.contains(message)),
+            (expected.is_some(), expected.is_none())
+        );
+    }
+}
+
+#[test]
 fn conditions_are_about_the_file_before_the_call() {
     let place = place();
     place

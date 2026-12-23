@@ -13,6 +13,7 @@ pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
 pub(crate) use together::TruePath;
 
+use crate::anchors::Unreadable;
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
 use crate::edit_text;
@@ -278,7 +279,11 @@ pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
 
 pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
     let done = set_given(places, document, path, value, options);
-    if done.is_err() && value.quoted.is_some() {
+    let loses_map = |done: &Done| {
+        let after = read_again(&done.text, false);
+        after.lost_map(&Unreadable::of(&[places.tree])).is_some()
+    };
+    if value.quoted.is_some() && done.as_ref().map_or(true, loses_map) {
         // a merge key needs a map, and in brackets a text needs a blank behind the colon
         return set_given(places, document, path, &value.text.into(), options);
     }
