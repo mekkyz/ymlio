@@ -51,8 +51,7 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
 
 /// The first law: a value or a line that one side changed is taken, and what both changed in different ways is refused.
 fn one_rule<T: PartialEq>(tables: [&BTreeMap<Place, T>; 4], names: &Names) -> Result<(), Doubt> {
-    let places: BTreeSet<Place> = tables.iter().flat_map(|table| table.keys().copied()).collect();
-    for place in places {
+    for place in names.all() {
         let [b, o, t, r] = tables.map(|table| table.get(&place));
         let Some(wanted) = rule(b, o, t) else {
             return Err(Doubt::new(format!("both sides changed {}", names.show(place))));
@@ -70,8 +69,7 @@ fn one_rule<T: PartialEq>(tables: [&BTreeMap<Place, T>; 4], names: &Names) -> Re
 /// What is inside of a value is only compared if every text shows it.
 fn check_kinds(tables: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     let [b, o, t] = tables;
-    let places: BTreeSet<Place> = tables.iter().flat_map(|tables| tables.values.keys().copied()).collect();
-    for place in places {
+    for place in names.all() {
         let has = |is_wanted: fn(&Value) -> bool| {
             tables
                 .iter()

@@ -59,17 +59,20 @@ fn is_free(line: &&str) -> bool {
     line.is_empty() || line.starts_with('#')
 }
 
-/// Puts the changes of both sides into the base. Of two new entries at one place ours comes first.
-pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
+/// Puts the changes of both sides into the base, once with ours first and once with theirs, if both add something at one place.
+pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> {
     let [b, o, t] = [base, ours, theirs].map(Version::read);
     let (b, o, t) = (b?, o?, t?);
-    let ours = b.edits_of(&o)?;
-    let same: HashSet<_> = ours.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
-    let mut theirs = b.edits_of(&t)?;
-    theirs.retain(|edit| !same.contains(&(edit.first, edit.last, &edit.new)));
-    check_apart(&b, &ours, &theirs)?;
-    let mut all = ours;
-    all.append(&mut theirs);
+    let (ours, theirs) = (b.edits_of(&o)?, b.edits_of(&t)?);
+    Ok([put_in(base, &b, &ours, &theirs)?, put_in(base, &b, &theirs, &ours)?])
+}
+
+fn put_in(base: &str, b: &Version, first: &[Edit], second: &[Edit]) -> Result<String> {
+    let same: HashSet<_> = first.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
+    let is_other = |edit: &&Edit| !same.contains(&(edit.first, edit.last, &edit.new));
+    let second: Vec<&Edit> = second.iter().filter(is_other).collect();
+    check_apart(b, first, &second)?;
+    let mut all: Vec<&Edit> = first.iter().chain(second).collect();
     all.sort_by_key(|edit| {
         (
             edit.first,
@@ -81,7 +84,7 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
     });
     let mut lines: Vec<&str> = Vec::with_capacity(b.lines.len());
     let mut at = 0;
-    for edit in &all {
+    for edit in all {
         lines.extend(b.between(at, edit.first)?);
         lines.extend(&edit.new);
         at = at.max(edit.last);
@@ -98,13 +101,18 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
     Ok(text)
 }
 
-fn check_apart(base: &Version, ours: &[Edit], theirs: &[Edit]) -> Result<()> {
+fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
     let mut start = 0;
     for one in ours {
         while theirs.get(start).is_some_and(|two| two.last < one.first) {
             start += 1;
         }
-        for two in theirs.iter().skip(start).take_while(|two| two.first <= one.last) {
+        for two in theirs
+            .iter()
+            .copied()
+            .skip(start)
+            .take_while(|two| two.first <= one.last)
+        {
             let is_clear = match (one.is_insertion(), two.is_insertion()) {
                 (true, true) => {
                     one.first != two.first || one.depth != two.depth || !one.has_open_end() || !two.has_open_end()
