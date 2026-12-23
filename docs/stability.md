@@ -5,7 +5,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
-- the form of paths, such as `services.web.ports[0]`, `containers[name=web]` and `compose.yml:14`
+- the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
 - `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
 - the names of the lint rules

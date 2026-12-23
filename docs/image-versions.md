@@ -88,28 +88,34 @@ $ tail -n 5 k8s/web/deployment.yaml
 ## One image in all manifests
 
 A container that collects the logs often runs next to every program. Then name the folder, and `set` changes the image in all `.yml` and
-`.yaml` files below it that have this path:
+`.yaml` files below it. `[**]` is any depth, because the containers of a CronJob are deeper than those of a Deployment:
 
 ```console
-$ ymlio set k8s 'spec.template.spec.containers[name=log].image' fluent/fluent-bit:3.1.9
-k8s/cart/all.yaml:12        spec.template.spec.containers[1].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-2 values in 2 files changed, 1 file has no such value
-$ grep -rn fluent-bit:3.1.0 k8s
-k8s/report.yaml:13:              image: fluent/fluent-bit:3.1.0
+$ ymlio set k8s '[**].containers[name=log].image' fluent/fluent-bit:3.1.9
+k8s/cart/all.yaml:12        spec.template.spec.containers[1].image                   fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
+k8s/report.yaml:13          spec.jobTemplate.spec.template.spec.containers[0].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
+k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image                   fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
+3 values in 3 files changed
+$ ymlio get k8s '[**].image' | sort -u
+fluent/fluent-bit:3.1.9
+ghcr.io/shop/cart:2.0.3
+ghcr.io/shop/web:1.10.0
 ```
 
-`grep` still finds the old version in a CronJob, because its containers are one level deeper. The first path fits Deployments, StatefulSets
-and DaemonSets, a CronJob needs its own:
+The second command lists every image of the folder, also those of containers that run before the others. To change these too, run `set`
+again with `initContainers` in place of `containers`.
+
+To see where a version is used, ask with `--path`:
 
 ```console
-$ ymlio set k8s 'spec.jobTemplate.spec.template.spec.containers[name=log].image' fluent/fluent-bit:3.1.9
-k8s/report.yaml:13  spec.jobTemplate.spec.template.spec.containers[0].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-1 value in 1 file changed, 2 files have no such value
+$ ymlio get --path k8s '[**].image' --where '[**].image=fluent/fluent-bit:3.1.9'
+k8s/cart/all.yaml:12	spec.template.spec.containers[1].image
+k8s/report.yaml:13	spec.jobTemplate.spec.template.spec.containers[0].image
+k8s/web/deployment.yaml:12	spec.template.spec.containers[1].image
 ```
 
-Containers that run before the others are below `initContainers` in place of `containers`. Templates with lines such as `{{- if }}` are left
-out, and `set` names them. In all these cases the exit code is 0, so let the script run the `grep` too.
+Templates with lines such as `{{- if }}` are left out, and `set` names them. The exit code is still 0, so let the script look for the old
+version with `grep -r fluent-bit:3.1.0 k8s` too.
 
 ## Helm and Kustomize
 
