@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
-    is_go_action, is_helm_action, json, parse, shown_action,
+    delete_order, is_go_action, is_helm_action, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -253,7 +253,7 @@ impl Changing<'_> {
                 }
             }
         }
-        deleted.delete(&mut editor).map_err(in_file)?;
+        deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
         let mut changed = editor.finish().map_err(in_file)?;
         let elsewhere = changed
             .changes
@@ -354,13 +354,46 @@ impl Deleted {
         Ok(self.0.insert(place, (document, path)).is_none())
     }
 
-    /// From the end, so that the numbers of the other list items stay right and no entry becomes the first one too early.
-    pub(super) fn delete(self, editor: &mut Editor) -> ymlio_core::Result<()> {
-        let places: Vec<_> = self.0.into_values().collect();
-        editor
-            .delete_in_documents(&places)
-            .map(drop)
+    /// The order can decide which comments stay, so calls that 1.0 knows keep its order. If one order stops, the other one
+    /// can still work.
+    pub(super) fn delete(self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
+        let before = editor.clone();
+        let mut delete = |from_end: bool| {
+            *editor = before.clone();
+            let mut rounds = if from_end {
+                self.in_one_round()
+            } else {
+                self.in_rounds()
+            }
+            .into_iter();
+            rounds.try_for_each(|places| editor.delete_in_documents(&places).map(drop))
+        };
+        delete(has_star)
+            .or_else(|first| delete(!has_star).map_err(|_| first))
             .map_err(|(_, problem)| problem)
+    }
+
+    /// The numbers of the other list items stay right, and no entry becomes the first one too early.
+    fn in_one_round(&self) -> Vec<Vec<(usize, Path)>> {
+        vec![self.0.values().cloned().collect()]
+    }
+
+    /// In rounds with one place of each document.
+    fn in_rounds(&self) -> Vec<Vec<(usize, Path)>> {
+        let mut documents: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
+        for (document, path) in self.0.values() {
+            documents.entry(*document).or_default().push(path.clone());
+        }
+        let mut rounds: Vec<Vec<(usize, Path)>> = Vec::new();
+        for (document, paths) in documents.into_iter().rev() {
+            for (number, path) in delete_order(&paths).into_iter().enumerate() {
+                match rounds.get_mut(number) {
+                    Some(round) => round.push((document, path)),
+                    None => rounds.push(vec![(document, path)]),
+                }
+            }
+        }
+        rounds
     }
 }
 
