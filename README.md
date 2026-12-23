@@ -1,4 +1,4 @@
-# ymlio
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo-dark.svg"><img alt="ymlio" src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo.svg" width="186" height="42"></picture>
 
 ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes.
 Everything you did not touch stays as it is.

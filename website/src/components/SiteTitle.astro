@@ -1,0 +1,20 @@
+---
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title">
+  <svg viewBox="0 0 310 70" width="93" height="21" role="img" aria-label={siteTitle}>
+    <path fill="currentColor" d="M0 0H20V20H40V0H60V70H0V50H40V40H0ZM70 0H150V70H130V20H120V70H100V20H90V70H70ZM160 0H180V70H160ZM190 0H210V20H190ZM190 30H210V70H190ZM220 0H310V70H220ZM240 20V50H290V20Z"></path>
+  </svg>
+</a>
+
+<style>
+  a {
+    display: flex;
+    align-items: center;
+    color: #7fb6d1;
+  }
+  :root[data-theme="light"] a {
+    color: #0f4c6e;
+  }
+</style>
