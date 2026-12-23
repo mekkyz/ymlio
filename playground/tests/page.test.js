@@ -867,6 +867,12 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(difference, { left: 0, top: 0, same: true, cut: 0 });
   });
 
+  page("the coloured letters are as wide as the ones in the field", async (tab) => {
+    const [painted, typed] = await tab.$$eval("#whole :is(.paint, textarea)", (both) => both.map((one) => getComputedStyle(one).letterSpacing));
+    assert.notEqual(painted, "normal");
+    assert.equal(typed, painted);
+  });
+
   page("a click into a line with many values lands at its letter, also with a zoom of 110 %", async (tab) => {
     // a chosen size would have no zoom
     await tab.setViewport(null);
