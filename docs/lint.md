@@ -219,7 +219,8 @@ two-merge-keys.yml:5:3: The merge key << is already on line 4, so some programs 
 1 finding in 1 file
 ```
 
-In a list, the first map counts. So `<<: [*large, *small]` gives `web` the `memory` of `large` and the `restart` of `small`.
+In a list, the first map counts in [most programs](surprising-values.md#merge-keys). So `<<: [*large, *small]` gives `web` the `memory` of
+`large` and the `restart` of `small`.
 
 ## unknown-alias
 
