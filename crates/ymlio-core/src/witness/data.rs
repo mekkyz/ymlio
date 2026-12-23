@@ -10,6 +10,9 @@ const MOST_VALUES: usize = 200_000;
 /// The fields that can name an item of a list.
 pub(super) const NAMING_FIELDS: [&str; 7] = ["name", "id", "key", "path", "alias", "title", "host"];
 
+/// So many single values can name an item, such as in `- from: {app: web}`.
+const LONGEST_NAME: usize = 4;
+
 const MAP_TAG: &str = "tag:yaml.org,2002:map";
 const LIST_TAG: &str = "tag:yaml.org,2002:seq";
 const TEXT_TAG: &str = "tag:yaml.org,2002:str";
@@ -157,8 +160,12 @@ impl Data {
         )
     }
 
-    pub(super) fn has_merge_key(&self) -> bool {
-        self.keys().any(is_merge_key)
+    /// What stands behind `<<`.
+    pub(super) fn merge_keys(&self) -> Option<&Data> {
+        self.entry(&Key {
+            text: "<<".into(),
+            is_word: true,
+        })
     }
 
     /// True if an alias is somewhere in it.
@@ -200,13 +207,30 @@ impl Data {
                 return None;
             };
             let key = first.as_ref()?;
-            let value = match self.entry(key)? {
-                Data::Text { value, .. } => value.clone(),
-                Data::List { items, .. } => items.iter().map(Data::text).collect::<Option<Vec<_>>>()?.join(" "),
-                _ => return None,
-            };
-            Some((key.text.as_str(), value))
+            let value = self.entry(key)?;
+            // a longer one is the content of the item, and no name
+            let is_short = value.text().is_some() || self.only_value().is_none() && value.count_texts() <= LONGEST_NAME;
+            is_short.then(|| (key.text.as_str(), value.in_words()))
         })
+    }
+
+    fn count_texts(&self) -> usize {
+        let below: usize = self.items().iter().chain(self.values()).map(Data::count_texts).sum();
+        below + usize::from(self.text().is_some())
+    }
+
+    fn in_words(&self) -> String {
+        match self {
+            Data::Text { value, .. } => value.clone(),
+            Data::List { items, .. } => items.iter().map(Data::in_words).collect::<Vec<_>>().join(" "),
+            Data::Map { entries, .. } => {
+                let entries = entries
+                    .iter()
+                    .map(|(key, value)| format!("{}: {}", key.text, value.in_words()));
+                entries.collect::<Vec<_>>().join(", ")
+            }
+            Data::Unclear => String::new(),
+        }
     }
 
     pub(super) fn title(&self) -> Option<Title> {

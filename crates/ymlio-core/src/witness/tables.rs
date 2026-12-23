@@ -289,41 +289,27 @@ impl<'a> Writer<'a, '_> {
         }
     }
 
-    /// Finds the lines of all items inside of an entry in one piece, which ends above `end`.
+    /// Finds the lines of all items of a list in one piece, which ends above `end`.
     fn items(&mut self, number: usize, data: &'a Data, place: Place, end: usize) -> Result<(), Doubt> {
         let source = &self.text.source;
-        let Some(node) = source.node(number).filter(|node| node.is_block) else {
+        let node = source.node(number).filter(|node| node.is_block);
+        let Some(Content::List(numbers)) = node.map(|node| &node.content) else {
             return Ok(());
         };
-        let mut below = Vec::new();
-        match &node.content {
-            Content::List(numbers) => {
-                for (number, data) in numbers.iter().zip(data.items()) {
-                    let line = source.node(*number).map_or(0, |node| node.line);
-                    let start = self.line_of_dash(line)?;
-                    below.push((*number, data, start, self.top_of_comments(start, 0)));
-                }
-            }
-            Content::Map(children) => {
-                for [name, value] in children.as_chunks::<2>().0 {
-                    let Some(name) = source.node(*name) else { continue };
-                    if let Some(data) = data.entry(&key(name)?) {
-                        below.push((*value, data, name.line, name.line));
-                    }
-                }
-            }
-            _ => {}
-        }
-        let is_list = matches!(node.content, Content::List(_));
-        let ends: Vec<usize> = below.iter().skip(1).map(|(.., top)| *top).chain([end]).collect();
-        for ((number, data, start, top), end) in below.into_iter().zip(ends) {
-            if is_list {
-                let is_content = |line: &usize| source.kind(*line) == LineKind::Content;
-                let last = (start..end).rev().find(is_content).unwrap_or(start);
-                let lines = source.lines.get(top..=last).ok_or_else(|| unclear(start))?;
-                self.tables.items.push(((place, data), lines));
-            }
-            self.items(number, data, place, end)?;
+        let lines = numbers
+            .iter()
+            .filter_map(|number| source.node(*number))
+            .map(|node| node.line);
+        let starts = lines
+            .map(|line| self.line_of_dash(line))
+            .collect::<Result<Vec<_>, _>>()?;
+        let tops: Vec<usize> = starts.iter().map(|start| self.top_of_comments(*start, 0)).collect();
+        let ends = tops.iter().skip(1).copied().chain([end]);
+        for (((data, start), top), end) in data.items().iter().zip(starts).zip(&tops).zip(ends) {
+            let is_content = |line: &usize| source.kind(*line) == LineKind::Content;
+            let last = (start..end).rev().find(is_content).unwrap_or(start);
+            let lines = source.lines.get(*top..=last).ok_or_else(|| unclear(start))?;
+            self.tables.items.push(((place, data), lines));
         }
         Ok(())
     }
