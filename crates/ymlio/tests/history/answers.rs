@@ -420,6 +420,46 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
     let (code, text, notes) = run(&["a.yml", "a", "--since", "2027-01-01"]);
     assert_eq!((code, text.as_str()), (Some(0), ""));
     assert!(notes.contains("nothing was changed"), "{notes}");
+    assert!(!notes.contains("is read as"), "{notes}");
+}
+
+/// Git takes nearly every text as a time, and a typo must not look like an answer.
+#[test]
+fn an_unclear_time_is_named() {
+    let repository = Repository::new("unclear-time");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\n")]);
+    repository.git(&["tag", "v0.1"]);
+    repository.git(&["branch", "other"]);
+    let first = repository.git(&["log", "-1", "--format=%cI"]);
+    let first = first.trim();
+    repository.commit("Bob", "second", &[("a.yml", "a: 2\n")]);
+    let run = |since: &str| repository.log("", &["a.yml", "a", "--since", since]);
+    let (code, list, notes) = run("1.2.2026");
+    assert_eq!((code, list), (Some(0), run("2026-02-01").1));
+    assert!(
+        notes.ends_with("note: --since \"1.2.2026\" is read as 2026-02-01 00:00\n"),
+        "{notes}"
+    );
+    let (code, _, notes) = run("3 monhts ago");
+    assert!(
+        code == Some(0) && notes.contains("note: --since \"3 monhts ago\" is read as 20"),
+        "{notes}"
+    );
+    let (_, _, notes) = run("v0.1");
+    let command = format!("ymlio log a.yml a --since {first}");
+    assert!(
+        notes.contains(&format!(", {command} starts at this commit\n")),
+        "{notes}"
+    );
+    let (_, list, notes) = run(first);
+    assert_eq!((list.lines().count(), notes.as_str()), (2, ""), "{list}");
+    // without a digit nothing looks like a time
+    let (code, _, notes) = run("other");
+    assert_eq!(code, Some(2));
+    assert!(
+        notes.contains(&format!("2 weeks ago\", and {first} for this commit")),
+        "{notes}"
+    );
 }
 
 /// The first line of the table names the value if it is not the one that was typed.

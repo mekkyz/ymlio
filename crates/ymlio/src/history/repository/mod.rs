@@ -7,6 +7,7 @@ pub(super) use folders::distance;
 
 use super::git::{Git, ObjectKind, Objects, existing_folder};
 use super::names::Names;
+use super::since::{UnclearTime, is_clear, written};
 use super::snapshot::{Reading, Snapshot};
 use folders::ChangedFile;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -186,10 +187,13 @@ impl Repository {
     }
 
     /// Git works out what a text such as `2 weeks ago` means.
-    pub(super) fn read_time(&self, text: &str) -> Result<i64> {
+    pub(super) fn read_time(&self, text: &str) -> Result<(i64, Option<UnclearTime>)> {
         let wrong = || {
             let message = format!("the time {} cannot be read", ymlio_core::text::excerpt(text));
-            Problem::new("wrong-time", message, "write 2026-08-01 or \"2 weeks ago\"")
+            let commit = self.time_of_commit(text);
+            let commit = commit.map(|time| format!(", and {time} for this commit"));
+            let hint = "write 2026-08-01 or \"2 weeks ago\"".to_string() + &commit.unwrap_or_default();
+            Problem::new("wrong-time", message, hint)
         };
         if text.trim().is_empty()
             || !text.contains(|character: char| character.is_ascii_digit()) && !has_time_word(text)
@@ -197,13 +201,37 @@ impl Repository {
             return Err(wrong());
         }
         let start_of_day = if is_day(text) { " 00:00" } else { "" };
-        let argument = format!("--since={text}{start_of_day}");
-        let answer = self.git.run(&["rev-parse", &argument])?;
-        let time = answer
-            .trim()
-            .strip_prefix("--max-age=")
-            .and_then(|time| time.parse().ok());
-        time.ok_or_else(wrong)
+        let time = self.ask_for_time(&format!("{text}{start_of_day}"))?.ok_or_else(wrong)?;
+        if is_clear(text) {
+            return Ok((time, None));
+        }
+        // git reads it on the clock of this computer, and that shows how far this clock is from UTC
+        let other = self.ask_for_time(&written(time))?.unwrap_or(time);
+        let read_as = written(time + (time - other));
+        let unclear = UnclearTime {
+            read_as: read_as.get(..16).unwrap_or(&read_as).to_string(),
+            committed: self.time_of_commit(text),
+        };
+        Ok((time, Some(unclear)))
+    }
+
+    fn ask_for_time(&self, text: &str) -> Result<Option<i64>> {
+        let answer = self.git.run(&["rev-parse", &format!("--since={text}")])?;
+        let time = answer.trim().strip_prefix("--max-age=");
+        Ok(time.and_then(|time| time.parse().ok()))
+    }
+
+    /// For the name of a tag or a branch and for an id.
+    fn time_of_commit(&self, name: &str) -> Option<String> {
+        if name.starts_with('-') {
+            return None;
+        }
+        let id = self
+            .git
+            .run(&["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
+            .ok()?;
+        let time = self.git.run(&["log", "-1", "--format=%cI", id.trim()]).ok()?;
+        Some(time.trim().to_string()).filter(|time| !time.is_empty())
     }
 
     pub(super) fn head(&self) -> CommitId {

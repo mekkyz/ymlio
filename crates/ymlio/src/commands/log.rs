@@ -10,6 +10,7 @@ use crate::places::{Choice, Named, Wanted, document_names, has_value};
 use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
+use ymlio_core::text::excerpt;
 use ymlio_core::{Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -92,8 +93,9 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     let mut report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    let time = explain_time(call, &report);
     let removed = explain_removed(call, &report);
-    report.notes.extend(removed);
+    report.notes.extend(time.into_iter().chain(removed));
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);
@@ -110,6 +112,20 @@ fn run(call: &Call) -> Result<Answer> {
     }
     report.notes.iter().for_each(say_note);
     Ok(Answer::Fine)
+}
+
+/// Git takes nearly every text as a time.
+fn explain_time(call: &Call, report: &Report) -> Option<String> {
+    let (time, typed) = report.unclear_time.as_ref().zip(call.value("since"))?;
+    let commit = time.committed.as_ref().map(|date| {
+        let right = call.did_you_mean_flag(("--since", &typed), ("--since", date));
+        format!(", {} starts at this commit", right.trim_start_matches("did you mean "))
+    });
+    let (typed, read_as) = (excerpt(&typed), &time.read_as);
+    Some(format!(
+        "--since {typed} is read as {read_as}{}",
+        commit.unwrap_or_default()
+    ))
 }
 
 fn explain_removed(call: &Call, report: &Report) -> Option<String> {
