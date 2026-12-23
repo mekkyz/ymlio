@@ -32,7 +32,7 @@ Real files from Docker Compose, Kubernetes, GitHub Actions, OpenAPI, Helm, Ansib
 | ruamel.yaml | 226 of 249, 23 more for YAML 1.2 only | 11 of 249 | 2 of 185 | 2 of 161 |
 | dasel | 242 of 249 | 0 of 249 | 184 of 184 | 160 of 160 |
 
-The complete run, 2026-12-23, a computer with 4 processors: 278 files, 249 with one document in this table and 29 with several further below. 2 of the 280 files are left out, because they are templates or have no value that fits.
+The complete run, 2026-12-23, a GitHub machine with 4 processors: 278 files, 249 with one document in this table and 29 with several further below. 2 of the 280 files are left out, because they are templates or have no value that fits.
 <!-- end of numbers -->
 
 The last two columns count the files that have blank lines or comments and that the tool could change. A difference of one or two files
@@ -155,7 +155,7 @@ three you can choose other names.
 
 | Tool | In one of several documents: only this line changed | Set to the same value: same bytes | Read a value |
 | --- | --- | --- | --- |
-| ymlio | 29 of 29 | 277 of 278 | 278 of 278 |
+| ymlio | 29 of 29 | 278 of 278 | 278 of 278 |
 | yq for the place, then sed | 29 of 29 | 278 of 278 | - |
 | yqr | cannot choose one | 249 of 249 | 249 of 249 |
 | edikt | 29 of 29 | 275 of 278 | 278 of 278 |
@@ -201,37 +201,37 @@ three you can choose other names.
 
 | Time to change one value | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
 | --- | --- | --- | --- | --- | --- |
-| yaml-rt | 2.5 ms (1.7 ms to 3.9 ms) | 5.4 ms (4.6 ms to 8.4 ms) | 101 ms (83 ms to 134 ms) | 287 ms (253 ms to 293 ms) | 385 ms (368 ms to 395 ms) |
-| edikt | 2.9 ms (2.0 ms to 6.1 ms) | 13 ms (9.7 ms to 15 ms) | 379 ms (296 ms to 387 ms) | 1.1 s (1.1 s to 1.1 s) | 1.8 s (1.6 s to 1.9 s) |
-| yqr | 3.2 ms (2.2 ms to 5.4 ms) | 17 ms (14 ms to 21 ms) | cannot choose the document | refused | refused |
-| ymlio | 3.4 ms (2.3 ms to 8.8 ms) | 13 ms (11 ms to 19 ms) | 335 ms (314 ms to 395 ms) | 922 ms (841 ms to 1.0 s) | 1.2 s (1.0 s to 1.3 s) |
-| dasel | 5.2 ms (4.3 ms to 8.8 ms) | 19 ms (17 ms to 22 ms) | 451 ms (413 ms to 459 ms) | 1.8 s (1.8 s to 1.8 s), right for YAML 1.2 | 2.4 s (2.2 s to 2.5 s), right for YAML 1.2 |
-| yq | 6.0 ms (5.1 ms to 34 ms) | 21 ms (18 ms to 28 ms) | 361 ms (351 ms to 413 ms) | 1.4 s (1.2 s to 1.5 s) | 2.0 s (2.0 s to 2.0 s) |
-| yq, then diff and patch | 8.5 ms (7.3 ms to 13 ms) | 24 ms (20 ms to 31 ms) | 435 ms (412 ms to 478 ms) | 1.6 s (1.5 s to 1.7 s) | 2.0 s (1.9 s to 2.1 s) |
-| yq for the place, then sed | 10 ms (8.7 ms to 14 ms) | 17 ms (15 ms to 22 ms) | 196 ms (177 ms to 205 ms) | 541 ms (433 ms to 550 ms) | 675 ms (622 ms to 714 ms) |
-| yq twice, then diff and patch | 14 ms (11 ms to 19 ms) | 42 ms (35 ms to 48 ms), wrong | 767 ms (710 ms to 840 ms), wrong | refused | refused |
-| ruamel.yaml, best layout | 56 ms (45 ms to 92 ms) | 297 ms (269 ms to 424 ms) | 10 s (9.4 s to 12 s) | 48 s (one run) | 71 s (one run) |
-| yq-keep | 61 ms (50 ms to 89 ms) | 140 ms (120 ms to 170 ms) | 66 s (one run) | over 120 s | over 120 s |
-| yq (Python) | 71 ms (60 ms to 133 ms) | 237 ms (190 ms to 288 ms) | 5.4 s (5.3 s to 7.0 s) | 26 s (one run), right for YAML 1.2 | 38 s (one run), right for YAML 1.2 |
-| yerba | refused | 12 ms (10 ms to 17 ms) | cannot choose the document | refused | 1.7 s (1.7 s to 1.8 s) |
+| yaml-rt | 1.4 ms (1.4 ms to 3.5 ms) | 3.2 ms (3.0 ms to 3.3 ms) | 69 ms (68 ms to 69 ms) | 171 ms (169 ms to 183 ms) | 227 ms (224 ms to 228 ms) |
+| edikt | 1.7 ms (1.6 ms to 4.3 ms) | 7.5 ms (7.3 ms to 8.1 ms) | 237 ms (220 ms to 237 ms) | 768 ms (766 ms to 834 ms) | 1.1 s (1.1 s to 1.2 s) |
+| yqr | 1.9 ms (1.8 ms to 2.3 ms) | 10 ms (10 ms to 13 ms) | cannot choose the document | refused | refused |
+| ymlio | 2.2 ms (2.0 ms to 2.9 ms) | 8.0 ms (7.7 ms to 8.6 ms) | 230 ms (222 ms to 232 ms) | 566 ms (553 ms to 584 ms) | 767 ms (751 ms to 780 ms) |
+| dasel | 3.1 ms (2.9 ms to 3.5 ms) | 11 ms (10 ms to 11 ms) | 249 ms (249 ms to 258 ms) | 924 ms (897 ms to 946 ms), right for YAML 1.2 | 1.4 s (1.4 s to 1.4 s), right for YAML 1.2 |
+| yq | 3.8 ms (3.5 ms to 12 ms) | 11 ms (10 ms to 14 ms) | 194 ms (188 ms to 197 ms) | 798 ms (796 ms to 828 ms) | 1.2 s (1.2 s to 1.2 s) |
+| yq, then diff and patch | 5.0 ms (4.7 ms to 5.8 ms) | 13 ms (13 ms to 14 ms) | 226 ms (225 ms to 235 ms) | 867 ms (862 ms to 879 ms) | 1.2 s (1.2 s to 1.3 s) |
+| yq for the place, then sed | 6.0 ms (5.6 ms to 31 ms) | 10 ms (9.6 ms to 10 ms) | 100 ms (99 ms to 101 ms) | 312 ms (311 ms to 323 ms) | 434 ms (432 ms to 492 ms) |
+| yq twice, then diff and patch | 8.0 ms (7.6 ms to 9.4 ms) | 23 ms (21 ms to 25 ms), wrong | 400 ms (398 ms to 410 ms), wrong | refused | refused |
+| ruamel.yaml, best layout | 33 ms (32 ms to 66 ms) | 168 ms (161 ms to 179 ms) | 5.9 s (5.8 s to 6.0 s) | 23 s (one run) | 34 s (one run) |
+| yq-keep | 35 ms (33 ms to 62 ms) | 76 ms (74 ms to 78 ms) | 41 s (one run) | over 120 s | over 120 s |
+| yq (Python) | 41 ms (40 ms to 47 ms) | 128 ms (124 ms to 133 ms) | 3.4 s (3.3 s to 3.4 s) | 11 s (11 s to 12 s), right for YAML 1.2 | 17 s (17 s to 17 s), right for YAML 1.2 |
+| yerba | refused | 6.5 ms (6.2 ms to 7.1 ms) | cannot choose the document | refused | 1.1 s (1.1 s to 1.1 s) |
 
-The rows with sed and patch start several programs with bash. bash alone takes 2.3 ms of that.
+The rows with sed and patch start several programs with bash. bash alone takes 1.2 ms of that.
 
 | Computing time and memory | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
 | --- | --- | --- | --- | --- | --- |
-| yaml-rt | 1.5 ms, 2.2 MB | 4.0 ms, 3.3 MB | 92 ms, 43 MB | 273 ms, 103 MB | 361 ms, 144 MB |
-| edikt | 1.7 ms, 2.6 MB | 11 ms, 4.4 MB | 374 ms, 72 MB | 1.1 s, 205 MB | 1.8 s, 308 MB |
-| yqr | 2.0 ms, 2.9 MB | 15 ms, 4.7 MB | cannot choose the document | refused | refused |
-| ymlio | 1.9 ms, 5.6 MB | 11 ms, 6.9 MB | 323 ms, 56 MB | 904 ms, 157 MB | 1.2 s, 224 MB |
-| dasel | 5.8 ms, 10 MB | 28 ms, 17 MB | 829 ms, 104 MB | 3.1 s, 543 MB | 4.1 s, 767 MB |
-| yq | 6.6 ms, 11 MB | 30 ms, 18 MB | 572 ms, 57 MB | 2.4 s, 746 MB | 3.5 s, 1054 MB |
-| yq, then diff and patch | 12 ms, 11 MB | 34 ms, 18 MB | 698 ms, 53 MB | 2.9 s, 752 MB | 3.6 s, 1130 MB |
-| yq for the place, then sed | 11 ms, 11 MB | 19 ms, 14 MB | 249 ms, 27 MB | 771 ms, 190 MB | 912 ms, 262 MB |
-| yq twice, then diff and patch | 18 ms, 11 MB | 60 ms, 18 MB | 1.2 s, 63 MB | refused | refused |
-| ruamel.yaml, best layout | 55 ms, 14 MB | 288 ms, 18 MB | 10 s, 77 MB | 47 s, 471 MB | 71 s, 691 MB |
-| yq-keep | 64 ms, 13 MB | 168 ms, 18 MB | 67 s, 112 MB | over 120 s | over 120 s |
-| yq (Python) | 72 ms, 18 MB | 238 ms, 20 MB | 5.4 s, 65 MB | 26 s, 258 MB | 38 s, 378 MB |
-| yerba | refused | 10 ms, 6.8 MB | cannot choose the document | refused | 1.7 s, 292 MB |
+| yaml-rt | 1.0 ms, 2.2 MB | 2.6 ms, 3.2 MB | 62 ms, 43 MB | 153 ms, 103 MB | 197 ms, 144 MB |
+| edikt | 1.2 ms, 2.7 MB | 6.9 ms, 4.3 MB | 220 ms, 72 MB | 751 ms, 205 MB | 1.1 s, 307 MB |
+| yqr | 1.4 ms, 2.8 MB | 9.9 ms, 4.6 MB | cannot choose the document | refused | refused |
+| ymlio | 1.4 ms, 5.3 MB | 7.2 ms, 6.3 MB | 211 ms, 55 MB | 547 ms, 157 MB | 733 ms, 223 MB |
+| dasel | 3.4 ms, 13 MB | 15 ms, 19 MB | 430 ms, 100 MB | 1.5 s, 540 MB | 2.2 s, 893 MB |
+| yq | 4.0 ms, 15 MB | 15 ms, 21 MB | 298 ms, 65 MB | 1.4 s, 760 MB | 1.9 s, 1127 MB |
+| yq, then diff and patch | 6.9 ms, 16 MB | 19 ms, 22 MB | 344 ms, 56 MB | 1.4 s, 776 MB | 1.9 s, 1119 MB |
+| yq for the place, then sed | 6.2 ms, 16 MB | 12 ms, 18 MB | 129 ms, 30 MB | 447 ms, 192 MB | 603 ms, 267 MB |
+| yq twice, then diff and patch | 10 ms, 16 MB | 32 ms, 22 MB | 611 ms, 65 MB | refused | refused |
+| ruamel.yaml, best layout | 32 ms, 14 MB | 168 ms, 18 MB | 5.9 s, 78 MB | 23 s, 471 MB | 34 s, 692 MB |
+| yq-keep | 36 ms, 16 MB | 88 ms, 22 MB | 41 s, 111 MB | over 120 s | over 120 s |
+| yq (Python) | 42 ms, 18 MB | 130 ms, 21 MB | 3.4 s, 67 MB | 11 s, 259 MB | 17 s, 379 MB |
+| yerba | refused | 6.2 ms, 6.8 MB | cannot choose the document | refused | 1.1 s, 291 MB |
 
 <details><summary>One example of every command</summary>
 
