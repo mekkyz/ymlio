@@ -2,6 +2,14 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.0.3
+
+### Fixed
+
+- `delete` with several list items in one call removes the right ones. Before, it could remove others without a message, if the paths were
+  JSON Pointers with a number of 10 or more, such as `/l/2 /l/10`, or written in two ways, such as `/l/1 'l[2]'`. Paths such as
+  `'l[2]' 'l[10]'` were always right.
+
 ## 1.0.2, 2026-12-23
 
 ### Fixed
