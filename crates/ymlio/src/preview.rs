@@ -107,7 +107,7 @@ mod tests {
         let before = "a: 1\nb: 2\nc: 3\nd: 4\ne: 5";
         let after = "a: 1\nb: 5\nc: 3\nd: 4\ne: 5\n";
         let preview = Preview::new(before, after, 0);
-        let changes = lines_for_person(&preview, Ink::for_data());
+        let changes = lines_for_person(&preview, Ink::off());
         assert_eq!(
             changes,
             "  2 - b: 2\n  2 + b: 5\n  ⋮\n  5 - e: 5 (no line break at the end)\n  5 + e: 5 (line break)\n"
