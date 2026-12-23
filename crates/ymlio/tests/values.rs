@@ -445,6 +445,16 @@ fn several_paths_are_deleted_in_the_order_of_version_1_0() {
 }
 
 #[test]
+fn a_document_that_one_condition_leaves_out_is_not_asked_for_the_next() {
+    let place = Workplace::new(&[]);
+    for other in ["x: 1\nx: 2\n", "x: *no\n"] {
+        let text = |spec| format!("kind: A\nx: {{y: 1}}\nspec: {spec}\n---\nkind: B\n{other}spec: 2\n");
+        let words = ["set", "-", "spec", "9", "--where", "kind=A", "--where", "x.y=1"];
+        place.run_with(&text(1), &words).expect(0, &text(9), &[]);
+    }
+}
+
+#[test]
 fn a_patch_is_applied_as_a_whole() {
     let place = Workplace::new(&[
         ("compose.yml", COMPOSE),
