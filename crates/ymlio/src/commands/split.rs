@@ -32,8 +32,8 @@ Several documents (---) give one file for each of them, and Kubernetes objects
 are called kind-name.yml. A file with only one object needs '--by document' for
 this.
 
---name chooses other names. It can use {key}, {index}, {kind}, {name},
-{namespace} and the path of any value, such as {metadata.labels.app}.
+--name chooses other names, with {key}, {index}, {kind}, {name}, {namespace} or
+the path of any value, and with their ending: '{metadata.labels.app}.yml'.
 
 A value with __RAW or __IMPORT is written in another way:
 
@@ -46,8 +46,8 @@ are only overwritten with --force, and no file is ever deleted. With -o, a note
 names the old parts that have no entry any more. With one name after --only, the
 part is also printed.
 
-'ymlio combine DIR --into FILE' puts changed parts back, and
-'ymlio check FILE DIR' tells whether both still fit.",
+'ymlio combine DIR --into FILE' puts changed parts back, 'ymlio check FILE DIR'
+tells whether both still fit. Both need the same --at, --by and --name.",
     usage: "FILE [OPTIONS]",
     examples: "
   ymlio split compose.yml --at services -o services --dry-run
