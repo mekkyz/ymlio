@@ -306,6 +306,9 @@ site-search dialog::backdrop {
     width: 2.25rem;
     height: 1.5rem;
   }
+  .expressive-code .frame:not(.has-title) .copy button::after {
+    margin: 0.25rem 0.625rem;
+  }
 }
 
 /* on phones a block of code takes the whole width */
