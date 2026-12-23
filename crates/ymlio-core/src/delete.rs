@@ -70,7 +70,7 @@ pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<
     note_about(
         places,
         comments.iter().filter(is_below),
-        &format!("the comment below {path} goes with it"),
+        &format!("the comment below {} goes with it", places.true_path.of(path)),
     )
 }
 
