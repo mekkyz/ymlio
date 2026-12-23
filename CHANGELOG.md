@@ -4,6 +4,10 @@ What changed for users of ymlio, the newest version first.
 
 ## After 1.1, not released yet
 
+### Added
+
+- A new page shows how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in another folder, or in all overlays at once.
+
 ### Fixed
 
 - The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes

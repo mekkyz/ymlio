@@ -167,8 +167,11 @@ note: kustomization.yaml: line 3: the old value is a text, so 1.10 is written as
 changed kustomization.yaml (1 line changed, 2 stay exactly as they are)
 ```
 
-Without quotes `1.10` would be the number 1.1, and Kubernetes would look for an image with the tag 1.1. Here the old value was a text, so
-the new one is written as a text too. If yours is still a number, add `--text`.
+Without quotes, `1.10` is the number 1.1. A chart then asks for an image with the tag 1.1, and Kustomize stops. Here the old value was a
+text, so the new one is written as a text too. If yours is still a number, add `--text`.
+
+If the image also has a `digest`, delete it, because a new tag does nothing next to it.
+[The page about Kustomize](kustomize-edit.md) shows how, also for all overlays at once.
 
 ## Only the tag
 
