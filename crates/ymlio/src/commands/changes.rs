@@ -17,6 +17,9 @@ use ymlio_core::{
     is_go_action, json, parse,
 };
 
+/// For one entry of several that cannot change.
+pub(super) const LEAVE_OUT: &str = "leave it out with --where or --without, such as --where kind=Deployment";
+
 #[derive(Clone)]
 pub(super) enum Work {
     Set { wanted: Wanted, value: String },
@@ -423,7 +426,7 @@ fn check_collection(
     let value = one_line(value, 30);
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
-        "leave it out with --where or --without, such as --where kind=Deployment".to_string()
+        LEAVE_OUT.to_string()
     } else {
         format!("{} replaces it", call.with("--yaml"))
     };

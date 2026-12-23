@@ -401,6 +401,10 @@ fn only_a_call_that_works_is_a_tip() {
             ran.messages
         );
         assert!(!ran.messages.contains("--yaml"), "{}", ran.messages);
+        ran.says(
+            2,
+            &["tip: leave it out with --where or --without, such as --where kind=Deployment\n"],
+        );
     }
     let context = ["set", "b.yml", "services[*].build.context", "b", "--create"];
     place.run(&context).says(

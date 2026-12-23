@@ -1,6 +1,6 @@
 //! The changes of one file, alone or as one of several.
 
-use super::changes::{ChangedValue, Changing, Request, Work, check_value, delete_all, say_typed_break};
+use super::changes::{ChangedValue, Changing, LEAVE_OUT, Request, Work, check_value, delete_all, say_typed_break};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
@@ -275,11 +275,12 @@ impl Changing<'_> {
         say_typed_break(self.source, now, &places, value, options);
         let result = editor.set_in_documents(&places, value, options).map(drop);
         result.map_err(|(document, problem)| {
-            let is_stop = problem.is_missing() || problem.code == "missing-steps";
+            let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");
             let failure = self.cannot_set(now, work, &places, (document, problem));
-            match wanted.address().filter(|_| work.has_star() && is_stop) {
-                Some(address) => self.with_only_existing(failure, address),
-                None => failure,
+            match wanted.address().filter(|_| work.has_star()) {
+                Some(address) if is_missing => self.with_only_existing(failure, address).tip(LEAVE_OUT),
+                Some(address) if needs_steps => self.with_only_existing(failure, address),
+                _ => failure,
             }
         })?;
         let after = editor.text().to_string();
