@@ -9,6 +9,7 @@ What changed for users of ymlio, the newest version first.
 - A new page shows how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in another folder, or in all overlays at once.
 - Another new page shows how to [get lost comments back](docs/lost-comments.md) from git and keep the new values, after a program has
   written a file again.
+- A third one says what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for, and how two of them run together before a commit.
 
 ### Fixed
 
