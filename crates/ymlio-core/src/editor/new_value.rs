@@ -15,8 +15,8 @@ use crate::template::is_helm_action;
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{
-    Braces, Spot, can_be_plain, double_quoted, in_braces, is_json, is_unsafe, literal, parse_plain, shortened,
-    single_quoted, written_tag,
+    Braces, Spot, can_be_plain, double_quoted, in_braces, is_unsafe, literal, parse_plain, shortened, single_quoted,
+    written_tag,
 };
 
 pub(super) fn empty_value() -> Problem {
@@ -91,7 +91,7 @@ pub(super) fn new_value(
             return Err(Problem::new("empty-value", "the new value is only a comment", hint));
         }
         None => return Err(empty_value()),
-        Some(_) => as_json(places, &tree).unwrap_or_else(|| value.clone()),
+        Some(_) => in_file_form(Braces::of(places), &tree).unwrap_or_else(|| value.clone()),
     };
     let tree = parse_plain(&value);
     let Some(root) = tree.first_root() else {
@@ -250,7 +250,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     let is_one_line = count_breaks(text) == 0;
     let has_own_tag = old.is_some_and(|old| keeps_tag(places.tree, old));
     let mut styles = Vec::new();
-    if is_json(places) {
+    if Braces::of(places) == Braces::Json {
         return vec![json::string_for_file(text)];
     }
     if text.contains(is_unsafe) {
@@ -382,9 +382,9 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
 }
 
 /// The value as JSON if the file is JSON.
-pub(crate) fn as_json(places: &Places, value: &Tree) -> Option<String> {
+pub(crate) fn in_file_form(braces: Braces, value: &Tree) -> Option<String> {
     let root = value.documents().first()?.root?;
-    (is_json(places) && value.comments().next().is_none()).then(|| in_braces(value, root, Braces::Json))?
+    (braces != Braces::Yaml && value.comments().next().is_none()).then(|| in_braces(value, root, braces))?
 }
 
 /// Keeps the old anchor, and the old quotes if both values are text.

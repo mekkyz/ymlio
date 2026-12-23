@@ -1,6 +1,6 @@
 //! Adds entries to maps and lists.
 
-use super::new_value::{as_json, empty_value, with_old_style};
+use super::new_value::{empty_value, in_file_form, with_old_style};
 use super::{first_proven, put_edits, put_value, step_key, with_last_break};
 use crate::change::Edit;
 use crate::entries::{Entry, Places, is_gap};
@@ -18,7 +18,7 @@ use crate::put::{
 };
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
-use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed, written_tag};
+use crate::write::{Braces, Spot, parse_plain, quoted_if_needed, written_tag};
 
 /// A key with its value, or a list item.
 #[derive(Clone, Debug)]
@@ -147,7 +147,7 @@ pub(crate) fn insert(
 fn value_with_entries(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<String> {
     let text = entries_text(places, places.node(collection).document as usize, entries)?;
     let tree = parse_plain(&text);
-    let text = as_json(places, &tree).unwrap_or_else(|| text.clone());
+    let text = in_file_form(Braces::of(places), &tree).unwrap_or_else(|| text.clone());
     let tree = parse_plain(&text);
     let Some(root) = tree.first_root() else {
         return Err(empty_value());
@@ -185,11 +185,11 @@ fn between_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], w
     Ok(vec![edit(at, at, format!("{gap}{written}{comma}"))])
 }
 
-fn flow_pieces(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<String>> {
-    let is_json = is_json(places);
+pub(crate) fn flow_pieces(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<String>> {
+    let braces = Braces::of(places);
     let piece = |entry| {
         Ok(places
-            .without_tabs(collection, &flow_text(entry, way, is_json)?)
+            .without_tabs(collection, &flow_text(entry, way, braces)?)
             .into_owned())
     };
     entries.iter().map(piece).collect()
@@ -353,18 +353,13 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     Ok(edits)
 }
 
-pub(crate) fn flow_text(entry: &NewEntry, way: Way, is_json: bool) -> Result<String> {
+fn flow_text(entry: &NewEntry, way: Way, braces: Braces) -> Result<String> {
     let value = with_value(&entry.value, way, true, |value| {
-        let json = || in_braces(value.places.tree, value.root?, Braces::Json);
-        let has_comments = !value.places.comments.is_empty();
-        match (is_json && !has_comments).then(json).flatten() {
-            Some(written) => Ok(written),
-            None => text_in_brackets(value),
-        }
+        in_file_form(braces, value.places.tree).map_or_else(|| text_in_brackets(value), Ok)
     })?;
     Ok(match &entry.key {
         None => value,
-        Some(key) if is_json => format!("{}: {value}", json::string_for_file(key)),
+        Some(key) if braces == Braces::Json => format!("{}: {value}", json::string_for_file(key)),
         Some(key) => format!("{}: {value}", quoted_if_needed(key, Spot::Brackets)),
     })
 }
