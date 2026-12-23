@@ -61,6 +61,9 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 - `combine --into --delete` names the comments that go with a document, such as a copyright line, and the right line of a removed folder.
 - The lists of `set` and `delete` in a folder and of `paths` name some places in another way, see
   [the exceptions](docs/stability.md).
+- `delete` keeps a comment at the end of the file, also if the deleted entry above it is a text behind `|` or `>`. Before, the comment was
+  lost without a word. It also works if one of several paths has an anchor that another one uses.
+- `set` and `delete` with `-` always read standard input, also next to a folder with this name.
 - If the first entry of a list has no dash, as often with `trigger:` in Home Assistant, the suggested repair adds it.
 - If a template writes a value, such as `{{ toYaml .Values.resources }}`, the message for a path below it names this action.
 - `log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04.
