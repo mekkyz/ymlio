@@ -7,7 +7,7 @@ What changed for users of ymlio, the newest version first.
 ### Fixed
 
 - The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
-  a part of a split file.
+  a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
 
 ## 1.1.0, 2026-12-24
 
