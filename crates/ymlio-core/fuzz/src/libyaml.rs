@@ -105,8 +105,14 @@ fn collection(kind: Kind, is_flow: bool, anchor: Option<String>, tag: Option<Str
     Step { kind: Some(kind), value: String::new(), style, anchor, tag, start }
 }
 
-const OTHER_IN_YAML11: [&str; 5] =
-    ["unusual-anchor-name", "mark-in-brackets", "empty-key-in-brackets", "late-byte-order-mark", "text-without-indentation"];
+const OTHER_IN_YAML11: [&str; 6] = [
+    "unusual-anchor-name",
+    "mark-in-brackets",
+    "empty-key-in-brackets",
+    "no-space-after-colon",
+    "late-byte-order-mark",
+    "text-without-indentation",
+];
 
 /// The parser collects no more, so a later one of another kind is missing.
 const MOST_REMARKS: usize = 100;
