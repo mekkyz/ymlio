@@ -6,6 +6,7 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
+   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. Tag this commit on `main` and push the tag.
 
@@ -50,7 +51,7 @@ After the first release that used it, the permission stays.
 
 ## Record the view again
 
-The recording in the `README.md` is a real session. [agg](https://github.com/asciinema/agg) makes the picture from it:
+The recording of the interactive view is a real session. [agg](https://github.com/asciinema/agg) makes the picture from it:
 
 <!-- not run: needs agg -->
 ```sh

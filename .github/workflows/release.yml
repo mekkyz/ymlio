@@ -152,7 +152,8 @@ jobs:
             name=$(node -p "require('./registries/npm/$folder/package.json').name")
             known=$(npm view "$name@${VERSION_TAG#v}" version 2>/dev/null || true)
             if [ -n "$known" ]; then echo "$name is already there"; continue; fi
-            npm publish "./registries/npm/$folder"
+            # Only the verbose log has the reason if npm refuses the login.
+            npm publish --loglevel=verbose "./registries/npm/$folder"
           done
 
   image:
@@ -202,7 +203,8 @@ jobs:
 
   other-repositories:
     needs: github
-    if: contains(vars.PUBLISH_TO, 'homebrew')
+    # a skipped job further up would skip this one too
+    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' && contains(vars.PUBLISH_TO, 'homebrew') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release

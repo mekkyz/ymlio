@@ -221,7 +221,7 @@ If you split with `--by` or `--name`, give `check` and `combine` the same flags.
 
 ## Check it yourself
 
-You do not have to believe that the file still means the same. Ask Compose before and after:
+Docker Compose can tell you whether the file still means the same. Ask it before and after:
 
 <!-- not run: needs Docker -->
 ```sh
@@ -236,7 +236,7 @@ you back.
 
 ## A new file from many parts
 
-Without `--into`, `combine` makes a new file from a folder, with one key for each file:
+Without `--into`, `combine` makes a new file from a folder, with one key for each file. Here `conf` has `app.yml` and `motd.txt`:
 
 <!-- run
 mkdir conf
@@ -257,6 +257,9 @@ motd.txt:
 A file that is not YAML becomes a text below `__RAW`, and `split` writes it back as it was. `--short-keys` turns the key `app.yml` into
 `app`. You can run the command again after a change, and `all.yml` is written anew. If you deleted a file in `conf`, `combine` stops, and
 `--force` takes the old entry out.
+
+If you split this new file, every part has the same values and comments as before. A `---`, blank lines at both ends, the indentation of
+the whole part and the kind of line break can be different.
 
 ---
 

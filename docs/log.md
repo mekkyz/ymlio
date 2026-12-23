@@ -9,31 +9,31 @@ every line. Here it only knows the last two commits, and `ymlio log` goes back t
 commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
 git init -q
 printf 'services:\n  db:\n    image: postgres:16\n  web:\n    image: nginx:1.25\n    ports: [80]\n' > compose.yml
-git add -A && commit Ada 2026-01-12 "start the shop"
+git add -A && commit Ada 2026-01-12 "the shop"
 printf 'services:\n  db:\n    image: postgres:16\n  web:\n    image: nginx:1.27 # the page\n    ports: [80]\n' > compose.yml
-git add -A && commit Sam 2026-02-03 "fix the security hole in nginx"
-printf 'services:\n  frontend:\n    image: "nginx:1.27" # the page\n    ports:\n      - 80\n\n  db:\n    image: "postgres:16"\n' > compose.yml
-git add -A && commit Sam 2026-03-20 "sort, format and a better name"
+git add -A && commit Sam 2026-02-03 "security fix"
+printf 'services:\n  site:\n    image: "nginx:1.27" # the page\n    ports:\n      - 80\n\n  db:\n    image: "postgres:16"\n' > compose.yml
+git add -A && commit Sam 2026-03-20 "sort keys"
 mkdir services
-printf 'image: "nginx:1.27" # the page\nports:\n  - 80\n' > services/frontend.yml
+printf 'image: "nginx:1.27" # the page\nports:\n  - 80\n' > services/site.yml
 printf 'image: "postgres:16"\n' > services/db.yml
-git rm -q compose.yml && git add -A && commit Ada 2026-04-01 "one file for each service"
-printf 'image: "nginx:1.29" # the page\nports:\n  - 80\n' > services/frontend.yml
+git rm -q compose.yml && git add -A && commit Ada 2026-04-01 "split it"
+printf 'image: "nginx:1.29" # the page\nports:\n  - 80\n' > services/site.yml
 git add -A && commit Ada 2026-05-06 "new nginx"
 -->
 ```console
-$ git blame -s services/frontend.yml
-30f2b3c2 1) image: "nginx:1.29" # the page
-48a2a983 2) ports:
-48a2a983 3)   - 80
-$ ymlio log services/frontend.yml image
-2026-05-06  30f2b3c2  Ada  changed  "nginx:1.27" -> "nginx:1.29"        new nginx
-2026-04-01  48a2a983  Ada  moved    from compose.yml services.frontend  one file for each service
+$ git blame -s services/site.yml
+65b77132 1) image: "nginx:1.29" # the page
+5856b53d 2) ports:
+5856b53d 3)   - 80
+$ ymlio log services/site.yml image
+2026-05-06  65b77132  Ada  changed  "nginx:1.27" -> "nginx:1.29"    new nginx
+2026-04-01  5856b53d  Ada  moved    from compose.yml services.site  split it
             guess: 2 of 2 values match
-2026-03-20  2e1e0dfe  Sam  renamed  services.web -> services.frontend   sort, format and a better name
+2026-03-20  0ebbebda  Sam  renamed  services.web -> services.site   sort keys
             guess: 2 of 2 values match
-2026-02-03  c2c5af06  Sam  changed  nginx:1.25 -> nginx:1.27            fix the security hole in nginx
-2026-01-12  877e9afd  Ada  added    nginx:1.25                          start the shop
+2026-02-03  301a6aa8  Sam  changed  nginx:1.25 -> nginx:1.27        security fix
+2026-01-12  39d94d75  Ada  added    nginx:1.25                      the shop
 ```
 
 The service was in `compose.yml` before, and had another name there. ymlio finds such steps by comparing the files before and after a
@@ -44,24 +44,24 @@ commit. They are guesses, and the line below says how many values match.
 You do not need to know the path. A line number works too, here with only the newest change:
 
 ```console
-$ ymlio log services/frontend.yml:1 --number 1
-services/frontend.yml image
-2026-05-06  30f2b3c2  Ada  changed  "nginx:1.27" -> "nginx:1.29"  new nginx
+$ ymlio log services/site.yml:1 --number 1
+services/site.yml image
+2026-05-06  65b77132  Ada  changed  "nginx:1.27" -> "nginx:1.29"  new nginx
 ```
 
 Without a path you get every value with its last change:
 
 ```console
-$ ymlio log services/frontend.yml
-2026-05-06  30f2b3c2  Ada  image     "nginx:1.29"  new nginx
-2026-01-12  877e9afd  Ada  ports[0]  80  start the shop
+$ ymlio log services/site.yml
+2026-05-06  65b77132  Ada  image     "nginx:1.29"  new nginx
+2026-01-12  39d94d75  Ada  ports[0]  80  the shop
 ```
 
 A value that was removed is not in that list. For those, and to see all changes since a certain day, give `''` as the path:
 
 ```console
-$ ymlio log services/frontend.yml '' --since 2026-04-15
-2026-05-06  30f2b3c2  Ada  new nginx
+$ ymlio log services/site.yml '' --since 2026-04-15
+2026-05-06  65b77132  Ada  new nginx
   changed  image  "nginx:1.27" -> "nginx:1.29"
 ```
 

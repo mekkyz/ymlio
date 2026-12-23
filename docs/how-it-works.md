@@ -3,7 +3,7 @@
 ymlio finds the place of a value in the text of your file and replaces only these characters.
 
 Most programs read a YAML file, keep the data and write a new file from it, and that is where comments and spaces get lost. ymlio changes
-the text itself. This file has odd spaces, two kinds of quotes and a comment behind the value:
+the text itself. This file has odd spaces, two kinds of quotes and a comment after the value:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -39,30 +39,15 @@ you wanted to change. After that, a second YAML parser reads the new text too. I
 [granit-parser](https://crates.io/crates/granit-parser) and was written by other people, so it does not repeat a mistake of ours. If
 something else has changed, or if the two parsers do not agree, you get an error and nothing is written.
 
-In two cases only one parser checks, and a note says so. The second parser does not know the actions of a Helm or Jinja template, and
-there are texts that it cannot read, for example with 12,000 brackets inside each other.
+In a Helm or Jinja template only one parser checks, because the second one does not know the actions in it. The same goes for a few texts
+that it cannot read. A note says so each time.
 
-If a command changes many files, it changes all of them or none. If it is killed in the middle, a file `.ymlio-unfinished` stays in the
-folder, together with copies such as `.ymlio-….old`. Leave them there, because the next command that writes into this folder uses them to
-undo the unfinished change, and says so. A command that only reads does not always mention it.
-
-ymlio only trusts such a file if it wrote it itself. To recognise it, it keeps a random key in `~/.local/state/ymlio`, or in
-`XDG_STATE_HOME` if you have set that. On macOS the key is in `~/Library/Application Support/ymlio` and on Windows in
-`%LOCALAPPDATA%\ymlio`.
-
-## Files, links and permissions
-
-A changed file keeps its owner, its permissions and its extended attributes. Its access list (ACL) is only kept on Linux. A read-only file
-is refused, even with `--force`. If only you can read a file, only you can read the parts that `split` makes of it.
-
-If you name a symbolic link, the link stays and the file behind it is changed. If you name a folder, ymlio leaves out the links in it and
-names them. The other names of a hard link keep the old content, and a note says so.
-
-If two commands write into the same folder at the same moment, one of them waits up to 30 seconds for the other, so no change gets lost.
-But a command for a folder and one for a folder below it do not see each other, so run these one after the other.
+If a command changes many files, it changes all of them or none. If it is killed in the middle, the next command
+[puts everything back](files.md#if-a-run-is-stopped). A changed file [keeps its owner and its permissions](files.md#permissions-and-links).
 
 ## Limits
 
+- On a laptop, a change in a file of 1 MB takes less than half a second, and in one of 10 MB one to two seconds.
 - ymlio reads UTF-8. A file in UTF-16 or in an old Windows encoding is refused until you save it as UTF-8.
 - A possible repair is only shown for files up to 8 MB.
 - `split` writes out the aliases that lead to another part. It stops if that makes more than 10 MB plus ten times the size of the file,

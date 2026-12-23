@@ -91,7 +91,7 @@ pub(super) fn start_page(files: &[PathBuf]) -> String {
     let first = files
         .first()
         .map_or("compose.yml".into(), |file| file.to_string_lossy());
-    let call = format!("ymlio {}", super::commands::quoted(&clean(&first)));
+    let call = format!("ymlio {}", crate::command_line::shell_word(&clean(&first)));
     let room = width(&call).max(12);
     page.push_str(&format!(
         "  {call}{}   look around in it and change it\n",

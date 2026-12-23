@@ -32,6 +32,7 @@ impl Page<'_, '_> {
             }
             None => layout.keep_line(session.line, total),
         }
+        self.keep_mistake(layout);
         layout.text_top = layout.text_top.min(total.saturating_sub(1));
         layout.keep_column(&session.outline);
         let draft = match (self.mode, &session.draft) {
@@ -103,26 +104,44 @@ impl Page<'_, '_> {
             marked,
         }
         .draw(self.pen, theme, x, y, layout.text.end);
-        match &session.outline.problem {
-            Some(problem) if is_wrong => {
-                let repair = session.repair_in_words();
-                // the repair says better what to do
-                let hint = Some(&problem.hint).filter(|hint| !hint.is_empty() && repair.is_none());
-                let hint = hint.map(|hint| format!(", {hint}")).unwrap_or_default();
-                let text = clean(&format!("{}{hint}", problem.message));
-                if let Some(words) = session.looks_like {
-                    let text = format!("this is not YAML, it looks like {words}");
-                    return self.below(x, y + 1, end, layout.text.end, &text, theme.error);
-                }
-                let y = self.below(x, y + 1, end, layout.text.end, &text, theme.error);
-                let Some(words) = repair else {
-                    return y;
-                };
-                let text = clean(&format!("possible repair, r makes it: {words}"));
-                self.below(x, y, end, layout.text.end, &text, theme.good)
-            }
-            _ => y + 1,
+        let mut y = y + 1;
+        for (text, style) in self.about_mistake().into_iter().filter(|_| is_wrong) {
+            y = self.below(x, y, end, layout.text.end, &text, style);
         }
+        y
+    }
+
+    /// The texts below the wrong line.
+    fn about_mistake(&self) -> Vec<(String, Style)> {
+        let (theme, session) = (self.theme, self.session);
+        let Some(problem) = &session.outline.problem else {
+            return Vec::new();
+        };
+        if let Some(words) = session.looks_like {
+            return vec![(format!("this is not YAML, it looks like {words}"), theme.error)];
+        }
+        let repair = session.repair_in_words();
+        // the repair says better what to do
+        let hint = Some(&problem.hint).filter(|hint| !hint.is_empty() && repair.is_none());
+        let hint = hint.map(|hint| format!(", {hint}")).unwrap_or_default();
+        let mistake = (clean(&format!("{}{hint}", problem.message)), theme.error);
+        let repair = repair.map(|words| format!("possible repair, r makes it: {words}"));
+        let repair = repair.map(|text| (clean(&text), theme.good));
+        [mistake].into_iter().chain(repair).collect()
+    }
+
+    /// Moves the text up so that the lines below a wrong line are on the screen too.
+    fn keep_mistake(&self, layout: &mut Layout) {
+        let line = self.session.line;
+        if self.session.problem_place() != Some(line) {
+            return;
+        }
+        let start = usize::from(layout.text.start) + self.outline().digits() + 4;
+        let room = usize::from(layout.text.end).saturating_sub(start);
+        let texts = self.about_mistake();
+        let below: usize = texts.iter().map(|(text, _)| lines_below(text, room).len()).sum();
+        let top = (line + 1 + below).saturating_sub(usize::from(layout.text_rows));
+        layout.text_top = layout.text_top.max(top).min(line);
     }
 
     /// Returns the column where the line starts.
@@ -160,8 +179,8 @@ impl Page<'_, '_> {
     }
 
     fn below(&mut self, x: u16, mut y: u16, end: u16, right: u16, text: &str, style: Style) -> u16 {
-        let room = usize::from(right.saturating_sub(x + 3));
-        for (number, piece) in wrap(text, room).into_iter().enumerate() {
+        let pieces = lines_below(text, usize::from(right.saturating_sub(x)));
+        for (number, piece) in pieces.into_iter().enumerate() {
             if y >= end {
                 break;
             }
@@ -263,4 +282,8 @@ impl Page<'_, '_> {
         }
         cursor
     }
+}
+
+fn lines_below(text: &str, room: usize) -> Vec<String> {
+    wrap(text, room.saturating_sub(3))
 }

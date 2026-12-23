@@ -16,6 +16,15 @@ fn parts_stand_on_their_own() {
         ("map", "a:\n  b: 1\n  c:\n    - 2\nd: 3\n", "a", "b: 1\nc:\n  - 2\n"),
         ("nested path", "a:\n  b:\n    c: 1\n  d: 2\n", "a.b", "c: 1\n"),
         ("single value", "a: 1.10\nb: 2\n", "a", "1.10\n"),
+        ("dots below a comment", "# c\na: ...\n", "a", "# c\n ...\n"),
+        ("dashes below a comment", "- 1\n# c\n- --- x\n", "[1]", "# c\n --- x\n"),
+        ("last above three dots", "a: 1\n...\n\n# c\n", "a", "1\n# c\n"),
+        (
+            "text above three dots",
+            "a: |\n  x\n...\n  # c\n    # d\n # e\n",
+            "a",
+            "|\n  x\n# c\n  # d\n# e\n",
+        ),
         (
             "list without indentation",
             "a:\n- x: 1\n  y: 2\n- z\nb: 1\n",
@@ -392,6 +401,7 @@ fn documents_stand_on_their_own() {
         ),
         ("\n\tx\n\n# c\n", vec!["x\n\n# c\n"]),
         ("--- |+\n  x\n\n---\na\n", vec!["|+\n  x\n\n", "a\n"]),
+        ("a\n---\nb: |\n  x\n...\n  # c\n", vec!["a\n", "b: |\n  x\n# c\n"]),
         (
             "%TAG !e! tag:e.com,2000:\n---\na: !e!b c\n...\n---\nd\n",
             vec!["%TAG !e! tag:e.com,2000:\n---\na: !e!b c\n", "d\n"],
@@ -414,7 +424,7 @@ fn documents_stand_on_their_own() {
 
 #[test]
 fn values_are_shown_without_anchors() {
-    let text = "a: &a\n  x: 'one' # c\n  y: [1, 2]\nb:\n  <<: *a\n  z: 3\nc: *a\nd: |\n  x\n   y\ne:\n";
+    let text = "a: &a\n  x: 'one' # c\n  y: [1, 2]\nb:\n  <<: *a\n  z: 3\nc: *a\nd: |\n  x\n   y\ne:\nf: &f\ng: *f\n";
     let tree = parse(text).valid().unwrap();
     for (path, expected, single) in [
         ("a.x", "'one'", Some("one")),
@@ -427,6 +437,8 @@ fn values_are_shown_without_anchors() {
         ("b", "<<:\n  x: 'one'\n  y: [1, 2]\nz: 3\n", None),
         ("d", "|\n  x\n   y\n", Some("x\n y\n")),
         ("e", "", Some("")),
+        ("f", "", Some("")),
+        ("g", "", Some("")),
     ] {
         let shown = tree
             .get(0, &path.parse().unwrap())

@@ -40,6 +40,8 @@ $ ymlio get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
+Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
@@ -66,7 +68,7 @@ changed compose.yml (1 line changed, 9 stay exactly as they are)
 ```
 
 `--yaml` is the opposite and always reads the new value as YAML. You need it to put a list or a number in place of a text, or to write a
-new comment behind the value:
+new comment after the value:
 
 ```console
 $ ymlio set compose.yml services.web.image 'python:3.13 # the slim one works now' --yaml --dry-run
@@ -89,7 +91,7 @@ The new comment takes the place of the old one on that line. For a list or a map
 
 ## A text over several lines
 
-A text behind `|` or `>`, or in quotes over several lines, keeps this form. Lines in which nothing changed stay as they are:
+A text after `|` or `>`, or in quotes over several lines, keeps this form. Lines in which nothing changed stay as they are:
 
 <!-- file: deploy.yml -->
 ```yaml
@@ -118,8 +120,28 @@ $ ymlio set deploy.yml about 'Builds the shop and puts it on the test server.' r
 dry run, nothing was written (2 lines changed, 1 added, 2 removed, 2 stay exactly as they are)
 ```
 
-An argument such as `'npm test'` has no line break at its end, and the `-` behind `|` says so. In bash, `$'npm test\n'` has one, and the `|`
+An argument such as `'npm test'` has no line break at its end, and the `-` after `|` says so. In bash, `$'npm test\n'` has one, and the `|`
 stays. If less than half of the old words are left, the text is written like a new one.
+
+For a new text over several lines, use `--text`. Here it is the content of `notice.txt`:
+
+<!-- run
+printf 'We close at 6.\nClosed on Mondays.\n' > notice.txt
+-->
+```console
+$ ymlio set compose.yml x-notice "$(cat notice.txt)" --text --dry-run
+note: compose.yml: x-notice is a new key
+--- compose.yml
++++ compose.yml (changed)
+@@ -8,3 +8,6 @@
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+   db:
+     image: postgres:18
++x-notice: |-
++  We close at 6.
++  Closed on Mondays.
+dry run, nothing was written (3 lines added, 10 stay exactly as they are)
+```
 
 ## Add a key or a list item
 
@@ -190,7 +212,8 @@ condition is about.
 
 ## In many files at once
 
-Name a folder instead of a file. `--where` picks the objects by one of their values:
+Name a folder instead of a file. Here `k8s` has a Deployment in `web.yml`, and a Deployment and a Service in `cart/all.yaml`. `--where` picks
+the objects by one of their values:
 
 <!-- run
 mkdir -p k8s/cart
@@ -219,7 +242,10 @@ objects or entries get it.
 `ymlio edit` opens only the part you name. When you close the editor, the part goes back to its place in the file:
 
 <!-- run
-printf '#!/bin/sh\nsed -i "s/postgres:18/postgres:18.1/" "$1"\n' > "$HOME/my-editor"
+cat > "$HOME/my-editor" <<'EDITOR'
+#!/bin/sh
+text=$(sed "s/postgres:18/postgres:18.1/" "$1") && printf '%s\n' "$text" > "$1"
+EDITOR
 chmod +x "$HOME/my-editor"
 -->
 ```console
@@ -263,9 +289,14 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
-above it if you want to keep it, because everything behind a blank line stays.
+above it if you want to keep it, because everything after a blank line stays.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
+
+## Rename a key
+
+Open the map around the key, here with `ymlio edit compose.yml services`, and write `frontend:` in place of `web:`. The rest stays as it is,
+also other places that name the service, such as `depends_on`. Change those yourself.
 
 ## If another tool fits better
 

@@ -449,14 +449,22 @@ impl Piece {
             remarks.insert(target.number, done);
         }
         let after = editor.text;
-        let edit = changed_lines(&before, &after);
-        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-        if start < self.before.len() || end > self.before.len() + inside.len() {
-            return Ok(None);
-        }
-        let edit = Edit {
-            span: Span::new(in_text(start), in_text(end)),
-            text: edit.text,
+        let edit = if before == after {
+            let place = self.entry.map_or(self.span.start as usize, |entry| entry.start);
+            Edit {
+                span: Span::new(place, place),
+                text: String::new(),
+            }
+        } else {
+            let edit = changed_lines(&before, &after);
+            let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+            if start < self.before.len() || end > self.before.len() + inside.len() {
+                return Ok(None);
+            }
+            Edit {
+                span: Span::new(in_text(start), in_text(end)),
+                text: edit.text,
+            }
         };
         Ok(Some(Finished {
             before,
@@ -785,7 +793,9 @@ mod tests {
         let text = "---\nkind: A\nmetadata: {name: x}\n# c\nv: 1\n".repeat(3_000);
         let tree = parse(&text).valid().unwrap();
         let mut editor = Editor::new(&tree).unwrap();
-        editor.set_in_documents(&targets("v", 0..3_000), "2", OPTIONS).unwrap();
+        for _ in 0..2 {
+            editor.set_in_documents(&targets("v", 0..3_000), "2", OPTIONS).unwrap();
+        }
         editor.delete_in_documents(&targets("kind", 0..3_000)).unwrap();
         assert_eq!(
             editor.finish().unwrap().text,
@@ -795,7 +805,9 @@ mod tests {
         let text = format!("s:\n{}", (0..3_000).map(entry).collect::<String>());
         let tree = parse(&text).valid().unwrap();
         let mut editor = Editor::new(&tree).unwrap();
-        editor.set_in_documents(&every(&tree, "s[*].v"), "2", OPTIONS).unwrap();
+        for _ in 0..2 {
+            editor.set_in_documents(&every(&tree, "s[*].v"), "2", OPTIONS).unwrap();
+        }
         editor.delete_in_documents(&every(&tree, "s[*].kind")).unwrap();
         assert_eq!(
             editor.finish().unwrap().text,

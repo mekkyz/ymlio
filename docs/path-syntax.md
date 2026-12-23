@@ -75,8 +75,8 @@ $ ymlio get --path shop.yml 'containers[*]' --without 'containers[*].image=nginx
 containers[1]
 ```
 
-With no value behind it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
-those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value behind a `--without` is nowhere, it
+With no value after it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
+those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it
 would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note.
 
 If a condition starts with the same `[*]` as the path, it is about the same entry. With the same `[**]`, it is about the map in which the
@@ -175,7 +175,7 @@ tab key completes the keys of the file while you type.
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
 ymlio has paths and conditions, and no language. A second `--where` means "and". For "or", larger and smaller, parts of a text, a new value
-made from the old one, or two values side by side, take [yq](https://github.com/mikefarah/yq). `[-1]` for the last item does not exist
+made from the old one, or two values side by side, use [yq](https://github.com/mikefarah/yq). `[-1]` for the last item does not exist
 either.
 
 Conditions compare texts, so `privileged=true` does not find `yes`. `ymlio lint` finds [such words](lint.md#boolean-word).

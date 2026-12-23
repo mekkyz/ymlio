@@ -10,4 +10,4 @@ body:
     id: version
     attributes:
       label: The first line of "ymlio version"
-      placeholder: ymlio version 1.0.0
+      placeholder: ymlio version 1.0.3

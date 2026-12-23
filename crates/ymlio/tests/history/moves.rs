@@ -24,6 +24,12 @@ fn a_renamed_key_is_followed_with_its_rule() {
     let text = table(&report);
     assert!(text.contains("services.frontend -> services.shop"), "{text}");
     assert!(text.contains("guess: 2 of 3 values match"), "{text}");
+    let coloured = Layout {
+        has_colour: true,
+        ..layout(None, false)
+    };
+    let text = to_text(&report, &coloured);
+    assert!(text.contains("  guess: 2 of 3 values match\n"), "{text:?}");
 }
 
 fn shared(image: &str) -> String {
