@@ -6,6 +6,8 @@
 
 - `set` and `patch` add no key to a value that is only `{{ name }}`, and none to a template of Helm or Jinja without a value that ymlio can
   read. Before, the result was a broken template or a key that was there twice.
+- `set` with the text that is there already changes nothing, also if it stands behind `>` or `|-`, goes over several lines or is written like
+  `"\u00e4"`.
 
 ## Not released yet
 

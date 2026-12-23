@@ -412,6 +412,50 @@ fn a_text_stays_a_text() {
 }
 
 #[test]
+fn a_text_that_is_there_already_keeps_its_form() {
+    for (text, value) in [
+        ("a: >-\n  one\n  two\nb: 1\n", "one two"),
+        ("a: >\n  one\n  two\n\n  three\nb: 1\n", "one two\nthree\n"),
+        ("a: >2-\n\n    one\n  two\n", "\n  one\ntwo"),
+        ("a: |-  # c\n  one\n", "one"),
+        ("a: |  \n  one\n  two\n", "one\ntwo\n"),
+        ("a: |2\n\n    one\n", "\n  one\n"),
+        ("a: |+\n  one\n\nb: 1\n", "one\n\n"),
+        ("a: |\n  one", "one"),
+        ("a: one\n  two\n\n  three # c\n", "one two\nthree"),
+        ("a:\n\n  one\n", "one"),
+        ("a: 'one\n\n  it''s'\n", "one\nit's"),
+        ("a: \"one\n  two\\\n  three\"\n", "one twothree"),
+        ("a: \"\\u00e4\"\n", "\u{e4}"),
+        ("{\"a\": \"\\u00e4\"}\n", "\u{e4}"),
+        ("a: &x   one\nb: *x\n", "one"),
+        ("a: !t >\n  one\n  two\n", "one two\n"),
+        ("a: ...\n", "..."),
+        ("# c\na: ---\n", "---"),
+        ("a: \"8080\"\n", "8080"),
+    ] {
+        for read_as in [ReadAs::LikeBefore, ReadAs::Text] {
+            assert_eq!(set(text, "a", value, read_as), text, "{value:?}");
+        }
+    }
+    for (text, value, read_as, expected) in [
+        (
+            "a: >-\n  one\n  two\n",
+            "\"one two\"",
+            ReadAs::LikeBefore,
+            "a: \"one two\"\n",
+        ),
+        ("a: one\n  two\n", "one two", ReadAs::Yaml, "a: one two\n"),
+        ("a: 1\n", "1", ReadAs::Text, "a: \"1\"\n"),
+        ("a: yes\n", "yes", ReadAs::Text, "a: \"yes\"\n"),
+        ("a:\n", "", ReadAs::Text, "a: \"\"\n"),
+        ("a: &x one\nb: *x\n", "one", ReadAs::LikeBefore, "a: &x one\nb: *x\n"),
+    ] {
+        assert_eq!(set(text, "a", value, read_as), expected, "{value:?}");
+    }
+}
+
+#[test]
 fn new_entries_stand_like_the_others() {
     for (name, text, path, value, creates_path, expected) in [
         ("key at the end", "a: 1\nb: 2\n", "c", "3", false, "a: 1\nb: 2\nc: 3\n"),
