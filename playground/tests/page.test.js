@@ -867,6 +867,22 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(difference, { left: 0, top: 0, same: true, cut: 0 });
   });
 
+  page("a click into a line with many values lands at its letter, also with a zoom of 110 %", async (tab) => {
+    // a chosen size would have no zoom
+    await tab.setViewport(null);
+    const line = `a: [${Array.from({ length: 480 }, (_, number) => number % 10).join(", ")}]`;
+    await drop(tab, [["a.yml", line]]);
+    await until(tab, () => tab.$$eval("#whole .is-number", (found) => found.length), 480);
+    const { x, y, width, height } = await tab.$eval("#whole", (box) => {
+      box.scrollLeft = box.scrollWidth;
+      return [...box.querySelectorAll(".is-number")].at(-1).getBoundingClientRect().toJSON();
+    });
+    for (const [part, place] of [[0.25, line.length - 2], [0.75, line.length - 1]]) {
+      await tab.mouse.click(x + part * width, y + height / 2);
+      assert.equal(await tab.$eval("#whole textarea", (field) => field.selectionStart), place);
+    }
+  }, { browser: ["--force-device-scale-factor=1.1"] });
+
   page("the page can be in a folder, and loads only what is in it and the font of the website", async (tab) => {
     await tab.waitForNetworkIdle();
     assert.ok(tab.asked.length > 5, tab.asked.join("\n"));

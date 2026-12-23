@@ -424,6 +424,7 @@ export class Editor {
       names.push(div(`name${kind}`, ...(name ? [create("span", {}, name)] : [])));
     }
     this.sheet.style.setProperty("--first", first);
+    this.sheet.style.setProperty("--ratio", devicePixelRatio);
     this.numbers.replaceChildren(...numbers);
     this.lines.replaceChildren(...lines);
     this.names.replaceChildren(...names);

@@ -115,6 +115,8 @@ main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 .sizer { height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
 .paint { position: relative; grid-area: 1 / 2; color: var(--faint); white-space: pre; }
 .paint .sizer, .line { padding: 0 5ch 0 0.5ch; }
+/* Chrome rounds up the width of every piece, and in a line with many of them that adds up */
+.sheet:has(.line > :nth-child(30)) :is(.paint, textarea) { letter-spacing: calc(round(1ch, 1px / 64 / var(--ratio)) - 1ch); }
 .lines { position: absolute; top: calc(var(--first, 0) * var(--height)); right: 0; left: 0; }
 .line, .number, .name { height: var(--height); }
 .line del { margin-left: 2ch; }
