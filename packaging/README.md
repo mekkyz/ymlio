@@ -51,7 +51,7 @@ After the first release that used it, the permission stays.
 
 ## Record the view again
 
-The recording in the `README.md` is a real session. [agg](https://github.com/asciinema/agg) makes the picture from it:
+The recording of the interactive view is a real session. [agg](https://github.com/asciinema/agg) makes the picture from it:
 
 <!-- not run: needs agg -->
 ```sh
