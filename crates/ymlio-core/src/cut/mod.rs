@@ -519,7 +519,9 @@ impl Tree<'_> {
         template::check(&places, found.value, path)?;
         let target = self.resolve(found.value)?;
         let single = (self.node(target).kind == Kind::Scalar).then(|| self.value(target).into_owned());
-        if self.is_template() || places.is_absent(target) {
+        // nothing, or only an anchor
+        let is_empty = self.node(target).style == Style::Empty && self.node(target).tag.is_none();
+        if self.is_template() || is_empty {
             let text = Cutter::new(&places).without(target, false);
             return Ok(Shown {
                 text: one_line(text, &places, target),

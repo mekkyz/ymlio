@@ -36,6 +36,58 @@ fn values_are_changed_and_nothing_else() {
         ("keeps single quotes", "a: 'x' # c\n", "a", "it's", "a: 'it''s' # c\n"),
         ("keeps double quotes", "a: \"x\"\n", "a", "y z", "a: \"y z\"\n"),
         ("empty value", "a: # c\nb: 1\n", "a", "5", "a: 5 # c\nb: 1\n"),
+        (
+            "blanks before the comment of a text",
+            "a: |   # c\n  x\n",
+            "a",
+            "|-\n  x\n  y",
+            "a: |-   # c\n  x\n  y\n",
+        ),
+        ("a text in one line", "a: |   # c\n  x\n", "a", "y", "a: y   # c\n"),
+        (
+            "a whole document in one line",
+            "|   # c\n  x\n",
+            "",
+            "y z",
+            "y z   # c\n",
+        ),
+        (
+            "blanks at the end of the first line",
+            "a: >  \n  x\n",
+            "a",
+            "|-\n  x\n  y",
+            "a: |-  \n  x\n  y\n",
+        ),
+        (
+            "a blank line above the value",
+            "a:\n\n  1\nb: 2\n",
+            "a",
+            "3",
+            "a:\n\n  3\nb: 2\n",
+        ),
+        (
+            "a blank line above a value further in",
+            "a:\n\n      1 # c\nb: 2\n",
+            "a",
+            "3",
+            "a:\n\n      3 # c\nb: 2\n",
+        ),
+        (
+            "a blank line above a map",
+            "-\n\n  a: 1\n",
+            "[0]",
+            "b: 2",
+            "-\n\n  b: 2\n",
+        ),
+        (
+            "a blank line below an anchor",
+            "a: &x\n\n  1\n",
+            "a",
+            "3",
+            "a: &x\n\n  3\n",
+        ),
+        ("blanks behind an anchor", "a: &x   1\n", "a", "2", "a: &x   2\n"),
+        ("blanks in a list", "[&x   1, 2]\n", "[0]", "3", "[&x   3, 2]\n"),
         ("lines at the end", "a: 1", "a", "|\n  x\n", "a: |\n  x\n"),
         (
             "a file with a byte order mark",
@@ -219,6 +271,7 @@ fn a_text_stays_a_text() {
             "the old value is a text, so on is written as a text too",
         ),
         ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+        ("a: !t  &x   |\n  x\n", "z", LikeBefore, "a: !t  &x   z\n", ""),
         // for programs with YAML 1.1 these characters are line breaks
         ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
         ("a: !b x\n", "1\u{2028}2", LikeBefore, "a: !b \"1\\u20282\"\n", ""),
@@ -250,7 +303,24 @@ fn a_text_stays_a_text() {
             "a: \"[a, b]\"\n",
             "the old value is a text, so [a, b] is written as a text too",
         ),
-        ("a: text\n", "\"8080\"", LikeBefore, "a: \"8080\"\n", ""),
+        (
+            "a: text\n",
+            "\"8080\"",
+            LikeBefore,
+            "a: \"8080\"\n",
+            "the quotes of \"8080\" are read as YAML and are not part of the text",
+        ),
+        (
+            "a: text\n",
+            " 'it''s' ",
+            LikeBefore,
+            "a: 'it''s'\n",
+            "the quotes of 'it''s' are read as YAML and are not part of the text",
+        ),
+        ("a: text\n", "\"8080\"", Text, "a: \"\\\"8080\\\"\"\n", ""),
+        ("a: text\n", "\"8080\"", Yaml, "a: \"8080\"\n", ""),
+        ("a:\n", "\"8080\"", LikeBefore, "a: \"8080\"\n", ""),
+        ("a: text\n", "say \"hi\"", LikeBefore, "a: say \"hi\"\n", ""),
         ("a: x\r\n", "'b\n\n  c'", LikeBefore, "a: 'b\r\n\r\n    c'\r\n", ""),
         ("a: text\n", "a, b #c", LikeBefore, "a: \"a, b #c\"\n", ""),
         ("a: text\nb: 1\n", "x\ny", LikeBefore, "a: |-\n  x\n  y\nb: 1\n", ""),
@@ -401,6 +471,15 @@ fn a_text_stays_a_text() {
         changed.notes[0].to_string(),
         "line 2, column 4: the alias *x gets the new value too"
     );
+    let added = set_with("a: &x {b: 1}\nc: *x\n", "a.d", "2", SetOptions::default()).unwrap();
+    let notes: Vec<_> = added.notes.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        notes,
+        [
+            "a.d is a new key",
+            "line 2, column 4: the alias *x gets the new value too"
+        ]
+    );
     assert_eq!(
         set("a: &x '1'\nb: *x\n", "b", "2", ReadAs::LikeBefore),
         "a: &x '1'\nb: \"2\"\n"
@@ -412,9 +491,61 @@ fn a_text_stays_a_text() {
 }
 
 #[test]
+fn a_text_that_is_there_already_keeps_its_form() {
+    for (text, value) in [
+        ("a: >-\n  one\n  two\nb: 1\n", "one two"),
+        ("a: >\n  one\n  two\n\n  three\nb: 1\n", "one two\nthree\n"),
+        ("a: >2-\n\n    one\n  two\n", "\n  one\ntwo"),
+        ("a: |-  # c\n  one\n", "one"),
+        ("a: |  \n  one\n  two\n", "one\ntwo\n"),
+        ("a: |2\n\n    one\n", "\n  one\n"),
+        ("a: |+\n  one\n\nb: 1\n", "one\n\n"),
+        ("a: |\n  one", "one"),
+        ("a: one\n  two\n\n  three # c\n", "one two\nthree"),
+        ("a:\n\n  one\n", "one"),
+        ("a: 'one\n\n  it''s'\n", "one\nit's"),
+        ("a: \"one\n  two\\\n  three\"\n", "one twothree"),
+        ("a: \"\\u00e4\"\n", "\u{e4}"),
+        ("{\"a\": \"\\u00e4\"}\n", "\u{e4}"),
+        ("a: &x   one\nb: *x\n", "one"),
+        ("a: !t >\n  one\n  two\n", "one two\n"),
+        ("a: ...\n", "..."),
+        ("# c\na: ---\n", "---"),
+        ("a: \"8080\"\n", "8080"),
+    ] {
+        for read_as in [ReadAs::LikeBefore, ReadAs::Text] {
+            assert_eq!(set(text, "a", value, read_as), text, "{value:?}");
+        }
+    }
+    for (text, value, read_as, expected) in [
+        (
+            "a: >-\n  one\n  two\n",
+            "\"one two\"",
+            ReadAs::LikeBefore,
+            "a: \"one two\"\n",
+        ),
+        ("a: one\n  two\n", "one two", ReadAs::Yaml, "a: one two\n"),
+        ("a: 1\n", "1", ReadAs::Text, "a: \"1\"\n"),
+        ("a: yes\n", "yes", ReadAs::Text, "a: \"yes\"\n"),
+        ("a:\n", "", ReadAs::Text, "a: \"\"\n"),
+        ("a: &x one\nb: *x\n", "one", ReadAs::LikeBefore, "a: &x one\nb: *x\n"),
+    ] {
+        assert_eq!(set(text, "a", value, read_as), expected, "{value:?}");
+    }
+}
+
+#[test]
 fn new_entries_stand_like_the_others() {
     for (name, text, path, value, creates_path, expected) in [
         ("key at the end", "a: 1\nb: 2\n", "c", "3", false, "a: 1\nb: 2\nc: 3\n"),
+        (
+            "above three dots",
+            "a: 1\n... # c\n",
+            "b",
+            "2",
+            false,
+            "a: 1\nb: 2\n... # c\n",
+        ),
         (
             "same indentation",
             "a:\n    b: 1\nc: 2\n",

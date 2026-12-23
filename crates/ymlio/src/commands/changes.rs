@@ -5,7 +5,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_notes};
-use crate::places::{Choice, Wanted};
+use crate::places::{Choice, Wanted, misses_star};
 use crate::preview::Changes;
 use crate::writing::save;
 use std::collections::BTreeMap;
@@ -160,9 +160,11 @@ fn explain(
     problem: Problem,
 ) -> Failure {
     if problem.code == "missing-steps" {
+        let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(tree, document, address));
+        let advice = if is_star { "" } else { ", --create adds all of it" };
         let similar = Problem {
             code: "no-such-key",
-            message: format!("{}, --create adds all of it", problem.message),
+            message: format!("{}{advice}", problem.message),
             place: None,
             hint: String::new(),
         };

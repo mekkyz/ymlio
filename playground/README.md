@@ -24,10 +24,11 @@ A visitor downloads about 420 KB, nearly all of it the wasm file. The page takes
 
 ## Test it
 
-This needs Node.js 22.12 or newer and Chrome. `CHROME` names a browser other than `/usr/bin/google-chrome`. With `YMLIO`, the tests also
-run the commands from the page with the real program. With `SITE=$PWD/website/dist`, they open the page in the built website:
+This needs Node.js 22.12 or newer, Chrome and Firefox. `CHROME` names a browser other than `/usr/bin/google-chrome`, `FIREFOX` another
+one than `/usr/bin/firefox`. With `YMLIO`, the tests also run the commands from the page with the real program. With
+`SITE=$PWD/website/dist`, they open the page in the built website:
 
-<!-- not run: needs Node.js and Chrome -->
+<!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
 npm ci --prefix playground
 YMLIO=$PWD/target/debug/ymlio npm test --prefix playground

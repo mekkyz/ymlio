@@ -24,14 +24,17 @@ export default defineConfig({
       favicon: "/playground/icon.svg",
       customCss: ["./src/site.css"],
       components: {
+        Hero: "./src/components/Hero.astro",
         Search: "./src/components/Search.astro",
         Sidebar: "./src/components/Sidebar.astro",
+        SiteTitle: "./src/components/SiteTitle.astro",
         SocialIcons: "./src/components/Links.astro",
         ThemeSelect: "./src/components/ThemeSelect.astro",
       },
       markdown: { processedDirs: [".."] },
       sidebar: menu(new URL("../", import.meta.url)),
       head: [
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: `${address.pathname}apple-touch-icon.png` } },
         { tag: "link", attrs: { rel: "preload", as: "font", type: "font/woff2", crossorigin: "anonymous", href: `${address.pathname}fonts/source-sans-3.woff2` } },
         { tag: "meta", attrs: { property: "og:image", content: new URL("preview.png", address).href } },
         { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },

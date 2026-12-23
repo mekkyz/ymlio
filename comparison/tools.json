@@ -1,9 +1,9 @@
 {
   "ymlio": {
-    "version": "1.0.1",
-    "address": "https://github.com/mekkyz/ymlio/releases/download/v1.0.1/ymlio-1.0.1-linux-x86_64.tar.gz",
-    "sha256": "aab884cc0eb02eefcd95af21ad4d4afc3195c80133bec96d9850ac9ba95a1fdd",
-    "program": "ymlio-1.0.1-linux-x86_64/ymlio"
+    "version": "1.0.2",
+    "address": "https://github.com/mekkyz/ymlio/releases/download/v1.0.2/ymlio-1.0.2-linux-x86_64.tar.gz",
+    "sha256": "9edda51a2bc78e5eb1e601abb47e7f9a396aede41363b169883a5ad6278eecb0",
+    "program": "ymlio-1.0.2-linux-x86_64/ymlio"
   },
   "yq": {
     "version": "4.55.1",

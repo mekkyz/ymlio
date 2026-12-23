@@ -2,9 +2,9 @@
 
 use crate::change::Edit;
 use crate::combine::push_document;
-use crate::entries::Places;
+use crate::entries::{Places, Region};
 use crate::expected::{Checked, Expected, Item};
-use crate::lines::{is_blank_line, is_line_start, next_line};
+use crate::lines::{is_blank_line, is_line_start, line_end, next_line};
 use crate::problem::{Problem, Result};
 use crate::put::edit;
 use crate::text::Span;
@@ -49,7 +49,11 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
 
 pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
     let (text, documents) = (places.text, places.tree.documents());
-    let region = places.region(number).span;
+    let Region {
+        span: region,
+        content_end,
+        ..
+    } = places.region(number);
     if documents.len() < 2 {
         let message = "this is the only document, so nothing would be left";
         return Err(Problem::new("only-document", message, "delete the file instead"));
@@ -72,25 +76,28 @@ pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String,
         // the line with ... goes as a whole
         end = next_line(text, end);
     }
+    let above = number.checked_sub(1).and_then(|above| documents.get(above));
+    let next = places.region(number + 1);
+    let has_own_comments = || !places.comments_between(end, next.content_start).is_empty();
+    let needs_mark = number + 1 < documents.len() && (places.has_directives(number + 1) || has_own_comments());
+    if above.is_some_and(|above| !above.has_end_mark) && needs_mark {
+        // without the ... a line with % is an error, and a comment goes to the document above
+        end = content_end;
+    }
     let mut expected = Expected::like(places);
     if number < expected.documents.len() {
         expected.documents.remove(number);
     }
-    let comments = places.comments_between(region.start as usize, region.end as usize);
+    let comments = places.comments_between(region.start as usize, end);
     expected.drop_comments(places, comments.iter().map(|comment| comment.span));
     expected.areas.push(Span::new(region.start as usize, end));
     let start = region.start as usize;
+    let needs_break = if end == text.len() {
+        text.ends_with(['\n', '\r'])
+    } else {
+        line_end(text, end) > end
+    };
     let is_open = start > 0 && !is_line_start(text, start);
-    expected.prove(
-        places,
-        &[edit(
-            start,
-            end,
-            if is_open && end < text.len() {
-                places.newline
-            } else {
-                ""
-            },
-        )],
-    )
+    let between = if is_open && needs_break { places.newline } else { "" };
+    expected.prove(places, &[edit(start, end, between)])
 }

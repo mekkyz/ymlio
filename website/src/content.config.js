@@ -1,17 +1,23 @@
 import { docsSchema, i18nSchema } from "@astrojs/starlight/schema";
 import { defineCollection } from "astro:content";
 import { pages, partsOfReadme } from "./docs.js";
-import { withWholeFlags } from "./flags.js";
+import { withWholeWords } from "./flags.js";
 
 const code = /(?<=<code [^<>]*>)[^<]+(?=<\/code>)/g;
 
-/** Short commands stay on one line, and a long path in a table breaks before its next part. */
+/** A long path in a table breaks before its next part. */
+const inParts = (text) => {
+  const parts = text.length > 20 ? text.split(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])/) : [];
+  return parts.length > 1 ? parts.map(withWholeWords).join("<wbr>") : text;
+};
+
+/** Short commands stay on one line. */
 const withBreaks = (rendered) => ({
   ...rendered,
   html: rendered.html
-    .replace(/<td>.*?<\/td>/gs, (cell) => cell.replace(code, (text) => (text.length > 20 ? text.replace(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])/g, "<wbr>") : text)))
+    .replace(/<td>.*?<\/td>/gs, (cell) => cell.replace(code, inParts))
     .replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"')
-    .replace(code, (text) => withWholeFlags(text)),
+    .replace(code, (text) => withWholeWords(text)),
 });
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;

@@ -102,7 +102,7 @@ impl Tree<'_> {
             notes: Vec::new(),
         };
         work.replace_parts(&places, &planned)?;
-        work.remove_parts()?;
+        work.remove_parts(&places)?;
         work.add_parts()?;
         work.check_names()?;
         if work.parts.is_empty() {
@@ -213,7 +213,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn remove_parts(&mut self) -> Result<()> {
+    fn remove_parts(&mut self, before: &Places) -> Result<()> {
         let gone = |file: &&PlannedFile| !self.given.contains_key(&file.name);
         let mut missing: Vec<_> = self.plan.files().iter().filter(gone).map(removed_file).collect();
         let tree = parse_plain(&self.text);
@@ -225,6 +225,7 @@ impl Work<'_> {
         if has_none || !self.options.deletes_missing {
             return Err(missing_parts(&missing, has_none));
         }
+        self.note_lost_comments(before, &missing);
         self.remove_entries(missing)?;
         // a folder whose last file is gone
         while !self.plan.origins().is_by_document {
@@ -237,6 +238,7 @@ impl Work<'_> {
             if empty.is_empty() {
                 return Ok(());
             }
+            self.note_lost_comments(before, &empty);
             self.remove_entries(empty)?;
         }
         Ok(())
@@ -271,6 +273,18 @@ impl Work<'_> {
                 }
             })
             .collect()
+    }
+
+    /// Names the comments that go too, with their lines in the old text.
+    fn note_lost_comments(&mut self, before: &Places, missing: &[PartChange]) {
+        for change in missing.iter().filter(|change| !change.path.is_empty()) {
+            let found = before.tree.find(change.document, &change.path).ok();
+            let Some(entry) = found.and_then(|found| before.entry_of(found.value)) else {
+                continue;
+            };
+            self.notes.extend(delete::note_between(before, &entry, &change.name));
+            self.notes.extend(delete::note_below(before, &entry, &change.path));
+        }
     }
 
     /// Works backwards, so that indexes of items and documents stay valid.

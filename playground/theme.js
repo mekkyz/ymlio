@@ -5,3 +5,8 @@ try {
 } catch {
   // a browser without storage follows the system
 }
+// a part of the start page, which has a header of its own
+if (parent !== window) {
+  document.documentElement.classList.add("inside");
+  document.head.append(Object.assign(document.createElement("base"), { target: "_parent" }));
+}

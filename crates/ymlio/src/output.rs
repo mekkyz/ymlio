@@ -148,6 +148,7 @@ fn note_text(note: &Note) -> String {
     let advice = match note.advice {
         Some(Advice::ReadAsYaml) => ", use --yaml if it is something else",
         Some(Advice::KeepAsText) => ", use --text to keep it a text",
+        Some(Advice::KeepQuotes) => ", use --text to keep them",
         Some(Advice::SplitByDocument) => ", so use --by document from now on",
         None => "",
     };

@@ -38,7 +38,8 @@ The complete run, 2026-12-23, a computer with 4 processors: 278 files, 249 with 
 The last two columns count the files that have blank lines or comments and that the tool could change. A difference of one or two files
 depends on the choice of the files. Tools with the same result stand in the order of their names, and the next tables keep this order.
 
-- **ymlio**: a new text that itself stands in quotes loses them, so `'"hi"'` becomes hi. `--text` keeps them, and the commands here have it.
+- **ymlio**: a new text that itself stands in quotes loses them, so `'"hi"'` becomes hi, and a note says so. `--text` keeps them,
+  and the commands here have it.
 - **yq for the place, then sed**: yq gives the line and the column, and sed changes the text there. For a text over several lines, sed adds
   to the last one. You write another command for each kind of text, and nothing checks the result. With an anchor or a tag before the
   value, nothing changes and there is no message.

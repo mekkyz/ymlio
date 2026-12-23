@@ -18,6 +18,8 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 
 ## Where things are
 
+[How ymlio works inside](docs/inside.md) shows the way of one change through the code.
+
 | Place | What it is |
 |---|---|
 | `crates/ymlio-core` | the library that reads, splits and changes texts. It touches no files and prints nothing |

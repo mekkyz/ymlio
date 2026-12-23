@@ -116,6 +116,13 @@ fn set_keeps_texts_and_all_other_lines() {
         "a: \"3.10\"\n",
         &["use --yaml if it is something else"],
     );
+    let note = "line 1: the quotes of \"hi\" are read as YAML and are not part of the text, use --text to keep them";
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\""])
+        .expect(0, "say: \"hi\"\n", &[note]);
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\"", "--text"])
+        .expect(0, "say: \"\\\"hi\\\"\"\n", &[]);
     place
         .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
         .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);
@@ -196,6 +203,48 @@ fn set_refuses_what_is_probably_a_mistake() {
 }
 
 #[test]
+fn a_new_key_called_star_is_never_advised() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("cors.yml", "cors:\n  '*':\n    allow: no\n")]);
+    let before = place.all();
+    for arguments in [
+        vec!["compose.yml", "services.*.restart", "always"],
+        vec!["compose.yml", "/services/*/restart", "always"],
+        vec!["compose.yml", "services.*.deploy.replicas", "2"],
+        vec![
+            "compose.yml",
+            "services.*.restart",
+            "always",
+            "--where",
+            "services.db.image=postgres",
+        ],
+        vec![
+            ".",
+            "services.*.restart",
+            "always",
+            "--where",
+            "services.db.image=postgres",
+        ],
+    ] {
+        let ran = place.run(&[vec!["set"], arguments].concat());
+        ran.expect(2, "", &["error: "]);
+        assert!(!ran.messages.contains("--create"), "{}", ran.messages);
+    }
+    assert_eq!(place.all(), before);
+    // a key that is really called * is one of many
+    place
+        .run(&["set", "cors.yml", "cors.*.allow", "yes", "/cors/*/deny", "no"])
+        .expect(0, "", &["/cors/*/deny is a new key"]);
+    assert_eq!(place.read("cors.yml"), "cors:\n  '*':\n    allow: yes\n    deny: no\n");
+    place
+        .run(&["set", "cors.yml", "cors.*.max.age", "5"])
+        .expect(2, "", &["--create adds all of it"]);
+    place
+        .run(&["set", "compose.yml", "services.*.restart", "always", "--create"])
+        .expect(0, "", &["changed compose.yml"]);
+    assert!(place.read("compose.yml").ends_with("  \"*\":\n    restart: always\n"));
+}
+
+#[test]
 fn a_trial_shows_the_lines_and_writes_nothing() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let before = place.all();
@@ -236,6 +285,27 @@ fn several_documents_are_changed_only_if_somebody_asks() {
             "",
             &["no document with kind=Deployment has port", "--create adds it"],
         );
+    let below = place.run_with("web: 1\n# cache:\n#   image: redis\n\ndb: 1\n", &["delete", "-", "web"]);
+    below.expect(
+        0,
+        "db: 1\n",
+        &["note: standard input: line 2: the comment below web goes with it: # cache: and 1 more line\n"],
+    );
+    let line = "k8s.yml:4";
+    for (choice, reason) in [
+        (["--where", "kind=Service"], "is in a document without kind=Service"),
+        (["--document", "2"], "is not in document 2"),
+    ] {
+        for call in [&["set", line, "9"][..], &["delete", line]] {
+            let ran = place.run(&[call, &choice].concat());
+            ran.expect(2, "", &[&format!("error: {line} {reason}")]);
+        }
+    }
+    for command in ["get", "why", "edit", "log"] {
+        place
+            .run(&[command, line, "--document", "2"])
+            .expect(2, "", &[&format!("error: {line} is not in document 2")]);
+    }
     let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
     deleted.expect(2, "", &["no document with kind=Deployment has port"]);
     assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);
@@ -419,7 +489,12 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
             "'' --text writes an empty text, null with",
             "port: \"\"",
         ),
-        ("web.new", "@ops", "@ops --text writes it as a text\n", "new: \"@ops\""),
+        (
+            "web.new",
+            "@ops",
+            "'@ops' --text writes it as a text\n",
+            "new: \"@ops\"",
+        ),
         (
             "web.new",
             "%d.%m",
@@ -468,7 +543,7 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
     place.write("k8s/a.yml", text);
     for (path, value, shown) in [
         ("web.image", "", "'' --text writes an empty text"),
-        ("web.port", "@ops", "@ops --text writes it as a text"),
+        ("web.port", "@ops", "'@ops' --text writes it as a text"),
         ("web.port", "*x", "'*x' --text writes it as a text"),
     ] {
         let tip = format!("  tip: ymlio set k8s {path} {shown}");

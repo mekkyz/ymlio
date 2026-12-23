@@ -44,3 +44,7 @@ Every command with its flags, the same text as in `--help`.
 - [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
 - [Changelog](../CHANGELOG.md): what is new in each version
+
+## Take part
+
+- [How ymlio works inside](inside.md): you want to repair something or add a feature

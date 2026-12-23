@@ -49,6 +49,8 @@ struct Link {
     parent: PathId,
     step: Step,
     depth: u32,
+    /// The closest key, which can be this step itself.
+    key: Option<TextId>,
 }
 
 #[derive(Debug)]
@@ -80,6 +82,7 @@ impl Names {
                 parent: WHOLE_FILE,
                 step: Step::Document(DocumentName::Only),
                 depth: 0,
+                key: None,
             }],
             children: HashMap::new(),
             variable_keys: HashSet::new(),
@@ -131,7 +134,16 @@ impl Names {
         }
         let id = PathId(number(self.links.len()));
         let depth = self.depth(parent) + 1;
-        self.links.push(Link { parent, step, depth });
+        let key = match step {
+            Step::Key(key) => Some(key),
+            _ => self.key_above(parent),
+        };
+        self.links.push(Link {
+            parent,
+            step,
+            depth,
+            key,
+        });
         self.children.insert((parent, step), id);
         id
     }
@@ -155,10 +167,7 @@ impl Names {
     }
 
     pub(super) fn key_above(&self, path: PathId) -> Option<TextId> {
-        self.upwards(path).find_map(|path| match self.last_step(path) {
-            Some(Step::Key(key)) => Some(key),
-            _ => None,
-        })
+        self.link(path)?.key
     }
 
     pub(super) fn is_numbered(&self, path: PathId) -> bool {
