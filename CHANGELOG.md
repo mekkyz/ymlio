@@ -2,6 +2,49 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.0.2, 2026-12-23
+
+### Fixed
+
+- `set` and `patch` add no key to a value that is only `{{ name }}`, and none to a template of Helm or Jinja without a value that ymlio can
+  read. Before, the result was a broken template or a key that was there twice. The message names the definition that cannot be read, in
+  `get`, `delete` and `edit` too.
+- `set` with the text that is there already changes nothing, also if it stands behind `>` or `|-`, goes over several lines or is written like
+  `"\u00e4"`.
+- `set FILE:LINE` and `delete FILE:LINE` stop if the line is in another document than `--where` or `--document` says, and so do `get`,
+  `edit`, `why` and `log` with `--document`. Before, they did not look at these flags.
+- The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
+  that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
+- `combine --into --delete` can remove a document above a line with `%YAML` or `%TAG`. Before, the message was about a value that starts with
+  `%`.
+- `combine --into --delete` keeps the comment above a `---` if the document before it goes. Before, it was lost without a note if the first
+  documents went together.
+- `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
+- `split`, `check` and `combine --into` no longer refuse a document that ends with a text below `|` if an indented comment follows its
+  `...`.
+- `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
+  several documents.
+- `set` and `patch` keep the blanks behind an anchor, a tag and a `|`, and also the order of the anchor and the tag.
+- `set` and `patch` keep a blank line between a key and its value.
+- A suggested repair for the text below a `|` no longer starts with a tab, because many programs refuse that.
+- `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
+- `patch` with `move` takes only the comments along that belong to the entry. Before, the ones at the top of the file could be there twice.
+- `edit FILE ""` no longer refuses a document with a comment between `%YAML` and `---`.
+- `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
+- `combine` names `--extend` only if it really adds the files, and then with the whole command.
+- `delete` no longer refuses an entry in brackets that has a comment on its line if the entry above it has one too.
+- `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
+- `combine --into --delete` names the comments that go with a part.
+- `set` names the aliases that also get a new key. Before, it only named them for a value that was there.
+- `set` says in a note that quotes around the new value, as in `'"hi"'`, are not part of the text. `--text` keeps them.
+- `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
+- `lint` says in a note if a list is one text because no item has a space after its dash, as in `-"443:443"`, and if a space is missing
+  after a colon in brackets, as in `{a:{b: 1}}`, which many programs refuse. The exit code stays 0.
+- A command that ymlio prints means the same in PowerShell, also if a word in it has an apostrophe or is one such as `@home` or
+  `-Dfile.encoding=UTF-8`.
+- `ymlio log` shows the reason for a guess in the normal colour, because grey was hard to read.
+- The view of a broken file always shows the whole possible repair, also if the mistake is on the last line of the window.
+
 ## 1.0.1, 2026-12-23
 
 ### Added

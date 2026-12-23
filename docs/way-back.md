@@ -258,6 +258,9 @@ A file that is not YAML becomes a text below `__RAW`, and `split` writes it back
 `app`. You can run the command again after a change, and `all.yml` is written anew. If you deleted a file in `conf`, `combine` stops, and
 `--force` takes the old entry out.
 
+If you split this new file, every part has the same values and comments as before. A `---`, blank lines at both ends, the indentation of
+the whole part and the kind of line break can be different.
+
 ---
 
 Next: [let GitHub or a commit hook check that the file and its parts match](github-actions.md)

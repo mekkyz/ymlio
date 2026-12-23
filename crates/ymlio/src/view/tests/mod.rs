@@ -240,17 +240,17 @@ fn run_commands(text: &str, commands: &[String]) -> Result<String> {
 }
 
 fn shell_words(command: &str) -> Vec<String> {
-    let (mut words, mut word, mut is_quoted) = (Vec::new(), None::<String>, false);
+    let (mut words, mut word, mut quote) = (Vec::new(), None::<String>, None);
     let command = command.replace("\\\n", " ");
     let mut letters = command.chars();
     while let Some(letter) = letters.next() {
         match letter {
-            '\'' => {
-                is_quoted = !is_quoted;
+            '\'' | '"' if quote.is_none_or(|quote| quote == letter) => {
+                quote = quote.is_none().then_some(letter);
                 word.get_or_insert_default();
             }
-            '\\' if !is_quoted => word.get_or_insert_default().extend(letters.next()),
-            ' ' | '\n' if !is_quoted => words.extend(word.take()),
+            '\\' if quote.is_none() => word.get_or_insert_default().extend(letters.next()),
+            ' ' | '\n' if quote.is_none() => words.extend(word.take()),
             _ => word.get_or_insert_default().push(letter),
         }
     }

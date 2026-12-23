@@ -91,7 +91,7 @@ start: 12:30:00
 
 ```console
 $ ymlio lint base-60.yml
-base-60.yml:2:5: Programs with YAML 1.1 read 22:22 as the number 1342. Write "22:22" in quotes. (base-60)
+base-60.yml:2:5: Programs with YAML 1.1 read 22:22 as a number, such as 1342. Write "22:22" in quotes. (base-60)
 base-60.yml:3:8: Programs with YAML 1.1 read 12:30:00 as the number 45000. Write "12:30:00" in quotes. (base-60)
 2 findings in 1 file
 ```

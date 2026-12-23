@@ -40,6 +40,8 @@ $ ymlio get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
+Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
@@ -219,8 +221,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 ```
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
-belong to it and stay. So a service that is commented out right below the deleted one can go too. Put a blank line above it if you want to
-keep it, because everything after a blank line stays.
+belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
+above it if you want to keep it, because everything after a blank line stays.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
 

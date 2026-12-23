@@ -170,12 +170,7 @@ impl<'v> Value<'v> {
 impl Places<'_> {
     pub(crate) fn header_end(&self, id: NodeId) -> usize {
         let start = self.node(id).span.start as usize;
-        let marks = slice(self.text, start, self.text.len()).bytes().skip(1);
-        start
-            + 1
-            + marks
-                .take_while(|mark| matches!(mark, b'+' | b'-' | b'1'..=b'9'))
-                .count()
+        start + length_of_header(slice(self.text, start, self.text.len()))
     }
 
     /// The comments in `| # comment` and behind an anchor or a tag, which stay when the value is replaced.
@@ -329,6 +324,39 @@ impl Site<'_> {
     }
 }
 
+fn length_of_header(text: &str) -> usize {
+    let marks = text.bytes().skip(1);
+    1 + marks
+        .take_while(|mark| matches!(mark, b'+' | b'-' | b'1'..=b'9'))
+        .count()
+}
+
+/// The length of the first word if it is the same, or if both are a `|` or `>`.
+fn length_of_same_word(old: &str, text: &str) -> Option<usize> {
+    let is_header = |text: &str| text.starts_with(['|', '>']);
+    let length = if is_header(old) && is_header(text) {
+        length_of_header(text)
+    } else {
+        text.strip_prefix(old)?;
+        old.len()
+    };
+    let rest = text.get(length..)?;
+    (rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r'])).then_some(length)
+}
+
+/// `#`, a line break or something else, for which a blank stands.
+fn what_stands_at(text: &str, at: usize) -> u8 {
+    match text.as_bytes().get(at) {
+        None | Some(b'\n' | b'\r') => b'\n',
+        Some(b'#') => b'#',
+        Some(_) => b' ',
+    }
+}
+
+fn has_blank_line(text: &str, start: usize, end: usize) -> bool {
+    count_breaks(slice(text, start, end)) > 1
+}
+
 pub(crate) fn starts_at_first_column(text: &str) -> bool {
     let first = lines(text).find(|line| !without_break(line).trim_start_matches(' ').is_empty());
     first.is_some_and(|line| !line.starts_with([' ', '#']))
@@ -386,13 +414,40 @@ impl<'t> Put<'t> {
         let entry = self.places.entry_of(self.old);
         let is_in_brackets = entry.is_some_and(|entry| self.places.is_flow(entry.owner));
         let is_key = entry.is_some_and(|entry| entry.key == Some(self.old));
-        with_value(value, way, is_in_brackets || is_key, |value| match entry {
+        let edits = with_value(value, way, is_in_brackets || is_key, |value| match entry {
             Some(_) if is_key => self.as_key(value),
             Some(entry) if is_in_brackets => self.in_brackets(&entry, value),
             _ if let Some(edits) = self.below_header(value) => Ok(edits),
             Some(entry) => Ok(self.in_block(&entry, value)),
             None => Ok(self.as_document(value)),
-        })
+        })?;
+        Ok(edits.into_iter().map(|edit| self.with_old_blanks(edit)).collect())
+    }
+
+    /// The blanks behind the anchor, the tag and the `|` stay as they are.
+    fn with_old_blanks(&self, mut change: Edit) -> Edit {
+        let (text, node) = (self.places.text, self.places.node(self.old));
+        let mut words: Vec<Span> = [node.anchor, node.tag].into_iter().flatten().collect();
+        words.sort_unstable_by_key(|word| word.start);
+        if self.places.is_block_text(self.old) {
+            words.push(Span::new(node.span.start as usize, self.places.header_end(self.old)));
+        }
+        let mut at = skip_blanks(&change.text, 0);
+        for word in words.into_iter().filter(|_| self.area_end.is_none()) {
+            let new = slice(&change.text, at, change.text.len());
+            let Some(length) = length_of_same_word(self.places.tree.raw(word), new) else {
+                break;
+            };
+            at += length;
+            let (start, end) = (word.end as usize, skip_blanks(text, word.end as usize));
+            let new_end = skip_blanks(&change.text, at);
+            if what_stands_at(text, end) != what_stands_at(&change.text, new_end) {
+                break;
+            }
+            change.text.replace_range(at..new_end, slice(text, start, end));
+            at += end - start;
+        }
+        change
     }
 
     /// Replaces only the last line of `key: &anchor # comment` with the value below it.
@@ -410,7 +465,10 @@ impl<'t> Put<'t> {
             && new.comments.is_empty()
             && !content.is_empty()
             && count_breaks(content) == 0;
-        let is_below = self.area_end.is_none() && !places.header_comments(self.old).is_empty();
+        let mark = places.entry_of(self.old).and_then(|entry| entry.mark);
+        let from = mark.unwrap_or(places.start(self.old));
+        let is_apart = has_blank_line(places.text, from, old.span.start as usize);
+        let is_below = self.area_end.is_none() && (is_apart || !places.header_comments(self.old).is_empty());
         (fits && is_below).then(|| self.change(old.span.start as usize, old.span.end as usize, content.into()))
     }
 
@@ -462,7 +520,8 @@ impl<'t> Put<'t> {
     fn as_document(&self, value: &Value) -> Vec<Edit> {
         let places = self.places;
         let text = places.text;
-        let region = places.region(places.node(self.old).document as usize);
+        let document = places.node(self.old).document as usize;
+        let content_end = places.region(document).content_end;
         let (value_start, value_end) = value.body();
         let mut site = Site {
             parent_column: None,
@@ -474,13 +533,13 @@ impl<'t> Put<'t> {
         let (mut start, mut end) = (self.start, self.end);
         if let Some(area_end) = self.area_end {
             let first = places
-                .comments_between(region.content_start, region.content_end)
+                .comments_between(places.after_start_mark(document), content_end)
                 .first();
             start = first.map_or(start, |comment| start.min(comment.span.start as usize));
             end = if area_end > places.end(self.old) { area_end } else { end };
         }
         if places.is_absent(self.old) && start >= end {
-            return vec![place_into_nothing(places, region.content_end, value)];
+            return vec![place_into_nothing(places, content_end, value)];
         }
         let blanks = blanks_before(text, start);
         if is_line_start(text, blanks) && slice(text, blanks, start).contains('\t') {
@@ -505,7 +564,7 @@ impl<'t> Put<'t> {
         let header = self.header_lines(site.indent);
         if !header.is_empty() && self.area_end.is_none() {
             if !needs_own_lines && beside.is_none() && count_breaks(&header) == 0 {
-                moved = format!("{moved} {header}");
+                moved = self.before_comment(moved) + &header;
             } else {
                 before = format!("{header}{}{}", places.newline, spaces(site.indent));
             }
@@ -554,8 +613,9 @@ impl<'t> Put<'t> {
             return self.change(mark, end, site.render(value));
         }
         let (start, end) = (self.start, self.end);
-        if !places.comments_between(mark, start).is_empty() {
-            return self.below_comment(value, site);
+        let is_apart = has_blank_line(text, mark, start) && !value.is_block_text();
+        if is_apart || !places.comments_between(mark, start).is_empty() {
+            return self.on_its_own_line(value, site);
         }
         let mut end = self.with_key_comment(end, value, &mut site);
         let header = self.header_lines(site.indent);
@@ -571,7 +631,7 @@ impl<'t> Put<'t> {
         }
         let mut written = site.render(value);
         if !header.is_empty() && goes_behind {
-            written = format!("{written} {header}");
+            written = self.before_comment(written) + &header;
         }
         let gap = slice(text, mark, start);
         let refuses_tab = gap.contains('\t') && value.is_block_collection();
@@ -581,6 +641,16 @@ impl<'t> Put<'t> {
             Some(written) => self.change(start, end, written.into()),
             None => self.change(mark, end, written),
         }
+    }
+
+    /// With the blanks that stood before the comment behind an anchor, a tag or a `|`.
+    fn before_comment(&self, written: String) -> String {
+        let text = self.places.text;
+        let comment = self.places.header_comments(self.old).first();
+        let start = comment.map_or(0, |comment| comment.span.start as usize);
+        let blanks = blanks_before(text, start);
+        let is_beside = !is_line_start(text, blanks);
+        written + if is_beside { slice(text, blanks, start) } else { " " }
     }
 
     fn header_lines(&self, indent: usize) -> String {
@@ -621,7 +691,7 @@ impl<'t> Put<'t> {
         }
     }
 
-    fn below_comment(&self, value: &Value, mut site: Site) -> Vec<Edit> {
+    fn on_its_own_line(&self, value: &Value, mut site: Site) -> Vec<Edit> {
         let text = self.places.text;
         let start = if is_first_on_line(text, self.start) {
             line_start_of_text(text, self.start)

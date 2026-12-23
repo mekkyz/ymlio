@@ -3,6 +3,7 @@
 use crate::failure::{Failure, Result};
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use std::iter::repeat_n;
 use ymlio_core::suggest::closest;
 
 pub(crate) struct Call {
@@ -141,10 +142,24 @@ pub(super) fn is_simple(letter: char) -> bool {
     letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii()
 }
 
-/// Puts a word in quotes if a shell needs them.
+/// Puts a word in quotes if a shell needs them, if possible in a form that PowerShell reads in the same way.
 pub(crate) fn shell_word(word: &str) -> String {
-    if !word.is_empty() && word.chars().all(is_simple) {
+    // PowerShell also takes the curly ones as quotes
+    let is_single = |letter: char| "'‘’‚‛".contains(letter);
+    let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@%+=,".contains(letter);
+    // it splits -Da.b, and a comma at an end is an error
+    let is_split = word.starts_with('-') && !word.starts_with("--") && word.contains(['.', ',']);
+    let is_operator = word.starts_with(['@', ',']) || word.ends_with(',');
+    if !word.is_empty() && !is_split && !is_operator && word.chars().all(is_plain) {
         word.to_string()
+    } else if !word.contains(is_single) {
+        format!("'{word}'")
+    } else if !word.contains(|letter| "\"“”„$`\\!%".contains(letter)) {
+        format!("\"{word}\"")
+    } else if cfg!(windows) {
+        let times = |letter| 1 + usize::from(is_single(letter));
+        let doubled = word.chars().flat_map(|letter| repeat_n(letter, times(letter)));
+        format!("'{}'", doubled.collect::<String>())
     } else {
         format!("'{}'", word.replace('\'', r"'\''"))
     }
@@ -155,6 +170,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_word_means_the_same_in_every_shell() {
+        for (word, expected) in [
+            ("nginx:1.29", "nginx:1.29"),
+            ("boolean-word,lost-zero", "boolean-word,lost-zero"),
+            ("", "''"),
+            ("a b", "'a b'"),
+            ("a[0]", "'a[0]'"),
+            ("$HOME", "'$HOME'"),
+            ("it's", "\"it's\""),
+            ("don’t", "\"don’t\""),
+            ("“a”", "'“a”'"),
+            ("@home", "'@home'"),
+            ("a@b", "a@b"),
+            ("-n", "-n"),
+            ("--output=a.yml", "--output=a.yml"),
+            ("-Dfile.encoding=UTF-8", "'-Dfile.encoding=UTF-8'"),
+            ("a,", "'a,'"),
+            ("größe", "größe"),
+            ("a\u{a0}b", "'a\u{a0}b'"),
+        ] {
+            assert_eq!(shell_word(word), expected);
+        }
+        let price = if cfg!(windows) { "'it''s $5'" } else { r"'it'\''s $5'" };
+        assert_eq!(shell_word("it's $5"), price);
+    }
+
+    #[test]
     fn a_corrected_command_can_be_pasted() {
         let arguments = |text: &str| text.split(' ').map(str::to_string).collect::<Vec<_>>();
         for (typed, wrong, right, expected) in [
@@ -162,7 +204,7 @@ mod tests {
             ("get a.yml web", "web", "a[0]", "ymlio get a.yml 'a[0]'"),
             ("split a.yml --at=web", "web", "b", "ymlio split a.yml --at=b"),
             ("set a.yml x x", "x", "y", "ymlio set a.yml y x"),
-            ("set a.yml b it's", "", "", r"ymlio set a.yml b 'it'\''s'"),
+            ("set a.yml b it's", "", "", "ymlio set a.yml b \"it's\""),
         ] {
             assert_eq!(corrected(&arguments(typed), wrong, right), expected);
         }

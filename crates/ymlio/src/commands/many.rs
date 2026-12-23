@@ -6,7 +6,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{Source, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::places::{Choice, Wanted, has_value};
+use crate::places::{Choice, Wanted, has_value, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
 use crate::writing::write_all;
 use std::collections::HashSet;
@@ -335,22 +335,27 @@ fn not_found(call: &Call, request: &Request, count: &Count, files: usize, missin
     let failure = Failure::new(format!("no document with {conditions} has {wanted}"));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
     let first = missing.first().copied().unwrap_or_default();
-    match similar_path(lacking, first) {
+    let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
+    let tree = parse(&text);
+    let is_star = || {
+        first
+            .parse()
+            .is_ok_and(|address| misses_star(&tree, lacking.document, &address))
+    };
+    match similar_path(&tree, lacking.document, first) {
         Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
-        None if adds => failure.tip(format!("{} adds it", call.with("--create"))),
+        None if adds && !is_star() => failure.tip(format!("{} adds it", call.with("--create"))),
         None => failure,
     }
 }
 
-fn similar_path(lacking: &Lacking, wanted: &str) -> Option<String> {
-    let text = std::fs::read_to_string(&lacking.file).ok()?;
-    let tree = parse(&text);
+fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
     let path: Path = wanted.parse().ok()?;
-    if let Some((similar, _)) = similar_key(&tree, lacking.document, &path) {
+    if let Some((similar, _)) = similar_key(tree, document, &path) {
         let (around, _) = path.split_last()?;
         return Some(around.join(Step::Key(similar)).to_string());
     }
-    let similar = ymlio_core::suggest::paths(&tree, lacking.document, &path);
+    let similar = ymlio_core::suggest::paths(tree, document, &path);
     similar.first().map(ToString::to_string)
 }
 
