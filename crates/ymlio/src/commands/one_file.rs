@@ -1,7 +1,8 @@
 //! The changes of one file, alone or as one of several.
 
 use super::changes::{
-    ChangedValue, Changing, Deleted, Request, Work, check_value, close_key, leave_out, say_typed_break, there_is,
+    ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out, say_typed_break,
+    there_is,
 };
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
@@ -10,10 +11,10 @@ use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::output::{plural, say_note};
-use crate::places::{Wanted, has_value, line_of};
-use crate::spelling::Spelling;
+use crate::places::{Wanted, has_value, line_in_list};
+use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -29,6 +30,8 @@ pub(super) struct Lacking {
     /// The line where the document starts, if the file has several.
     pub(super) line: Option<usize>,
     pub(super) entry: Option<Path>,
+    /// The path that was asked for.
+    wanted: String,
 }
 
 /// What was found in all files together.
@@ -57,14 +60,14 @@ impl Count {
         let paths = || request.steps.iter().map(|work| work.wanted().address());
         let with_star = |path: &&Address| path.count_stars() > 0;
         let entries = paths().flatten().find(with_star).cloned().unwrap_or_default();
-        let path_of = |address: Option<&Address>| {
-            let address = address.filter(with_star)?;
-            Some(Spelling::of_changed_path(address))
+        let path_of = |work: &Work| match work.wanted() {
+            Wanted::Path { typed, address } if with_star(&address) => Some(Spelling::of_changed_path(typed, address)),
+            _ => None,
         };
         let conditions = request.choice.conditions().iter();
         Count {
             seen: request.steps.iter().map(|_| Seen::default()).collect(),
-            paths: paths().map(path_of).collect(),
+            paths: request.steps.iter().map(path_of).collect(),
             conditions: conditions
                 .map(|condition| Spelling::of_changed_places(condition, &entries))
                 .collect(),
@@ -79,8 +82,13 @@ impl Count {
             let tip = Some(tip).filter(|tip| !tip.is_empty());
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
+        let paths = request.steps.iter().filter_map(|work| match work.wanted() {
+            Wanted::Path { typed, address } => Some((typed.as_str(), address, "")),
+            Wanted::Line { .. } => None,
+        });
+        let words: Vec<Word> = paths.chain(self.conditions.iter().map(Spelling::word)).collect();
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
-            let mistake = spelling.mistake(call);
+            let mistake = spelling.mistake(call, &words);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
             mistake.or_else(|| idle(spelling))
         };
@@ -90,7 +98,7 @@ impl Count {
             return condition;
         }
         let path = |(spelling, work): (&Option<Spelling>, &Work)| {
-            let failure = spelling.as_ref()?.mistake(call)?;
+            let failure = spelling.as_ref()?.mistake(call, &words)?;
             Some(if work.can_add() {
                 failure.tip("--create adds it as a new key")
             } else {
@@ -116,6 +124,28 @@ impl Count {
         }
     }
 
+    /// Counts the documents of one file that fit and stay without a value, for each path that `set` changes.
+    pub(super) fn say_lacking_in_file(&self, request: &Request, place: &str) {
+        for work in &request.steps {
+            let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
+            let count = self.lacking.iter().filter(|lacking| lacking.wanted == path).count();
+            if count == 0 || matches!(work, Work::Delete { .. }) {
+                continue;
+            }
+            let (have, stay) = if count == 1 {
+                ("has", "stays as it is")
+            } else {
+                ("have", "stay as they are")
+            };
+            let what = format!(
+                "{} {}",
+                plural(count, "document"),
+                request.choice.conditions().in_words()
+            );
+            say_note(format!("{place}: {what} {have} no {path} and {stay}"));
+        }
+    }
+
     /// Says that only `--without` is the reason why nothing changes.
     pub(super) fn say_left_out(&self, request: &Request, place: &str) {
         for (seen, work) in self.seen.iter().zip(&request.steps) {
@@ -134,8 +164,7 @@ impl Count {
         }
     }
 
-    /// Why nothing changes at one of the paths with a star. `files` is `None` for one file.
-    /// What is gone already does not have to be deleted, so this is only a note.
+    /// Why nothing changes at one of the paths with a star. For `delete`, this is only a note.
     pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
@@ -212,7 +241,7 @@ impl Changing<'_> {
         let conditions = self.request.choice.conditions();
         let others = conditions.documents(self.tree, &Address::default(), Fit::No);
         if count.similar.is_none() && others.map_err(in_file)?.len() == self.tree.documents().len() {
-            count.similar = conditions.similar(self.call, self.tree);
+            count.similar = conditions.other_value(self.call, self.tree);
         }
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
@@ -243,21 +272,26 @@ impl Changing<'_> {
             }
         }
         count.other_files += usize::from(!is_meant);
-        if values.is_empty() {
+        if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);
         }
-        deleted.delete(&mut editor).map_err(in_file)?;
+        let has_star = self.request.has_star();
+        deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
-        let mut notes: Vec<Note> = Vec::new();
-        for note in after.notes {
-            // the list of all values shows the new ones
-            if !note.message.ends_with("is a new key") && !notes.contains(&note) {
-                notes.push(note);
-            }
-        }
+        // the list of all values shows the new ones
+        let is_other = |note: &Note| !note.message.ends_with("is a new key");
+        let mut seen = HashSet::new();
+        let first = after.notes.into_iter().filter(is_other);
+        let mut notes: Vec<Note> = first.filter(|note| seen.insert(note.clone())).collect();
         if !self.request.options.creates_path {
             let close = |work| self.close_to_new_key(work, &after.changes);
             notes.extend(self.request.steps.iter().filter_map(close));
+        }
+        if !self.is_one_of_several && !self.request.has_star() {
+            for change in &after.changes {
+                let note = already_there(self.tree, change, self.request.options.creates_path);
+                notes.extend(note.filter(|note| seen.insert(note.clone())));
+            }
         }
         after.notes = notes;
         Ok(Some(FileChange {
@@ -304,7 +338,11 @@ impl Changing<'_> {
         } else {
             let (creates, choice) = (work.creates(self.request), &self.request.choice);
             let found = choice.several(self.call, self.source, (now, self.tree), work.wanted(), creates)?;
-            seen.left_out = usize::from(found.is_empty());
+            seen.left_out = if found.is_empty() {
+                self.count_left_out(now, work)?
+            } else {
+                0
+            };
             let lacking = self.documents_without(work, &found)?;
             Targets { found, lacking }
         };
@@ -328,6 +366,7 @@ impl Changing<'_> {
                     document,
                     line: has_several.then(|| self.tree.document_title(document).line),
                     entry: work.has_star().then_some(entry),
+                    wanted: work.wanted().address().map(ToString::to_string).unwrap_or_default(),
                 }));
         }
         Ok(targets.found)
@@ -355,11 +394,12 @@ impl Changing<'_> {
         say_typed_break(self.source, now, &places, value, options);
         let result = editor.set_in_documents(&places, value, options).map(drop);
         result.map_err(|(document, problem)| {
+            let stopped = named_place(&places, document, &problem.message);
             let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");
             let failure = self.cannot_set(now, work, &places, (document, problem));
             match wanted.address().filter(|_| work.has_star()) {
                 Some(address) if is_missing => {
-                    let tip = leave_out(now, address, &places);
+                    let tip = leave_out(self.call, now, address, &places, &stopped);
                     self.with_only_existing(failure, address).tip(tip)
                 }
                 Some(address) if needs_steps => self.with_only_existing(failure, address),
@@ -368,6 +408,10 @@ impl Changing<'_> {
         })?;
         let after = editor.text().to_string();
         let after = parse(&after);
+        if after.text() == now.text() {
+            count.same += places.len();
+            return Ok(Vec::new());
+        }
         let mut values = Vec::new();
         for (document, path) in places {
             if is_same(now, &after, document, &path) {
@@ -376,9 +420,10 @@ impl Changing<'_> {
             }
             let (line, old) = old_value(now, document, &path).unzip();
             let path = new_path(&after, document, &path);
-            let added = || after.find(document, &path).map(|found| line_of(&after, &found));
+            let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
             values.push(ChangedValue {
-                line: line.or_else(|| added().ok()).unwrap_or_default(),
+                // a place such as `users[+].name` is not found again
+                line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
                 path: path.to_string(),
                 old,
                 new: Some(text_of(&after, document, &path)),
@@ -415,6 +460,24 @@ impl Changing<'_> {
         let meant = choice.conditions().documents(self.tree, address, Fit::Yes);
         let meant = meant.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
         Ok(not_among(meant, found))
+    }
+
+    /// How many documents `--without` leaves out, or only the ones with the value if there are some.
+    fn count_left_out(&self, now: &Tree, work: &Work) -> Result<usize> {
+        let Some(address) = work.wanted().address() else {
+            return Ok(1);
+        };
+        let with_value = self.documents_left_out(now, work, address)?.len();
+        if with_value > 0 {
+            return Ok(with_value);
+        }
+        let all = self
+            .request
+            .choice
+            .conditions()
+            .documents(self.tree, address, Fit::LeftOut);
+        let all = all.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
+        Ok(all.len())
     }
 
     /// The documents that would change if `--without` did not leave them out.
@@ -473,7 +536,7 @@ impl Changing<'_> {
 
 fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let found = tree.find(document, path).ok()?;
-    Some((line_of(tree, &found), text_of(tree, document, path)))
+    Some((line_in_list(tree, &found), text_of(tree, document, path)))
 }
 
 /// The place of a new item is only known after it is there.
@@ -490,28 +553,43 @@ fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
     tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 
-/// True if a value is written as before.
+/// True if a value is written as before, with the comment behind it.
 fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
-    if document_text(before, document) == document_text(after, document) {
-        return true;
-    }
     let written = |tree: &Tree| {
-        let node = tree.node(tree.find(document, path).ok()?.value);
-        let span = node.outer_start as usize..node.span.end as usize;
-        tree.text().get(span).map(str::to_string)
+        let found = tree.find(document, path).ok()?;
+        let value = tree.node(found.value);
+        let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
+        let end = value.span.end as usize;
+        let text = tree.text().get(start as usize..end)?.to_string();
+        Some((text, comment_behind(tree, end).map(str::to_string)))
     };
     written(before).is_some_and(|text| written(after) == Some(text))
 }
 
-/// Everything up to the next document, also the comments behind the last value.
-fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
-    let start = |number: usize| {
-        tree.documents()
-            .get(number)
-            .map(|document| document.span.start as usize)
+/// The comment on the rest of this line.
+fn comment_behind<'text>(tree: &Tree<'text>, at: usize) -> Option<&'text str> {
+    let first = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
+    let line = tree.tokens().get(first..)?.iter();
+    let mut line = line.take_while(|token| token.kind != TokenKind::Break);
+    let comment = line.find(|token| token.kind == TokenKind::Comment)?;
+    tree.text().get(comment.span.range())
+}
+
+/// The one of these places that a message names, or whose first steps it names.
+fn named_place(places: &[(usize, Path)], document: usize, message: &str) -> (usize, Path) {
+    let named = |path: &Path| {
+        let mut here = Some(path.clone());
+        while let Some(path) = here.filter(|path| !path.is_empty()) {
+            if [":", " "].iter().any(|end| message.contains(&format!("{path}{end}"))) {
+                return path.steps().len();
+            }
+            here = path.split_last().map(|(around, _)| around);
+        }
+        0
     };
-    let end = start(number + 1).unwrap_or(tree.text().len());
-    tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
+    let in_document = places.iter().filter(|(number, _)| *number == document);
+    let found = in_document.max_by_key(|(_, path)| named(path));
+    found.cloned().unwrap_or((document, Path::default()))
 }
 
 fn not_among(documents: Vec<usize>, found: &[(usize, Path)]) -> Vec<(usize, Path)> {

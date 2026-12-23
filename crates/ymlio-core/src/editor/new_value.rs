@@ -2,13 +2,16 @@
 
 use super::ReadAs;
 use super::same_form::cannot_be_block;
+use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
 use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
+use crate::put::edit;
 use crate::reader::{Form, Meaning, Reading};
+use crate::template::is_helm_action;
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{
@@ -21,13 +24,56 @@ pub(super) fn empty_value() -> Problem {
     Problem::new("empty-value", "the new value is empty", hint)
 }
 
+/// A new value as it was typed.
+pub(crate) struct Given<'v> {
+    pub(crate) text: &'v str,
+    /// The same with quotes around each `{{ name }}`, if there is one and the file needs them.
+    pub(super) quoted: Option<Quoted>,
+}
+
+pub(super) struct Quoted {
+    text: String,
+    first: String,
+}
+
+impl<'v> From<&'v str> for Given<'v> {
+    fn from(text: &'v str) -> Given<'v> {
+        Given { text, quoted: None }
+    }
+}
+
+/// `None` without a `{{ name }}`, and for an action of Helm, which can write more than a text.
+pub(super) fn quoted_braces(value: &str) -> Option<Quoted> {
+    if !value.contains("{{") {
+        return None;
+    }
+    let tree = parse_plain(value);
+    let all = tree.first_root().into_iter().flat_map(|root| tree.below(root));
+    let actions: Vec<_> = all
+        .filter_map(|id| Some((tree.node(id).span, tree.bare_action(id)?)))
+        .collect();
+    let (_, first) = *actions.first()?;
+    if !tree.problems().is_empty() || actions.iter().any(|(_, action)| is_helm_action(action)) {
+        return None;
+    }
+    let edits: Vec<_> = actions
+        .iter()
+        .map(|(span, action)| edit(span.start as usize, span.end as usize, double_quoted(action)))
+        .collect();
+    Some(Quoted {
+        text: apply(value, &edits).ok()?,
+        first: shortened(first),
+    })
+}
+
 /// `old` is `None` for a new entry.
 pub(super) fn new_value(
     places: &Places,
     old: Option<NodeId>,
-    text: &str,
+    given: &Given,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
+    let text = given.text;
     let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| stays_text(places, old, text));
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
@@ -35,6 +81,8 @@ pub(super) fn new_value(
         }
         return text_value(places, old, text, read_as);
     }
+    let quoted = given.quoted.as_ref().filter(|_| read_as == ReadAs::LikeBefore);
+    let text = quoted.map_or(text, |quoted| &quoted.text);
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
@@ -49,7 +97,14 @@ pub(super) fn new_value(
     let Some(root) = tree.first_root() else {
         return Err(empty_value());
     };
-    let mut notes: Vec<_> = misread_note(&tree, root).into_iter().collect();
+    let quotes = quoted.map(|quoted| {
+        let message = format!(
+            "{} gets quotes, because many programs refuse the file without them",
+            quoted.first
+        );
+        Note::new(message).advise(Advice::LeaveQuotesOut)
+    });
+    let mut notes: Vec<_> = quotes.or_else(|| misread_note(&tree, root)).into_iter().collect();
     let Some(old) = old else { return Ok((value, notes)) };
     if notes.is_empty() {
         notes.extend(type_note(places.tree, old, &tree, root));

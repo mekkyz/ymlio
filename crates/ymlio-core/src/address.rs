@@ -5,8 +5,8 @@ use crate::find::Found;
 use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
-use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
-use crate::tree::{Kind, NodeId, TokenKind, Tree, Visit};
+use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, break_length, excerpt, listed};
+use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
@@ -77,7 +77,18 @@ fn item(key: &str, value: &str) -> String {
     format!("[{key}={value}]")
 }
 
+/// True if a message can show the values of this key. Any other value could be a password in a public log.
+fn has_open_values(key: &str) -> bool {
+    matches!(key, "kind" | "name" | "id")
+}
+
 impl Address {
+    /// True if a message can show the values that are there, because the last key is `kind`, `name` or `id`.
+    pub fn has_open_values(&self) -> bool {
+        let last = self.0.last();
+        last.is_some_and(|last| matches!(last, Typed::Step(step) if step.as_key().is_some_and(has_open_values)))
+    }
+
     /// Splits a condition such as `kind=Deployment` into its path and its value. `None` if there is only a path.
     pub fn split_value(text: &str) -> Option<(&str, &str)> {
         split_value(text)
@@ -189,8 +200,10 @@ impl Tree<'_> {
             }
             (None, _) => {
                 let known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
-                let message = if !known.is_empty() {
+                let message = if !known.is_empty() && has_open_values(key) {
                     format!("the items have the {key} {}", listed(&known, MOST_SHOWN))
+                } else if !known.is_empty() {
+                    format!("no item of the list has this {key}")
                 } else if wanted.is_empty() {
                     format!("no item of the list is the text {key} or starts with {key}=")
                 } else {
@@ -234,8 +247,10 @@ impl Tree<'_> {
         let entry = match column {
             Some(column) => {
                 let content = self.text().get(range.clone()).unwrap_or_default();
+                // it is no column, see Lines::place
+                let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
                 let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
-                at_place(&on_line, range.start + before)
+                at_place(&on_line, range.end - content.len() + before)
             }
             None => {
                 let mut values = on_line.iter().filter(|entry| entry.is_single);
@@ -268,7 +283,10 @@ impl Tree<'_> {
         let value = self.node(found.value);
         let is_single = !value.is_collection() || self.children(found.value).next().is_none();
         if is_single || self.parent(found.value).is_none() {
-            return (self.place(value.outer_start).line, None);
+            let place = self.place(value.outer_start);
+            let key = found.key.map(|key| self.place(self.node(key).outer_start));
+            let start = key.filter(|key| key.line == place.line).unwrap_or(place);
+            return (place.line, self.has_neighbour(found.value).then_some(start.column));
         }
         let start = self.place(match found.key {
             Some(key) => self.node(key).outer_start,
@@ -283,6 +301,25 @@ impl Tree<'_> {
         };
         let needs_column = is_dash_of_two || self.place(value.span.start).line == start.line;
         (start.line, needs_column.then_some(start.column))
+    }
+
+    /// True if a comma divides this value from another one on its line.
+    fn has_neighbour(&self, value: NodeId) -> bool {
+        let is_in_brackets = |around| self.node(around).style == Style::Flow;
+        if !self.parent(value).is_some_and(is_in_brackets) {
+            return false;
+        }
+        let start = self.node(value).outer_start;
+        let at = self.tokens().partition_point(|token| token.span.start < start);
+        let (before, after) = self.tokens().split_at(at);
+        let is_on_line = |token: &&Token| token.kind != TokenKind::Break;
+        let mut behind_comma = after.iter().take_while(is_on_line);
+        behind_comma.any(|token| token.kind == TokenKind::Comma) && behind_comma.any(|token| !is_gap(token.kind))
+            || before
+                .iter()
+                .rev()
+                .take_while(is_on_line)
+                .any(|token| token.kind == TokenKind::Comma)
     }
 
     /// The dash of an item, or its own start in brackets.
@@ -319,7 +356,8 @@ impl Tree<'_> {
                     continue;
                 }
                 let span = node.outer().range();
-                if span.start >= range.end || span.end < range.start {
+                // {{ name }} is one value, although YAML reads a map in a map
+                if span.start >= range.end || span.end < range.start || self.bare_action(id).is_some() {
                     walk.leave_out(id);
                     continue;
                 }
@@ -349,7 +387,8 @@ impl Tree<'_> {
         } else {
             range.contains(&span.start)
         };
-        let is_single = !node.is_collection() || self.children(value).next().is_none();
+        let is_empty = || self.children(value).next().is_none();
+        let is_single = !node.is_collection() || is_empty() || self.bare_action(value).is_some();
         // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
             && (if span.is_empty() {
@@ -611,6 +650,32 @@ mod tests {
     }
 
     #[test]
+    fn an_action_without_quotes_is_one_value() {
+        let text = "pw: {{ x | default(\"hunter2\") }}\nl: [{{ a }}, {{ b }}]\n";
+        let tree = parse(text).valid().unwrap();
+        for (line, column, expected) in [
+            (1, None, "pw"),
+            (1, Some(9), "pw"),
+            (2, Some(8), "l[0]"),
+            (2, Some(16), "l[1]"),
+        ] {
+            let (_, path) = tree.locate_line(line, column).unwrap();
+            assert_eq!(path.to_string(), expected, "{line} {column:?}");
+        }
+        let several = tree.locate_line(2, None).unwrap_err().message;
+        assert_eq!(several, "line 2 has 2 values: l[0] (column 5), l[1] (column 14)");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let tree = parse("\u{FEFF}a: [{b: 1, web: {c: 2}}]\n").valid().unwrap();
+        let path: Path = "a[0].web".parse().unwrap();
+        let (line, column) = tree.line_of(&tree.find(0, &path).unwrap());
+        assert_eq!((line, column), (1, Some(12)));
+        assert_eq!(tree.locate_line(line, column).unwrap(), (0, path));
+    }
+
+    #[test]
     fn lines_lead_to_values() {
         let text = "# top\r\nname: shop\r\nservices:\r\n  web:\r\n    image: nginx # x\r\n    run: |\r\n      one\r\n\r\n      two\r\n    \
                     ports: [80, 443]\r\n    empty:\r\n    none: {}\r\n  list:\r\n    - a: 1\r\n      b: 2\r\n    -\r\n      c: 3\r\n    \
@@ -692,6 +757,23 @@ mod tests {
                 expected,
                 "{path}"
             );
+        }
+        let text = "a: {x: 1, y: {z: 2}}\nb: [1]\nc: {\n  d: 1,\n  e: 2 }\nf: [{g: 1}, 2,\n  3]\nh: 1, 2\n";
+        let tree = parse(text).valid().unwrap();
+        for (path, expected) in [
+            ("a.x", (1, Some(5))),
+            ("a.y.z", (1, Some(15))),
+            ("b[0]", (2, None)),
+            ("c.d", (4, None)),
+            ("c.e", (5, None)),
+            ("f[0].g", (6, Some(6))),
+            ("f[1]", (6, Some(13))),
+            ("f[2]", (7, None)),
+            ("h", (8, None)),
+        ] {
+            let (line, column) = tree.line_of(&tree.find(0, &path.parse().unwrap()).unwrap());
+            assert_eq!((line, column), expected, "{path}");
+            assert_eq!(tree.locate_line(line, column).unwrap().1.to_string(), path);
         }
         let tree = parse("? [a]\n: {b: 1}\n");
         assert!(

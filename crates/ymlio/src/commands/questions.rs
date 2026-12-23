@@ -108,8 +108,10 @@ impl<'call> Question<'call> {
             let message = format!("there are no .yml or .yaml files in {}", self.word);
             return Err(Failure::new(message));
         }
-        let typed = self.address.to_string();
-        let mut path = Spelling::of_path(&typed, &self.address);
+        let typed = match &self.wanted {
+            Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
+        };
+        let mut path = Spelling::of_path(typed, &self.address);
         let conditions = self.choice.conditions().iter();
         let mut conditions: Vec<_> = conditions
             .map(|condition| Spelling::of_condition(condition, &self.address))
@@ -182,8 +184,12 @@ impl<'call> Question<'call> {
         if files_looked_at == 0 {
             return Ok(rest);
         }
-        let mistakes = [&path].into_iter().chain(&conditions);
-        if let Some(mistake) = mistakes.filter_map(|spelling| spelling.mistake(self.call)).next() {
+        let spellings: Vec<_> = [&path].into_iter().chain(&conditions).collect();
+        let words: Vec<_> = spellings.iter().map(|spelling| spelling.word()).collect();
+        let mut mistakes = spellings
+            .iter()
+            .filter_map(|spelling| spelling.mistake(self.call, &words));
+        if let Some(mistake) = mistakes.next() {
             rest.failures.push(mistake.in_file(shown_name(&self.word)));
             return Err(rest.into_failure());
         }
@@ -196,7 +202,7 @@ impl<'call> Question<'call> {
                 say_note(format!("{}: {message}{tip}", shown_name(&self.word)));
             }
         }
-        if !has_start && needs_language(&typed) {
+        if !has_start && needs_language(typed) {
             rest.failures.push(no_language());
             return Err(rest.into_failure());
         }
@@ -289,19 +295,19 @@ impl<'call> Question<'call> {
 
 /// Says that a path is in none of the files.
 pub(super) fn none_has(word: &str, files: usize, path: &str) -> String {
-    if files == 1 {
-        format!("the only file in {word} has no {path}")
-    } else {
-        format!("none of the {files} files has {path}")
+    match files {
+        0 => format!("no file in {word} could be looked at"),
+        1 => format!("the only file in {word} has no {path}"),
+        _ => format!("none of the {files} files has {path}"),
     }
 }
 
-/// Says that no document in the files fits these conditions.
+/// Says that no document in the files fits these conditions, such as `with kind=Deployment`.
 pub(super) fn none_has_document(word: &str, files: usize, conditions: &str) -> String {
-    if files == 1 {
-        format!("the only file in {word} has no document with {conditions}")
-    } else {
-        format!("none of the {files} files has a document with {conditions}")
+    match files {
+        0 => format!("no file in {word} could be looked at"),
+        1 => format!("the only file in {word} has no document {conditions}"),
+        _ => format!("none of the {files} files has a document {conditions}"),
     }
 }
 

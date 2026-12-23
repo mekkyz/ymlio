@@ -83,6 +83,6 @@ pub use put_back::{PartAction, PartChange, PutBack, PutBackOptions};
 pub use repair::{LARGEST_FOR_REPAIRS, Repair};
 pub use several::Match;
 pub use split::{IMPORT_MARK, Import, RAW_MARK, SplitBy, SplitOptions};
-pub use template::{first_ruby_action, is_go_action};
+pub use template::{first_ruby_action, is_go_action, is_helm_action, shown_action};
 pub use text::{Place, Span};
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};

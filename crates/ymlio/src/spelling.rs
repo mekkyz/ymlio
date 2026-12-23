@@ -1,16 +1,16 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
 use crate::command_line::{Call, shell_word};
-use crate::conditions::{AtEntries, Condition};
+use crate::conditions::{AtEntries, Condition, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::input::STANDARD_INPUT;
-use crate::places::Named;
+use crate::places::{Named, lists_them, takes_one_value};
 use ymlio_core::suggest::{
-    address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
-    with_forgotten_star, with_star_for_any_depth,
+    address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
+    needs_language, with_forgotten_star, with_star_for_any_depth,
 };
-use ymlio_core::{Address, Path, Step, Tree};
+use ymlio_core::{Address, Kind, Path, Step, Tree, json, parse};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
@@ -27,11 +27,10 @@ pub(crate) struct Spelling {
     at_entries: AtEntries,
     /// The way from the entries on, if the key and the value are deeper there.
     deeper: Option<Address>,
-    /// The path and the condition with a `[*]` that ask the same in all files so far. `None` before the first file with such
-    /// places, `Some(None)` if there are none or if nobody needs them.
+    /// The path and the condition with a `[*]` that ask the same in all files. `Some(None)` if there are none.
     with_star: Option<Option<(Address, Address)>>,
     /// The same condition with a value that is there.
-    other_value: Option<String>,
+    other_value: Option<OtherValue>,
     /// What stands behind the address, such as `=nginx:1.27`.
     end: String,
     /// The entries of the path, for a condition that is not about them.
@@ -41,6 +40,23 @@ pub(crate) struct Spelling {
     similar: Option<Address>,
     /// With another key in front of the first `[*]`.
     other_start: Option<Address>,
+}
+
+/// A path or a condition as it was typed, its address and what stands behind it, such as `=nginx:1.27`.
+pub(crate) type Word<'typed> = (&'typed str, &'typed Address, &'typed str);
+
+/// The command with the same correction in several paths and conditions, `None` if only one of them has the mistake.
+pub(crate) fn corrected_everywhere(call: &Call, words: &[Word], wrong: &Address, right: &Address) -> Option<String> {
+    let corrected = words.iter().filter_map(|(typed, address, end)| {
+        let right = corrected_alike(address, wrong, right)?;
+        Some((*typed, format!("{right}{end}")))
+    });
+    let corrected: Vec<_> = corrected.collect();
+    let pairs: Vec<_> = corrected
+        .iter()
+        .map(|(typed, right)| (*typed, right.as_str()))
+        .collect();
+    (pairs.len() > 1).then(|| format!("did you mean {}", call.corrected_words(&pairs)))
 }
 
 /// The path with the closest key in place of a wrong one in front of its first `[*]`.
@@ -71,13 +87,51 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
     }
     let file = call.value("file").filter(|file| Named::read(file).line.is_none())?;
     let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && !std::path::Path::new(&file).is_dir();
-    is_set.then(|| {
-        format!(
-            "[+] adds an item at the end, and this puts one in front of [{position}]: \
-             echo '[{{op: add, path: {pointer}/{position}, value: VALUE}}]' | ymlio patch {} -",
-            shell_word(&file)
-        )
-    })
+    if !is_set {
+        return None;
+    }
+    let words = call.values("words");
+    let pair = words
+        .chunks(2)
+        .find(|pair| pair.first().is_some_and(|path| path == typed))?;
+    let value = value_in_patch(pair.get(1)?, call.has("text"))?;
+    let patch = shell_word(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
+    // some shells read a backslash in the words of echo
+    let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
+    let document = call
+        .value("document")
+        .map(|name| format!(" --document {}", shell_word(&name)));
+    let trial = if call.has("dry-run") { " --dry-run" } else { "" };
+    Some(format!(
+        "[+] adds an item at the end, and this puts one in front of [{position}]: {print} {patch} | ymlio patch {} -{}{trial}",
+        shell_word(&file),
+        document.unwrap_or_default()
+    ))
+}
+
+/// The value as it can stand between other ones in `{ }`. `None` if it needs lines of its own, an anchor or a tag.
+fn value_in_patch(value: &str, is_text: bool) -> Option<String> {
+    let typed = value.trim();
+    // YAML reads {{ x }} as a map in a map
+    let is_action = typed.starts_with("{{") || !typed.starts_with(['[', '{']);
+    if is_text || value.contains("{{") {
+        return (is_text || is_action).then(|| json::string(value));
+    }
+    let tree = parse(value).valid().ok()?;
+    let [document] = tree.documents() else { return None };
+    let root = document.root?;
+    let node = tree.node(root);
+    if node.tag.is_some() || node.anchor.is_some() || typed.contains('\n') {
+        return None;
+    }
+    // without its comment, which would take in the rest of the patch
+    let written = || tree.raw(node.span).to_string();
+    match node.kind {
+        Kind::Scalar if tree.is_tagged(root, "str") => Some(json::string(&tree.value(root))),
+        Kind::Scalar => Some(written()),
+        Kind::Map | Kind::List => typed.starts_with(['[', '{']).then(written),
+        Kind::Alias => None,
+    }
 }
 
 /// Reads a path of the command line. `end` stands behind it in the same word, such as `=nginx:1.27`.
@@ -88,7 +142,13 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
     };
     // a mistake in a path is wrong use and no problem of the file
     let failure = Failure::wrong_use(problem.message);
-    let tip = |right: &Address| call.did_you_mean(&format!("{typed}{end}"), &format!("{right}{end}"));
+    let tip = |right: &Address| {
+        let file = call.file().unwrap_or_default();
+        if takes_one_value(call) && right.count_stars() > 0 {
+            return lists_them(&Named::read(&file).file, right);
+        }
+        call.did_you_mean(&format!("{typed}{end}"), &format!("{right}{end}"))
+    };
     let with_dot = with_quoted_dot(typed);
     // the whole file
     let other = from_other_tools(typed).or_else(|| (typed == ".").then(Address::default));
@@ -134,7 +194,7 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 
 /// `None` if the command line does not name one file that can be read.
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
-    let content = read_content(std::path::Path::new(&Named::read(&call.value("file")?).file)).ok()?;
+    let content = read_content(std::path::Path::new(&Named::read(&call.file()?).file)).ok()?;
     let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
     Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
 }
@@ -186,10 +246,10 @@ impl Spelling {
     }
 
     /// A path of a change.
-    pub(crate) fn of_changed_path(address: &Address) -> Spelling {
+    pub(crate) fn of_changed_path(typed: &str, address: &Address) -> Spelling {
         Spelling {
             can_be_missing: true,
-            ..Spelling::of_path(&address.to_string(), address)
+            ..Spelling::of_path(typed, address)
         }
     }
 
@@ -220,7 +280,7 @@ impl Spelling {
                 self.deeper = self.deeper.take().or_else(|| condition.deeper(tree, &self.path));
             }
             if !self.fits && self.other_value.is_none() {
-                self.other_value = condition.similar(tree);
+                self.other_value = condition.other_value(tree);
             }
         }
         if self.at_entries == AtEntries::Nothing {
@@ -231,7 +291,8 @@ impl Spelling {
             return;
         }
         let below_entries = self.entries.as_ref().map(|entries| entries.join(&self.address));
-        let other = from_other_tools(&self.address.to_string());
+        // a key in quotes, such as "*", is meant as it is
+        let other = from_other_tools(self.typed.strip_suffix(self.end.as_str()).unwrap_or(&self.typed));
         let without_mistakes = if self.can_be_missing {
             address_without_typing_mistakes(tree, &self.address)
         } else {
@@ -250,8 +311,13 @@ impl Spelling {
         }
     }
 
-    /// The failure if the key is most likely a mistake, or if a condition is written as for another program.
-    pub(crate) fn mistake(&self, call: &Call) -> Option<Failure> {
+    /// The word on the command line, its address and what stands behind it.
+    pub(crate) fn word(&self) -> Word<'_> {
+        (&self.typed, &self.address, &self.end)
+    }
+
+    /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the paths and conditions.
+    pub(crate) fn mistake(&self, call: &Call, words: &[Word]) -> Option<Failure> {
         if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
             && let Some((operator, right)) = condition.operator()
         {
@@ -264,7 +330,8 @@ impl Spelling {
         }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
-        Some(Failure::new(message).tip(self.tip(call, meant)))
+        let tip = corrected_everywhere(call, words, &self.address, meant).unwrap_or_else(|| self.tip(call, meant));
+        Some(Failure::new(message).tip(tip))
     }
 
     /// What to say about a condition whose key is only deeper than the entries, and the command with that key.
@@ -298,7 +365,7 @@ impl Spelling {
     /// The command with another value for a `--where` that nothing fits.
     pub(crate) fn meant_value(&self, call: &Call) -> Option<String> {
         let condition = self.condition.as_ref().filter(|one| !one.is_without && !self.fits)?;
-        Some(call.did_you_mean_everywhere(&condition.typed, self.other_value.as_ref()?))
+        self.other_value.as_ref()?.tip(call, &condition.typed)
     }
 
     fn deeper(&self) -> Option<&Address> {
@@ -322,9 +389,8 @@ impl Spelling {
             AtEntries::Nothing | AtEntries::Key => "no entry here",
             AtEntries::NoEntry | AtEntries::Value => return None,
         };
-        let tip = |other: &String| call.did_you_mean_everywhere(&self.typed, other);
-        let message = leaves_out_nothing(has, &condition.typed);
-        Some((message, self.other_value.as_ref().map(tip).unwrap_or_default()))
+        let tip = self.other_value.as_ref().and_then(|other| other.tip(call, &self.typed));
+        Some((leaves_out_nothing(has, &condition.typed), tip.unwrap_or_default()))
     }
 
     /// The same for a key alone. This can be right, so it is no error for every command.

@@ -194,7 +194,7 @@ fn target(tree: &Tree, address: &Address, document: usize, place: Match) -> ymli
         path: tree.locate(document, &Address::from(place.path.clone()).join(&rest))?,
         node,
         is_there: false,
-        is_shared: node.is_some_and(|node| tree.locate_value(node) != (document, place.path)),
+        is_shared: place.is_shared_entry(star),
     })
 }
 
@@ -239,8 +239,7 @@ impl Seen {
         self.documents += other.documents;
     }
 
-    /// Why nothing changes at a path with a star, `None` if something does or if that is fine.
-    /// `files` is `None` for one file.
+    /// Why nothing changes at a path with a star, `None` if that is fine.
     pub(super) fn failure(
         &self,
         call: &Call,
@@ -275,7 +274,7 @@ impl Seen {
         if self.documents == 0 && !of_documents.is_empty() {
             let message = match files {
                 None => format!("no document has {of_documents}"),
-                Some(files) => none_has_document(word, files, &of_documents),
+                Some(files) => none_has_document(word, files, &format!("with {of_documents}")),
             };
             return Some(new(message).tip(similar));
         }

@@ -13,6 +13,7 @@ pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
 pub(crate) use together::TruePath;
 
+use crate::anchors::Unreadable;
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
 use crate::edit_text;
@@ -25,12 +26,12 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
-use crate::template;
+use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
-use crate::write::{parse_plain, shortened};
+use crate::write::parse_plain;
 use new_entry::{first_in_document, wrapped};
-use new_value::{is_given_as_text, new_value};
+use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
 
@@ -94,7 +95,13 @@ impl<'t> Editor<'t> {
 
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
-        self.step(|places| set(places, document, path, value, options))
+        let value = self.given(value);
+        self.step(|places| set(places, document, path, &value, options))
+    }
+
+    fn given<'v>(&self, value: &'v str) -> Given<'v> {
+        let quoted = quoted_braces(value).filter(|_| !self.is_template && !has_helm_action(self.original));
+        Given { text: value, quoted }
     }
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
@@ -270,15 +277,28 @@ pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
     .or(Ok(edits))
 }
 
-pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
-    template::check_new_text(places, value)?;
+pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
+    let done = set_given(places, document, path, value, options);
+    let loses_map = |done: &Done| {
+        let after = read_again(&done.text, false);
+        after.lost_map(&Unreadable::of(&[places.tree])).is_some()
+    };
+    if value.quoted.is_some() && done.as_ref().map_or(true, loses_map) {
+        // a merge key needs a map, and in brackets a text needs a blank behind the colon
+        return set_given(places, document, path, &value.text.into(), options);
+    }
+    done
+}
+
+fn set_given(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
+    template::check_new_text(places, value.text)?;
     let gap = match places.tree.find(document, path) {
         Ok(_) => None,
         Err(problem) => Some(find_gap(places, document, path, problem)?),
     };
     let Some(gap) = gap else {
         let found = template::target(places, document, path)?;
-        if has_text(places, found.value, value, options.read_as) {
+        if has_text(places, found.value, value.text, options.read_as) {
             return keep_text(places, document, path, found.value, value, options.read_as);
         }
         return set_existing(places, document, path, &found, value, options.read_as);
@@ -422,12 +442,12 @@ fn set_existing(
     document: usize,
     path: &Path,
     found: &Found,
-    value: &str,
+    value: &Given,
     read_as: ReadAs,
 ) -> Result<Done> {
     let old = found.value;
-    let is_text = is_given_as_text(places, old, value, read_as);
-    let same_form = is_text.then(|| in_same_form(places, old, value)).flatten();
+    let is_text = is_given_as_text(places, old, value.text, read_as);
+    let same_form = is_text.then(|| in_same_form(places, old, value.text)).flatten();
     let (value, notes) = new_value(places, Some(old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
     let (text, checked) = same_form
@@ -460,10 +480,7 @@ fn old_version_note(places: &Places, old: NodeId, value: &str, text: &str) -> Op
     if !is_version || value.contains(" #") || text == places.text {
         return None;
     }
-    let message = format!(
-        "{} behind the value stays, so it can still be about the old one",
-        shortened(comment)
-    );
+    let message = "the comment behind the value stays, so it can still be about the old one";
     Some(Note::new(message).advise(Advice::ChangeComment))
 }
 
@@ -473,7 +490,14 @@ fn has_text(places: &Places, old: NodeId, text: &str, read_as: ReadAs) -> bool {
 }
 
 /// The same text keeps its form, such as `>` or `"\u00e4"`.
-fn keep_text(places: &Places, document: usize, path: &Path, old: NodeId, value: &str, read_as: ReadAs) -> Result<Done> {
+fn keep_text(
+    places: &Places,
+    document: usize,
+    path: &Path,
+    old: NodeId,
+    value: &Given,
+    read_as: ReadAs,
+) -> Result<Done> {
     let (value, new_notes) = new_value(places, Some(old), value, read_as)?;
     let (text, checked) = Expected::like(places).prove(places, &[])?;
     let place = places.tree.place_of(old);

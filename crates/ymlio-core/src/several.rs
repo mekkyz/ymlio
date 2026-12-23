@@ -8,6 +8,15 @@ use crate::suggest::keys;
 use crate::tree::{Kind, NodeId, Tree};
 use std::collections::{HashMap, HashSet};
 
+/// The entry that a star stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct StarEntry {
+    /// Of the way there.
+    length: usize,
+    value: NodeId,
+    is_shared: bool,
+}
+
 /// A place that an address leads to.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Match {
@@ -15,20 +24,28 @@ pub struct Match {
     pub path: Path,
     /// `None` if nothing is there.
     pub found: Option<Found>,
-    /// For each star the length of the way there, and the entry.
-    entries: Vec<(usize, NodeId)>,
+    entries: Vec<StarEntry>,
 }
 
 impl Match {
     /// The entry of a `[*]`, or the map in which `[**]` found the key. Stars count from 1.
     pub fn entry(&self, star: usize) -> Option<NodeId> {
-        self.entries.get(star.checked_sub(1)?).map(|(_, entry)| *entry)
+        self.star(star).map(|entry| entry.value)
+    }
+
+    /// True if the way to the entry leads through an alias or a merge key.
+    pub fn is_shared_entry(&self, star: usize) -> bool {
+        self.star(star).is_some_and(|entry| entry.is_shared)
+    }
+
+    fn star(&self, star: usize) -> Option<&StarEntry> {
+        self.entries.get(star.checked_sub(1)?)
     }
 
     /// The path of the same entry.
     pub fn entry_path(&self, star: usize) -> Option<Path> {
-        let (length, _) = self.entries.get(star.checked_sub(1)?)?;
-        Some(self.path.steps().iter().take(*length).cloned().collect())
+        let length = self.star(star)?.length;
+        Some(self.path.steps().iter().take(length).cloned().collect())
     }
 }
 
@@ -37,8 +54,7 @@ impl Match {
 struct Way {
     steps: Vec<Step>,
     found: Option<Found>,
-    /// For each star the length of the way there, and the entry.
-    entries: Vec<(usize, NodeId)>,
+    entries: Vec<StarEntry>,
 }
 
 impl Way {
@@ -56,8 +72,7 @@ impl Way {
 
     /// Nothing is there, so the path ends at the last entry.
     fn without_value(mut self) -> Way {
-        self.steps
-            .truncate(self.entries.last().map_or(0, |(length, _)| *length));
+        self.steps.truncate(self.entries.last().map_or(0, |entry| entry.length));
         self.found = None;
         self
     }
@@ -128,8 +143,7 @@ impl Address {
 }
 
 impl Tree<'_> {
-    /// All places that an address leads to, from top to bottom. `[*]` also names the entries that lack the steps behind it.
-    /// Fails if there is nothing in front of the first star.
+    /// All places that an address leads to, from top to bottom, also the entries of `[*]` that lack the steps behind it.
     pub fn matches(&self, document: usize, address: &Address) -> Result<Vec<Match>> {
         if self.is_template() && address.count_stars() > 0 {
             let message = format!("{address} needs all entries, and only the running template knows them");
@@ -246,7 +260,11 @@ impl Tree<'_> {
         };
         let entry = |(step, found): (Step, Found)| {
             let mut next = way.with([step], found);
-            next.entries.push((next.steps.len(), found.value));
+            next.entries.push(StarEntry {
+                length: next.steps.len(),
+                value: found.value,
+                is_shared: found.alias.is_some() || self.node(found.value).kind == Kind::Alias,
+            });
             next
         };
         Ok(entries.into_iter().map(entry).collect())
@@ -326,7 +344,11 @@ impl Tree<'_> {
             if is_wanted {
                 let mut next = way.with(steps.iter().cloned(), found);
                 let map = maps.last().copied().unwrap_or(top);
-                next.entries.push((next.steps.len() - 1, map));
+                next.entries.push(StarEntry {
+                    length: next.steps.len() - 1,
+                    value: map,
+                    is_shared: alias.is_some(),
+                });
                 ways.push(next);
             }
             maps.push(found.value);
@@ -368,6 +390,34 @@ mod tests {
 
     const COMPOSE: &str = "x-base: &base {restart: always}\nservices:\n  web: {image: nginx, build: .}\n  \
                            db: {<<: *base, image: postgres, build: {context: db}}\n  old: *base\n  none:\n";
+
+    #[test]
+    fn an_entry_behind_an_alias_or_a_merge_key_is_shared() {
+        let text = format!("{COMPOSE}list: &list [{{a: 1}}, *base]\nagain: *list\n");
+        let tree = parse(&text);
+        for (wanted, expected) in [
+            ("services[*].new", "false false true false"),
+            ("services.db[*].new", "false false true"),
+            ("list[*].new", "false true"),
+            ("again[*].new", "true true"),
+            ("[*][*].new", "false false false true false false true true true"),
+            ("services[**].build", "false false"),
+        ] {
+            let address = address(wanted);
+            let star = address.count_stars();
+            let places = tree.matches(0, &address).unwrap();
+            let shared = places.iter().map(|place| {
+                let is_shared = place.is_shared_entry(star);
+                let entry = tree.resolve(place.entry(star).unwrap()).unwrap();
+                assert_eq!(
+                    is_shared,
+                    tree.locate_value(entry) != (0, place.entry_path(star).unwrap())
+                );
+                is_shared.to_string()
+            });
+            assert_eq!(shared.collect::<Vec<_>>().join(" "), expected, "{wanted}");
+        }
+    }
 
     #[test]
     fn every_entry_is_found_and_the_ones_without_the_rest() {

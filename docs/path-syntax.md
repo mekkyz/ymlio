@@ -93,7 +93,8 @@ If you give several conditions, all of them must be true. If the key of a condit
 `paths` name the whole path to it in a note. `set` stops then, and `delete` stops if the condition is a `--without`.
 
 `get` prints one line for each single value. Maps and lists between them are left out, and a note says how many. In a folder with Helm
-charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them.
+charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them. A text over several
+lines stops `get`, because you could not tell the values apart. `ymlio paths` shows it in one line, with `\n` for each line break.
 
 In a path that starts with a `/`, a `*` is always a normal key.
 
@@ -156,7 +157,8 @@ $ ymlio get shop.yml:6:23
 ```
 
 `get --path` and the lists of `set` and `delete` name a value in a folder in the same way. For a map or a list, this is the line of its
-key or its dash. The column is there too if a value stands on this line, as in `web: {image: nginx:1.27}` or `- name: web`.
+key or its dash. If a value stands on this line, as in `- name: web`, the column is there too. For a key, as in
+`web: {image: nginx:1.27}`, and for one of several values in brackets, as in `[80, 443]`, only `get --path` has it.
 
 For standard input it is `-:5`.
 

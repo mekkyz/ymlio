@@ -71,7 +71,7 @@ web:
 
 ```console
 $ ymlio lint too-far.yml
-too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value "nginx" above. Use 2 spaces, like the keys before it. (syntax)
+too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value on line 2. Use 2 spaces, like the keys before it. (syntax)
 too-far.yml:3: possible repair: write 2 spaces before it
   - 3 |    ports: ["80:80"]
   + 3 |   ports: ["80:80"]

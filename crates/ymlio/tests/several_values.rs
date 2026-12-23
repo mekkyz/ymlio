@@ -115,7 +115,8 @@ fn a_question_that_finds_nothing_is_no_error() {
                 "--where",
                 "services[*].restart=never",
             ],
-            "note: compose.yml: nothing found, 3 entries looked at\n",
+            "note: compose.yml: nothing found, 3 entries looked at, \
+             ymlio get compose.yml 'services[*].restart' shows the values\n",
         ),
         (
             vec![
@@ -125,7 +126,8 @@ fn a_question_that_finds_nothing_is_no_error() {
                 "--where",
                 "services[*].restart=never",
             ],
-            "note: compose.yml: nothing found, 1 document looked at\n",
+            "note: compose.yml: nothing found, 1 document looked at, \
+             ymlio get compose.yml 'services[*].restart' shows the values\n",
         ),
         (
             vec!["get", "empty.yml", "services[*].image"],
@@ -472,7 +474,7 @@ fn get_leaves_out_maps_and_lists_between_single_values() {
 #[test]
 fn a_folder_answers_for_all_its_files() {
     let place = place();
-    let paths = "k8s/backup.yml:9\tspec.jobTemplate.spec.containers[0].image\nk8s/shop.yml:6\tspec.initContainers[0].image\n\
+    let paths = "k8s/backup.yml:9\tspec.jobTemplate.spec.containers[0].image\nk8s/shop.yml:6:20\tspec.initContainers[0].image\n\
                  k8s/shop.yml:9\tspec.containers[0].image\nk8s/shop.yml:11\tspec.containers[1].image\n";
     for word in ["k8s", "k8s/", "k8s/*.yml"] {
         place
@@ -577,7 +579,7 @@ fn a_path_for_yq_gets_the_one_for_ymlio() {
         ),
         (
             vec!["set", "compose.yml", "services.*.restart", "always"],
-            "compose.yml: there is nothing at services.*: there is no key *",
+            "compose.yml: there is nothing at services.*: the keys are web, worker, db",
             vec!["every entry is [*]: ymlio set compose.yml 'services[*].restart' always"],
         ),
         (
@@ -785,13 +787,10 @@ fn printed_paths_lead_to_the_same_values() {
     let values = place.run(&["get", "k", "[**].name"]).output;
     let paths = place.run(&["get", "--path", "k", "[**].name"]).output;
     for (value, line) in values.lines().zip(paths.lines()) {
-        // several values on one line need their column
         let (place_of_value, _) = line.split_once('\t').unwrap();
-        let one = place.run(&["get", place_of_value]);
-        assert!(
-            one.output.trim_end() == value || one.messages.contains("has 2 values"),
-            "{line}"
-        );
+        place
+            .run(&["get", place_of_value])
+            .expect(0, &format!("{value}\n"), &[]);
         count += 1;
     }
     assert_eq!((count, singles), (27, 20));
@@ -815,16 +814,11 @@ fn printed_lines_lead_back_to_the_printed_path() {
         for line in place.run(&["get", "--path", "k", path]).output.lines() {
             let (place_of_value, path) = line.split_once('\t').unwrap();
             let one = place.run(&["get", "--path", place_of_value]);
-            // several values on a line need a column, and the message has it
-            if one.code == 2 && one.messages.contains(" values: ") && one.messages.contains(&format!("{path} (column "))
-            {
-                continue;
-            }
             assert_eq!((one.code, one.output.trim_end()), (0, path), "{line}: {}", one.messages);
             count += 1;
         }
     }
-    assert_eq!(count, 61);
+    assert_eq!(count, 65);
     place.run(&["get", "--path", "k", "services[*]"]).expect(
         0,
         "k/compose.yml:2\tservices.web\nk/compose.yml:6\tservices.worker\nk/compose.yml:11\tservices.db\n\
@@ -1026,4 +1020,71 @@ fn a_note_counts_what_fits_but_does_not_have_the_path() {
     // without a condition nobody asked which entries fit
     let ran = place.run(&["get", "r.yml", "rules[*].alert"]);
     assert_eq!((ran.code, ran.messages.as_str()), (0, ""));
+}
+
+#[test]
+fn a_tip_for_another_operator_has_no_quotes_of_the_other_language() {
+    let place = Workplace::new(&[(
+        "c.yml",
+        "services:\n  a: {image: x, restart: always}\n  b: {image: y, restart: \"no\"}\n",
+    )]);
+    for (operator, value, flag, output) in [
+        ("==", "\"always\"", "--where", "x\n"),
+        (" == ", "\"always\"", "--where", "x\n"),
+        ("==", "'always'", "--where", "x\n"),
+        (" != ", "\"always\"", "--without", "y\n"),
+        ("==", "always", "--where", "x\n"),
+    ] {
+        let condition = format!("services[*].restart{operator}{value}");
+        let ran = place.run(&["get", "c.yml", "services[*].image", "--where", &condition]);
+        ran.says(
+            2,
+            &[&format!(
+                "get c.yml 'services[*].image' {flag} 'services[*].restart=always'\n"
+            )],
+        );
+        let copied = ["get", "c.yml", "services[*].image", flag, "services[*].restart=always"];
+        place.run(&copied).expect(0, output, &[]);
+    }
+}
+
+#[test]
+fn a_command_for_one_value_names_the_keys_and_no_star() {
+    let place = Workplace::new(&[
+        ("c.yml", "services:\n  web: {image: x}\n  db: {image: y}\n"),
+        ("p/web.yml", "image: z\n"),
+    ]);
+    for arguments in [
+        vec!["why", "c.yml", "services.*"],
+        vec!["edit", "c.yml", "services.*.image"],
+        vec!["why", "c.yml", "services.**"],
+        vec!["split", "c.yml", "--at", "services.*", "-o", "parts"],
+        vec!["combine", "p", "--into", "c.yml", "--at", "services.*"],
+    ] {
+        let ran = place.run(&arguments);
+        ran.says(
+            2,
+            &["there is nothing at services.*", ": the keys are web, db (line 2)\n"],
+        );
+        assert!(!ran.messages.contains("[*]"), "{}", ran.messages);
+    }
+    // these take all of them
+    for command in ["get", "paths", "delete"] {
+        place
+            .run(&[command, "c.yml", "services.*"])
+            .says(2, &[&format!("ymlio {command} c.yml 'services[*]'\n")]);
+    }
+    for path in [".services[]", "$.services[*]"] {
+        for arguments in [
+            vec!["why", "c.yml", path],
+            vec!["combine", "p", "--into", "c.yml", "--at", path],
+        ] {
+            let ran = place.run(&arguments);
+            ran.says(2, &["ymlio get --path c.yml 'services[*]' lists them\n"]);
+            assert!(!ran.messages.contains("did you mean"), "{}", ran.messages);
+        }
+    }
+    place
+        .run(&["get", "--path", "c.yml", "services[*]"])
+        .expect(0, "services.web\nservices.db\n", &[]);
 }

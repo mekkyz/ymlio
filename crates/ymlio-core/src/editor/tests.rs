@@ -238,6 +238,96 @@ fn values_are_changed_and_nothing_else() {
 }
 
 #[test]
+fn braces_get_quotes_where_lint_would_report_them() {
+    use ReadAs::{LikeBefore, Text, Yaml};
+    let reports = |text: &str| {
+        let report = crate::lint::lint(text.as_bytes(), &[]).unwrap();
+        let mut findings = report.findings.iter();
+        findings.any(|finding| finding.rule == crate::lint::Rule::TemplateBraces)
+    };
+    for (text, path, value, expected) in [
+        ("a: true # c\n", "a", "{{ x }}", "a: \"{{ x }}\" # c\n"),
+        ("a:\nb: 1\n", "a", "{{ x }}", "a: \"{{ x }}\"\nb: 1\n"),
+        ("a: 1\n", "b", "{{ x }}", "a: 1\nb: \"{{ x }}\"\n"),
+        ("a: [1]\n", "a[+]", "{{ x }}", "a: [1, \"{{ x }}\"]\n"),
+        ("a: 1\n", "a", "{{ x }} # c", "a: \"{{ x }}\" # c\n"),
+        (
+            "a: 1\n",
+            "a",
+            "[{{ x }}, {b: {{ y }}}]",
+            "a: [\"{{ x }}\", {b: \"{{ y }}\"}]\n",
+        ),
+        (
+            "a: 1\n",
+            "a",
+            "{{ x | default('b') }}",
+            "a: \"{{ x | default('b') }}\"\n",
+        ),
+        ("{\"a\": 1}\n", "a", "{{ x }}", "{\"a\": \"{{ x }}\"}\n"),
+        ("a: {{ y }}\nb: 1\n", "b", "{{ x }}", "a: {{ y }}\nb: \"{{ x }}\"\n"),
+    ] {
+        assert_eq!(set(text, path, value, LikeBefore), expected, "{text:?}");
+        assert!(reports(&set(text, path, value, Yaml)), "{text:?}");
+        assert_eq!(reports(expected), reports(text), "{text:?}");
+    }
+    let options = SetOptions::default();
+    let notes = set_with("a: 1\n", "a", "{{ x }}", options).unwrap().notes;
+    assert_eq!(
+        notes[0].to_string(),
+        "line 1, column 4: {{ x }} gets quotes, because many programs refuse the file without them"
+    );
+    assert_eq!((notes.len(), notes[0].advice), (1, Some(Advice::LeaveQuotesOut)));
+    // an action of Helm makes the file a template
+    for (text, value, expected) in [
+        ("a: 1\nb: {{ .y }}\n", "{{ x }}", "a: {{ x }}\nb: {{ .y }}\n"),
+        ("a: 1\n", "{{ .x }}", "a: {{ .x }}\n"),
+        ("a: 1\n", "[{{ .x }}, {{ y }}]", "a: [{{ .x }}, {{ y }}]\n"),
+        ("a: {}\n", "{{ toYaml .Values.a }}", "a: {{ toYaml .Values.a }}\n"),
+        ("a: 1\nb: {{ int .y }}\n", "{{ x }}", "a: {{ x }}\nb: {{ int .y }}\n"),
+        ("a: 1\nb: \"{{ .y }}\"\n", "{{ x }}", "a: {{ x }}\nb: \"{{ .y }}\"\n"),
+        ("# {{ .y }}\na: 1\n", "{{ x }}", "# {{ .y }}\na: {{ x }}\n"),
+    ] {
+        let changed = set_with(text, "a", value, options).unwrap();
+        assert_eq!((changed.text.as_str(), changed.notes.len()), (expected, 0));
+    }
+    assert_eq!(set("a: 1\n", "a", "{{ x }}", Text), "a: \"{{ x }}\"\n");
+}
+
+#[test]
+fn braces_without_a_place_for_quotes_are_written_as_before() {
+    let options = SetOptions::default();
+    for (text, path, expected) in [
+        (
+            "a: &a {b: 1}\nc:\n  <<: *a\n",
+            "c.<<",
+            "a: &a {b: 1}\nc:\n  <<: {{ x }}\n",
+        ),
+        ("a: &a {b: 1}\nc: {<<: *a}\n", "a", "a: &a {{ x }}\nc: {<<: *a}\n"),
+        ("a: {b:[1], c: 2}\n", "a.b", "a: {b:{{ x }}, c: 2}\n"),
+    ] {
+        let changed = set_with(text, path, "{{ x }}", options).unwrap();
+        assert_eq!(changed.text, expected);
+        assert!(
+            changed.notes.iter().all(|note| note.advice.is_none()),
+            "{:?}",
+            changed.notes
+        );
+    }
+    // the other places still get quotes
+    let text = "- a: {b:[1]}\n- a: {b: [1]}\n".repeat(6);
+    let tree = parse(&text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let places: Vec<_> = (0..12)
+        .map(|item| (0, format!("[{item}].a.b").parse().unwrap()))
+        .collect();
+    editor.set_in_documents(&places, "{{ x }}", options).unwrap();
+    assert_eq!(
+        editor.finish().unwrap().text,
+        "- a: {b:{{ x }}}\n- a: {b: \"{{ x }}\"}\n".repeat(6)
+    );
+}
+
+#[test]
 fn a_text_stays_a_text() {
     use ReadAs::{LikeBefore, Text, Yaml};
     for (text, value, read_as, expected, note) in [
@@ -337,14 +427,14 @@ fn a_text_stays_a_text() {
             "x@2e",
             LikeBefore,
             "a: x@2e # v7.1\n",
-            "# v7.1 behind the value stays, so it can still be about the old one",
+            "the comment behind the value stays, so it can still be about the old one",
         ),
         (
             "a: x@1f # b/x@v7\n",
             "x@2e",
             LikeBefore,
             "a: x@2e # b/x@v7\n",
-            "# b/x@v7 behind the value stays, so it can still be about the old one",
+            "the comment behind the value stays, so it can still be about the old one",
         ),
         ("a: x@1f # v7\n", "x@1f", LikeBefore, "a: x@1f # v7\n", ""),
         ("a: x@1f # as in #7\n", "x@2e", LikeBefore, "a: x@2e # as in #7\n", ""),

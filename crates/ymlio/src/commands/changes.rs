@@ -1,11 +1,11 @@
 //! Changes of values, for `set` and `delete`.
 
-use super::many;
+use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{one_line, plural, print_text, say_line, say_note, say_notes};
+use crate::output::{one_line, plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Wanted, document_names, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
@@ -15,32 +15,39 @@ use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
-    is_go_action, json, parse,
+    delete_order, is_go_action, is_helm_action, json, parse, shown_action,
 };
 
-/// The tip for one entry of several that cannot change.
-pub(super) fn leave_out(tree: &Tree, address: &Address, places: &[(usize, Path)]) -> String {
+/// The tip for the one of several entries that cannot change. An example has to leave it out.
+pub(super) fn leave_out(
+    call: &Call,
+    tree: &Tree,
+    address: &Address,
+    places: &[(usize, Path)],
+    stopped: &(usize, Path),
+) -> String {
     let tip = "leave it out with --where or --without";
-    let (mut address, mut places) = (address.clone(), places.to_vec());
+    let above = |(document, path): &(usize, Path)| Some((*document, path.split_last()?.0));
+    let is_there = |(document, path): &(usize, Path)| tree.find(*document, path).is_ok();
+    let (mut address, mut places, mut here) = (address.clone(), places.to_vec(), Some(stopped.clone()));
     while let Some(parent) = address.parent_behind_stars() {
         address = parent;
-        let above = |(document, path): &(usize, Path)| Some((*document, path.split_last()?.0));
         places = places.iter().filter_map(above).collect();
-        let count = places
-            .iter()
-            .filter(|(document, path)| tree.find(*document, path).is_ok())
-            .count();
-        if count > 0 && count < places.len() {
+        here = here.as_ref().and_then(above);
+        if places.iter().any(is_there) && here.as_ref().is_some_and(|here| !is_there(here)) {
             return format!("{tip}, such as --where {}", shell_word(&address.to_string()));
         }
     }
-    let has_kind = (0..tree.documents().len()).any(|number| !tree.document_title(number).kind.is_empty());
-    let example = if has_kind {
-        ", such as --where kind=Deployment"
-    } else {
-        ""
-    };
-    format!("{tip}{example}")
+    let kind = |number| tree.document_title(number).kind;
+    let own = kind(stopped.0);
+    let mut others = (0..tree.documents().len()).map(kind);
+    let other = others.find(|kind| !kind.is_empty() && *kind != own);
+    let is_folder = call.file().is_some_and(|word| is_several(&word));
+    let usual = || (is_folder && !own.is_empty() && own != "Deployment").then(|| "Deployment".into());
+    match other.or_else(usual) {
+        Some(kind) => format!("{tip}, such as --where {}", shell_word(&format!("kind={kind}"))),
+        None => tip.to_string(),
+    }
 }
 
 #[derive(Clone)]
@@ -126,7 +133,7 @@ pub(super) struct Changing<'file> {
 
 /// One line in the list of changes in many files.
 pub(super) struct ChangedValue {
-    /// Its line in the old text, or in the new one if it is new. See [`line_of`](crate::places::line_of).
+    /// Its line in the old text, or in the new one if it is new. See [`line_in_list`](crate::places::line_in_list).
     pub(super) line: String,
     pub(super) path: String,
     pub(super) old: Option<String>,
@@ -171,14 +178,14 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     let change = changing.prepare(&mut count)?;
     Failure::all(count.failures(call, request, (name, None)))?;
     count.say_idle(request, source.shown_name());
-    many::say_lacking(&count.lacking, request);
+    count.say_lacking_in_file(request, source.shown_name());
     let Some(change) = change else {
         count.say_left_out(request, source.shown_name());
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
         return finish(&source, &tree, same, request.is_trial);
     };
     if !request.is_trial {
-        say_line(many::as_list(std::slice::from_ref(&change)).trim_end_matches('\n'));
+        many::say_changes(std::slice::from_ref(&change));
     }
     finish(&source, &tree, change.after, request.is_trial)
 }
@@ -246,7 +253,7 @@ impl Changing<'_> {
                 }
             }
         }
-        deleted.delete(&mut editor).map_err(in_file)?;
+        deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
         let mut changed = editor.finish().map_err(in_file)?;
         let elsewhere = changed
             .changes
@@ -292,7 +299,7 @@ impl Changing<'_> {
             problem.message = format!("document {}: {}", document + 1, problem.message);
         }
         let tip = (problem.code == "through-alias")
-            .then(|| own_value_tip(source, now, places, &problem))
+            .then(|| own_value_tip(source, now, places, (document, &problem)))
             .flatten();
         let failure = request.choice.explain(call, source, now, wanted, problem);
         failure.tip(tip.unwrap_or_default())
@@ -300,10 +307,17 @@ impl Changing<'_> {
 }
 
 /// The command that opens the only map which should get another value than the one from its merge key.
-fn own_value_tip(source: &Source, tree: &Tree, places: &[(usize, Path)], problem: &Problem) -> Option<String> {
+fn own_value_tip(
+    source: &Source,
+    tree: &Tree,
+    places: &[(usize, Path)],
+    (document, problem): (usize, &Problem),
+) -> Option<String> {
+    let number = format!("document {}: ", document + 1);
+    let message = problem.message.strip_prefix(&number).unwrap_or(&problem.message);
     let (document, path) = places
         .iter()
-        .find(|(_, path)| problem.message.contains(&format!("{path} comes from ")))?;
+        .find(|(other, path)| *other == document && message.starts_with(&format!("{path} comes from ")))?;
     let (mut map, _) = path.split_last()?;
     while tree.find(*document, &map).ok()?.alias.is_some() {
         map = map.split_last()?.0;
@@ -340,19 +354,52 @@ impl Deleted {
         Ok(self.0.insert(place, (document, path)).is_none())
     }
 
-    /// From the end, so that the numbers of the other list items stay right and no entry becomes the first one too early.
-    pub(super) fn delete(self, editor: &mut Editor) -> ymlio_core::Result<()> {
-        let places: Vec<_> = self.0.into_values().collect();
-        editor
-            .delete_in_documents(&places)
-            .map(drop)
+    /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
+    pub(super) fn delete(self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
+        let before = editor.clone();
+        let mut delete = |rounds: Vec<Vec<(usize, Path)>>| {
+            *editor = before.clone();
+            let mut rounds = rounds.iter();
+            rounds.try_for_each(|places| editor.delete_in_documents(places).map(drop))
+        };
+        let (from_end, rounds) = (vec![self.in_one_round()], self.in_rounds());
+        let (first, second) = if has_star {
+            // thousands of entries in rounds of their own would take minutes
+            (from_end, vec![rounds.concat()])
+        } else {
+            (rounds, from_end)
+        };
+        delete(first)
+            .or_else(|problem| delete(second).map_err(|_| problem))
             .map_err(|(_, problem)| problem)
+    }
+
+    /// The numbers of the other list items stay right, and no entry becomes the first one too early.
+    fn in_one_round(&self) -> Vec<(usize, Path)> {
+        self.0.values().cloned().collect()
+    }
+
+    /// In rounds with one place of each document.
+    fn in_rounds(&self) -> Vec<Vec<(usize, Path)>> {
+        let mut documents: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
+        for (document, path) in self.0.values() {
+            documents.entry(*document).or_default().push(path.clone());
+        }
+        let mut rounds: Vec<Vec<(usize, Path)>> = Vec::new();
+        for (document, paths) in documents.into_iter().rev() {
+            for (number, path) in delete_order(&paths).into_iter().enumerate() {
+                match rounds.get_mut(number) {
+                    Some(round) => round.push((document, path)),
+                    None => rounds.push(vec![(document, path)]),
+                }
+            }
+        }
+        rounds
     }
 }
 
-/// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it. `is_wanted` is true if the
-/// command line says that it is new.
-fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
+/// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it.
+pub(super) fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
     let Action::Add(_) = &change.action else { return None };
     let (path, new) = (&change.path, change.path.steps());
     let deeper = match tree.find(change.document, &Path::from_iter(new.first().cloned())) {
@@ -441,7 +488,7 @@ pub(super) fn check_value(
         Ok(found) => {
             check_action(call, source, tree, path, found.value, options.read_as)?;
             if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
-                check_collection(call, source, tree, path, found.value, (wanted, value))?;
+                check_collection(call, source, tree, (document, path), found.value, (wanted, value))?;
             }
             Ok(())
         }
@@ -480,7 +527,7 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
     let line = tree.place(tree.node(old).span.start).line;
     let message = format!(
         "{path}: the template action {} on line {line} belongs to this value",
-        one_line(action, 60)
+        shown_action(action)
     );
     let name = source.shown_name();
     let failure = Failure::new(message).in_file(name);
@@ -488,16 +535,22 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
         return Err(failure.tip("change the template itself"));
     }
     let words = [name, &path.to_string(), action].map(shell_word).join(" ");
-    Err(failure
-        .tip(format!("ymlio set {words} --text puts it in quotes"))
-        .tip(format!("{} replaces it", call.with("--yaml"))))
+    let other = if is_helm_action(action) {
+        "change the template itself".to_string()
+    } else if action.contains(['"', '\'', '`']) {
+        // a text in it could be a password
+        String::new()
+    } else {
+        format!("ymlio set {words} --text puts it in quotes")
+    };
+    Err(failure.tip(other).tip(format!("{} replaces it", call.with("--yaml"))))
 }
 
 fn check_collection(
     call: &Call,
     source: &Source,
     tree: &Tree,
-    path: &Path,
+    (document, path): (usize, &Path),
     old: NodeId,
     (wanted, value): (&Wanted, &str),
 ) -> Result<()> {
@@ -512,7 +565,7 @@ fn check_collection(
     let value = one_line(value, 30);
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
-        leave_out(tree, &Address::default(), &[])
+        leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
     } else {
         format!("{} replaces it", call.with("--yaml"))
     };

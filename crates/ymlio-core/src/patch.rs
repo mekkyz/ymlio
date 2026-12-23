@@ -126,8 +126,13 @@ impl Operation<'_> {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
+                // add needs the map around the key too
+                let has_map = || {
+                    let around = self.path.split_last().map(|(around, _)| around);
+                    around.is_some_and(|around| places.tree.find(document, &around).is_ok())
+                };
                 places.tree.find(document, &self.path).map_err(|problem| Problem {
-                    hint: if problem.code == "no-such-key" && problem.hint.is_empty() {
+                    hint: if problem.code == "no-such-key" && problem.hint.is_empty() && has_map() {
                         "the operation add makes a new key".into()
                     } else {
                         problem.hint
@@ -308,7 +313,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
             places,
             document,
             path,
-            value,
+            &value.into(),
             SetOptions {
                 read_as: crate::ReadAs::Yaml,
                 creates_path: false,

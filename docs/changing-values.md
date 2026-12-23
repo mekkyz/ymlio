@@ -42,6 +42,10 @@ $ ymlio get compose.yml services.web.environment
 
 Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
 
+A value such as `{{ name }}` for Ansible gets quotes too, because [many programs refuse the file without them](lint.md#template-braces).
+A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and any value in a file
+that has one get quotes only in place of a text.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
@@ -220,14 +224,14 @@ services:
 
 ```console
 $ ymlio set server.yml 'services[*].restart' always --without 'services[*].restart'
-server.yml:7  services.worker.restart  new: always
+server.yml:7  services.worker.restart  new
 changed server.yml (1 line added, 9 stay exactly as they are)
 $ ymlio set server.yml 'services[*].restart' always
-server.yml:4   services.web.restart  unless-stopped -> always
-server.yml:10  services.db.restart   "no" -> "always"
+server.yml:4   services.web.restart  changed
+server.yml:10  services.db.restart   changed
 changed server.yml (2 lines changed, 8 stay exactly as they are)
 $ ymlio delete server.yml 'services[*].restart' --where 'services[*].image=nginx:1.27'
-server.yml:4  services.web.restart  removed: always
+server.yml:4  services.web.restart  removed
 changed server.yml (1 line removed, 9 stay exactly as they are)
 ```
 
@@ -246,10 +250,13 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 2\n---\nkin
 -->
 ```console
 $ ymlio set k8s spec.replicas 3 --where kind=Deployment
-k8s/cart/all.yaml:4  spec.replicas  2 -> 3
-k8s/web.yml:4        spec.replicas  1 -> 3
+k8s/cart/all.yaml:4  spec.replicas  changed
+k8s/web.yml:4        spec.replicas  changed
 2 values in 2 files changed
 ```
+
+The list has no values, because one could be a password in the public log of a build server. With `--dry-run`, it shows the old and the new
+one.
 
 A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed. Then
 repair this file, or name a folder below or a pattern that leaves it out, such as `'k8s/web/*.yml'`. But templates with lines such as
@@ -313,7 +320,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
-above it if you want to keep it, because everything after a blank line stays.
+above it if you want to keep it, because everything after a blank line stays. Only below a text behind `|+` or `>+` this does not help,
+because the blank lines there are a part of the text.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
 

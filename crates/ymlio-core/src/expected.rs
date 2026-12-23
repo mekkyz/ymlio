@@ -725,8 +725,8 @@ impl<'a> Comparison<'a, '_, '_> {
         let found = self.after.anchors().target(new);
         let given = self.expected.targets.get(&(key, node)).copied();
         let (target, target_tree) = match (tree.anchors().target(node), given, self.expected.base) {
+            (_, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
             (Some(target), _, _) => (target, key),
-            (None, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
             // a new anchor may be what an unknown alias waits for
             (None, _, _) => return true,
         };
@@ -813,7 +813,7 @@ mod tests {
     #[test]
     fn a_wrong_value_is_found() {
         for (path, value, edits, expected) in [
-            ("a", "2", ("1", "3"), "the value changes from \"2\" to \"3\""),
+            ("a", "2", ("1", "3"), "the value of a changes"),
             ("a", "2", ("1", "'2'"), "the type changes"),
             ("a", "no", ("1", "\"no\""), "means something else with quotes"),
             ("a", "\"no\"", ("1", "no"), "means something else with quotes"),

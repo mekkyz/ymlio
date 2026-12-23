@@ -42,6 +42,11 @@ impl Call {
             .map(|value| super::numbers::restore(value))
     }
 
+    /// The file that a path of this command is about.
+    pub(crate) fn file(&self) -> Option<String> {
+        self.value(if self.name == "combine" { "into" } else { "file" })
+    }
+
     pub(crate) fn values(&self, name: &str) -> Vec<String> {
         let values = self.matches.get_many::<String>(name).into_iter().flatten();
         values.map(|value| super::numbers::restore(value)).collect()
