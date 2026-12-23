@@ -920,7 +920,32 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual([await isCut("#file b"), await isCut("#names b")], [false, false]);
     assert.equal(await tab.$eval("#changes span", (words) => words.innerText), "1 changed");
     assert.deepEqual(await outside(tab), []);
-  }, { width: 360, height: 740, isPhone: true });
+    // without the font of the website the words can be wider
+  }, { width: process.env.SITE ? 360 : 412, height: 740, isPhone: true });
+
+  page("the number of changed lines is never cut, and the name of the file gives way", async (tab) => {
+    await drop(tab, [["docker-compose.production.yml", `services:\n  elasticsearch:\n    image: a\n    tty: true\n  kibana:\n    image: b\n`]]);
+    await untilPart(tab, "elasticsearch.yml");
+    await type(tab, "part", "image: a", "image: b");
+    await untilText(tab, "#changes", /^1 line changed/);
+    for (const width of [360, 390, 600, 650, 768, 800, 820, 1000, 1024, 1300]) {
+      await tab.setViewport({ width, height: 900 });
+      const [name, copy, changes, first] = await tab.$$eval("#file, #copy, #changes, #changes > :first-child", (all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => [Math.round(left), Math.round(right)]));
+      assert.ok(name[1] - name[0] > 50 && copy[1] < changes[0] && changes[0] <= first[0] && first[1] <= changes[1], `${width}: ${[name, copy, changes, first].join(" ")}`);
+      assert.deepEqual(await outside(tab), [], String(width));
+    }
+  });
+
+  page("a zoomed page keeps its header and its commands, and only a phone goes without them", async (tab) => {
+    const seen = async () => tab.$$eval("header, #copy, #command", (all) => all.filter((one) => one.checkVisibility()).map((one) => one.id || one.localName));
+    await tab.setViewport({ width: 650, height: 450 });
+    assert.deepEqual(await seen(), ["header", "copy", "command"]);
+    assert.ok(await tab.evaluate(() => document.querySelector("#command div").getBoundingClientRect().bottom <= document.documentElement.scrollHeight && document.querySelector("#command").scrollHeight <= document.querySelector("#command").offsetHeight));
+    await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    assert.deepEqual(await seen(), ["header", "copy"]);
+    await tab.setViewport({ width: 390, height: 420, isMobile: true, hasTouch: true });
+    assert.deepEqual(await seen(), ["copy"]);
+  });
 
   for (const [name, letters] of [["", 16], [", with large letters", 32]]) {
     page(`the page fits on the smallest phone${name}`, async (tab) => {
