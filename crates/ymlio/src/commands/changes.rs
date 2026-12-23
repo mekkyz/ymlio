@@ -354,8 +354,7 @@ impl Deleted {
         Ok(self.0.insert(place, (document, path)).is_none())
     }
 
-    /// The order can decide which comments stay, so calls that 1.0 knows keep its order. If one order stops, the other one
-    /// can still work.
+    /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
     pub(super) fn delete(self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
         let before = editor.clone();
         let mut delete = |from_end: bool| {
@@ -397,8 +396,7 @@ impl Deleted {
     }
 }
 
-/// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it. `is_wanted` is true if the
-/// command line says that it is new.
+/// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it.
 pub(super) fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
     let Action::Add(_) = &change.action else { return None };
     let (path, new) = (&change.path, change.path.steps());

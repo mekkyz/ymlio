@@ -143,8 +143,7 @@ impl Address {
 }
 
 impl Tree<'_> {
-    /// All places that an address leads to, from top to bottom. `[*]` also names the entries that lack the steps behind it.
-    /// Fails if there is nothing in front of the first star.
+    /// All places that an address leads to, from top to bottom, also the entries of `[*]` that lack the steps behind it.
     pub fn matches(&self, document: usize, address: &Address) -> Result<Vec<Match>> {
         if self.is_template() && address.count_stars() > 0 {
             let message = format!("{address} needs all entries, and only the running template knows them");

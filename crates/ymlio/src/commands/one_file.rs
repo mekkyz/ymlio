@@ -164,8 +164,7 @@ impl Count {
         }
     }
 
-    /// Why nothing changes at one of the paths with a star. `files` is `None` for one file.
-    /// What is gone already does not have to be deleted, so this is only a note.
+    /// Why nothing changes at one of the paths with a star. For `delete`, this is only a note.
     pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();

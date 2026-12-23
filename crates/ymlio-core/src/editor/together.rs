@@ -1,7 +1,4 @@
-//! The same step in many places, without reading the whole text again for each of them.
-//!
-//! Each entry changes in a small text of its own, together with the entries beside it, and each document alone.
-//! The whole text is proven once, after all of these pieces are back in it.
+//! The same step in many places: each piece of the text changes alone, and the whole text is proven once at the end.
 
 use super::{Done, Editor, SetOptions, read_again, set};
 use crate::change::{Edit, apply};
@@ -142,8 +139,7 @@ impl Editor<'_> {
         Ok(done)
     }
 
-    /// Changes as many places as possible in pieces of the text, and returns the others.
-    /// `None` if nothing is left for it, or if the pieces do not fit together.
+    /// Changes places in pieces of the text and returns the others. `None` if the pieces do not fit together.
     fn pieces(
         &mut self,
         open: &[Target],
@@ -502,8 +498,7 @@ impl Piece {
     }
 }
 
-/// Where the aliases of an entry lead to. `None` if it cannot change alone, because of an anchor in it or because a place is
-/// reached through an alias.
+/// Where the aliases of an entry lead to. `None` if an anchor or an alias connects it with other places.
 fn aliases_in(places: &Places, entry: &Entry, targets: &[Target]) -> Option<HashMap<String, NodeId>> {
     let (tree, mut aliases) = (places.tree, HashMap::new());
     if tree.anchors().are_unused() && tree.anchors().unknown().is_empty() {

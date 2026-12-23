@@ -53,8 +53,7 @@ pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name s
     })
 }
 
-/// Like [`typing_mistake`], but also with one letter missing or too many at the end, such as `port` for `ports`.
-/// Only for names that have to be there, because a new key can differ in its last letter.
+/// Like [`typing_mistake`], but also `port` for `ports`. Not for new keys, which can differ in the last letter.
 pub fn slip<'name>(wrong: &str, known: &[&'name str]) -> Option<&'name str> {
     const SHORTEST: usize = 3;
     let is_longer = |long: &str, short: &str| {
@@ -164,7 +163,6 @@ pub fn address_without_slips(tree: &Tree, wrong: &Address) -> Option<Address> {
 }
 
 /// The same address with a `[*]` that was forgotten, such as `services[*].image` for `services.image`.
-/// `None` if it leads nowhere then, or only through a map that has single values too.
 pub fn with_forgotten_star(tree: &Tree, wrong: &Address) -> Option<Address> {
     let is_star = |typed: Option<&Typed>| matches!(typed, Some(Typed::Every | Typed::Anywhere));
     let has_only_entries = |id: &NodeId| {
@@ -196,8 +194,7 @@ pub fn with_forgotten_star(tree: &Tree, wrong: &Address) -> Option<Address> {
     })
 }
 
-/// The same condition with the steps between an entry of `path` and the map in which its own `[**]` found the key, such as
-/// `[**].containers[*].resources.limits` for `[**].limits`. `None` if the key is not below an entry. `is_meant` chooses the values.
+/// The same condition with all steps below an entry of `path`, such as `[**].containers[*].limits` for `[**].limits`.
 pub fn deeper_below_entries(
     tree: &Tree,
     path: &Address,
@@ -232,8 +229,7 @@ pub fn deeper_below_entries(
     })
 }
 
-/// The same correction for another address with the wrong key, such as `spec.paused` for `sepc.paused` if `sepc.replicas` was
-/// corrected to `spec.replicas`.
+/// Corrects `sepc.paused` in the same way as `wrong` and `right`, such as `sepc.replicas` and `spec.replicas`.
 pub fn corrected_alike(address: &Address, wrong: &Address, right: &Address) -> Option<Address> {
     if address == wrong {
         return Some(right.clone());
@@ -247,8 +243,7 @@ pub fn corrected_alike(address: &Address, wrong: &Address, right: &Address) -> O
     Some(Address(after.iter().chain(rest).cloned().collect()))
 }
 
-/// The same address with a `[*]`, such as `services[*].image` for `[**].image`. `None` if that leads to other places, or also to
-/// entries that lack the key.
+/// `services[*].image` for `[**].image`. `None` if it leads to other places or to entries that lack the key.
 pub fn with_star_for_any_depth(tree: &Tree, address: &Address) -> Option<Address> {
     let places = |address: &Address| {
         let of_document = |document| {
