@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## After 1.1, not released yet
+
+### Fixed
+
+- `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
+  js-yaml 5 and the npm package `yaml` only know it with an option. If a map has two `<<`, `why` says that programs disagree.
+
 ## 1.1.0, 2026-12-24
 
 The most important changes:
