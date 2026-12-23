@@ -1,0 +1,292 @@
+---
+import { Code, TabItem, Tabs } from "@astrojs/starlight/components";
+import { getEntry } from "astro:content";
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const { body } = await getEntry("docs", "docs/installation");
+const line = (start) => body.match(new RegExp(`^${start} .*$`, "m"))?.[0] ?? body.match(new RegExp(`^.*${start}.*$`, "m"))[0];
+const ways = [
+  ["Linux, macOS", line("curl")],
+  ["Homebrew", line("brew install")],
+  ["Windows", line("scoop bucket add") + "\n" + line("scoop install")],
+  ["npm", line("npm install")],
+  ["Cargo", line("cargo install")],
+];
+
+const file = `# The shop
+services:
+
+  web:
+    image: nginx:1.29   # the page
+    ports: ["80:80"]
+    environment:
+      TZ: Europe/Berlin
+
+  # the nightly backup needs this name
+  db:
+    image: 'postgres:17'
+    volumes:
+      - data:/var/lib/postgresql/data
+
+volumes:
+  data: {}`;
+const names = ["compose.yml", "web.yml", "db.yml", "compose.yml"];
+const kinds = /(?<comment>#.*$)|(?<key>[\w-]+(?=:( |$)))|(?<text>["'][^"']*["']|(?<=(: |- ))[^\s"'[{].*?(?= {3}#|$))/g;
+/** The coloured words of a line and the text between them. */
+const wordsOf = (line) => {
+  const words = [];
+  let end = 0;
+  for (const { index, 0: text, groups } of line.matchAll(kinds)) {
+    words.push([line.slice(end, index)], [text, Object.keys(groups).find((kind) => groups[kind])]);
+    end = index + text.length;
+  }
+  return [...words, [line.slice(end)]];
+};
+const parts = file.split("\n\n").map((text, number) => ({ name: names[number], lines: text.split("\n") }));
+---
+
+<div class="top">
+  <div class="inner">
+    <div class="words">
+      <h1 id="_top" data-page-title>Take big YAML files apart. Put them back. Nothing else changes.</h1>
+      <p>ymlio splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.</p>
+      <div class="install not-content">
+        <Tabs>
+          {ways.map(([label, command]) => <TabItem label={label}><Code code={command} lang="sh" /></TabItem>)}
+        </Tabs>
+      </div>
+      <p class="links">
+        <a href={`${base}docs/first-steps/`}>Your first split in ten minutes</a>
+        <a href={`${base}docs/installation/`}>Other ways to install</a>
+      </p>
+    </div>
+    <div class="file not-content" role="img" aria-label="compose.yml is cut into its parts: web.yml with one changed line, db.yml, and the rest.">
+      {parts.map(({ name, lines }) => (
+        <div class="part">
+          <span class="name">{name}</span>
+          {lines.map((line) => <div class:list={["line", { changed: line.includes("nginx") }]}>{wordsOf(line).map(([text, kind]) => (kind ? <span class={kind}>{text}</span> : text))}</div>)}
+        </div>
+      ))}
+    </div>
+  </div>
+</div>
+
+<style>
+  .top {
+    --brand: #0f4c6e;
+    --deep: #0a3751;
+    --pale: #c3d9e4;
+    margin: calc(-1 * var(--sl-content-pad-y, 1.5rem)) calc(50% - 50vw) 0;
+    padding-inline: calc(50vw - 50%);
+    background: var(--brand);
+    color: #fff;
+  }
+  .inner {
+    display: grid;
+    grid-template-columns: 31rem minmax(0, 1fr);
+    gap: 4rem;
+  }
+  .words {
+    padding-block: 3.75rem 3.5rem;
+  }
+  h1 {
+    color: inherit;
+    font-size: clamp(2.375rem, 1.5rem + 3vw, 3.875rem);
+    font-weight: 700;
+    line-height: 1.03;
+    letter-spacing: -0.024em;
+    text-wrap: wrap;
+  }
+  .words > p {
+    margin: 1.25rem 0 0;
+    color: var(--pale);
+    font-size: 1.3125rem;
+    line-height: 1.45;
+  }
+  .words > .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.75rem;
+    margin-top: 1.125rem;
+    font-size: 1.0625rem;
+  }
+  .links a {
+    color: #fff;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+  .links a:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  .install {
+    margin-top: 2rem;
+  }
+  .install :global(.tablist-wrapper) {
+    margin: 0 -0.375rem;
+  }
+  .install :global([role="tablist"]) {
+    gap: 0.5rem;
+    border: 0;
+    white-space: nowrap;
+  }
+  .install :global(.tab) {
+    margin: 0;
+  }
+  .install :global(.tab > [role="tab"]) {
+    border-bottom: 2px solid transparent;
+    padding: 0.125rem 0.375rem 0.25rem;
+    color: var(--pale);
+    font-size: 1rem;
+  }
+  .install :global(.tab [role="tab"][aria-selected="true"]) {
+    border-color: #fff;
+    color: #fff;
+    font-weight: 600;
+  }
+  .install :global([role="tabpanel"]) {
+    margin-top: 0.5rem !important;
+  }
+  .install :global(.expressive-code .frame) {
+    --code-background: var(--deep);
+  }
+  .install :global(.expressive-code pre) {
+    background: var(--deep) !important;
+  }
+  .install :global(.expressive-code .ec-line *) {
+    color: #fff !important;
+  }
+  .install :global(.expressive-code .copy button) {
+    opacity: 1 !important;
+  }
+  .install :global(.expressive-code .copy button)::after {
+    background: #fff !important;
+  }
+
+  /* a file, cut like the letters of the logo */
+  .file {
+    --letters: #24292e;
+    --faint: #5e6062;
+    align-self: end;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5625rem;
+    animation: gap 0.7s 0.35s cubic-bezier(0.3, 0, 0.1, 1) backwards;
+    color: var(--letters);
+    font: 0.875rem/1.375rem var(--__sl-font-mono);
+    white-space: pre;
+  }
+  .part {
+    position: relative;
+    background: #fff;
+    padding: 0.75rem 1.25rem;
+  }
+  .part:nth-child(2) {
+    animation: aside 0.7s 0.35s cubic-bezier(0.3, 0, 0.1, 1) backwards;
+    translate: 2.5rem;
+  }
+  .part:last-child {
+    padding-bottom: 1.5rem;
+  }
+  .name {
+    position: absolute;
+    right: 1.25rem;
+    z-index: 1;
+    background: inherit;
+    padding-left: 0.75rem;
+    color: var(--faint);
+    font-size: 0.8125rem;
+  }
+  .line {
+    min-height: 1.375rem;
+    margin: 0 -1.25rem;
+    padding: 0 1.25rem;
+  }
+  .changed {
+    animation: change 0.4s 1.2s backwards;
+    background: #dcebe0;
+  }
+  .key {
+    color: #0b57a4;
+  }
+  .text {
+    color: #1a6b33;
+  }
+  .comment {
+    color: #5a6169;
+    font-style: italic;
+  }
+  @keyframes gap {
+    from {
+      gap: 0;
+    }
+  }
+  @keyframes aside {
+    from {
+      translate: 0;
+    }
+  }
+  @keyframes change {
+    from {
+      background: #fff;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .file,
+    .part,
+    .changed {
+      animation: none !important;
+    }
+  }
+
+  :global([data-theme="dark"]) .top {
+    --brand: #0d4260;
+    --deep: #082f45;
+  }
+
+  @media (max-width: 78rem) {
+    .part:nth-child(2) {
+      translate: 1rem;
+    }
+  }
+  @media (max-width: 72rem) {
+    .inner {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .words {
+      max-width: 38rem;
+      padding-block: 2.5rem;
+    }
+    .part:nth-child(2) {
+      translate: 1rem;
+      margin-right: 1rem;
+    }
+  }
+  @media (max-width: 30rem) {
+    .install :global([role="tablist"]) {
+      gap: 0.125rem;
+    }
+    .part {
+      padding-inline: 0.75rem;
+    }
+    .line {
+      margin-inline: -0.75rem;
+      padding-inline: 0.75rem;
+    }
+    .name {
+      position: static;
+      display: block;
+      padding: 0;
+      text-align: right;
+      font-size: inherit;
+    }
+    .file {
+      font-size: 0.75rem;
+      line-height: 1.25rem;
+    }
+    .words > p {
+      font-size: 1.1875rem;
+    }
+  }
+</style>

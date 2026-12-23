@@ -1,0 +1,70 @@
+# How ymlio works inside
+
+Read this before you repair something in ymlio or add a feature. It shows the way of one change through the code and where to start.
+
+How to build and test, and the rules for a change, are in
+[CONTRIBUTING.md](https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md).
+
+## Two crates
+
+| Crate | What it does | What it never does |
+|---|---|---|
+| `ymlio-core` | reads a text, plans a change, proves it | open a file, print, or connect to anything |
+| `ymlio` | the commands, files, git, the terminal | change YAML by itself |
+
+So the same library also runs in the [playground](https://ymlio.com/playground/), and it can be used
+[in other Rust programs](https://docs.rs/ymlio-core).
+
+## The way of one change
+
+This is what `ymlio set compose.yml services.web.image nginx:1.29` does:
+
+| Step | Where |
+|---|---|
+| Read the flags, find the command | `ymlio/src/command_line`, `ymlio/src/commands/set.rs` |
+| Parse the text into a tree. Each node knows its place in the text | `ymlio-core/src/parser`, `tree.rs` |
+| Find the value by its path | `path.rs`, `find.rs` |
+| Choose the characters that go and the ones that come | `editor`, `put.rs`, `write.rs` |
+| Work out the data that the new text must have | `expected.rs` |
+| Parse the new text and compare it, with a second parser too | `proof.rs`, `second_opinion.rs` |
+| Write the file, or none of them | `ymlio/src/writing.rs`, `ymlio/src/files` |
+
+There is no step that writes a tree as YAML. That is on purpose: what is not touched cannot get lost.
+
+A changed text can only leave the library with a `Proof`, and only a comparison that went well creates one. If a command says "this is a
+mistake in ymlio", the proof has stopped something. Nothing was written then, but the step before it needs a repair.
+
+## Other parts
+
+| What | Where |
+|---|---|
+| Split and put back | `split.rs`, `cut`, `put_back`, `merge.rs` |
+| Which comments and blank lines belong to an entry | `entries.rs` |
+| How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
+| Traps, and repairs for broken files | `lint`, `repair` |
+| Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
+| The interactive view | `ymlio/src/view` |
+| The history of a value | `ymlio/src/history` |
+
+## Where to add something
+
+- **A command:** a file in `ymlio/src/commands` and its line in `commands/mod.rs`. Its page in `docs/commands` is made from the help.
+- **A lint rule:** `Rule` in `lint/mod.rs`, a case in `ymlio-core/tests/lint.rs`, and its part in [the page about lint](lint.md).
+- **A message:** all messages about broken files are in `ymlio-core/tests/mistakes.txt`, so a changed word shows up there.
+- **A page:** a Markdown file in `docs` and a line in [the overview](README.md).
+
+## How the promise is tested
+
+- `ymlio-core/tests/promises.rs` changes difficult texts. It works out the expected data itself and does not ask the library.
+- `ymlio-core/tests/found.rs` has every text that once broke something. A new one belongs there first, and then comes the repair.
+- `ymlio/tests/documentation.rs` runs the commands of these pages and compares the output.
+- The random tests in `ymlio-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
+  [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
+
+<!-- not run: needs nightly Rust and runs until it is stopped -->
+```sh
+cd crates/ymlio-core
+cargo +nightly fuzz run set
+```
+
+Not sure where something belongs? [Ask](https://github.com/mekkyz/ymlio/discussions) before you write much code.
