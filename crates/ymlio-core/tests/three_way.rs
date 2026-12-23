@@ -17,7 +17,7 @@ mod merging;
 
 use merges::Answer;
 use merging::{Known, known_changes};
-use ymlio_core::three_way::{Side, find_mistake, merge, prove};
+use ymlio_core::three_way::{Finding, Side, judge, merge, prove};
 
 /// Why a result is not proved, empty if it is.
 fn doubt(base: &str, ours: &str, theirs: &str, result: &str) -> String {
@@ -501,15 +501,18 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "the file has other items",
         ),
     ] {
-        let mistake = find_mistake(base, ours, theirs, joined).unwrap().unwrap_or_default();
+        let mistake = match judge(base, ours, theirs, joined).unwrap() {
+            Some(Finding::Mistake(mistake)) => mistake,
+            other => other.map(|look| format!("{look:?}")).unwrap_or_default(),
+        };
         assert!(
             mistake.contains(found) && mistake.is_empty() == found.is_empty(),
             "{joined:?}: {mistake}"
         );
     }
-    assert!(find_mistake("a: 1\na: 1\n", "a: 1\na: 2\n", "a: 1\na: 1\n", "a: 1\na: 2\n").is_err());
+    assert!(judge("a: 1\na: 1\n", "a: 1\na: 2\n", "a: 1\na: 1\n", "a: 1\na: 2\n").is_err());
     assert!(
-        find_mistake(
+        judge(
             "a: {{ x }}\n",
             "a: {{ x }}\nb: 1\n",
             "a: {{ x }}\n",
@@ -547,7 +550,7 @@ fn lists_in_lists_are_compared_once() {
         let pad = "    ".repeat(LEVELS);
         format!("{outer}{pad}- name: a\n{pad}  first: {first}\n{pad}  b: 1\n{pad}  c: 1\n{pad}  last: {last}\n")
     };
-    let look = |joined: &str| find_mistake(&nested(1, 1), &nested(2, 1), &nested(1, 2), joined).unwrap();
+    let look = |joined: &str| judge(&nested(1, 1), &nested(2, 1), &nested(1, 2), joined).unwrap();
     assert_eq!(look(&nested(2, 2)), None);
     assert!(look(&nested(2, 3)).is_some());
 }
@@ -598,9 +601,10 @@ fn every_case_has_its_answer_from_both_sides() {
                 ),
                 Answer::LikeGit(reason) => (merge(&case.base, ours, theirs), shown(&format!("like git: {reason}"))),
                 Answer::Joined(text, said) => {
-                    let found = match find_mistake(&case.base, ours, theirs, text) {
+                    let found = match judge(&case.base, ours, theirs, text) {
                         Ok(None) => "fine".into(),
-                        Ok(Some(mistake)) => format!("stop: {mistake}"),
+                        Ok(Some(Finding::Look(place))) => format!("look: {place}"),
+                        Ok(Some(Finding::Mistake(mistake))) => format!("stop: {mistake}"),
                         Err(problem) => format!("nobody can say: {}", problem.message),
                     };
                     assert_eq!(shown(&found), shown(said), "{}", case.title);

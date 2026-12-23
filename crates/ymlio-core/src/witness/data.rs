@@ -33,9 +33,20 @@ type Tag = Option<String>;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Data {
-    Text { read_as: ReadAs, value: String },
-    List { tag: Tag, items: Vec<Data> },
-    Map { tag: Tag, entries: BTreeMap<Key, Data> },
+    Text {
+        read_as: ReadAs,
+        value: String,
+    },
+    List {
+        tag: Tag,
+        items: Vec<Data>,
+    },
+    Map {
+        tag: Tag,
+        entries: BTreeMap<Key, Data>,
+    },
+    /// A map with a key that is there twice. Programs read different things in it.
+    Unclear,
 }
 
 /// What distinguishes a Kubernetes object: kind, name and namespace.
@@ -66,12 +77,13 @@ impl Data {
             Data::Text { .. } => self.is_null(),
             Data::List { tag, items } => tag.is_none() && items.is_empty(),
             Data::Map { tag, entries } => tag.is_none() && entries.is_empty(),
+            Data::Unclear => false,
         }
     }
 
     pub(super) fn tag(&self) -> Option<&str> {
         match self {
-            Data::Text { .. } => None,
+            Data::Text { .. } | Data::Unclear => None,
             Data::List { tag, .. } | Data::Map { tag, .. } => tag.as_deref(),
         }
     }
@@ -125,6 +137,7 @@ impl Data {
             Data::Text { .. } => self.is_alias(),
             Data::List { items, .. } => items.iter().any(Data::has_aliases),
             Data::Map { entries, .. } => entries.values().any(Data::has_aliases),
+            Data::Unclear => false,
         }
     }
 
@@ -154,7 +167,7 @@ impl Data {
     /// True for a map or a list whose entries have addresses of their own.
     pub(super) fn is_open(&self) -> bool {
         match self {
-            Data::Text { .. } => false,
+            Data::Text { .. } | Data::Unclear => false,
             Data::List { tag, items } => tag.is_none() && names(items, "name").is_some(),
             Data::Map { tag, entries } => tag.is_none() && !entries.is_empty(),
         }
@@ -375,15 +388,20 @@ impl<'source, 'text> DataReader<'source, 'text> {
                     tag: own_tag(LIST_TAG),
                 }
             }
-            Content::Map(children) => Data::Map {
-                entries: self.entries(children, depth)?,
-                tag: own_tag(MAP_TAG),
-            },
+            Content::Map(children) => {
+                let entries = self.entries(children, depth)?;
+                entries.map_or(Data::Unclear, |entries| Data::Map {
+                    entries,
+                    tag: own_tag(MAP_TAG),
+                })
+            }
         })
     }
 
-    fn entries(&mut self, children: &[usize], depth: usize) -> Result<BTreeMap<Key, Data>, Doubt> {
+    /// `None` if a key is there twice.
+    fn entries(&mut self, children: &[usize], depth: usize) -> Result<Option<BTreeMap<Key, Data>>, Doubt> {
         let source = self.source;
+        let mut is_clear = true;
         let mut own = BTreeMap::new();
         let mut merged: BTreeMap<Key, Data> = BTreeMap::new();
         let mut seen: HashMap<Reading<'source>, usize> = HashMap::new();
@@ -396,6 +414,7 @@ impl<'source, 'text> DataReader<'source, 'text> {
                     .into_iter()
                     .fold(None, |first, reading| first.or(seen.insert(reading, node.line)));
                 if let Some(first) = first {
+                    is_clear = false;
                     self.double_keys.push(DoubleKey {
                         place: self.path.iter().map(ToString::to_string).collect(),
                         name: value.clone(),
@@ -414,6 +433,10 @@ impl<'source, 'text> DataReader<'source, 'text> {
                 one => vec![one],
             };
             for map in maps {
+                if map == Data::Unclear {
+                    is_clear = false;
+                    continue;
+                }
                 let Data::Map { entries, .. } = map else {
                     return Err(Doubt::new(format!(
                         "line {} merges something that is no map",
@@ -426,6 +449,6 @@ impl<'source, 'text> DataReader<'source, 'text> {
             }
         }
         merged.extend(own);
-        Ok(merged)
+        Ok(is_clear.then_some(merged))
     }
 }

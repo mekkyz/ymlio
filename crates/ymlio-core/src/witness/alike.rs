@@ -1,4 +1,4 @@
-//! Which of several items without a name is the changed one.
+//! Which of several items without a name is the changed one, and which new name belongs to which old one.
 
 use super::data::Data;
 use std::collections::{BTreeSet, HashMap};
@@ -47,6 +47,16 @@ impl<'data> Look<'data> {
         if let Some(data) = self.data.filter(|_| is_changed) {
             add_words(data, &mut Vec::new(), &mut self.words);
         }
+    }
+
+    /// Words of the name count too, because a new name is mostly like the old one.
+    pub(super) fn with_name(data: Option<&'data Data>, name: &'data str) -> Look<'data> {
+        let mut look = Look::of(data);
+        look.prepare(&[], true);
+        for word in name.split(|letter: char| !letter.is_alphanumeric()) {
+            *look.words.entry((Vec::new(), word)).or_default() += 1;
+        }
+        look
     }
 
     pub(super) fn has_same_mark(&self, other: &Look) -> bool {
@@ -118,4 +128,48 @@ pub(super) fn marks<'data>(items: &[(&Look<'data>, [usize; 4])]) -> Vec<Mark<'da
         Some(Mark { field, there })
     };
     fields.into_iter().filter_map(mark).collect()
+}
+
+/// An entry whose name is only in the base, or only on one side.
+#[derive(Debug)]
+pub(super) struct Lone<'data> {
+    pub(super) place: usize,
+    /// Its number in the list. A map has no order.
+    pub(super) number: Option<usize>,
+    pub(super) look: Look<'data>,
+}
+
+/// More comparisons than this are not made for one block.
+const MOST_PAIRS: usize = 100_000;
+
+/// The old and the new names that can only belong together: no other one is as much alike, or all have the same order.
+pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<[usize; 2]> {
+    if olds.len() * news.len() > MOST_PAIRS {
+        return Vec::new();
+    }
+    let rows = olds
+        .iter()
+        .map(|old| news.iter().map(|new| old.look.likeness(&new.look)).collect());
+    let rows: Vec<Vec<usize>> = rows.collect();
+    let is_alone = |own: usize, all: &mut dyn Iterator<Item = usize>| all.filter(|other| *other >= own).count() == 1;
+    let numbers = |all: &[Lone]| {
+        let mut numbers: Vec<_> = all.iter().map(|one| one.number).collect();
+        numbers.sort_unstable();
+        numbers
+    };
+    let (old_numbers, new_numbers) = (numbers(olds), numbers(news));
+    let mut found = Vec::new();
+    for (old, row) in olds.iter().zip(&rows) {
+        for (column, (new, own)) in news.iter().zip(row).enumerate() {
+            let mut in_column = rows.iter().filter_map(|row| row.get(column).copied());
+            let is_like = is_alone(*own, &mut row.iter().copied()) && is_alone(*own, &mut in_column);
+            let rank = |numbers: &[Option<usize>], one: &Lone| numbers.binary_search(&one.number).ok();
+            let has_same_rank =
+                old.number.is_some() && olds.len() == news.len() && rank(&old_numbers, old) == rank(&new_numbers, new);
+            if is_like || has_same_rank {
+                found.push([old.place, new.place]);
+            }
+        }
+    }
+    found
 }
