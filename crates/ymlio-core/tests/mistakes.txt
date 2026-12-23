@@ -91,7 +91,7 @@ web:
   image: nginx
    port: 80
   name: web
--> 3:4 wrong-indentation: this line has 3 spaces, so it is read as a part of the value "nginx" above
+-> 3:4 wrong-indentation: this line has 3 spaces, so it is read as a part of the value on line 2
    use 2 spaces, like the keys before it
 === one space too few, first line of a map
 web:
@@ -110,18 +110,18 @@ web:
 === a map below a value
 image: nginx
   tag: 1.25
--> 2:3 wrong-indentation: this line has 2 spaces, so it is read as a part of the value "nginx" above
+-> 2:3 wrong-indentation: this line has 2 spaces, so it is read as a part of the value on line 1
    use 0 spaces, like the keys before it
 === a map below an item
 - web
   port: 80
--> 2:3 wrong-indentation: this line has 2 spaces, so it is read as a part of the value "web" above
-   write a colon after "web" if this line belongs to it
+-> 2:3 wrong-indentation: this line has 2 spaces, so it is read as a part of the value on line 1
+   write a colon after that value if this line belongs to it
 === a key deeper than the one before
 env:
   name: a
     value: b
--> 3:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value "a" above
+-> 3:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value on line 2
    use 2 spaces, like the keys before it
 === list items with different indentation
 ports:
@@ -506,7 +506,7 @@ spec:
   {{- if .Values.address }}
     address: {{ .Values.address }}
   {{- end }}
--> 4:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value "LoadBalancer" above
+-> 4:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value on line 2
    use 2 spaces, like the keys before it, because the text of every branch has to fit the text around it
 === a list item of a template beside keys
 items:
