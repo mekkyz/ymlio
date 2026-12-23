@@ -4,9 +4,9 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use ymlio_core::suggest::{closest, deeper_below_entries};
-use ymlio_core::{Address, Kind, Match, NodeId, Tree};
+use ymlio_core::{Address, Kind, Match, NodeId, Path, Tree};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Condition {
@@ -40,6 +40,30 @@ pub(crate) enum AtEntries {
     Value,
 }
 
+/// A file, the number of a document and the path of an entry. The path is empty for the whole document.
+type Place = (String, usize, Path);
+
+/// What each `--without` leaves out although there is only `null` or nothing behind its key, and if these are entries.
+#[derive(Default)]
+pub(crate) struct EmptyKeys(BTreeMap<(String, bool), HashSet<Place>>);
+
+impl EmptyKeys {
+    /// One for each condition, such as `2 entries have null or nothing behind services[*].restart, so ...`.
+    pub(crate) fn notes(&self) -> impl Iterator<Item = String> {
+        self.0.iter().map(|((typed, is_entry), places)| {
+            let (one, several) = if *is_entry {
+                ("entry", "entries")
+            } else {
+                ("document", "documents")
+            };
+            match places.len() {
+                1 => format!("1 {one} has null or nothing behind {typed}, so --without leaves it out"),
+                count => format!("{count} {several} have null or nothing behind {typed}, so --without leaves them out"),
+            }
+        })
+    }
+}
+
 impl Conditions {
     pub(crate) fn flags(command: Command) -> Command {
         let flag = |name: &'static str, value: &'static str, help: &'static str| {
@@ -56,7 +80,11 @@ impl Conditions {
                 "PATH[=VALUE]",
                 "Only where this key or value is, such as\nkind=Deployment. Several must all be true",
             ))
-            .arg(flag("without", "PATH[=VALUE]", "Only where this key or value is not"))
+            .arg(flag(
+                "without",
+                "PATH[=VALUE]",
+                "Only where it is not. A key with null is there",
+            ))
     }
 
     pub(crate) fn of(call: &Call) -> Result<Conditions> {
@@ -186,6 +214,43 @@ impl Conditions {
         })
     }
 
+    /// Remembers a place that `--without` leaves out, if every key that is the reason has `null` or nothing behind it.
+    /// Without `place`, the whole document is meant.
+    pub(crate) fn add_empty(
+        &self,
+        empty: &mut EmptyKeys,
+        (file, tree): (&str, &Tree),
+        path: &Address,
+        (document, place): (usize, Option<&Match>),
+    ) {
+        let is_null = |value: &NodeId| tree.resolve(*value).is_ok_and(|value| tree.is_tagged(value, "null"));
+        let mut reason = None;
+        for condition in &self.0 {
+            let star = path.count_shared_stars(&condition.address);
+            let entry = place.and_then(|place| Some((place.entry(star)?, place.entry_path(star)?)));
+            let (values, entry) = match entry {
+                None if star > 0 => continue,
+                None => (condition.values_in(tree, document), Path::default()),
+                Some((node, entry)) => (tree.values_below(node, &condition.address.split_at_star(star).1), entry),
+            };
+            let values = values.unwrap_or_default();
+            if condition.is_true(tree, &values) {
+                continue;
+            }
+            if !condition.is_without || condition.has_value() || !values.iter().all(is_null) {
+                return;
+            }
+            reason.get_or_insert(((condition.typed.clone(), star > 0), entry));
+        }
+        if let Some((key, entry)) = reason {
+            empty
+                .0
+                .entry(key)
+                .or_default()
+                .insert((file.to_string(), document, entry));
+        }
+    }
+
     /// The whole command with another value for `--where`, if the file has one that is close to it.
     pub(crate) fn similar(&self, call: &Call, tree: &Tree) -> Option<String> {
         self.0
@@ -276,7 +341,7 @@ impl Condition {
         Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
     }
 
-    fn is_about_entries(&self, path: &Address) -> bool {
+    pub(crate) fn is_about_entries(&self, path: &Address) -> bool {
         path.count_shared_stars(&self.address) > 0
     }
 

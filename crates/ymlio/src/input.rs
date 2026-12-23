@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use ymlio_core::lint::lint;
 use ymlio_core::suggest::closest;
 use ymlio_core::{Tree, is_yaml_name, parse, text};
 
@@ -144,6 +145,16 @@ impl Source {
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
         valid(self.shown_name(), &self.text)
+    }
+
+    /// For one of many files. `None` for a template, also if it can only be read after it has run.
+    pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
+        let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
+        match self.tree() {
+            Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
+            Err(_) if is_for_later() => Ok(None),
+            Err(failure) => Err(failure),
+        }
     }
 }
 

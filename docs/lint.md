@@ -359,8 +359,8 @@ for both. If a file cannot be opened, `lint` names it, checks the others and end
 
 ## Templates
 
-A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
-check it:
+A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` only looks
+for a merge conflict that git left in it, such as `<<<<<<< HEAD`:
 
 <!-- file: deployment.yaml -->
 ```yaml

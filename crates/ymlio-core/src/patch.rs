@@ -40,7 +40,10 @@ impl Editor<'_> {
             let result = read_operation(&tree, operation);
             let result =
                 result.and_then(|operation| self.step(|places| operation.apply(places, document, most)).map(drop));
-            if let Err(problem) = result {
+            if let Err(mut problem) = result {
+                if problem.code == "test-failed" && self.text() != before.text() {
+                    problem.message.push_str(", after the operations before it");
+                }
                 *self = before;
                 return Err(problem.during(format!("operation {} of the patch", number + 1)));
             }
@@ -123,7 +126,14 @@ impl Operation<'_> {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
-                places.tree.find(document, &self.path)?;
+                places.tree.find(document, &self.path).map_err(|problem| Problem {
+                    hint: if problem.code == "no-such-key" && problem.hint.is_empty() {
+                        "the operation add makes a new key".into()
+                    } else {
+                        problem.hint
+                    },
+                    ..problem
+                })?;
                 replace(places, document, &self.path, &small(self.written(places, value)?)?)
             }
             ("add", _, Some(value)) => add(places, document, &self.path, &small(self.written(places, value)?)?),
@@ -164,8 +174,8 @@ impl Operation<'_> {
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
         let found = places.tree.find(document, &self.path)?;
         if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
-            let name = self.path.name();
-            let message = format!("{name} has another value than the test wants");
+            // the value itself could be a password
+            let message = format!("{} has another value than the test wants", self.path.name());
             let place = places.tree.place_of(found.value);
             return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
         }
@@ -710,7 +720,7 @@ mod tests {
             (r#"{"op": "add"}"#, "a list of operations"),
             (
                 r#"[{"op": "replace", "path": "/a", "value": 5}, {"op": "test", "path": "/a", "value": 1}]"#,
-                "operation 2 of the patch: /a has another",
+                "operation 2 of the patch: /a has another value than the test wants, after the operations before it",
             ),
             (r#"[{"op": "test", "path": "/a", "value": "1"}]"#, "another value"),
             (r#"[{"op": "remove", "path": "/x"}]"#, "there is nothing at /x"),

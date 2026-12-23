@@ -401,10 +401,7 @@ fn only_a_call_that_works_is_a_tip() {
             ran.messages
         );
         assert!(!ran.messages.contains("--yaml"), "{}", ran.messages);
-        ran.says(
-            2,
-            &["tip: leave it out with --where or --without, such as --where kind=Deployment\n"],
-        );
+        ran.says(2, &["tip: leave it out with --where or --without"]);
     }
     let context = ["set", "b.yml", "services[*].build.context", "b", "--create"];
     place.run(&context).says(
@@ -796,7 +793,7 @@ fn delete_stops_if_the_key_behind_without_is_nowhere() {
 }
 
 #[test]
-fn a_condition_that_is_deeper_than_its_star_says_stops() {
+fn a_condition_that_is_deeper_than_its_star_says_is_named() {
     let pod = "kind: Pod\nspec:\n  securityContext: {runAsUser: 1}\n  containers:\n    - name: good\n      image: a\n      \
                resources: {limits: {memory: 1Gi}}\n      ports:\n        - {name: web}\n    - name: bad\n      image: b\n";
     let place = Workplace::new(&[("k/pod.yml", pod), ("k/other.yml", "kind: Service\n")]);
@@ -832,11 +829,20 @@ fn a_condition_that_is_deeper_than_its_star_says_stops() {
                     let value = if start == ["set"] { vec!["x"] } else { vec![] };
                     let ran = place.run(&[&start[..], &[file, path], &value, &[flag, condition]].concat());
                     let there = format!("but there is {right}\n");
-                    if start == ["delete"] && flag == "--where" {
+                    let is_question = start == ["get"] || start == ["paths"];
+                    if is_question || (start == ["delete"] && flag == "--where") {
                         // nothing goes, and a script can run it again
                         ran.says(0, &["note: ", &there]);
+                        assert_eq!(ran.output.is_empty(), !is_question || flag == "--where");
                     } else {
-                        ran.expect(2, "", &[&there, &format!("{flag} '{right}'\n")]);
+                        let first = match (flag, path, start[0]) {
+                            ("--where", ..) => "  tip: did you mean ",
+                            (_, "[**].image", "set") => {
+                                "'spec.containers[*].image' x --without 'spec.containers[*].limits'\n"
+                            }
+                            _ => "  tip: take this --without away if that is right\n  tip: did you mean ",
+                        };
+                        ran.expect(2, "", &[&there, first, &format!("{flag} '{right}'\n")]);
                     }
                 }
             }
@@ -999,7 +1005,7 @@ fn a_change_with_two_meanings_is_refused() {
         (
             vec!["set", "compose.yml", "services[*]", "x"],
             "compose.yml: services.web is a map with 2 keys, and x would replace all of it",
-            "tip: leave it out with --where or --without, such as --where kind=Deployment\n",
+            "tip: leave it out with --where or --without\n",
         ),
     ] {
         place
@@ -1125,6 +1131,49 @@ fn a_shared_map_does_not_hide_an_entry() {
         ],
     );
     assert_eq!(place.all(), before);
+}
+
+/// The files of ESPHome and Home Assistant have such lines, and 1.0 could work with them.
+#[test]
+fn a_merge_key_can_have_a_tag_of_another_program() {
+    let device = "<<: !include common.yaml\nname: a\n";
+    let base = "base: &b\n  x: 1\nweb:\n  <<: *b\n";
+    let place = Workplace::new(&[
+        ("a.yml", device),
+        ("all.yml", "z: 1\n"),
+        ("web.yml", base),
+        ("circle.yml", "<<: << parameters.x >>\n"),
+    ]);
+    place
+        .run(&["combine", "a.yml", "circle.yml", "--stdout", "--short-keys"])
+        .expect(
+            0,
+            "a:\n  <<: !include common.yaml\n  name: a\ncircle:\n  <<: << parameters.x >>\n",
+            &[],
+        );
+    place
+        .run(&["combine", "a.yml", "-o", "all.yml", "--extend"])
+        .expect(0, "", &[]);
+    assert_eq!(
+        place.read("all.yml"),
+        "z: 1\na.yml:\n  <<: !include common.yaml\n  name: a\n"
+    );
+    place.run(&["split", "web.yml", "-o", "parts"]).expect(0, "", &[]);
+    place.write("parts/web.yml", "<<: !include web.yaml\n");
+    place.run(&["combine", "parts", "--into", "web.yml"]).expect(0, "", &[]);
+    assert_eq!(place.read("web.yml"), base.replace("*b", "!include web.yaml"));
+    let value = ["set", "all.yml", "new", "{<<: !include x.yaml}", "--yaml"];
+    place.run(&value).expect(0, "", &["changed all.yml"]);
+    // without a tag, no program could read the file any more
+    place.write("web.yml", base);
+    for value in ["3", "null"] {
+        place.run(&["set", "web.yml", "web.<<", value, "--yaml"]).expect(
+            2,
+            "",
+            &["the merge key << needs a map, and it would have none any more"],
+        );
+    }
+    assert_eq!(place.read("web.yml"), base);
 }
 
 #[test]
@@ -1380,6 +1429,214 @@ fn one_item_with_two_names_is_deleted_once() {
         let expected: String = left.chars().map(|item| format!("  - {item}\n")).collect();
         for file in ["a.yml", "b/a.yml"] {
             assert_eq!(place.read(file), format!("l:\n{expected}"), "{file} without {paths:?}");
+        }
+    }
+}
+
+#[test]
+fn a_new_key_at_every_entry_names_a_close_one_once() {
+    let text = "services:\n  a: {image: x, deploy: {replicas: 1}}\n  b: {image: y, deploy: {replicas: 1}}\n";
+    for (path, known) in [
+        ("services[*].images", Some("services[*].image")),
+        ("services[*].deploy.replica", Some("services[*].deploy.replicas")),
+        ("services[*].init", None),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let ran = place.run(&["set", "a.yml", path, "z"]);
+        let shown = known.map(|known| format!("note: a.yml: there is {known} already\n"));
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert_eq!(ran.messages.matches("already").count(), usize::from(known.is_some()));
+        assert!(ran.messages.contains(&shown.unwrap_or_default()), "{}", ran.messages);
+        assert_eq!(place.read("a.yml").matches(": z").count(), 2);
+    }
+}
+
+#[test]
+fn the_tip_for_an_entry_that_cannot_change_fits_the_file() {
+    let place = Workplace::new(&[
+        (
+            "api.yml",
+            "paths:\n  /a:\n    summary: S\n    get: {responses: {200: x}}\n",
+        ),
+        (
+            "k8s.yml",
+            "kind: Deployment\nspec: {a: {b: 1}}\n---\nkind: Service\nspec: {a: x}\n",
+        ),
+    ]);
+    let set = ["set", "api.yml", "paths[*][*].responses.429", "y"];
+    let ran = place.run(&set);
+    ran.says(2, &["such as --where 'paths[*][*].responses'\n"]);
+    assert!(!ran.messages.contains("Deployment"), "{}", ran.messages);
+    place
+        .run(&[&set[..], &["--where", "paths[*][*].responses"]].concat())
+        .says(0, &[]);
+    let set = ["set", "k8s.yml", "spec[*].b", "2", "--create"];
+    place.run(&set).says(2, &["such as --where kind=Deployment\n"]);
+}
+
+#[test]
+fn a_value_from_a_merge_key_can_change_for_one_entry() {
+    let shared = "a: &a {x: 1}\nb:\n  c:\n    <<: *a\n";
+    let place = Workplace::new(&[
+        ("one.yml", shared),
+        ("two.yml", &format!("z: 1\n---\n{shared}")),
+        ("alias.yml", "a: &a {x: 1}\nb: *a\n"),
+    ]);
+    for (arguments, tip) in [
+        (vec!["set", "one.yml", "b.c.x", "2"], "ymlio edit one.yml b.c opens b.c"),
+        (
+            vec!["set", "two.yml", "b.c.x", "2"],
+            "ymlio edit two.yml b.c --document 2 opens b.c",
+        ),
+    ] {
+        place.run(&arguments).says(2, &["change it at the anchor &a", tip]);
+    }
+    for arguments in [["set", "alias.yml", "b.x", "2"], ["set", "-", "b.c.x", "2"]] {
+        let ran = place.run_with(shared, &arguments);
+        ran.says(2, &["change it at the anchor &a"]);
+        assert!(!ran.messages.contains("ymlio edit"), "{}", ran.messages);
+    }
+    let ran = place.run(&["delete", "one.yml", "b.c.x"]);
+    assert!(!ran.messages.contains("ymlio edit"), "{}", ran.messages);
+}
+
+#[test]
+fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
+    let place = Workplace::new(&[("a.yml", "- l: [a, b]\n")]);
+    for (path, position) in [("[0].l[+1]", 1), ("[0].l[0+]", 1), ("[0].l[1+]", 2)] {
+        let command = format!("echo '[{{op: add, path: /0/l/{position}, value: VALUE}}]' | ymlio patch a.yml -\n");
+        place.run(&["set", "a.yml", path, "x"]).says(2, &[&command]);
+        let patch = format!("[{{op: add, path: /0/l/{position}, value: VALUE}}]");
+        place
+            .run_with(&patch, &["patch", "a.yml", "-", "--dry-run"])
+            .says(0, &["1 line changed"]);
+    }
+    for (arguments, tip) in [
+        (vec!["get", "a.yml", "[0].l[+1]"], "add in a JSON Patch"),
+        (vec!["set", "a.yml", "[0].\"x y\"[+1]", "x"], "add in a JSON Patch"),
+        (
+            vec!["set", "a.yml", "[0].l[=b]", "x"],
+            "[name=web] is the item with this name",
+        ),
+    ] {
+        place.run(&arguments).says(2, &[tip]);
+    }
+}
+
+const DEEPER: &str = "services:\n  a:\n    image: x:1\n    deploy: {labels: {t: 1}}\n  b:\n    image: y:1\n";
+
+#[test]
+fn a_question_is_answered_although_its_key_is_also_deeper() {
+    let third = format!("{DEEPER}  c:\n    image: z:1\n    labels: {{t: 2}}\n");
+    let place = Workplace::new(&[
+        ("lab.yml", DEEPER),
+        ("three.yml", &third),
+        ("k/a.yml", DEEPER),
+        ("k/b.yml", DEEPER),
+    ]);
+    let deeper = "no entry here has [**].labels, but there is [**].deploy.labels\n";
+    for (file, without, with, note) in [
+        ("lab.yml", "x:1\ny:1\n", "", Some(deeper)),
+        ("three.yml", "x:1\ny:1\n", "z:1\n", None),
+        ("k", "x:1\ny:1\nx:1\ny:1\n", "", Some(deeper)),
+    ] {
+        for (flag, values) in [("--without", without), ("--where", with)] {
+            let ran = place.run(&["get", file, "[**].image", flag, "[**].labels"]);
+            let note = note.map(|note| format!("note: {file}: {note}"));
+            assert_eq!((ran.code, ran.output.as_str()), (0, values), "{}", ran.messages);
+            match note {
+                Some(note) => assert!(ran.messages.starts_with(&note), "{}", ran.messages),
+                None => assert_eq!(ran.messages, ""),
+            }
+            let paths = place.run(&["paths", file, "[**].image", flag, "[**].labels"]);
+            assert_eq!((paths.code, &paths.messages), (0, &ran.messages));
+            assert_eq!(paths.output.lines().count(), values.lines().count());
+        }
+    }
+    // the same with a value, and only one note for it
+    let ran = place.run(&["get", "lab.yml", "[**].image", "--without", "[**].t=1"]);
+    ran.expect(
+        0,
+        "x:1\ny:1\n",
+        &["note: lab.yml: no entry here has [**].t=1, but there is [**].deploy.labels.t=1\n"],
+    );
+    assert_eq!(ran.messages.lines().count(), 1);
+}
+
+#[test]
+fn a_change_with_a_deeper_key_keeps_the_question_in_its_tip() {
+    let ask = |place: &Workplace, start: &[&str], end: &[&str]| {
+        let ran = place.run(&[start, &["--without", "[**].labels"], end].concat());
+        assert_eq!((ran.code, ran.output.as_str()), (2, ""), "{}", ran.messages);
+        let tips = ran.messages.lines().filter_map(|line| line.strip_prefix("  tip: "));
+        tips.map(str::to_string).collect::<Vec<_>>()
+    };
+    let take_away = "take this --without away if that is right";
+    let place = Workplace::new(&[("lab.yml", DEEPER), ("k/a.yml", DEEPER), ("k/b.yml", DEEPER)]);
+    for file in ["lab.yml", "k"] {
+        let tips = ask(&place, &["set", file, "[**].image", "q"], &[]);
+        let same = format!("ymlio set {file} 'services[*].image' q --without 'services[*].labels'");
+        let deeper = format!("ymlio set {file} '[**].image' q --without '[**].deploy.labels'");
+        assert_eq!(
+            tips,
+            [format!("if that is right: {same}"), format!("did you mean {deeper}")]
+        );
+        let tips = ask(&place, &["delete", file, "[**].image"], &[]);
+        assert_eq!((tips.len(), tips[0].as_str()), (2, take_away));
+    }
+    // --create would add the key at every entry of the other files
+    assert_eq!(
+        ask(&place, &["set", "k", "[**].image", "q"], &["--create"])[0],
+        take_away
+    );
+    let same = [
+        "set",
+        "lab.yml",
+        "services[*].image",
+        "q",
+        "--without",
+        "services[*].labels",
+    ];
+    assert_eq!(place.run(&same).code, 0);
+    assert_eq!(place.read("lab.yml"), DEEPER.replace("x:1", "q").replace("y:1", "q"));
+    // [*] would mean other places here
+    let lacking = format!("{DEEPER}  c: {{build: .}}\n");
+    let elsewhere = format!("{DEEPER}jobs:\n  c: {{image: z}}\n");
+    let at_top = format!("image: z\n{DEEPER}");
+    // and services[*].labels would look like a typo of this one
+    let close = DEEPER.replace("image: y:1", "image: y:1\n    label: q");
+    for text in [lacking, elsewhere, at_top, close] {
+        let place = Workplace::new(&[("a.yml", &text)]);
+        assert_eq!(
+            ask(&place, &["set", "a.yml", "[**].image", "q"], &[])[0],
+            take_away,
+            "{text}"
+        );
+    }
+    let place = Workplace::new(&[("a.yml", DEEPER)]);
+    let two = ["set", "a.yml", "[**].image", "q", "[**].deploy", "r"];
+    assert_eq!(ask(&place, &two, &[])[0], take_away);
+}
+
+#[test]
+fn a_question_that_finds_nothing_names_a_value_that_was_probably_meant() {
+    let place = Workplace::new(&[("lab.yml", DEEPER), ("k/a.yml", DEEPER), ("k/b.yml", DEEPER)]);
+    let tip = "--where 'services[*].image=x:1'\n";
+    for (file, start) in [
+        (
+            "lab.yml",
+            "note: lab.yml: nothing found, 2 entries looked at, did you mean ymlio ",
+        ),
+        ("k", "note: nothing found in 2 files, did you mean ymlio "),
+    ] {
+        for command in ["get", "paths"] {
+            let ask = |condition| place.run(&[command, file, "services[*].image", "--where", condition]);
+            let ran = ask("services[*].image=x");
+            ran.expect(0, "", &[start, tip]);
+            let changed = place.run(&["set", file, "services[*].image", "q", "--where", "services[*].image=x"]);
+            changed.expect(2, "", &[tip]);
+            // nothing is close to this one
+            assert!(!ask("services[*].image=redis").messages.contains("did you mean"));
         }
     }
 }

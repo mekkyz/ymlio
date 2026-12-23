@@ -134,6 +134,23 @@ fn set_keeps_texts_and_all_other_lines() {
         "uses: x@2e # v7\n",
         &["'VALUE # COMMENT' with --yaml changes both"],
     );
+    // the same note comes once for all lines
+    let actions = "- uses: x@1f # v7\n- uses: x@1f # v7\n- uses: x@1f # v7\n- uses: y@1f # v3\n";
+    let ran = place.run_with(actions, &["set", "-", "[*].uses", "x@2e", "--all-documents"]);
+    ran.expect(
+        0,
+        &actions.replace("x@1f", "x@2e").replace("y@1f", "x@2e"),
+        &[
+            "lines 1, 2, 3: # v7 behind the value stays",
+            "line 4: # v3 behind the value stays",
+        ],
+    );
+    assert_eq!(
+        ran.messages.matches("behind the value stays").count(),
+        2,
+        "{}",
+        ran.messages
+    );
     place
         .run_with(action, &["set", "-", "uses", "x@2e # v8", "--yaml"])
         .expect(0, "uses: x@2e # v8\n", &["# v8 is read as a comment"]);
@@ -1198,4 +1215,85 @@ fn a_new_item_where_there_is_no_list_gets_a_way_on() {
     let ran = place.run_with(text, &["set", "-", "[0].mode[+]", "x"]);
     ran.expect(2, "", &[&format!("{dash}\n")]);
     assert_eq!(place.read("a.yml"), text);
+}
+
+#[test]
+fn a_new_key_with_another_last_letter_is_added_and_the_known_one_is_named() {
+    let text = "spec:\n  replicas: 1\n  port: 80\n  env: a\n  on: b\n  v1: c\n";
+    for (key, known) in [
+        ("replica", Some("replicas")),
+        ("ports", Some("port")),
+        ("envs", Some("env")),
+        // two letters, another letter, a short word and a number are other keys
+        ("portal", None),
+        ("pord", None),
+        ("one", None),
+        ("v11", None),
+        ("image", None),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let path = format!("spec.{key}");
+        let ran = place.run(&["set", "a.yml", &path, "3"]);
+        ran.says(
+            0,
+            &[
+                &format!("note: a.yml: {path} is a new key\n"),
+                "changed a.yml (1 line added",
+            ],
+        );
+        match known {
+            Some(known) => assert!(
+                ran.messages
+                    .contains(&format!("note: a.yml: there is spec.{known} already\n"))
+            ),
+            None => assert!(!ran.messages.contains("already"), "{}", ran.messages),
+        }
+        assert_eq!(place.read("a.yml"), format!("{text}  {key}: 3\n"));
+        // whoever says that it is new knows it
+        place.write("a.yml", text);
+        let ran = place.run(&["set", "a.yml", &path, "3", "--create"]);
+        assert!(ran.code == 0 && !ran.messages.contains("already"), "{}", ran.messages);
+    }
+}
+
+#[test]
+fn a_failed_test_of_a_patch_does_not_show_the_value() {
+    let place = Workplace::new(&[
+        ("one.yml", "db: {password: hunter2}\n"),
+        ("two.yml", "a: 1\n---\ndb: {password: hunter2}\n"),
+        ("first.yml", "[{op: test, path: /db/password, value: secret}]\n"),
+        (
+            "second.yml",
+            "[{op: add, path: /db/user, value: ada}, {op: test, path: /db/user, value: bob}]\n",
+        ),
+        ("whole.yml", "[{op: test, path: \"\", value: secret}]\n"),
+    ]);
+    let before = place.all();
+    for (arguments, tip) in [
+        (
+            vec!["one.yml", "first.yml"],
+            "tip: ymlio get one.yml /db/password shows the value\n",
+        ),
+        (
+            vec!["two.yml", "first.yml", "--document", "2"],
+            "tip: ymlio get two.yml /db/password --document 2 shows the value\n",
+        ),
+        (
+            vec!["one.yml", "whole.yml"],
+            "tip: ymlio get one.yml '' shows the value\n",
+        ),
+        // the value is not the one in the file
+        (vec!["one.yml", "second.yml"], "wants, after the operations before it"),
+    ] {
+        let ran = place.run(&[&["patch"], &arguments[..]].concat());
+        ran.expect(1, "", &["has another value than the test wants", tip]);
+        for value in ["hunter2", "secret", "ada", "bob"] {
+            assert!(!ran.messages.contains(value), "{}", ran.messages);
+        }
+        assert_eq!(ran.messages.contains("ymlio get"), tip.contains("ymlio get"));
+    }
+    let ran = place.run_with("db: {password: hunter2}\n", &["patch", "-", "first.yml"]);
+    ran.expect(1, "", &["has another value"]);
+    assert!(!ran.messages.contains("ymlio get") && !ran.messages.contains("hunter2"));
+    assert_eq!(place.all(), before);
 }

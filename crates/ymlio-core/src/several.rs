@@ -109,6 +109,13 @@ impl Address {
         Address(steps)
     }
 
+    /// The address without its last step, as long as a step behind the last star is left.
+    pub fn parent_behind_stars(&self) -> Option<Address> {
+        let (last, before) = self.0.split_last()?;
+        let is_behind = !is_star(last) && !is_star(before.last()?);
+        is_behind.then(|| Address(before.to_vec()))
+    }
+
     /// Other steps behind these ones.
     pub fn join(&self, rest: &Address) -> Address {
         Address(self.0.iter().chain(&rest.0).cloned().collect())

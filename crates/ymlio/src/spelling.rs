@@ -1,15 +1,16 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::conditions::{AtEntries, Condition};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
+use crate::input::STANDARD_INPUT;
 use crate::places::Named;
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
-    with_forgotten_star,
+    with_forgotten_star, with_star_for_any_depth,
 };
-use ymlio_core::{Address, Step, Tree};
+use ymlio_core::{Address, Path, Step, Tree};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
@@ -26,7 +27,10 @@ pub(crate) struct Spelling {
     at_entries: AtEntries,
     /// The way from the entries on, if the key and the value are deeper there.
     deeper: Option<Address>,
-    /// The same `--without` with a value that is there.
+    /// The path and the condition with a `[*]` that ask the same in all files so far. `None` before the first file with such
+    /// places, `Some(None)` if there are none or if nobody needs them.
+    with_star: Option<Option<(Address, Address)>>,
+    /// The same condition with a value that is there.
     other_value: Option<String>,
     /// What stands behind the address, such as `=nginx:1.27`.
     end: String,
@@ -43,6 +47,37 @@ pub(crate) struct Spelling {
 pub(crate) fn with_other_start(tree: &Tree, path: &Address) -> Option<Address> {
     let (start, rest) = path.split_before_stars();
     closest_address(tree, &start).map(|start| start.join(&rest))
+}
+
+/// The command that puts an item in the middle of a list, for a path such as `ports[+1]` or `ports[0+]`.
+fn insert_command(call: &Call, typed: &str) -> Option<String> {
+    let (list, inside) = typed.strip_suffix(']')?.rsplit_once('[')?;
+    let position = match (inside.strip_prefix('+'), inside.strip_suffix('+')) {
+        (Some(number), None) => number.parse::<usize>().ok()?,
+        (None, Some(number)) => number.parse::<usize>().ok()?.checked_add(1)?,
+        _ => return None,
+    };
+    let mut pointer = String::new();
+    for step in list.parse::<Path>().ok()?.steps() {
+        let name = match step {
+            Step::Index(index) => index.to_string(),
+            _ => step.as_key()?.to_string(),
+        };
+        let is_simple = |letter: char| letter.is_alphanumeric() || "_-.".contains(letter);
+        if name.is_empty() || !name.chars().all(is_simple) {
+            return None;
+        }
+        pointer = format!("{pointer}/{name}");
+    }
+    let file = call.value("file").filter(|file| Named::read(file).line.is_none())?;
+    let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && !std::path::Path::new(&file).is_dir();
+    is_set.then(|| {
+        format!(
+            "[+] adds an item at the end, and this puts one in front of [{position}]: \
+             echo '[{{op: add, path: {pointer}/{position}, value: VALUE}}]' | ymlio patch {} -",
+            shell_word(&file)
+        )
+    })
 }
 
 /// Reads a path of the command line. `end` stands behind it in the same word, such as `=nginx:1.27`.
@@ -69,7 +104,7 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
         return Err(if needs_language(typed) {
             no_language()
         } else {
-            failure.tip(problem.hint)
+            failure.tip(insert_command(call, typed).unwrap_or(problem.hint))
         });
     };
     let is_there = is_known(&Some(right.clone()));
@@ -139,6 +174,7 @@ impl Spelling {
             path: Address::default(),
             at_entries: AtEntries::default(),
             deeper: None,
+            with_star: Some(None),
             other_value: None,
             end: String::new(),
             entries: None,
@@ -168,16 +204,27 @@ impl Spelling {
         }
     }
 
+    /// A condition of a change, whose tip can name another way to ask the same.
+    pub(crate) fn of_changed_places(condition: &Condition, path: &Address) -> Spelling {
+        Spelling {
+            with_star: (!condition.is_without).then_some(None),
+            ..Spelling::of_condition(condition, path)
+        }
+    }
+
     pub(crate) fn look(&mut self, tree: &Tree) {
         if let Some(condition) = &self.condition {
             self.fits = self.fits || condition.is_somewhere(tree);
             self.at_entries = self.at_entries.max(condition.at_entries(tree, &self.path));
-            if self.at_entries == AtEntries::Nothing && self.deeper.is_none() {
-                self.deeper = condition.deeper(tree, &self.path);
+            if self.at_entries == AtEntries::Nothing {
+                self.deeper = self.deeper.take().or_else(|| condition.deeper(tree, &self.path));
             }
             if !self.fits && self.other_value.is_none() {
                 self.other_value = condition.similar(tree);
             }
+        }
+        if self.at_entries == AtEntries::Nothing {
+            self.look_with_star(tree);
         }
         self.is_there = self.is_there || leads_somewhere(tree, &self.address);
         if self.is_there || self.meant.is_some() {
@@ -215,13 +262,43 @@ impl Spelling {
                 None => failure.tip(YQ),
             });
         }
-        if let Some(deeper) = self.deeper() {
-            let message = format!("no entry here has {}{}", self.typed, self.but_deeper());
-            return Some(Failure::new(message).tip(self.tip(call, deeper)));
-        }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         Some(Failure::new(message).tip(self.tip(call, meant)))
+    }
+
+    /// What to say about a condition whose key is only deeper than the entries, and the command with that key.
+    pub(crate) fn only_deeper(&self, call: &Call) -> Option<(String, String)> {
+        let message = format!("no entry here has {}{}", self.typed, self.but_deeper());
+        Some((message, self.tip(call, self.deeper()?)))
+    }
+
+    fn look_with_star(&mut self, tree: &Tree) {
+        let has_places = |number| has_entries(tree, number, &self.path);
+        if self.with_star == Some(None) || !(0..tree.documents().len()).any(has_places) {
+            return;
+        }
+        let with_star = || {
+            let path = with_star_for_any_depth(tree, &self.path)?;
+            let (_, key) = self.address.split_at_star(1);
+            let condition = path.split_at_star(1).0.join(&key);
+            // then the key would look like a mistake there
+            let is_slip = address_without_slips(tree, &condition).is_some();
+            (self.address.count_stars() == 1 && !is_slip).then_some((path, condition))
+        };
+        let here = with_star().filter(|here| self.with_star.as_ref().is_none_or(|known| known.as_ref() == Some(here)));
+        self.with_star = Some(here);
+    }
+
+    /// The path and the condition with a `[*]`, if they ask the same in all files.
+    pub(crate) fn with_star(&self) -> Option<&(Address, Address)> {
+        self.with_star.as_ref()?.as_ref()
+    }
+
+    /// The command with another value for a `--where` that nothing fits.
+    pub(crate) fn meant_value(&self, call: &Call) -> Option<String> {
+        let condition = self.condition.as_ref().filter(|one| !one.is_without && !self.fits)?;
+        Some(call.did_you_mean_everywhere(&condition.typed, self.other_value.as_ref()?))
     }
 
     fn deeper(&self) -> Option<&Address> {

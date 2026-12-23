@@ -5,12 +5,12 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
-use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note};
-use crate::places::{Choice, Named, Wanted};
+use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
+use crate::places::{Choice, Named, Wanted, document_names, has_value};
 use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
-use ymlio_core::Problem;
+use ymlio_core::{Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",
@@ -148,6 +148,23 @@ fn width() -> usize {
     asked.map_or(USUAL, |(columns, _)| usize::from(columns)).max(LEAST)
 }
 
+/// The command for the only other document that has the path, or the names of all that have it.
+fn in_other_documents(call: &Call, tree: &Tree, wanted: &Wanted) -> Option<String> {
+    const MOST_SHOWN: usize = 5;
+    let address = wanted.address()?;
+    let names = document_names(tree).into_iter().enumerate();
+    let has_path = |number: usize| has_value(tree, number, address).unwrap_or_default();
+    let names: Vec<String> = names
+        .filter(|(number, _)| has_path(*number))
+        .map(|(_, name)| name)
+        .collect();
+    match names.as_slice() {
+        [] => None,
+        [name] => Some(call.did_you_mean_flag(("--document", &call.value("document")?), ("--document", name))),
+        _ => Some(format!("these documents have it: {}", some_of(&names, MOST_SHOWN))),
+    }
+}
+
 /// Explains a problem in the same words as the other commands, if possible.
 fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, problem: Problem) -> Failure {
     let typed = call.value("path").unwrap_or_default();
@@ -185,6 +202,9 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
         if let Err(mut failure) = found {
             if let Some(message) = failure.messages.first_mut().filter(|_| problem.code == "no-such-key") {
                 message.text.push_str(", and no older version has it");
+            }
+            if similar == Some(typed.as_str()) {
+                return failure.only_tip(in_other_documents(call, &tree, wanted).unwrap_or_default());
             }
             return match similar {
                 Some(similar) if !has_similar(&failure) => failure.only_tip(call.did_you_mean(&typed, similar)),

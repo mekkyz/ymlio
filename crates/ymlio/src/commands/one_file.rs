@@ -1,16 +1,19 @@
 //! The changes of one file, alone or as one of several.
 
-use super::changes::{ChangedValue, Changing, Deleted, LEAVE_OUT, Request, Work, check_value, say_typed_break};
+use super::changes::{
+    ChangedValue, Changing, Deleted, Request, Work, check_value, close_key, leave_out, say_typed_break, there_is,
+};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
-use crate::conditions::{Condition, Fit};
+use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
-use ymlio_core::{Address, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
+use std::collections::HashSet;
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -41,6 +44,7 @@ pub(super) struct Count {
     pub(super) similar: Option<String>,
     /// One for each path.
     pub(super) seen: Vec<Seen>,
+    pub(super) empty: EmptyKeys,
     /// One for each path, `None` without a star.
     paths: Vec<Option<Spelling>>,
     conditions: Vec<Spelling>,
@@ -62,7 +66,7 @@ impl Count {
             seen: request.steps.iter().map(|_| Seen::default()).collect(),
             paths: paths().map(path_of).collect(),
             conditions: conditions
-                .map(|condition| Spelling::of_condition(condition, &entries))
+                .map(|condition| Spelling::of_changed_places(condition, &entries))
                 .collect(),
             ..Count::default()
         }
@@ -75,13 +79,9 @@ impl Count {
             let tip = Some(tip).filter(|tip| !tip.is_empty());
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
-        // what no --where fits is not deleted, and a script can run it again
-        let is_harmless = |condition: &Condition, spelling: &Spelling| {
-            let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
-            only_deletes && !condition.is_without && !spelling.but_deeper().is_empty()
-        };
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
-            let mistake = spelling.mistake(call).filter(|_| !is_harmless(condition, spelling));
+            let mistake = spelling.mistake(call);
+            let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
             mistake.or_else(|| idle(spelling))
         };
         let mut conditions = self.conditions.iter().zip(request.choice.conditions().iter());
@@ -111,7 +111,7 @@ impl Count {
     }
 
     pub(super) fn say_idle(&self, request: &Request, place: &str) {
-        for message in self.idle(request) {
+        for message in self.idle(request).chain(self.empty.notes()) {
             say_note(format!("{place}: {message}"));
         }
     }
@@ -168,6 +168,42 @@ impl Count {
     }
 }
 
+/// The failure if a key is only deeper than its condition says. It can be meant that way, so the first tip asks the same.
+fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &Condition) -> Option<Failure> {
+    let (message, deeper) = spelling.only_deeper(call)?;
+    let failure = Failure::new(message);
+    let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
+    if !condition.is_without {
+        // what no --where fits is not deleted, and a script can run it again
+        return (!only_deletes).then(|| failure.tip(deeper));
+    }
+    let same = || {
+        let conditions = request.choice.conditions().iter();
+        let has_other = conditions.filter(|one| one.address.count_stars() > 0).count() > 1;
+        let [
+            Work::Set {
+                wanted: Wanted::Path { typed, .. },
+                ..
+            },
+        ] = request.steps.as_slice()
+        else {
+            return None;
+        };
+        // [*] with --create adds the key everywhere, and with a value that is nowhere it stops again
+        if has_other || condition.has_value() || request.options.creates_path {
+            return None;
+        }
+        let (path, right) = spelling.with_star()?;
+        let words = [
+            (typed.as_str(), &*path.to_string()),
+            (&condition.typed, &right.to_string()),
+        ];
+        let command = call.corrected_words(&words);
+        Some(format!("if that is right: {command}"))
+    };
+    Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
+}
+
 impl Changing<'_> {
     /// The new text of the file, `None` if nothing in it changes.
     pub(super) fn prepare(&self, count: &mut Count) -> Result<Option<FileChange>> {
@@ -219,6 +255,10 @@ impl Changing<'_> {
                 notes.push(note);
             }
         }
+        if !self.request.options.creates_path {
+            let close = |work| self.close_to_new_key(work, &after.changes);
+            notes.extend(self.request.steps.iter().filter_map(close));
+        }
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
@@ -226,6 +266,20 @@ impl Changing<'_> {
             after,
             values,
         }))
+    }
+
+    /// Names a key such as `services[*].image` if a path with a star adds `images` next to it.
+    fn close_to_new_key(&self, work: &Work, changes: &[Change]) -> Option<Note> {
+        let address = work.wanted().address().filter(|_| work.has_star())?;
+        let (entries, rest) = address.split_at_star(address.count_stars());
+        let rest: Path = rest.to_string().parse().ok()?;
+        let (around, last) = rest.split_last()?;
+        let mut new = changes
+            .iter()
+            .filter(|change| matches!(change.action, Action::Add(_)) && change.path.steps().last() == Some(last));
+        let key = new.find_map(|change| close_key(self.tree, change.document, &change.path))?;
+        let path = entries.join(&Address::from(around.join(Step::Key(key))));
+        Some(there_is(&path.to_string()))
     }
 
     /// The places that change with this step. `again` is the text after the earlier ones.
@@ -244,7 +298,7 @@ impl Changing<'_> {
             self.check_spelling(count)?;
         }
         let targets = if work.has_star() {
-            self.targets(again, work, editor, seen)?
+            self.targets(again, work, editor, seen, &mut count.empty)?
         } else if self.is_one_of_several {
             self.documents(now, work, seen)?
         } else {
@@ -254,6 +308,13 @@ impl Changing<'_> {
             let lacking = self.documents_without(work, &found)?;
             Targets { found, lacking }
         };
+        if let Some(address) = work.wanted().address().filter(|_| !work.has_star()) {
+            for document in self.documents_left_out(now, work, address)? {
+                let conditions = self.request.choice.conditions();
+                let file = (self.source.shown_name(), self.tree);
+                conditions.add_empty(&mut count.empty, file, address, (document, None));
+            }
+        }
         seen.has_target |= !targets.found.is_empty();
         if let Some(all) = count.seen.get_mut(number) {
             all.add(seen);
@@ -297,7 +358,10 @@ impl Changing<'_> {
             let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");
             let failure = self.cannot_set(now, work, &places, (document, problem));
             match wanted.address().filter(|_| work.has_star()) {
-                Some(address) if is_missing => self.with_only_existing(failure, address).tip(LEAVE_OUT),
+                Some(address) if is_missing => {
+                    let tip = leave_out(now, address, &places);
+                    self.with_only_existing(failure, address).tip(tip)
+                }
                 Some(address) if needs_steps => self.with_only_existing(failure, address),
                 _ => failure,
             }
@@ -350,12 +414,30 @@ impl Changing<'_> {
         };
         let meant = choice.conditions().documents(self.tree, address, Fit::Yes);
         let meant = meant.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
-        let is_lacking = |number: &usize| !found.iter().any(|(document, _)| document == number);
-        Ok(meant
-            .into_iter()
-            .filter(is_lacking)
-            .map(|number| (number, Path::default()))
-            .collect())
+        Ok(not_among(meant, found))
+    }
+
+    /// The documents that would change if `--without` did not leave them out.
+    fn documents_left_out(&self, now: &Tree, work: &Work, address: &Address) -> Result<Vec<usize>> {
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.source.shown_name());
+        // a new item has no value yet, so its list is looked for
+        let list = address.list_of_new_item();
+        let creates = if self.is_one_of_several {
+            self.request.options.creates_path
+        } else {
+            work.creates(self.request)
+        };
+        let conditions = self.request.choice.conditions();
+        let mut found = Vec::new();
+        for document in conditions
+            .documents(self.tree, address, Fit::LeftOut)
+            .map_err(in_file)?
+        {
+            if creates || has_value(now, document, list.as_ref().unwrap_or(address)).map_err(in_file)? {
+                found.push(document);
+            }
+        }
+        Ok(found)
     }
 
     /// The documents of one of several files that a path without a star means.
@@ -380,12 +462,7 @@ impl Changing<'_> {
                 _ => {}
             }
         }
-        for document in conditions
-            .documents(self.tree, address, Fit::LeftOut)
-            .map_err(in_file)?
-        {
-            seen.left_out += usize::from(creates || has(document)?);
-        }
+        seen.left_out = self.documents_left_out(now, work, address)?.len();
         seen.lacking = targets.lacking.len();
         if targets.found.len() > 1 && !choice.has_conditions() && !choice.has_all() {
             return Err(several_documents(targets.found.len(), work).in_file(self.source.shown_name()));
@@ -435,4 +512,28 @@ fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
     };
     let end = start(number + 1).unwrap_or(tree.text().len());
     tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
+}
+
+fn not_among(documents: Vec<usize>, found: &[(usize, Path)]) -> Vec<(usize, Path)> {
+    let found: HashSet<usize> = found.iter().map(|(document, _)| *document).collect();
+    let others = documents.into_iter().filter(|number| !found.contains(number));
+    others.map(|number| (number, Path::default())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_other_ones_of_many_documents_are_found_quickly() {
+        let start = std::time::Instant::now();
+        let found: Vec<_> = (0..120_000)
+            .step_by(2)
+            .map(|number| (number, Path::default()))
+            .collect();
+        let others = not_among((0..120_000).collect(), &found);
+        assert!(others.len() == 60_000 && others.iter().all(|(number, _)| number % 2 == 1));
+        let seconds = start.elapsed().as_secs_f32();
+        assert!(seconds < 5.0, "{seconds} seconds");
+    }
 }

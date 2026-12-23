@@ -380,6 +380,24 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
         "{text}"
     );
     assert!(run(&["m.yml:4"]).1.contains("added  6"));
+    // another document has the path
+    let document = |name: &str, spec: &str| format!("kind: D\nmetadata: {{name: {name}}}\nspec: {{{spec}}}\n");
+    let documents = [
+        document("web", "a: 1"),
+        document("api", "b: 1"),
+        document("old", "b: 1, c: 1"),
+    ];
+    repository.commit("Bob", "documents", &[("k.yml", &documents.join("---\n"))]);
+    for (path, tip) in [
+        (
+            "spec.c",
+            "\n\n  tip: did you mean ymlio log k.yml spec.c --document D/old\n",
+        ),
+        ("spec.b", "\n\n  tip: these documents have it: D/api, D/old\n"),
+    ] {
+        let (code, _, notes) = run(&["k.yml", path, "--document", "D/web"]);
+        assert!(code == Some(2) && notes.contains(tip), "{notes}");
+    }
     // everything in a pipe is whole and on one line
     let long = "x".repeat(300);
     repository.commit("Carol", &long, &[("a.yml", &format!("a: {long}\n"))]);

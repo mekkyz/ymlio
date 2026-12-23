@@ -2,12 +2,12 @@
 
 use super::changes::finish;
 use super::{Entry, Group, dry_run, file_word, yaml_file};
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::places::{Choice, Wanted};
+use crate::places::{Choice, Wanted, document_names};
 use clap::Command;
-use ymlio_core::Editor;
+use ymlio_core::{Editor, Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "patch",
@@ -64,10 +64,28 @@ fn run(call: &Call) -> Result<Answer> {
         } else {
             source.shown_name()
         };
+        let tip = show_value(&source, &tree, document, &problem).filter(|_| is_difference);
+        let failure = Failure::from(problem).in_file(name);
         Failure {
             is_difference,
-            ..Failure::from(problem).in_file(name)
+            ..failure.tip(tip.unwrap_or_default())
         }
     })?;
     finish(&source, &tree, changed, call.has("dry-run"))
+}
+
+/// The command that shows the value of a test that failed, if the file has the same one.
+fn show_value(source: &Source, tree: &Tree, document: usize, problem: &Problem) -> Option<String> {
+    let (_, message) = problem.message.split_once(" of the patch: ")?;
+    let path = message.strip_suffix(" has another value than the test wants")?;
+    let path = if path.starts_with('/') { path } else { "" };
+    if source.name == STANDARD_INPUT {
+        return None;
+    }
+    let mut command = format!("ymlio get {} {}", shell_word(&source.name), shell_word(path));
+    if tree.documents().len() > 1 {
+        let names = document_names(tree);
+        command = format!("{command} --document {}", shell_word(names.get(document)?));
+    }
+    Some(format!("{command} shows the value"))
 }

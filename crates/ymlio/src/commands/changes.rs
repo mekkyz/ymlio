@@ -6,20 +6,42 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_line, say_note, say_notes};
-use crate::places::{Choice, Wanted, misses_star};
+use crate::places::{Choice, Wanted, document_names, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
 use crate::writing::save;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use ymlio_core::suggest::{from_other_tools, paths, typing_mistake};
+use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
     is_go_action, json, parse,
 };
 
-/// For one entry of several that cannot change.
-pub(super) const LEAVE_OUT: &str = "leave it out with --where or --without, such as --where kind=Deployment";
+/// The tip for one entry of several that cannot change.
+pub(super) fn leave_out(tree: &Tree, address: &Address, places: &[(usize, Path)]) -> String {
+    let tip = "leave it out with --where or --without";
+    let (mut address, mut places) = (address.clone(), places.to_vec());
+    while let Some(parent) = address.parent_behind_stars() {
+        address = parent;
+        let above = |(document, path): &(usize, Path)| Some((*document, path.split_last()?.0));
+        places = places.iter().filter_map(above).collect();
+        let count = places
+            .iter()
+            .filter(|(document, path)| tree.find(*document, path).is_ok())
+            .count();
+        if count > 0 && count < places.len() {
+            return format!("{tip}, such as --where {}", shell_word(&address.to_string()));
+        }
+    }
+    let has_kind = (0..tree.documents().len()).any(|number| !tree.document_title(number).kind.is_empty());
+    let example = if has_kind {
+        ", such as --where kind=Deployment"
+    } else {
+        ""
+    };
+    format!("{tip}{example}")
+}
 
 #[derive(Clone)]
 pub(super) enum Work {
@@ -229,7 +251,7 @@ impl Changing<'_> {
         let elsewhere = changed
             .changes
             .iter()
-            .filter_map(|change| already_elsewhere(tree, change));
+            .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
         Ok(changed)
@@ -269,8 +291,37 @@ impl Changing<'_> {
         } else if places.iter().any(|(other, _)| *other != document) {
             problem.message = format!("document {}: {}", document + 1, problem.message);
         }
-        request.choice.explain(call, source, now, wanted, problem)
+        let tip = (problem.code == "through-alias")
+            .then(|| own_value_tip(source, now, places, &problem))
+            .flatten();
+        let failure = request.choice.explain(call, source, now, wanted, problem);
+        failure.tip(tip.unwrap_or_default())
     }
+}
+
+/// The command that opens the only map which should get another value than the one from its merge key.
+fn own_value_tip(source: &Source, tree: &Tree, places: &[(usize, Path)], problem: &Problem) -> Option<String> {
+    let (document, path) = places
+        .iter()
+        .find(|(_, path)| problem.message.contains(&format!("{path} comes from ")))?;
+    let (mut map, _) = path.split_last()?;
+    while tree.find(*document, &map).ok()?.alias.is_some() {
+        map = map.split_last()?.0;
+    }
+    let value = tree.find(*document, &map).ok()?.value;
+    if tree.node(value).kind != Kind::Map || source.name == STANDARD_INPUT || map.is_empty() {
+        return None;
+    }
+    let mut command = format!(
+        "ymlio edit {} {}",
+        shell_word(&source.name),
+        shell_word(&map.to_string())
+    );
+    if tree.documents().len() > 1 {
+        let names = document_names(tree);
+        command = format!("{command} --document {}", shell_word(names.get(*document)?));
+    }
+    Some(format!("{command} opens {map}, for a value only there"))
 }
 
 /// Where a value starts, the length of its path, and the value.
@@ -299,13 +350,26 @@ impl Deleted {
     }
 }
 
-/// Whoever adds a key at the top can mean one that is deeper.
-fn already_elsewhere(tree: &Tree, change: &Change) -> Option<Note> {
+/// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it. `is_wanted` is true if the
+/// command line says that it is new.
+fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
     let Action::Add(_) = &change.action else { return None };
-    let new = change.path.steps();
-    let similar = paths(tree, change.document, &change.path);
-    let same = similar.iter().find(|path| path.steps().ends_with(new))?;
-    Some(Note::new(format!("there is {same} already")))
+    let (path, new) = (&change.path, change.path.steps());
+    let deeper = match tree.find(change.document, &Path::from_iter(new.first().cloned())) {
+        Ok(_) => None,
+        Err(_) => paths(tree, change.document, path)
+            .into_iter()
+            .find(|path| path.steps().ends_with(new)),
+    };
+    let beside = || {
+        let key = close_key(tree, change.document, path).filter(|_| !is_wanted)?;
+        Some(path.split_last()?.0.join(Step::Key(key)))
+    };
+    Some(there_is(&deeper.or_else(beside)?.to_string()))
+}
+
+pub(super) fn there_is(path: &str) -> Note {
+    Note::new(format!("there is {path} already"))
 }
 
 /// The failure if the new value itself is broken, and not the file.
@@ -448,7 +512,7 @@ fn check_collection(
     let value = one_line(value, 30);
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
-        LEAVE_OUT.to_string()
+        leave_out(tree, &Address::default(), &[])
     } else {
         format!("{} replaces it", call.with("--yaml"))
     };
@@ -492,6 +556,20 @@ fn check_new_key(
 
 /// The existing key that was probably meant, and the new one.
 pub(super) fn similar_key(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
+    let (key, keys) = keys_beside(tree, document, path)?;
+    let similar = typing_mistake(&key, keys.iter().map(String::as_str))?;
+    Some((similar.to_string(), key))
+}
+
+/// Like [`similar_key`], but also with one letter more or less at the end. That can be right, such as `port` next to `ports`.
+pub(super) fn close_key(tree: &Tree, document: usize, path: &Path) -> Option<String> {
+    let (key, keys) = keys_beside(tree, document, path)?;
+    let known: Vec<&str> = keys.iter().map(String::as_str).collect();
+    slip(&key, &known).map(str::to_string)
+}
+
+/// The last key of a path, and the keys of the map in which it is or would be.
+fn keys_beside(tree: &Tree, document: usize, path: &Path) -> Option<(String, Vec<String>)> {
     let (around, last) = path.split_last()?;
     let key = last.as_key()?;
     let map = tree
@@ -501,9 +579,10 @@ pub(super) fn similar_key(tree: &Tree, document: usize, path: &Path) -> Option<(
     let keys = tree
         .entries(map)
         .filter(|(key, _)| tree.node(*key).kind == Kind::Scalar);
-    let keys: Vec<String> = keys.map(|(key, _)| tree.value(key).into_owned()).collect();
-    let similar = typing_mistake(key, keys.iter().map(String::as_str))?;
-    Some((similar.to_string(), key.to_string()))
+    Some((
+        key.to_string(),
+        keys.map(|(key, _)| tree.value(key).into_owned()).collect(),
+    ))
 }
 
 fn is_single(value: &str) -> bool {

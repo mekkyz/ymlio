@@ -234,15 +234,17 @@ image:
 imageTag: 1.10.0
 ```
 
-`set` stops if letters inside of a longer name are wrong, such as `imgae` for `image`. With a wrong end, such as `replica` for `replicas`,
-or in a short name, such as `tga` for `tag`, it adds a new key. So look at `--dry-run` once while you write the script, or let the script
-run `ymlio get` with the same path first. That fails if there is nothing:
+So give the script the same path once more with `--where`. Then `set` changes only what is there, and stops if somebody renames the key:
 
 ```console
-$ ymlio get chart/values.yaml image.version || echo "exit code $?"
-error: chart/values.yaml: there is nothing at image.version: the keys are repository, tag (line 2)
+$ ymlio set chart/values.yaml image.version 1.10.0 --where image.version || echo "exit code $?"
+error: chart/values.yaml: no document has image.version
 exit code 2
 ```
+
+Without `--where`, `set` stops only if letters inside of a longer name are wrong, such as `imgae` for `image`. With a wrong end, such as
+`replica` for `replicas`, or in a short name, such as `tga` for `tag`, it adds a new key. So look at `--dry-run` once while you write the
+script.
 
 ---
 
