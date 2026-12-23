@@ -11,6 +11,8 @@
 - The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
   that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
 - `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
+- `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
+  several documents.
 
 ## Not released yet
 
