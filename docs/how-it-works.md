@@ -68,8 +68,8 @@ But a command for a folder and one for a folder below it do not see each other, 
 - `split` writes out the aliases that lead to another part. It stops if that makes more than 10 MB plus ten times the size of the file,
   because such files are usually made to fill the memory.
 - `ymlio diff` shows the first 1000 differences and says that there are more.
-- `ymlio set` and `ymlio delete` with `[*]` check each value on its own. 500 values in one file took 5 seconds on a laptop, and 2000 took
-  a minute. In a folder, only the values of the same file count.
+- `ymlio set` and `ymlio delete` with `[*]` check each value on its own. 500 values in one file took 3 to 5 seconds on a laptop, and 2000
+  took 30 to 60. In a folder, only the values of the same file count.
 - `ymlio patch` checks each operation on its own. With 1000 operations for a file of 100 KB, that took 10 to 20 seconds on a laptop.
 
 ymlio never connects to the internet and has no settings file. It makes no backup either, so git is your way back. To check it on your own
