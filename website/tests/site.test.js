@@ -284,6 +284,14 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(found, []);
   });
 
+  test("the columns of ymlio log can be read on a normal screen", async () => {
+    for (const path of ["docs/log/", "docs/commands/log/"]) {
+      const tab = await open(path);
+      const heights = await tab.$$eval('[data-language="console"], [data-language="text"]', (blocks) => blocks.flatMap((block) => [...block.querySelectorAll(".ec-line")].map((line) => line.offsetHeight)));
+      assert.ok(heights.length > 10 && heights.every((height) => height === Math.min(...heights)), `${path}: ${heights.join(" ")}`);
+    }
+  });
+
   test("a wrong address leads to a page with a way out", async () => {
     const tab = await open("nothing/here/");
     const links = await tab.$$eval("main a", (all) => all.map((link) => link.pathname));
@@ -315,14 +323,16 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
   });
 
   test("the way back does not bring the old colours", async () => {
-    const tab = await open("docs/");
-    const theme = () => tab.evaluate(() => [document.documentElement.dataset.theme, document.querySelector("header select").value, isKept]);
-    await tab.evaluate(() => (window.isKept = true));
-    await tab.select("starlight-theme-select select", "dark");
-    await tab.goto(`${server.address}docs/view/`);
-    await tab.select("starlight-theme-select select", "light");
-    await tab.goBack();
-    assert.deepEqual(await theme(), ["light", "light", true]);
+    for (const path of ["docs/", "playground/"]) {
+      const tab = await open(path);
+      const theme = () => tab.evaluate(() => [document.documentElement.dataset.theme, document.querySelector("header select").value, isKept]);
+      await tab.evaluate(() => (window.isKept = true));
+      await tab.select("starlight-theme-select select", "dark");
+      await tab.goto(`${server.address}docs/view/`);
+      await tab.select("starlight-theme-select select", "light");
+      await tab.goBack();
+      assert.deepEqual(await theme(), ["light", "light", true], path);
+    }
   });
 
   test("the header of the playground looks like the one of the docs", async () => {

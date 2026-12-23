@@ -4,7 +4,8 @@
 file change. The page also marks traps and repairs broken files.
 
 The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address. A copied
-link has the text behind its `#`, a part of the address that stays in the browser. Words that were there before are not in the link.
+link has the text behind its `#`, a part of the address that stays in the browser. Words that were there before are not in the link. The open
+files stay in the tab until somebody closes it.
 
 It is a part of the [website](../website/README.md), which takes the finished page from `playground/dist` and puts its own header on top.
 Each pull request tests both, and every push to `main` puts them online ([pages.yml](../.github/workflows/pages.yml)).

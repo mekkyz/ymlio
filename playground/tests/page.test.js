@@ -418,17 +418,17 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   });
 
   page("traps are marked, counted and explained at their line", async (tab) => {
-    assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["no"], "1 trap"]);
+    assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["3.10"], "1 trap"]);
     await tab.click("#traps");
     await untilPart(tab, "migrate.yml");
-    assert.match(await text(tab, "#whole .note"), /^Programs with YAML 1\.1 read no as false/);
+    assert.match(await text(tab, "#whole .note"), /^This is read as a number, so 3\.10 becomes 3\.1/);
     assert.deepEqual(await covered(tab), []);
-    await untilText(tab, "#status", /^migrate\.yml\. Programs with YAML 1\.1 read no as false/);
-    await until(tab, () => all(tab, "#part .trap"), ["no"]);
+    await untilText(tab, "#status", /^migrate\.yml\. This is read as a number, so 3\.10 becomes 3\.1/);
+    await until(tab, () => all(tab, "#part .trap"), ["3.10"]);
     await tab.focus("#part textarea");
     assert.equal(await isHidden(tab, "#whole .note"), true);
     await tab.click("#traps");
-    await tab.keyboard.type('"no"');
+    await tab.keyboard.type('"3.10"');
     await until(tab, () => isHidden(tab, "#traps"), true);
     assert.equal(await isHidden(tab, "#whole .note"), true);
   });
@@ -636,17 +636,41 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.match((await unpack(link.split("#")[1])).text, /nginx:1\.30\n/);
   });
 
-  page("a link works in an open page, a damaged one changes nothing", async (tab) => {
-    assert.equal(await text(tab, "#changes"), start);
+  page("a link works in an open page, a damaged one only says so", async (tab) => {
+    const damaged = "This link is not complete. Ask for it again.";
+    assert.deepEqual([await text(tab, "#notice"), await text(tab, "#changes")], [damaged, start]);
     const go = (link) => tab.evaluate((link) => (location.hash = link), link);
     await go(await pack({ name: "sent.yml", text: "a:\n  b: 1\n  c: 2\n", before: "a:\n  b: 1\n  c: 3\n", at: "" }));
     await untilPart(tab, "a.yml");
     await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
-    await go(linkOf({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }));
-    await go("damaged");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(await isHidden(tab, "#notice"), true);
+    for (const link of [linkOf({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }), "damaged"]) {
+      await go(link);
+      await untilText(tab, "#notice", damaged);
+      await tab.evaluate(() => (document.querySelector("#notice").textContent = ""));
+    }
     assert.deepEqual((await all(tab, "#file option")).slice(3), ["sent.yml", "New file"]);
   }, { hash: "#damaged" });
+
+  page("the files are still there when the page is loaded again", async (tab) => {
+    await drop(tab, [["own.yml", "services:\n  web:\n    image: a\n    tty: true\n  db:\n    image: b\n"]]);
+    await untilPart(tab, "web.yml");
+    await tab.select("#names select", "db.yml");
+    await untilPart(tab, "db.yml");
+    await type(tab, "part", "image: b", "image: 'c");
+    await tab.reload();
+    await untilPart(tab, "db.yml");
+    await untilText(tab, "#cause", /Repair it$/);
+    assert.equal(await value(tab, "part"), "image: 'c\n");
+    await type(tab, "part", "'c", "c");
+    await untilText(tab, "#changes", "1 line changed, 5 stay exactly as they are");
+    await linkFrom(tab);
+    await tab.reload();
+    await untilText(tab, "#changes", "1 line changed, 5 stay exactly as they are");
+    assert.deepEqual(await all(tab, "#file option"), ["compose.yml", "kubernetes.yml", "broken.yml", "own.yml", "New file"]);
+    await showFile(tab, "compose.yml");
+    await untilText(tab, "#changes", start);
+  });
 
   page("a name that a shell could run has no command to copy", async (tab) => {
     const go = async (file) => tab.evaluate((link) => (location.hash = link), await pack(file));
@@ -730,6 +754,8 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     const slow = JSON.stringify(Object.fromEntries(Array.from({ length: 60_000 }, (_, number) => [`k${number}`, number])));
     await drop(tab, [["slow.json", slow]]);
     await until(tab, () => isHidden(tab, "#busy"), false);
+    // these numbers belong to the file before
+    assert.deepEqual([await isHidden(tab, "#changes"), await isHidden(tab, "#traps")], [true, true]);
     await showFile(tab, "kubernetes.yml");
     await until(tab, listed, ["configmap-shop.yml", "deployment-shop.yml", "service-shop.yml"]);
     assert.equal(await isHidden(tab, "#notice"), true);
