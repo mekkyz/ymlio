@@ -15,13 +15,20 @@ pub struct Match {
     pub path: Path,
     /// `None` if nothing is there.
     pub found: Option<Found>,
-    entries: Vec<NodeId>,
+    /// For each star the length of the way there, and the entry.
+    entries: Vec<(usize, NodeId)>,
 }
 
 impl Match {
     /// The entry of a `[*]`, or the map in which `[**]` found the key. Stars count from 1.
     pub fn entry(&self, star: usize) -> Option<NodeId> {
-        self.entries.get(star.checked_sub(1)?).copied()
+        self.entries.get(star.checked_sub(1)?).map(|(_, entry)| *entry)
+    }
+
+    /// The path of the same entry.
+    pub fn entry_path(&self, star: usize) -> Option<Path> {
+        let (length, _) = self.entries.get(star.checked_sub(1)?)?;
+        Some(self.path.steps().iter().take(*length).cloned().collect())
     }
 }
 
@@ -91,6 +98,15 @@ impl Address {
     pub fn before_last_star(&self) -> Address {
         let end = self.0.iter().rposition(is_star).unwrap_or(self.0.len());
         Address(self.0.iter().take(end).cloned().collect())
+    }
+
+    /// The same address with `[**]` in place of its last star, so that it leads only to what is there.
+    pub fn only_existing(&self) -> Address {
+        let mut steps = self.0.clone();
+        if let Some(star) = steps.iter_mut().rfind(|typed| is_star(typed)) {
+            *star = Typed::Anywhere;
+        }
+        Address(steps)
     }
 
     /// Other steps behind these ones.
@@ -319,7 +335,7 @@ impl From<Way> for Match {
         Match {
             path: way.path(),
             found: way.found,
-            entries: way.entries.iter().map(|(_, entry)| *entry).collect(),
+            entries: way.entries,
         }
     }
 }
@@ -492,6 +508,15 @@ mod tests {
             values.collect::<Vec<_>>()
         };
         assert_eq!(names(2, "name"), [1, 0, 0]);
+        let last = tree.matches(0, &steps).unwrap().pop().unwrap();
+        let path = |star| last.entry_path(star).map(|path| path.to_string());
+        assert_eq!(
+            (path(1).as_deref(), path(2).as_deref()),
+            (Some("jobs.b"), Some("jobs.b.steps[0]"))
+        );
+        assert_eq!((path(0), path(3)), (None, None));
+        assert_eq!(steps.only_existing().to_string(), "jobs[*].steps[**].uses");
+        assert_eq!(address("a.b").only_existing(), address("a.b"));
         assert_eq!(names(1, "steps[*].uses"), [1, 1, 1]);
         assert_eq!(names(1, "[**].uses"), [1, 1, 1]);
         assert_eq!(names(1, "steps[1].run"), [1, 1, 0]);

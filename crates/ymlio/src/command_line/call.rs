@@ -79,6 +79,18 @@ impl Call {
         format!("did you mean {command}")
     }
 
+    /// The whole command with all words that are the wrong one corrected.
+    pub(crate) fn did_you_mean_everywhere(&self, wrong: &str, right: &str) -> String {
+        let count = self.arguments.iter().filter(|word| *word == wrong).count();
+        let correct = |word: &String| if word == wrong { right } else { word }.to_string();
+        let arguments: Vec<String> = self.arguments.iter().map(correct).collect();
+        if count > 1 {
+            format!("did you mean {}", corrected(&arguments, "", ""))
+        } else {
+            self.did_you_mean(wrong, right)
+        }
+    }
+
     /// The whole command with a flag in front of one of its words.
     pub(crate) fn did_you_mean_with(&self, flag: &str, word: &str) -> String {
         let at = self.arguments.iter().rposition(|argument| argument == word);

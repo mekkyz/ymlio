@@ -1,0 +1,349 @@
+//! The changes of one file, alone or as one of several.
+
+use super::changes::{ChangedValue, Changing, Request, Work, check_value, delete_all};
+use super::targets::{Seen, Targets, several_documents};
+use crate::command_line::Call;
+use crate::conditions::Fit;
+use crate::failure::{Failure, Result};
+use crate::places::{Wanted, has_value};
+use crate::spelling::Spelling;
+use std::collections::BTreeSet;
+use ymlio_core::{Address, Changed, Editor, NodeId, Note, Path, Problem, Step, Tree, parse};
+
+pub(super) struct FileChange {
+    pub(super) place: String,
+    pub(super) before: String,
+    pub(super) after: Changed,
+    pub(super) values: Vec<ChangedValue>,
+}
+
+/// A document or an entry that is meant and does not have the value.
+pub(super) struct Lacking {
+    pub(super) file: String,
+    pub(super) document: usize,
+    /// The line where the document starts, if the file has several.
+    pub(super) line: Option<usize>,
+    pub(super) entry: Option<Path>,
+}
+
+/// What was found in all files together.
+#[derive(Default)]
+pub(super) struct Count {
+    /// Files in which nothing is meant.
+    pub(super) other_files: usize,
+    /// Values that are already right.
+    pub(super) same: usize,
+    pub(super) lacking: Vec<Lacking>,
+    pub(super) templates: Vec<String>,
+    /// The command with a value for `--where` that one of the files has.
+    pub(super) similar: Option<String>,
+    /// One for each path.
+    pub(super) seen: Vec<Seen>,
+    /// One for each path, `None` without a star.
+    paths: Vec<Option<Spelling>>,
+    conditions: Vec<Spelling>,
+}
+
+impl Count {
+    pub(super) fn new(request: &Request) -> Count {
+        let paths = || request.steps.iter().map(|work| work.wanted().address());
+        let with_star = |path: &&Address| path.count_stars() > 0;
+        let entries = paths().flatten().find(with_star).cloned().unwrap_or_default();
+        let path_of = |address: Option<&Address>| {
+            let address = address.filter(with_star)?;
+            Some(Spelling::of_path(&address.to_string(), address))
+        };
+        let conditions = request.choice.conditions().iter();
+        Count {
+            seen: request.steps.iter().map(|_| Seen::default()).collect(),
+            paths: paths().map(path_of).collect(),
+            conditions: conditions
+                .map(|condition| Spelling::of_condition(condition, &entries))
+                .collect(),
+            ..Count::default()
+        }
+    }
+
+    /// The failure if a key of a condition or a path is most likely a mistake.
+    pub(super) fn mistake(&self, call: &Call, request: &Request) -> Option<Failure> {
+        let condition = self.conditions.iter().find_map(|spelling| spelling.mistake(call));
+        if condition.is_some() || request.options.creates_path {
+            return condition;
+        }
+        let path = |(spelling, work): (&Option<Spelling>, &Work)| {
+            let failure = spelling.as_ref()?.mistake(call)?;
+            Some(if work.can_add() {
+                failure.tip("--create adds it as a new key")
+            } else {
+                failure
+            })
+        };
+        self.paths.iter().zip(&request.steps).find_map(path)
+    }
+
+    /// Why nothing changes at one of the paths with a star. `files` is `None` for one file.
+    pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
+        let steps = self.seen.iter().zip(&self.paths).zip(&request.steps);
+        let failure = |((seen, spelling), work): ((&Seen, &Option<Spelling>), &Work)| {
+            let similar = self.similar.clone().unwrap_or_default();
+            seen.failure(call, request, work, place, spelling.as_ref()?, similar)
+        };
+        steps.filter_map(failure).collect()
+    }
+}
+
+impl Changing<'_> {
+    /// The new text of the file, `None` if nothing in it changes.
+    pub(super) fn prepare(&self, count: &mut Count) -> Result<Option<FileChange>> {
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.source.shown_name());
+        self.look_at_conditions(count)?;
+        let conditions = self.request.choice.conditions();
+        let others = conditions.documents(self.tree, &Address::default(), Fit::No);
+        if count.similar.is_none() && others.map_err(in_file)?.len() == self.tree.documents().len() {
+            count.similar = conditions.similar(self.call, self.tree);
+        }
+        let mut editor = Editor::new(self.tree).map_err(in_file)?;
+        let mut values = Vec::new();
+        let (mut is_meant, mut deleted) = (false, BTreeSet::new());
+        for (number, work) in self.request.steps.iter().enumerate() {
+            let is_set = matches!(work, Work::Set { .. });
+            // an earlier step may have added the place of this one, but paths to delete belong to the old text
+            let text = editor.text().to_string();
+            let again = (number > 0 && is_set).then(|| parse(&text));
+            let mut seen = Seen::default();
+            let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
+            is_meant |= seen.has_target || seen.lacking > 0;
+            if is_set {
+                values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
+                continue;
+            }
+            for (document, path) in found {
+                let (line, old) = old_value(self.tree, document, &path).unzip();
+                if deleted.insert((document, path.clone())) {
+                    values.push(ChangedValue {
+                        line: line.unwrap_or(1),
+                        path: path.to_string(),
+                        old,
+                        new: None,
+                    });
+                }
+            }
+        }
+        count.other_files += usize::from(!is_meant);
+        if values.is_empty() {
+            return Ok(None);
+        }
+        delete_all(&mut editor, deleted.into_iter().collect()).map_err(in_file)?;
+        let mut after = editor.finish().map_err(in_file)?;
+        let mut notes: Vec<Note> = Vec::new();
+        for note in after.notes {
+            // the list of all values shows the new ones
+            if !note.message.ends_with("is a new key") && !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        after.notes = notes;
+        Ok(Some(FileChange {
+            place: self.source.shown_name().to_string(),
+            before: self.source.text.clone(),
+            after,
+            values,
+        }))
+    }
+
+    /// The places that change with this step. `again` is the text after the earlier ones.
+    fn find(
+        &self,
+        number: usize,
+        work: &Work,
+        again: Option<&Tree>,
+        editor: &Editor,
+        seen: &mut Seen,
+        count: &mut Count,
+    ) -> Result<Vec<(usize, Path)>> {
+        let now = again.unwrap_or(self.tree);
+        if let Some(Some(spelling)) = count.paths.get_mut(number) {
+            spelling.look(now);
+            self.check_spelling(count)?;
+        }
+        let targets = if work.has_star() {
+            self.targets(again, work, editor, seen)?
+        } else if self.is_one_of_several {
+            self.documents(now, work, seen)?
+        } else {
+            let (creates, choice) = (work.creates(self.request), &self.request.choice);
+            let found = choice.several(self.call, self.source, (now, self.tree), work.wanted(), creates)?;
+            seen.left_out = usize::from(found.is_empty());
+            Targets {
+                found,
+                ..Targets::default()
+            }
+        };
+        seen.has_target |= !targets.found.is_empty();
+        if let Some(all) = count.seen.get_mut(number) {
+            all.add(seen);
+        }
+        if !work.has_star() || work.can_add() {
+            let has_several = self.tree.documents().len() > 1;
+            count
+                .lacking
+                .extend(targets.lacking.into_iter().map(|(document, entry)| Lacking {
+                    file: self.source.shown_name().to_string(),
+                    document,
+                    line: has_several.then(|| self.tree.document_title(document).line),
+                    entry: work.has_star().then_some(entry),
+                }));
+        }
+        Ok(targets.found)
+    }
+
+    /// Writes one value in all these places and lists what changed.
+    fn set(
+        &self,
+        work: &Work,
+        now: &Tree,
+        places: Vec<(usize, Path)>,
+        editor: &mut Editor,
+        count: &mut Count,
+    ) -> Result<Vec<ChangedValue>> {
+        let Work::Set { wanted, value } = work else {
+            return Ok(Vec::new());
+        };
+        let options = self.request.options;
+        for (document, path) in &places {
+            // whether a key of an entry is a mistake was already checked for all entries together
+            if !work.has_star() || now.find(*document, path).is_ok() {
+                check_value(self.call, self.source, now, (*document, path), wanted, value, options)?;
+            }
+        }
+        let result = editor.set_in_documents(&places, value, options).map(drop);
+        result.map_err(|(document, problem)| {
+            let is_stop = problem.is_missing() || problem.code == "missing-steps";
+            let failure = self.cannot_set(now, work, &places, (document, problem));
+            match wanted.address().filter(|_| work.has_star() && is_stop) {
+                Some(address) => self.with_only_existing(failure, address),
+                None => failure,
+            }
+        })?;
+        let after = editor.text().to_string();
+        let after = parse(&after);
+        let mut values = Vec::new();
+        for (document, path) in places {
+            if is_same(now, &after, document, &path) {
+                count.same += 1;
+                continue;
+            }
+            let (line, old) = old_value(now, document, &path).unzip();
+            let path = new_path(&after, document, &path);
+            let added = || after.find(document, &path).map(|found| line_of(&after, found.value));
+            values.push(ChangedValue {
+                line: line.or_else(|| added().ok()).unwrap_or(1),
+                path: path.to_string(),
+                old,
+                new: Some(text_of(&after, document, &path)),
+            });
+        }
+        Ok(values)
+    }
+
+    pub(super) fn look_at_conditions(&self, count: &mut Count) -> Result<()> {
+        count
+            .conditions
+            .iter_mut()
+            .for_each(|condition| condition.look(self.tree));
+        self.check_spelling(count)
+    }
+
+    /// In several files, a key is only a mistake if none of them has it.
+    fn check_spelling(&self, count: &Count) -> Result<()> {
+        if self.is_one_of_several {
+            return Ok(());
+        }
+        match count.mistake(self.call, self.request) {
+            Some(mistake) => Err(mistake.in_file(self.source.shown_name())),
+            None => Ok(()),
+        }
+    }
+
+    /// The documents of one of several files that a path without a star means.
+    fn documents(&self, now: &Tree, work: &Work, seen: &mut Seen) -> Result<Targets> {
+        let Wanted::Path { address, .. } = work.wanted() else {
+            return Ok(Targets::default());
+        };
+        let choice = &self.request.choice;
+        let conditions = choice.conditions();
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.source.shown_name());
+        // a new item has no value yet, so its list is looked for
+        let list = address.list_of_new_item();
+        let looked_for = list.as_ref().unwrap_or(address);
+        let creates = self.request.options.creates_path;
+        let has = |document| has_value(now, document, looked_for).map_err(in_file);
+        let mut targets = Targets::default();
+        for document in conditions.documents(self.tree, address, Fit::Yes).map_err(in_file)? {
+            let is_there = has(document)?;
+            match now.locate(document, address) {
+                Ok(path) if is_there || creates && choice.has_conditions() => targets.found.push((document, path)),
+                _ if choice.has_conditions() => targets.lacking.push((document, Path::default())),
+                _ => {}
+            }
+        }
+        for document in conditions
+            .documents(self.tree, address, Fit::LeftOut)
+            .map_err(in_file)?
+        {
+            seen.left_out += usize::from(creates || has(document)?);
+        }
+        seen.lacking = targets.lacking.len();
+        if targets.found.len() > 1 && !choice.has_conditions() && !choice.has_all() {
+            return Err(several_documents(targets.found.len(), work).in_file(self.source.shown_name()));
+        }
+        Ok(targets)
+    }
+}
+
+fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(usize, String)> {
+    let found = tree.find(document, path).ok()?;
+    Some((line_of(tree, found.value), text_of(tree, document, path)))
+}
+
+/// The place of a new item is only known after it is there.
+fn new_path(after: &Tree, document: usize, path: &Path) -> Path {
+    let Some((list, Step::NewItem)) = path.split_last() else {
+        return path.clone();
+    };
+    let found = after.find(document, &list).and_then(|found| after.resolve(found.value));
+    let count = found.map(|list| after.children(list).count()).unwrap_or_default();
+    list.join(Step::Index(count.saturating_sub(1)))
+}
+
+fn line_of(tree: &Tree, value: NodeId) -> usize {
+    tree.place(tree.node(value).outer_start).line
+}
+
+fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
+    tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
+}
+
+/// True if a value is written as before.
+fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
+    if document_text(before, document) == document_text(after, document) {
+        return true;
+    }
+    let written = |tree: &Tree| {
+        let node = tree.node(tree.find(document, path).ok()?.value);
+        let span = node.outer_start as usize..node.span.end as usize;
+        tree.text().get(span).map(str::to_string)
+    };
+    written(before).is_some_and(|text| written(after) == Some(text))
+}
+
+/// Everything up to the next document, also the comments behind the last value.
+fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
+    let start = |number: usize| {
+        tree.documents()
+            .get(number)
+            .map(|document| document.span.start as usize)
+    };
+    let end = start(number + 1).unwrap_or(tree.text().len());
+    tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
+}

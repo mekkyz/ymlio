@@ -13,6 +13,7 @@ mod lint;
 mod log;
 pub(crate) mod look;
 mod many;
+mod one_file;
 mod parts;
 mod patch;
 mod paths;
@@ -20,6 +21,7 @@ mod put_back;
 mod questions;
 mod set;
 mod split;
+mod targets;
 mod version;
 mod why;
 

@@ -405,7 +405,10 @@ fn a_text_stays_a_text() {
     let notes: Vec<_> = added.notes.iter().map(ToString::to_string).collect();
     assert_eq!(
         notes,
-        ["a.d is a new key", "line 2, column 4: the alias *x gets the new value too"]
+        [
+            "a.d is a new key",
+            "line 2, column 4: the alias *x gets the new value too"
+        ]
     );
     assert_eq!(
         set("a: &x '1'\nb: *x\n", "b", "2", ReadAs::LikeBefore),

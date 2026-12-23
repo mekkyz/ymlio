@@ -19,6 +19,15 @@ pub(crate) struct Condition {
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub(crate) struct Conditions(Vec<Condition>);
 
+/// Whether a document or an entry is meant.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Fit {
+    No,
+    /// Only `--without` leaves it out.
+    LeftOut,
+    Yes,
+}
+
 impl Conditions {
     pub(crate) fn flags(command: Command) -> Command {
         let flag = |name: &'static str, value: &'static str, help: &'static str| {
@@ -45,13 +54,6 @@ impl Conditions {
         with.chain(without).map(read).collect::<Result<_>>().map(Conditions)
     }
 
-    /// Only `--where`, for commands without the other flag.
-    pub(crate) fn of_where(call: &Call) -> Result<Conditions> {
-        let typed = call.values("where");
-        let read = typed.iter().map(|typed| Condition::read(typed, false));
-        read.collect::<Result<_>>().map(Conditions)
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -62,11 +64,48 @@ impl Conditions {
 
     /// Such as `kind=Deployment and no spec.replicas`.
     pub(crate) fn shown(&self) -> String {
+        Conditions::list(self.0.iter())
+    }
+
+    fn list<'conditions>(conditions: impl Iterator<Item = &'conditions Condition>) -> String {
         let show = |condition: &Condition| {
             let no = if condition.is_without { "no " } else { "" };
             format!("{no}{}", condition.typed)
         };
-        self.0.iter().map(show).collect::<Vec<_>>().join(" and ")
+        conditions.map(show).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// Only the ones with `--where`.
+    pub(crate) fn wanted(&self) -> String {
+        Conditions::list(self.0.iter().filter(|one| !one.is_without))
+    }
+
+    /// The ones with `--where` about whole documents, empty if there are none.
+    pub(crate) fn wanted_of_documents(&self, path: &Address) -> String {
+        Conditions::list(
+            self.0
+                .iter()
+                .filter(|one| !one.is_without && !one.is_about_entries(path)),
+        )
+    }
+
+    /// The ones with `--where` about the entries of a path, empty if there are none.
+    pub(crate) fn wanted_of_entries(&self, path: &Address) -> String {
+        Conditions::list(
+            self.0
+                .iter()
+                .filter(|one| !one.is_without && one.is_about_entries(path)),
+        )
+    }
+
+    pub(crate) fn has_without(&self) -> bool {
+        self.0.iter().any(|condition| condition.is_without)
+    }
+
+    /// True for `--without` with the same path, which asks for the places where it is missing.
+    pub(crate) fn wants_missing(&self, path: &Address) -> bool {
+        let mut without = self.0.iter().filter(|condition| condition.is_without);
+        without.any(|condition| condition.value.is_none() && condition.address == *path)
     }
 
     /// Refuses conditions that could be read in two ways.
@@ -91,38 +130,46 @@ impl Conditions {
         Ok(())
     }
 
-    /// The documents that are meant. Conditions about the entries of the path do not count here.
-    pub(crate) fn documents(&self, tree: &Tree, path: &Address) -> ymlio_core::Result<Vec<usize>> {
+    /// The documents that fit in this way. Conditions about the entries of the path do not count here.
+    pub(crate) fn documents(&self, tree: &Tree, path: &Address, wanted: Fit) -> ymlio_core::Result<Vec<usize>> {
         let mut found = Vec::new();
         for number in 0..tree.documents().len() {
-            if self.fit_document(tree, number, path)? {
+            if self.fit_document(tree, number, path)? == wanted {
                 found.push(number);
             }
         }
         Ok(found)
     }
 
-    pub(crate) fn fit_document(&self, tree: &Tree, number: usize, path: &Address) -> ymlio_core::Result<bool> {
-        let mut about_document = self
-            .0
-            .iter()
-            .filter(|condition| path.count_shared_stars(&condition.address) == 0);
-        about_document.try_fold(true, |fits, condition| {
-            Ok(fits && condition.is_true(tree, &condition.values_in(tree, number)?))
+    pub(crate) fn fit_document(&self, tree: &Tree, number: usize, path: &Address) -> ymlio_core::Result<Fit> {
+        let about_document = self.0.iter().filter(|condition| !condition.is_about_entries(path));
+        fit(about_document, |condition| {
+            Ok(condition.is_true(tree, &condition.values_in(tree, number)?))
         })
     }
 
-    pub(crate) fn fit_entry(&self, tree: &Tree, path: &Address, place: &Match) -> ymlio_core::Result<bool> {
-        for condition in &self.0 {
-            let shared = path.count_shared_stars(&condition.address);
-            if let Some(entry) = place.entry(shared) {
-                let (_, rest) = condition.address.split_at_star(shared);
-                if !condition.is_true(tree, &tree.values_below(entry, &rest)?) {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(true)
+    /// `before` is the text without the changes that were already made, because the conditions are about that one.
+    pub(crate) fn fit_entry(
+        &self,
+        (tree, before): (&Tree, Option<&Tree>),
+        path: &Address,
+        (document, place): (usize, &Match),
+    ) -> ymlio_core::Result<Fit> {
+        fit(self.0.iter(), |condition| {
+            let star = path.count_shared_stars(&condition.address);
+            let (_, rest) = condition.address.split_at_star(star);
+            let (Some(entry), Some(path)) = (place.entry(star), place.entry_path(star)) else {
+                return Ok(true);
+            };
+            let Some(before) = before else {
+                return Ok(condition.is_true(tree, &tree.values_below(entry, &rest)?));
+            };
+            let values = match before.find(document, &path) {
+                Ok(found) => before.values_below(found.value, &rest)?,
+                Err(_) => Vec::new(),
+            };
+            Ok(condition.is_true(before, &values))
+        })
     }
 
     /// The whole command with another value for `--where`, if the file has one that is close to it.
@@ -164,6 +211,10 @@ impl Condition {
             value,
             is_without,
         })
+    }
+
+    fn is_about_entries(&self, path: &Address) -> bool {
+        path.count_shared_stars(&self.address) > 0
     }
 
     fn flag(&self) -> &'static str {
@@ -213,6 +264,19 @@ impl Condition {
         };
         is_there != self.is_without
     }
+}
+
+fn fit<'conditions>(
+    conditions: impl Iterator<Item = &'conditions Condition>,
+    is_true: impl Fn(&Condition) -> ymlio_core::Result<bool>,
+) -> ymlio_core::Result<Fit> {
+    let mut fit = Fit::Yes;
+    for condition in conditions {
+        if !is_true(condition)? {
+            fit = fit.min(if condition.is_without { Fit::LeftOut } else { Fit::No });
+        }
+    }
+    Ok(fit)
 }
 
 /// `None` for a map or a list.

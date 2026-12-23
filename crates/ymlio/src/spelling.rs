@@ -85,7 +85,13 @@ impl Spelling {
     }
 
     fn tip(&self, call: &Call, right: &Address) -> String {
-        call.did_you_mean(&self.typed, &format!("{right}{}", self.end))
+        let right = format!("{right}{}", self.end);
+        // the same path can stand behind --without too
+        if self.address.count_stars() > 0 {
+            call.did_you_mean_everywhere(&self.typed, &right)
+        } else {
+            call.did_you_mean(&self.typed, &right)
+        }
     }
 }
 
