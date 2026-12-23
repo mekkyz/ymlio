@@ -34,8 +34,9 @@ What changed for users of ymlio, the newest version first.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
 - `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
-- The last column of `paths` is the number of a document if another one has the same kind and name, because `--document` needs the   number
+- The last column of `paths` is the number of a document if another one has the same kind and name, because `--document` needs the number
   then.
+- `set` names the aliases that also get a new key. Before, it only named them for a value that was there.
 
 ## 1.0.0, 2026-12-22
 
