@@ -5,9 +5,13 @@ use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const THE_KEY: &str = "the key";
+const MANY_ENTRIES: usize = 32;
+
+/// For each large map its entries by their keys. A key can appear twice.
+pub(crate) type LargeMaps = HashMap<NodeId, HashMap<String, Vec<(NodeId, NodeId)>>>;
 
 /// The target of a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -153,6 +157,14 @@ impl Tree<'_> {
 
     /// A duplicate key is an error, because programs disagree on which one counts.
     fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
+        if self.entries(map).nth(MANY_ENTRIES).is_some() {
+            let keys = self.large_maps().get(&map).and_then(|keys| keys.get(wanted));
+            return match keys.map(Vec::as_slice) {
+                Some([first, (second, _), ..]) => Err(self.double_key_problem(THE_KEY, first.0, *second)),
+                Some([only]) => Ok(Some(*only)),
+                _ => Ok(None),
+            };
+        }
         let mut entries = self
             .entries(map)
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
@@ -161,6 +173,26 @@ impl Tree<'_> {
             return Err(self.double_key_problem(THE_KEY, first, second));
         }
         Ok(first)
+    }
+
+    /// The entries of each large map by their keys, because many searches would go through all of them again.
+    fn large_maps(&self) -> &LargeMaps {
+        self.large_maps.get_or_init(|| {
+            let maps = self.roots().flat_map(|root| self.below(root));
+            let large = maps.filter(|map| self.entries(*map).nth(MANY_ENTRIES).is_some());
+            let keys = |map: NodeId| {
+                let mut keys: HashMap<String, Vec<(NodeId, NodeId)>> = HashMap::new();
+                for (key, value) in self
+                    .entries(map)
+                    .filter(|(key, _)| self.node(*key).kind == Kind::Scalar)
+                {
+                    let name = self.value(key).into_owned();
+                    keys.entry(name).or_default().push((key, value));
+                }
+                (map, keys)
+            };
+            large.map(keys).collect()
+        })
     }
 
     /// A merge key has a map or a list of maps.
@@ -253,6 +285,23 @@ mod tests {
             ("", text.trim_end()),
         ] {
             assert_eq!(find(text, path), Ok((expected.into(), false)), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_large_map_is_searched_like_a_small_one() {
+        for count in [3, 32, 33, 34, 500] {
+            let keys: String = (0..count).map(|number| format!("k{number}: {number}\n")).collect();
+            let text = format!("{keys}\"a b\": x\n<<: {{merged: y}}\n? [c]\n: z\ntwice: 1\ntwice: 2\n");
+            assert_eq!(find(&text, "k2"), Ok(("2".into(), false)));
+            assert_eq!(
+                find(&text, &format!("k{}", count - 1)),
+                Ok(((count - 1).to_string(), false))
+            );
+            assert_eq!(find(&text, "\"a b\""), Ok(("x".into(), false)));
+            assert_eq!(find(&text, "merged"), Ok(("y".into(), true)));
+            assert!(find(&text, "twice").unwrap_err().starts_with("double-key: "), "{count}");
+            assert!(find(&text, "none").unwrap_err().starts_with("no-such-key: "), "{count}");
         }
     }
 
