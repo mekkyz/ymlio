@@ -4,7 +4,7 @@ use crate::entries::Places;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
-use crate::template::{check, unreadable_definition};
+use crate::template::{check_collection, unreadable_definition};
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
@@ -52,7 +52,8 @@ impl Tree<'_> {
         for (depth, step) in path.steps().iter().enumerate() {
             found = self.next(found, step).map_err(|problem| {
                 let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
-                if matches!(problem.code, "not-a-map" | "not-a-list")
+                let is_bare = self.bare_action(found.value).is_some();
+                if (is_bare || matches!(problem.code, "not-a-map" | "not-a-list"))
                     && let Some(action) = self.action_in_value(found.value, &part(depth))
                 {
                     return Problem {
@@ -81,11 +82,11 @@ impl Tree<'_> {
         })
     }
 
-    /// Why nobody can know what is in a single or empty value of a template.
+    /// Why nobody can know what is in a value that a template writes.
     fn action_in_value(&self, value: NodeId, path: &Path) -> Option<Problem> {
         let is_single = self.is_template() && self.node(value).kind == Kind::Scalar;
-        is_single
-            .then(|| check(&Places::new(self), value, path).err())
+        (is_single || self.bare_action(value).is_some())
+            .then(|| check_collection(&Places::new(self), value, path).err())
             .flatten()
     }
 
@@ -236,12 +237,11 @@ impl Tree<'_> {
         let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
         let place = self.place_of(map);
-        if let Some(meant) = [("*", "every entry is [*]"), ("**", "any depth is [**]")]
-            .into_iter()
-            .find_map(|(key, hint)| (key == wanted).then_some(hint))
-        {
-            return Problem::new("no-such-key", format!("there is no key {wanted}"), meant).at(place);
-        }
+        let hint = match wanted {
+            "*" => "every entry is [*]",
+            "**" => "any depth is [**]",
+            _ => "",
+        };
         if let Some(key) = keys
             .iter()
             .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))
@@ -258,7 +258,7 @@ impl Tree<'_> {
         } else {
             format!("the keys are {}", listed(&shown, MOST_SHOWN))
         };
-        Problem::new("no-such-key", message, "").at(place)
+        Problem::new("no-such-key", message, hint).at(place)
     }
 
     /// The kind of a node, in words for a message.
@@ -378,8 +378,16 @@ mod tests {
             ("/name/0", "not-a-map", "not a map"),
             ("empty.x", "not-a-map", "this is an empty value"),
             ("nothing", "no-such-key", r#"the keys are "database.yml", list, name"#),
-            ("*", "no-such-key", "there is nothing at *: there is no key *"),
-            ("/**", "no-such-key", "there is nothing at /**: there is no key **"),
+            (
+                "*",
+                "no-such-key",
+                r#"there is nothing at *: the keys are "database.yml", list"#,
+            ),
+            (
+                "/**",
+                "no-such-key",
+                r#"there is nothing at /**: the keys are "database.yml", list"#,
+            ),
             (
                 "twice",
                 "double-key",
@@ -400,6 +408,13 @@ mod tests {
         let many: String = (0..10).map(|number| format!("k{number}: 1\n")).collect();
         assert!(find(&many, "x").unwrap_err().ends_with("k6, k7 and 2 more"));
         assert!(find("{}", "x").unwrap_err().ends_with("the map is empty"));
+        for path in ["a.b", "a.b.c", "a[0]"] {
+            let problem = find("a: {{ toYaml .Values.a }}\n", path).unwrap_err();
+            assert!(
+                problem.contains("a: the template action {{ toYaml .Values.a }} on line 1 belongs to this value"),
+                "{path}: {problem}"
+            );
+        }
         let tree = parse("a: 1\n");
         let hint = |path: &str| tree.find(0, &path.parse().unwrap()).unwrap_err().hint;
         assert_eq!(

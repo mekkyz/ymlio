@@ -227,13 +227,13 @@ fn mistakes_come_with_the_whole_corrected_command() {
                 "--where",
                 "services.db.image=postgre",
             ],
-            vec!["did you mean ymlio set compose.yml name x --where services.db.image=postgres"],
+            vec!["tip: ymlio get compose.yml services.db.image shows the values\n"],
         ),
         (
             vec!["set", "*.yml", "name", "x", "--where", "services.db.image=postgre"],
             vec![
-                "none of the 1 file",
-                "did you mean ymlio set '*.yml' name x --where services.db.image=postgres",
+                "the only file in *.yml has no document with services.db.image=postgre\n",
+                "tip: ymlio get '*.yml' services.db.image shows the values\n",
             ],
         ),
         (
@@ -270,6 +270,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
         (vec!["completion", "tcsh"], vec!["SHELL is one of bash"]),
         (vec!["why", ".", "a"], vec![". is a folder", "ymlio paths ."]),
         (vec!["get", ".", "a"], vec!["the only file in . has no a"]),
+        (vec!["set", ".", "a.b", "1"], vec!["the only file in . has no a.b\n"]),
     ] {
         place.run(&arguments).expect(2, "", &messages);
     }

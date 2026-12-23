@@ -1,7 +1,4 @@
-//! The same step in many places, without reading the whole text again for each of them.
-//!
-//! Each entry changes in a small text of its own, together with the entries beside it, and each document alone.
-//! The whole text is proven once, after all of these pieces are back in it.
+//! The same step in many places: each piece of the text changes alone, and the whole text is proven once at the end.
 
 use super::{Done, Editor, SetOptions, read_again, set};
 use crate::change::{Edit, apply};
@@ -62,7 +59,8 @@ impl Editor<'_> {
         value: &str,
         options: SetOptions,
     ) -> Result<&mut Self> {
-        let change = |text: &Places, document, path: &Path| set(text, document, path, value, options);
+        let value = self.given(value);
+        let change = |text: &Places, document, path: &Path| set(text, document, path, &value, options);
         self.step_in_places(places, &change, FEW)
     }
 
@@ -85,6 +83,7 @@ impl Editor<'_> {
         let before = self.clone();
         let mut moves = Moves::of(&before.text);
         let mut remarks = Remarks::new();
+        let mut stopped = None;
         let mut steps = || {
             while open.len() > few && !self.is_template {
                 let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves)? else {
@@ -94,14 +93,22 @@ impl Editor<'_> {
             }
             for target in &open {
                 let done = self.one(target, change, &mut moves);
-                let done = done.map_err(|problem| (target.document, problem))?;
+                let done = done.map_err(|problem| {
+                    stopped = Some(target.path.clone());
+                    (target.document, problem)
+                })?;
                 remarks.insert(target.number, done);
             }
             Ok(())
         };
-        if let Err(problem) = steps() {
+        if let Err((document, problem)) = steps() {
             *self = before;
-            return Err(problem);
+            // the message names lines, and they have to be the ones of the text before this step
+            let again = stopped.filter(|_| problem.code == "through-alias").and_then(|path| {
+                let tree = read_again(&self.text, self.is_template);
+                change(&Places::new(&tree), document, &path).err()
+            });
+            return Err((document, again.unwrap_or(problem)));
         }
         for done in remarks.into_values() {
             self.changes.extend(done.changes);
@@ -132,8 +139,7 @@ impl Editor<'_> {
         Ok(done)
     }
 
-    /// Changes as many places as possible in pieces of the text, and returns the others.
-    /// `None` if nothing is left for it, or if the pieces do not fit together.
+    /// Changes places in pieces of the text and returns the others. `None` if the pieces do not fit together.
     fn pieces(
         &mut self,
         open: &[Target],
@@ -492,8 +498,7 @@ impl Piece {
     }
 }
 
-/// Where the aliases of an entry lead to. `None` if it cannot change alone, because of an anchor in it or because a place is
-/// reached through an alias.
+/// Where the aliases of an entry lead to. `None` if an anchor or an alias connects it with other places.
 fn aliases_in(places: &Places, entry: &Entry, targets: &[Target]) -> Option<HashMap<String, NodeId>> {
     let (tree, mut aliases) = (places.tree, HashMap::new());
     if tree.anchors().are_unused() && tree.anchors().unknown().is_empty() {
@@ -682,7 +687,8 @@ mod tests {
     fn changed(text: &str, targets: &[(usize, Path)], value: Option<&str>, few: usize) -> crate::Result<Changed> {
         let tree = parse(text).valid()?;
         let mut editor = Editor::new(&tree)?;
-        let set = |text: &Places, document, path: &Path| set(text, document, path, value.unwrap_or_default(), OPTIONS);
+        let new = value.unwrap_or_default().into();
+        let set = |text: &Places, document, path: &Path| set(text, document, path, &new, OPTIONS);
         let change: Change = if value.is_some() { &set } else { &delete::delete };
         editor
             .step_in_places(targets, change, few)

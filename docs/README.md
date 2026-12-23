@@ -16,7 +16,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 
 - [Split a Compose file and put it back](way-back.md): your `compose.yml` has become too long
 - [Split a Kubernetes manifest](documents.md): one file holds many objects with `---` between them
-- [Change a value and keep the comments](changing-values.md): one line should change and nothing else
+- [Change a value and keep the comments](changing-values.md): one line should change and nothing else, or the same key at every service
 - [Update an image version from a script](image-versions.md): your build made a new image, and the manifests need its version
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
@@ -37,7 +37,7 @@ Every command with its flags, the same text as in `--help`.
 
 ## Reference
 
-- [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list
+- [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
 - [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio

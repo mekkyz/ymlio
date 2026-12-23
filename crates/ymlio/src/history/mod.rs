@@ -10,6 +10,7 @@ mod origin;
 mod past;
 mod report;
 mod repository;
+mod since;
 mod snapshot;
 mod walk;
 
@@ -30,6 +31,7 @@ pub(crate) use names::has_key_number;
 pub use origin::{Match, Rule};
 pub use report::{Layout, to_json, to_text};
 pub use repository::Commit;
+pub use since::UnclearTime;
 pub use walk::{ChangeKind, Piece};
 
 /// A question for [`history`].
@@ -104,6 +106,8 @@ pub struct Report {
     pub notes: Vec<String>,
     /// How many values were removed since the time, only for the list of all values.
     pub removed: usize,
+    /// Set if the time that was asked for could be meant in another way.
+    pub unclear_time: Option<UnclearTime>,
 }
 
 pub fn history(request: &Request) -> Result<Report> {
@@ -126,9 +130,11 @@ pub fn history(request: &Request) -> Result<Report> {
         return Err(Problem::new("wrong-number", message, "leave it out to see everything"));
     }
     let mut repository = Repository::open(&address.file)?;
-    let since = match &request.since {
-        Some(since) => Some(repository.read_time(since)?),
-        None => None,
+    let (since, unclear_time) = match &request.since {
+        Some(since) => repository
+            .read_time(since)
+            .map(|(time, unclear)| (Some(time), unclear))?,
+        None => (None, None),
     };
     let name = address.name_in(&repository.prefix)?;
     let file = repository.add_file(&name);
@@ -141,6 +147,7 @@ pub fn history(request: &Request) -> Result<Report> {
         request,
         address: &address,
         since,
+        unclear_time,
         file,
         newest,
         disk: address.content()?,
@@ -165,6 +172,7 @@ struct Question<'all> {
     request: &'all Request,
     address: &'all Address,
     since: Option<i64>,
+    unclear_time: Option<UnclearTime>,
     file: FileId,
     newest: CommitId,
     disk: Option<Vec<u8>>,
@@ -185,6 +193,7 @@ impl Question<'_> {
             file,
             newest,
             disk,
+            ..
         } = self;
         let (file, since) = (*file, *since);
         let start = if let Some(content) = disk {
@@ -292,6 +301,7 @@ impl Question<'_> {
             today: today.as_deref(),
         }
         .report(prefix, is_overview, notes);
+        report.unclear_time.clone_from(&self.unclear_time);
         report.is_single = is_single && !is_overview;
         report.has_other_place = !is_overview && !self.is_typed(&report.place, &wanted);
         if let Some(order) = order {
@@ -620,6 +630,7 @@ impl Builder<'_, '_> {
             ends,
             notes,
             removed: 0,
+            unclear_time: None,
         }
     }
 }

@@ -34,8 +34,8 @@ services:
 
 ```console
 $ ymlio delete compose.yml 'services[*].privileged'
-compose.yml:6  services.web.privileged  removed: true
-compose.yml:9  services.db.privileged   removed: true
+compose.yml:6  services.web.privileged  removed
+compose.yml:9  services.db.privileged   removed
 changed compose.yml (2 lines removed, 7 stay exactly as they are)
 $ ymlio delete compose.yml services.db --dry-run
 --- compose.yml
@@ -67,8 +67,8 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 1\n  paused
 -->
 ```console
 $ ymlio delete k8s spec.replicas --where kind=Deployment
-k8s/cart.yml:4  spec.replicas  removed: 1
-k8s/web.yml:4   spec.replicas  removed: 1
+k8s/cart.yml:4  spec.replicas  removed
+k8s/web.yml:4   spec.replicas  removed
 2 values in 2 files changed
 ```
 
@@ -105,7 +105,7 @@ Only where this key or value is, such as `kind=Deployment`. Several must all be 
 
 `--without <PATH[=VALUE]>`
 
-Only where this key or value is not.
+Only where it is not. A key with null is there.
 
 ### `--all-documents`
 

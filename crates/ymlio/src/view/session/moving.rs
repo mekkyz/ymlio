@@ -9,18 +9,30 @@ impl Session {
         self.open.contains(&self.outline.entry(entry).identity)
     }
 
-    /// Opens everything around it and moves both sides there.
+    /// Moves both sides to an entry.
     pub(crate) fn choose(&mut self, entry: EntryId) {
-        let around: Vec<u64> = self
-            .outline
-            .upwards(entry)
-            .skip(1)
-            .map(|id| self.outline.entry(id).identity)
-            .collect();
-        self.open.extend(around);
-        self.here = Some(entry);
+        let entry = self.outline.shown(entry);
+        self.open_around(entry);
+        self.here = Some(entry).filter(|entry| *entry < self.outline.entries.len());
         self.line = self.outline.lines_of(entry).0;
         self.refresh();
+    }
+
+    /// True if something was closed.
+    fn open_around(&mut self, entry: EntryId) -> bool {
+        let before = self.open.len();
+        let around = self.outline.upwards(entry).skip(1);
+        self.open.extend(around.map(|id| self.outline.entry(id).identity));
+        self.open.len() > before
+    }
+
+    /// Keys work at the chosen entry, so the tree has to show it.
+    fn show_here(&mut self) {
+        if self.here.is_some_and(|here| self.open_around(here)) {
+            self.refresh();
+        } else {
+            self.row = self.row_of_here();
+        }
     }
 
     pub(super) fn choose_identity(&mut self, identity: u64) -> bool {
@@ -42,13 +54,13 @@ impl Session {
     pub(crate) fn go_to_line(&mut self, line: usize) {
         self.line = line.min(self.outline.line_count().saturating_sub(1));
         self.here = self.outline.at_line(self.line);
-        self.row = self.row_of_here();
+        self.show_here();
     }
 
     pub(crate) fn go_to_place(&mut self, at: usize) {
         self.line = self.outline.line_of(at);
         self.here = self.outline.at_place(at);
-        self.row = self.row_of_here();
+        self.show_here();
     }
 
     /// Both count from 1.
@@ -266,7 +278,9 @@ impl Session {
     pub(crate) fn go_to_trap(&mut self) {
         let traps = self.trapped.clone();
         self.go_to_next(&traps, true, "trap");
-        if let (Some((_, text)), Some(warning)) = (self.message.take(), self.here.and_then(|here| self.warning(here))) {
+        // a file with only a comment has no entry to choose
+        let warning = self.warning(self.here.unwrap_or(0));
+        if let (Some((_, text)), Some(warning)) = (self.message.take(), warning) {
             self.say(Tone::Warning, format!("{text}: {warning}"));
         } else if traps.is_empty() {
             self.say(Tone::Information, "no trap in this file");

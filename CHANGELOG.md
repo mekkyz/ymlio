@@ -2,71 +2,80 @@
 
 What changed for users of ymlio, the newest version first.
 
-## Not released yet
+## 1.2, not released yet
 
 ### Added
 
-- A path can lead to several values: `services[*].image` is the image of every service, and `[**].image` is every image, however deep.
-- `get` prints one line for each of them, and also takes a folder or a pattern in quotes: `ymlio get k8s '[**].image'` lists the images of
-  all manifests. Maps and lists between them are left out, and a note counts them. `paths` does the same with the file and the line in
-  front.
-- `get` and `paths` have `--where PATH[=VALUE]` and `--without PATH[=VALUE]`. Without a value, they ask for the key:
-  `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
-- `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
-  set compose.yml 'services[*].restart' always`. Either all of them change or none. Such a path is about all documents of a file.
-- `delete` with such a path ends with 0 if nothing is left to delete, so a script can run it again.
-- `--where` of `set` and `delete` takes a key without a value: `--where spec.replicas` means every document that has it.
-- `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
-  If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing. `delete` also stops if the
-  key is nowhere.
-- `set` says so if a new text has `\n` as two characters and the old one has several lines.
-- The tab key completes the keys behind `[*]` and `[**]`, such as `services[*].image`.
-- A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets the whole command with the path for ymlio
-  as a tip. For an expression such as `.services | keys`, a tip names yq.
 - `ymlio merge` joins two changed versions of a file by their entries where git has a conflict, and `ymlio merge --install` lets git use it
   ([more](docs/merge.md)).
 
+## Not released yet
+
+The most important changes:
+
+- One path can lead to many values. `ymlio get k8s '[**].image'` lists every image in a folder, however deep, and `services[*].image` is the
+  image of every service. `get`, `paths`, `set` and `delete` take such a path, for a file, a folder or a pattern in quotes.
+- `--where` and `--without` choose by a key or a value. `ymlio set compose.yml 'services[*].restart' always --without 'services[*].restart'`
+  changes only the services without `restart`. With `get --path`, you see which ones these are.
+- `set` keeps the form of a text over several lines, such as `>`, `|` or quotes, and every line in it that stays the same, unless most of
+  the text is new.
+- Three mistakes are repaired that could lead you to the wrong place: in a tip, in `lint` and in the interactive view. They are the first
+  ones below "Fixed".
+
+A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability.md).
+
+### Added
+
+- `set` and `delete` list every place that a path with `[*]` or `[**]` changes. Either all of them change or none. `delete` ends with 0 if
+  nothing is left to delete, so a script can run it again, unless a key that is left looks like the deleted one, such as `https_proxy` for
+  `http_proxy`, or comes from a merge key.
+- `paths` with a folder names the file and the line of each value.
+- For `--where` and `--without`, a key with `null` or nothing behind it counts as there. A note says how many of these a `--without` leaves
+  out. With `get` and `paths`, another note counts the entries that fit, but do not have the path.
+- The tab key completes the keys behind `[*]` and `[**]`.
+- A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets a tip with the right command.
+
 ### Changed
 
-- `set` keeps the form of a text over several lines, such as `>`, `|` or quotes, and every line in which nothing changed. Before, a changed
-  text behind `>` was written again behind `|`, and one line behind `|` moved up to its key.
-- `set` and `delete` with `--where` or `--all-documents` list what changed in a file with several documents, and name the documents that do
-  not have the value. Before, they did this only for a folder.
-- `set FILE:LINE` and `delete FILE:LINE` say which value was on that line.
-- If several documents have a path, the list of them names the line of the value in each one. Before, it named the line where the document
-  starts, and `set FILE:LINE` with that line changed something else.
-- `set` says so if a new key is further down in the file already, such as `entity_id` in `actions`.
-- If the same note is about several lines of a file, it comes once and names the lines.
-- `set` with `[+]` says how to go on if there is a map or a single value and not a list.
+- `set` tells you if a new key looks like the one beside it, such as `replica` next to `replicas`, or is further down in the file already. It
+  also does so if a `# comment` or a `\n` becomes a part of the text, and if an old version such as `# v6` stays behind the new value.
+- `set` and `delete` list what changed in a file with several documents too, and for `FILE:LINE` they say which value it was. After a
+  change, the list has the line and the path and no value any more, because that could be a password in a public log. `-n` still shows it.
+- If a `--where` or an item such as `users[role=x]` finds nothing, the message names the values that are there only for the keys `kind`,
+  `name` and `id`, because any other could be a password. For a `--where`, it names the command that shows them. A template action is shown
+  without the texts in it, such as the one of `default "..."`. For a line with too many spaces, `lint` names the line of the value above and
+  not the value.
+- If several documents have a path, the list of them has the line of each value. Before, it was the line where the document starts.
+- More tips name the whole next command, with your value and the document, so you can copy it. Examples are a new item in the middle of a
+  list and a value from a merge key such as `<<: *base`. If a typo is there several times, the tip corrects all of them. The same note about
+  several lines comes only once.
 
 ### Fixed
 
-- `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
-- `set` stops if a merge key such as `<<: *base` would get something else than a map, because other programs cannot read such a file.
-- `set` no longer takes a new `appVersion` for a typo of `apiVersion`.
-- The last column of `paths` is the number of a document if another one has the same kind and name, because `--document` needs the number
-  then.
-- `--where` is about the file as it is before the call. Before, `set` with two pairs stopped if the first one changed the value that
-  `--where` asks for.
-- `delete` in a folder counts an entry only once if its path is named twice.
-- `combine --into --delete` names the line of a removed folder as it is in the file. Before, it could name a line after the end of the file.
-- The list of `set` in a folder has the line of the key for a map or a list, and not the first line in it. `FILE:LINE:COLUMN` with the
-  column of a dash is the whole item, not its first value.
-- `ymlio log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04. Before, it
-  stopped with `unexpected end of file`.
 - The tip for a path that several documents have names one of these documents. Before, it could name another one, and a copied command
   changed the wrong place.
-- `lint` reports a mistake such as a missing quote also in a file with `{{ }}`, if its line has none. Before, it could take the file for a
-  template, skip it and end with 0. A line that Helm joins to the one above with `-}}` is no finding any more.
-- `combine --into --delete` names the comments that go with a document, such as a copyright line at the top of the file.
-- `set` with a folder leaves out a template that it cannot read, as it does with other templates, and changes the other files. Before, one
-  such file stopped everything.
-- For a path below a value that a template writes, such as `resources.limits` below `{{ toYaml .Values.resources }}`, the message names this
-  action. Before, it said `this is an empty value`.
-- If a second entry got a dash and the first one has none, as with `trigger:` in Home Assistant, the suggested repair is the dash for the first
-  one. Before, it was to remove the dash, and then a key was there twice.
-- `set` says it if a `# comment` in VALUE becomes a part of the text, as with `'actions/checkout@v7 # v7'`, and names `--yaml`, which writes a
-  comment. It also names a comment that is only a version, such as `# v6`, if only the value in front of it changes.
+- `lint` reports a merge conflict in a template of Helm or Jinja too. In a file with `{{ }}`, it reports a missing quote if this is the
+  first mistake there. Before, it could take such a file for a template, skip it and end with 0. A line that Helm joins to the one above
+  with `-}}` is no finding any more.
+- In the interactive view, `d` only deletes what the tree on the left shows. Before, it could be a hidden entry after `i` and Esc, or the
+  whole file after its last entry was gone.
+- `set` with a folder leaves out a template that it cannot read, and changes the other files. Before, one such file stopped everything.
+- `set` puts a value such as `{{ name }}` for Ansible in quotes. Before, it did so only in place of a text, and many programs could not read
+  the file. `--yaml` leaves the quotes out, and a template of Helm gets none.
+- `set` stops if a merge key such as `<<: *base` would get something else than a map, because other programs cannot read such a file.
+- `--where` is about the file before the call, also if `set` gets several pairs. Before, `set` stopped if the first pair changed the value
+  that `--where` asks for, or it left out a document without a word. A new `appVersion` is no typo of `apiVersion` any more.
+- `combine --into --delete` names the comments that go with a document, such as a copyright line, and the right line of a removed folder.
+- The lists of `set` and `delete` in a folder and of `paths` name some places in another way, see
+  [the exceptions](docs/stability.md).
+- `delete` keeps a comment at the end of the file, also if the deleted entry above it is a text behind `|` or `>`. Before, the comment was
+  lost without a word. It also works if one of several paths has an anchor that another one uses.
+- `set` and `delete` with `-` always read standard input, also next to a folder with this name.
+- If the first entry of a list has no dash, as often with `trigger:` in Home Assistant, the suggested repair adds it.
+- If a template writes a value, such as `{{ toYaml .Values.resources }}`, the message for a path below it names this action.
+- `log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04.
+- `log --since` says which time git understood if the text is no clear time, such as `3 monhts ago`. For a tag or a commit, the note has the
+  command with its date.
 
 ## 1.0.3, 2026-12-23
 

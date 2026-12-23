@@ -2,6 +2,7 @@
 
 use super::many::{is_several, say_templates};
 use crate::command_line::{Call, shell_word};
+use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, shown_name};
 use crate::output::{plural, say_note};
@@ -9,7 +10,7 @@ use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::find_most_yaml;
 use crate::spelling::{Spelling, no_language};
 use ymlio_core::suggest::needs_language;
-use ymlio_core::{Address, Found, Path, Problem, Tree};
+use ymlio_core::{Address, Found, Match, Path, Problem, Tree};
 
 pub(super) struct Question<'call> {
     call: &'call Call,
@@ -38,7 +39,7 @@ pub(super) struct Answers<'file> {
 /// What is left to say after the answers are printed.
 pub(super) struct Rest {
     templates: Vec<String>,
-    note: Option<String>,
+    notes: Vec<String>,
     failures: Vec<Failure>,
 }
 
@@ -94,7 +95,7 @@ impl<'call> Question<'call> {
     pub(super) fn ask(&self, mut show: impl FnMut(&Answers) -> Result<()>) -> Result<Rest> {
         let mut rest = Rest {
             templates: Vec::new(),
-            note: None,
+            notes: Vec::new(),
             failures: Vec::new(),
         };
         let files: Vec<String> = if self.is_folder {
@@ -107,13 +108,16 @@ impl<'call> Question<'call> {
             let message = format!("there are no .yml or .yaml files in {}", self.word);
             return Err(Failure::new(message));
         }
-        let typed = self.address.to_string();
-        let mut path = Spelling::of_path(&typed, &self.address);
+        let typed = match &self.wanted {
+            Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
+        };
+        let mut path = Spelling::of_path(typed, &self.address);
         let conditions = self.choice.conditions().iter();
         let mut conditions: Vec<_> = conditions
             .map(|condition| Spelling::of_condition(condition, &self.address))
             .collect();
         let (mut looked_at, mut files_looked_at) = (0, 0);
+        let (mut empty, mut lacking) = (EmptyKeys::default(), 0);
         let (mut has_start, mut has_answer) = (false, false);
         for name in &files {
             let read = Source::read(self.call, name);
@@ -152,6 +156,14 @@ impl<'call> Question<'call> {
             files_looked_at += 1;
             looked_at += places.looked_at;
             has_start |= places.problem.is_none();
+            for (document, place) in places.left_out.iter().filter(|(_, place)| place.found.is_some()) {
+                let file = (name.as_str(), &tree);
+                let place = (*document, Some(place));
+                self.choice
+                    .conditions()
+                    .add_empty(&mut empty, file, &self.address, place);
+            }
+            lacking += self.lacking(&places);
             let found = places.found.into_iter().filter_map(|(document, place)| {
                 Some(Answered {
                     document,
@@ -172,16 +184,25 @@ impl<'call> Question<'call> {
         if files_looked_at == 0 {
             return Ok(rest);
         }
-        let mistakes = [&path].into_iter().chain(&conditions);
-        if let Some(mistake) = mistakes.filter_map(|spelling| spelling.mistake(self.call)).next() {
+        let spellings: Vec<_> = [&path].into_iter().chain(&conditions).collect();
+        let words: Vec<_> = spellings.iter().map(|spelling| spelling.word()).collect();
+        let mut mistakes = spellings
+            .iter()
+            .filter_map(|spelling| spelling.mistake(self.call, &words));
+        if let Some(mistake) = mistakes.next() {
             rest.failures.push(mistake.in_file(shown_name(&self.word)));
             return Err(rest.into_failure());
         }
-        for (message, tip) in conditions.iter().filter_map(|condition| condition.idle(self.call)) {
-            let tip = if tip.is_empty() { tip } else { format!(", {tip}") };
-            say_note(format!("{}: {message}{tip}", shown_name(&self.word)));
+        for condition in &conditions {
+            let only_deeper = condition.only_deeper(self.call);
+            // the note names the deeper key already
+            let note = only_deeper.map(|(message, _)| (message, String::new()));
+            if let Some((message, tip)) = note.or_else(|| condition.idle(self.call)) {
+                let tip = if tip.is_empty() { tip } else { format!(", {tip}") };
+                say_note(format!("{}: {message}{tip}", shown_name(&self.word)));
+            }
         }
-        if !has_start && needs_language(&typed) {
+        if !has_start && needs_language(typed) {
             rest.failures.push(no_language());
             return Err(rest.into_failure());
         }
@@ -192,9 +213,18 @@ impl<'call> Question<'call> {
             rest.failures.push(Failure::new(message).tip(path.advice(self.call)));
             return Err(rest.into_failure());
         }
+        let place = shown_name(&self.word);
         if !has_answer {
-            rest.note = Some(self.nothing_found(looked_at, files_looked_at) + &path.close());
+            let meant = conditions.iter().find_map(|condition| condition.meant_value(self.call));
+            let meant = meant.map(|tip| format!(", {tip}")).unwrap_or_default();
+            rest.notes
+                .push(self.nothing_found(looked_at, files_looked_at) + &path.close() + &meant);
         }
+        if lacking > 0 {
+            rest.notes
+                .push(format!("{place}: {}", self.fits_without_value(lacking, has_answer)));
+        }
+        rest.notes.extend(empty.notes().map(|note| format!("{place}: {note}")));
         Ok(rest)
     }
 
@@ -209,6 +239,41 @@ impl<'call> Question<'call> {
             Some(problem) if !self.is_folder => Err(explain(problem.clone())),
             _ => Ok(places),
         }
+    }
+
+    /// How many entries or documents fit the conditions, but do not have the value.
+    fn lacking(&self, places: &Places) -> usize {
+        let star = self.address.count_stars();
+        let mut conditions = self.choice.conditions().iter();
+        if star == 0 {
+            return if self.choice.has_conditions() {
+                places.lacking
+            } else {
+                0
+            };
+        }
+        if !conditions.any(|condition| condition.is_about_entries(&self.address)) {
+            return 0;
+        }
+        let is_lacking = |(_, place): &&(usize, Match)| place.found.is_none() && place.entry(star).is_some();
+        places.found.iter().filter(is_lacking).count()
+    }
+
+    fn fits_without_value(&self, count: usize, has_answer: bool) -> String {
+        let star = self.address.count_stars();
+        let (_, key) = self.address.split_at_star(star);
+        let what = if star > 0 {
+            entries(count)
+        } else {
+            plural(count, "document")
+        };
+        let what = if has_answer {
+            what.replacen(' ', " more ", 1)
+        } else {
+            what
+        };
+        let (fit, have) = if count == 1 { ("fits", "has") } else { ("fit", "have") };
+        format!("{what} {fit}, but {have} no {key}")
     }
 
     fn nothing_found(&self, looked_at: usize, files: usize) -> String {
@@ -230,10 +295,19 @@ impl<'call> Question<'call> {
 
 /// Says that a path is in none of the files.
 pub(super) fn none_has(word: &str, files: usize, path: &str) -> String {
-    if files == 1 {
-        format!("the only file in {word} has no {path}")
-    } else {
-        format!("none of the {files} files has {path}")
+    match files {
+        0 => format!("no file in {word} could be looked at"),
+        1 => format!("the only file in {word} has no {path}"),
+        _ => format!("none of the {files} files has {path}"),
+    }
+}
+
+/// Says that no document in the files fits these conditions, such as `with kind=Deployment`.
+pub(super) fn none_has_document(word: &str, files: usize, conditions: &str) -> String {
+    match files {
+        0 => format!("no file in {word} could be looked at"),
+        1 => format!("the only file in {word} has no document {conditions}"),
+        _ => format!("none of the {files} files has a document {conditions}"),
     }
 }
 
@@ -258,9 +332,7 @@ impl Rest {
 
     pub(super) fn finish(self) -> Result<Answer> {
         say_templates(&self.templates);
-        if let Some(note) = &self.note {
-            say_note(note);
-        }
+        self.notes.iter().for_each(say_note);
         Failure::all(self.failures)?;
         Ok(Answer::Fine)
     }

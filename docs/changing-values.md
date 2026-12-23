@@ -42,6 +42,9 @@ $ ymlio get compose.yml services.web.environment
 
 Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
 
+A value such as `{{ name }}` for Ansible gets quotes too, because [many programs refuse the file without them](lint.md#template-braces).
+A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and a file that has one get none.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
@@ -87,12 +90,11 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`, the
-`#` becomes a part of the text, and a note says so. If you only change the value and the comment behind it is a version, as in
-`uses: actions/checkout@1af3b93 # v6`, a note reminds you of the comment.
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`,
+the `#` becomes a part of the text, and a note says so.
 
-Without a new comment the old one stays, and then it can be wrong. For a GitHub action such as `actions/checkout@3d3c42e # v7`, give both
-at once: `'actions/checkout@9f69817 # v8' --yaml`.
+If you give no new comment, the old one stays, and then it can be wrong. For a GitHub action such as `uses: actions/checkout@3d3c42e # v7`,
+give both at once: `'actions/checkout@9f69817 # v8' --yaml`. If you forget it, a note reminds you of a comment that is only a version.
 
 ## A text over several lines
 
@@ -172,7 +174,27 @@ note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
-If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
+To put an item in the middle, give `ymlio patch` the operation `add`. The number at the end of its path is the place of the new item, and
+the first place is `0`:
+
+```console
+$ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | ymlio patch compose.yml - --dry-run
+--- compose.yml
++++ compose.yml (changed)
+@@ -4,6 +4,7 @@
+     image: 'python:3.12' # the slim one is too small
+     ports:
+       - 80
++      - 9090
+       # - 443
+       - 8080
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+dry run, nothing was written (1 line added, 12 stay exactly as they are)
+```
+
+If there is a key beside it with one letter more or less at its end, such as `replicas` for a new `replica`, the new one is still added, and
+a note names the other one. `--where` with the same path [changes only what is there](image-versions.md#what-can-go-wrong). If more than the
+last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2
@@ -201,14 +223,14 @@ services:
 
 ```console
 $ ymlio set server.yml 'services[*].restart' always --without 'services[*].restart'
-server.yml:7  services.worker.restart  new: always
+server.yml:7  services.worker.restart  new
 changed server.yml (1 line added, 9 stay exactly as they are)
 $ ymlio set server.yml 'services[*].restart' always
-server.yml:4   services.web.restart  unless-stopped -> always
-server.yml:10  services.db.restart   "no" -> "always"
+server.yml:4   services.web.restart  changed
+server.yml:10  services.db.restart   changed
 changed server.yml (2 lines changed, 8 stay exactly as they are)
 $ ymlio delete server.yml 'services[*].restart' --where 'services[*].image=nginx:1.27'
-server.yml:4  services.web.restart  removed: always
+server.yml:4  services.web.restart  removed
 changed server.yml (1 line removed, 9 stay exactly as they are)
 ```
 
@@ -227,10 +249,13 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 2\n---\nkin
 -->
 ```console
 $ ymlio set k8s spec.replicas 3 --where kind=Deployment
-k8s/cart/all.yaml:4  spec.replicas  2 -> 3
-k8s/web.yml:4        spec.replicas  1 -> 3
+k8s/cart/all.yaml:4  spec.replicas  changed
+k8s/web.yml:4        spec.replicas  changed
 2 values in 2 files changed
 ```
+
+The list has no values, because one could be a password in the public log of a build server. With `--dry-run`, it shows the old and the new
+one.
 
 A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed. Then
 repair this file, or name a folder below or a pattern that leaves it out, such as `'k8s/web/*.yml'`. But templates with lines such as
