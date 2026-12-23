@@ -5,7 +5,7 @@ Everything you did not touch stays as it is.
 
 [Documentation](https://ymlio.com/docs/), or [try it in your browser](https://ymlio.com/playground/)
 
-![A recording of ymlio in a terminal: compose.yml is open, an image is changed from nginx:1.27 to nginx:1.29, the changed line is shown, the file is saved.](docs/pictures/view.gif)
+![A recording of ymlio in a terminal: compose.yml is open, an image is changed from nginx:1.27 to nginx:1.29, the changed line is shown, the file is saved.](https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/view.gif)
 
 ## Install
 
@@ -17,7 +17,7 @@ Everything you did not touch stays as it is.
 | npm | `npm install --global @ymlio/cli` |
 | Cargo | `cargo install --locked ymlio` |
 
-[Other ways to install it](docs/installation.md), such as `.deb`, `.rpm` and `.zip` files.
+[Other ways to install it](https://ymlio.com/docs/installation/), such as `.deb`, `.rpm` and `.zip` files.
 
 ## Take a file apart and put it back
 
@@ -48,8 +48,9 @@ replaced: services.db (line 9) with services/db.yml
 changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
-If somebody else changes `compose.yml` in between, `combine` brings the older text back ([what to do then](docs/way-back.md#the-parts-win)).
-A Kubernetes manifest becomes [one file for each object](docs/documents.md).
+If somebody else changes `compose.yml` in between, `combine` brings the older text back
+([what to do then](https://ymlio.com/docs/way-back/#the-parts-win)). A Kubernetes manifest becomes
+[one file for each object](https://ymlio.com/docs/documents/).
 
 ## Change a value
 
@@ -60,8 +61,9 @@ $ grep nginx compose.yml
     image: nginx:1.29   # the page
 ```
 
-[`set`](docs/changing-values.md) also works [for a whole folder](docs/image-versions.md) and in [Helm templates](docs/templates.md), and
-`ymlio log` shows [who changed a value](docs/log.md). For queries and for JSON, XML or TOML, use [yq](https://github.com/mikefarah/yq).
+[`set`](https://ymlio.com/docs/changing-values/) also works [for a whole folder](https://ymlio.com/docs/image-versions/) and in
+[Helm templates](https://ymlio.com/docs/templates/), and `ymlio log` shows [who changed a value](https://ymlio.com/docs/log/).
+For queries and for JSON, XML or TOML, use [yq](https://github.com/mikefarah/yq).
 
 ## Find and repair mistakes
 
@@ -73,13 +75,16 @@ $ ymlio set compose.yml services.web.environment.APP_VERSION 1.10 --text
 changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
-`lint` knows [more such values](docs/surprising-values.md) and also runs [in GitHub Actions](docs/github-actions.md). For a broken file, it
-shows [a possible repair](docs/problems.md). Open the file with `ymlio compose.yml`, and `r` makes this repair ([all keys](docs/view.md)).
+`lint` knows [more such values](https://ymlio.com/docs/surprising-values/) and also runs
+[in GitHub Actions](https://ymlio.com/docs/github-actions/). For a broken file, it shows
+[a possible repair](https://ymlio.com/docs/problems/). Open the file with `ymlio compose.yml`, and `r` makes this repair
+([all keys](https://ymlio.com/docs/view/)).
 
 ## Is it safe?
 
 ymlio changes only the characters it has to and does not write the whole file again. Before it saves, two independent parsers read the
 new text, in a template only one. If anything else changed, nothing is written. ymlio never connects to the internet.
-[How ymlio keeps your file as it is](docs/how-it-works.md) has the details and the limits.
+[How ymlio keeps your file as it is](https://ymlio.com/docs/how-it-works/) has the details and the limits.
 
-[Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [report a vulnerability](SECURITY.md), licence: [MIT](LICENSE)
+[Changelog](https://ymlio.com/docs/changelog/), [contributing](https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md),
+[report a vulnerability](https://github.com/mekkyz/ymlio/blob/main/SECURITY.md), licence: [MIT](https://github.com/mekkyz/ymlio/blob/main/LICENSE)
