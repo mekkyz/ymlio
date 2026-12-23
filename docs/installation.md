@@ -104,15 +104,40 @@ mise takes a new version only a day after its release. If you name the version, 
 
 ## Tab completion
 
-The packages for Linux set it up. Otherwise add a line to the settings of your shell:
+The packages for Linux set it up. Otherwise add a line to the settings of your shell. For bash, in `~/.bashrc`:
 
-| Shell | Line |
-|---|---|
-| bash, in `~/.bashrc` | `eval "$(ymlio completion bash)"` |
-| zsh, in `~/.zshrc`, below `compinit` | `source <(ymlio completion zsh)` |
-| fish, in `~/.config/fish/config.fish` | `ymlio completion fish \| source` |
-| elvish, in `~/.config/elvish/rc.elv` | `eval (ymlio completion elvish \| slurp)` |
-| PowerShell, in `$PROFILE` | `ymlio completion powershell \| Out-String \| Invoke-Expression` |
+<!-- not run: belongs into the settings of a shell -->
+```sh
+eval "$(ymlio completion bash)"
+```
+
+For zsh, in `~/.zshrc` below `compinit`:
+
+<!-- not run: belongs into the settings of a shell -->
+```sh
+source <(ymlio completion zsh)
+```
+
+For fish, in `~/.config/fish/config.fish`:
+
+<!-- not run: belongs into the settings of a shell -->
+```sh
+ymlio completion fish | source
+```
+
+For elvish, in `~/.config/elvish/rc.elv`:
+
+<!-- not run: belongs into the settings of a shell -->
+```sh
+eval (ymlio completion elvish | slurp)
+```
+
+For PowerShell, in the file `$PROFILE`:
+
+<!-- not run: belongs into the settings of a shell -->
+```powershell
+ymlio completion powershell | Out-String | Invoke-Expression
+```
 
 It also completes the keys of a file: press tab after `ymlio get compose.yml services.` to see the services.
 
