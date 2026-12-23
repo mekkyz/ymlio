@@ -312,6 +312,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     if is_new_key {
         notes.insert(0, Note::new(format!("{here} is a new key")));
     }
+    notes.extend(gap.collection.into_iter().flat_map(|id| alias_notes(places, id)));
     let path = if is_new_key {
         here
     } else {
