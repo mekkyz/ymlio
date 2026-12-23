@@ -100,8 +100,18 @@ export class Editor {
     field.addEventListener("click", (event) => {
       if (field.selectionStart === field.selectionEnd || isTouch) this.place(this.#lineUnder(event));
     });
+    field.addEventListener("keydown", (event) => {
+      const { key, shiftKey, ctrlKey, metaKey } = event;
+      if (event.altKey || event.isComposing) return;
+      if (/^Page(Up|Down)$/.test(key) && !ctrlKey && !metaKey) {
+        event.preventDefault();
+        this.#turnPage(key === "PageDown", shiftKey);
+      }
+      // Firefox moves only the cursor
+      if (ctrlKey ? /^(Home|End)$/.test(key) : metaKey && /^Arrow(Up|Down)$/.test(key)) setTimeout(() => this.#follow());
+    });
     field.addEventListener("keyup", ({ key }) => {
-      if (/^(Arrow|Page|Home|End)/.test(key)) this.place();
+      if (/^(Arrow|Page|Home|End)/.test(key)) this.place(this.#lineOf(this.#cursor));
       if (key === "Escape") this.explain(0);
     });
     field.addEventListener("blur", () => this.explain(0));
@@ -154,8 +164,17 @@ export class Editor {
 
   /** The line of the cursor, the first one is 1. */
   get line() {
-    const { selectionStart } = this.field;
-    return firstIndex(this.#starts.length, (line) => this.#starts[line] > selectionStart);
+    return this.#lineOf(this.field.selectionStart);
+  }
+
+  #lineOf(place) {
+    return firstIndex(this.#starts.length, (line) => this.#starts[line] > place);
+  }
+
+  /** The end of the selection that the keys move. */
+  get #cursor() {
+    const { selectionStart, selectionEnd, selectionDirection } = this.field;
+    return selectionDirection === "backward" ? selectionStart : selectionEnd;
   }
 
   /** The start of a line without its spaces. */
@@ -289,6 +308,40 @@ export class Editor {
     box.scrollLeft += left + Math.min(width, 160) - box.getBoundingClientRect().right;
   }
 
+  /** Moves the cursor and the text by one screen, and one line stays. */
+  #turnPage(isDown, isSelecting) {
+    const { box, field } = this;
+    const { selectionStart, selectionEnd } = field;
+    const cursor = this.#cursor;
+    const height = this.#lineHeight();
+    const by = Math.max(1, Math.floor(box.clientHeight / height) - 1) * (isDown ? 1 : -1);
+    const from = this.#lineOf(cursor);
+    const line = Math.min(Math.max(from + by, 1), this.#starts.length);
+    const start = this.#starts[line - 1];
+    const end = (this.#starts[line] ?? this.#text.length + 1) - 1;
+    const before = this.#text.slice(start, Math.min(start + cursor - this.#starts[from - 1], end));
+    // not into the middle of an emoji
+    const to = start + before.replace(/[\ud800-\udbff]$/, "").length;
+    const other = !isSelecting ? to : cursor === selectionStart ? selectionEnd : selectionStart;
+    field.setSelectionRange(Math.min(to, other), Math.max(to, other), to < other ? "backward" : "forward");
+    box.scrollTop += by * height;
+    this.#follow();
+  }
+
+  /** Scrolls only as far as the cursor needs it. */
+  #follow() {
+    const { box } = this;
+    const height = this.#lineHeight();
+    const line = this.#lineOf(this.#cursor);
+    const top = (line - 1) * height;
+    box.scrollTop = Math.min(Math.max(box.scrollTop, top + height - box.clientHeight), top);
+    const before = div("line", `${this.#text.slice(this.#starts[line - 1], this.#cursor)}|`);
+    this.lines.append(before);
+    const left = endOf(before) - this.sheet.getBoundingClientRect().left;
+    before.remove();
+    box.scrollLeft = Math.min(Math.max(box.scrollLeft, left + 24 - box.clientWidth), left - this.gutter.offsetWidth - 24);
+  }
+
   /** The last line if the mouse is below the text. */
   #lineUnder({ clientY }) {
     const line = Math.floor((clientY - this.sheet.getBoundingClientRect().top) / this.#lineHeight()) + 1;
@@ -371,6 +424,7 @@ export class Editor {
       names.push(div(`name${kind}`, ...(name ? [create("span", {}, name)] : [])));
     }
     this.sheet.style.setProperty("--first", first);
+    this.sheet.style.setProperty("--ratio", devicePixelRatio);
     this.numbers.replaceChildren(...numbers);
     this.lines.replaceChildren(...lines);
     this.names.replaceChildren(...names);
