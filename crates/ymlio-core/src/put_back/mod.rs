@@ -22,7 +22,7 @@ use crate::template;
 use crate::text::{MOST_SHOWN, Place, listed};
 use crate::tree::{NodeId, Tree};
 use crate::write::parse_plain;
-use document::{add_document, remove_document};
+use document::{add_document, end_of_removal, remove_document};
 use part::{AllPut, changed_part, check_aliases_around, check_lost_anchors, normal_part, put_all};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -277,7 +277,13 @@ impl Work<'_> {
 
     /// Names the comments that go too, with their lines in the old text.
     fn note_lost_comments(&mut self, before: &Places, missing: &[PartChange]) {
-        for change in missing.iter().filter(|change| !change.path.is_empty()) {
+        for change in missing {
+            if change.path.is_empty() {
+                let end = end_of_removal(before, change.document);
+                let note = delete::note_around(before, change.document, end, &change.name);
+                self.notes.extend(note);
+                continue;
+            }
             let found = before.tree.find(change.document, &change.path).ok();
             let Some(entry) = found.and_then(|found| before.entry_of(found.value)) else {
                 continue;

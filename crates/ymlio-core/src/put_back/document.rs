@@ -2,7 +2,7 @@
 
 use crate::change::Edit;
 use crate::combine::push_document;
-use crate::entries::{Places, Region};
+use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::lines::{is_blank_line, is_line_start, line_end, next_line};
 use crate::problem::{Problem, Result};
@@ -47,18 +47,11 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
     expected.prove(places, &edits)
 }
 
-pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
+/// Up to where a document is removed.
+pub(super) fn end_of_removal(places: &Places, number: usize) -> usize {
     let (text, documents) = (places.text, places.tree.documents());
-    let Region {
-        span: region,
-        content_end,
-        ..
-    } = places.region(number);
-    if documents.len() < 2 {
-        let message = "this is the only document, so nothing would be left";
-        return Err(Problem::new("only-document", message, "delete the file instead"));
-    }
-    let mut end = region.end as usize;
+    let region = places.region(number);
+    let mut end = region.span.end as usize;
     if let (0, Some(gone), Some(next)) = (number, documents.first(), documents.get(1))
         && !gone.has_start_mark
         && !gone.has_end_mark
@@ -82,8 +75,18 @@ pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String,
     let needs_mark = number + 1 < documents.len() && (places.has_directives(number + 1) || has_own_comments());
     if above.is_some_and(|above| !above.has_end_mark) && needs_mark {
         // without the ... a line with % is an error, and a comment goes to the document above
-        end = content_end;
+        end = region.content_end;
     }
+    end
+}
+
+pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
+    let (text, region) = (places.text, places.region(number).span);
+    if places.tree.documents().len() < 2 {
+        let message = "this is the only document, so nothing would be left";
+        return Err(Problem::new("only-document", message, "delete the file instead"));
+    }
+    let end = end_of_removal(places, number);
     let mut expected = Expected::like(places);
     if number < expected.documents.len() {
         expected.documents.remove(number);
