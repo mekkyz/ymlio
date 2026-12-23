@@ -21,21 +21,21 @@ git init -q
 printf 'services:\n  web:\n    image: nginx:1.25\n    ports: [80:80]\n  db:\n    image: postgres:17\n' > compose.yml
 git add -A && commit Ada 2026-01-12 "start the shop"
 printf 'services:\n  web:\n    image: nginx:1.27\n    ports: [80:80]\n  db:\n    image: postgres:17\n' > compose.yml
-git add -A && commit Sam 2026-02-03 "fix the security hole in nginx"
+git add -A && commit Sam 2026-02-03 "security fix"
 printf 'services:\n  web:\n    image: nginx:1.27   # the page\n    ports: ["80:80"]\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > compose.yml
-git add -A && commit Sam 2026-03-20 "format, and no debug output"
+git add -A && commit Sam 2026-03-20 "add DEBUG"
 -->
 ```console
 $ git log --oneline -- compose.yml
-01777b2 format, and no debug output
-289ce42 fix the security hole in nginx
+2e9fe24 add DEBUG
+554884b security fix
 7fe9e42 start the shop
 $ ymlio log compose.yml services.web.image
-2026-02-03  289ce429  Sam  changed  nginx:1.25 -> nginx:1.27  fix the security hole in nginx
+2026-02-03  554884bf  Sam  changed  nginx:1.25 -> nginx:1.27  security fix
 2026-01-12  7fe9e42e  Ada  added    nginx:1.25                start the shop
 $ ymlio log compose.yml:3 --patch
 compose.yml services.web.image
-2026-02-03  289ce429  Sam  changed  nginx:1.25 -> nginx:1.27  fix the security hole in nginx
+2026-02-03  554884bf  Sam  changed  nginx:1.25 -> nginx:1.27  security fix
     compose.yml:3
     -    image: nginx:1.25
     +    image: nginx:1.27
@@ -43,8 +43,8 @@ compose.yml services.web.image
     compose.yml:3
     +    image: nginx:1.25
 $ ymlio log compose.yml
-2026-03-20  01777b2e  Sam  services.web.environment.DEBUG  no  format, and no debug output
-2026-02-03  289ce429  Sam  services.web.image              nginx:1.27  fix the security hole in nginx
+2026-03-20  2e9fe245  Sam  services.web.environment.DEBUG  no  add DEBUG
+2026-02-03  554884bf  Sam  services.web.image              nginx:1.27  security fix
 2026-01-12  7fe9e42e  Ada  services.web.ports[0]           "80:80"  start the shop
 2026-01-12  7fe9e42e  Ada  services.db.image               postgres:17  start the shop
 ```
