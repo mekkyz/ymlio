@@ -113,6 +113,10 @@ pub enum Advice {
     KeepAsText,
     /// Keep the quotes around the new value as part of the text.
     KeepQuotes,
+    /// Read the end of the new value as a comment.
+    WriteComment,
+    /// Bring a new comment with the new value.
+    ChangeComment,
     /// Split by document from now on.
     SplitByDocument,
 }

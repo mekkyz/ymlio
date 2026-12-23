@@ -149,6 +149,8 @@ fn note_text(note: &Note) -> String {
         Some(Advice::ReadAsYaml) => ", use --yaml if it is something else",
         Some(Advice::KeepAsText) => ", use --text to keep it a text",
         Some(Advice::KeepQuotes) => ", use --text to keep them",
+        Some(Advice::WriteComment) => ", use --yaml to write a comment",
+        Some(Advice::ChangeComment) => ", 'VALUE # COMMENT' with --yaml changes both",
         Some(Advice::SplitByDocument) => ", so use --by document from now on",
         None => "",
     };
