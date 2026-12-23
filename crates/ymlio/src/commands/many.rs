@@ -11,6 +11,7 @@ use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name}
 use crate::writing::write_all;
 use std::collections::HashSet;
 use std::path::Path as Folder;
+use ymlio_core::lint::lint;
 use ymlio_core::text::visible;
 use ymlio_core::{Address, Editor, NodeId, Note, Path, Step, Tree, parse};
 
@@ -149,11 +150,17 @@ fn say_lacking(documents: &[Lacking], advice: &str) {
 /// Prepares the changes of one file. `None` if nothing in it changes.
 fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) -> Result<Option<FileChange>> {
     let source = Source::read(call, &file.place)?;
-    let tree = source.tree()?;
-    if tree.is_template() {
+    let read = source.tree();
+    let is_template = match &read {
+        Ok(tree) => tree.is_template(),
+        // broken as it is, but perhaps not after it has run
+        Err(_) => lint(source.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some()),
+    };
+    if is_template {
         count.templates.push(file.place.clone());
         return Ok(None);
     }
+    let tree = read?;
     let in_file = |problem| Failure::from(problem).in_file(&file.place);
     let has_no_match = request.choice.matching(&tree).map_err(in_file)?.is_empty();
     if count.similar.is_none() && request.choice.has_conditions() && has_no_match {

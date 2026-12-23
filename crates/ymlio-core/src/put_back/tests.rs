@@ -84,6 +84,38 @@ fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
 }
 
 #[test]
+fn comments_that_go_with_a_document_are_named() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    for (text, gone, expected) in [
+        (
+            "# top\n\n# web\na: 1\n---\nb: 1\n",
+            1,
+            Some((1, "document-1.yml: # top")),
+        ),
+        ("# top\na: 1\n---\nb: 1\n", 1, Some((1, "document-1.yml: # top"))),
+        (
+            "a: 1\n---\n# x\n\n# db\nb: 1 # y\n# z\n",
+            2,
+            Some((3, "document-2.yml: # x and 1 more line")),
+        ),
+        ("a: 1\n---\n# x\n---\nb: 1\n", 2, Some((3, "document-2.yml: # x"))),
+        ("# top\n\na: 1\n---\n# db\nb: 1 # y\n", 2, None),
+        ("a: 1\n---\nb: 1\n... # x\n# c\n---\nc: 1\n", 2, None),
+    ] {
+        let name = format!("document-{gone}.yml");
+        let found = back(text, &options, &[(&name, "gone")]).unwrap();
+        let notes = found.changed.notes.iter().filter_map(|note| {
+            let (_, comment) = note.message.split_once("because it was in ")?;
+            Some((note.place?.line, comment))
+        });
+        assert_eq!(notes.collect::<Vec<_>>(), Vec::from_iter(expected), "{text:?}");
+    }
+}
+
+#[test]
 fn a_comment_of_the_next_document_is_kept() {
     let options = PutBackOptions {
         deletes_missing: true,
