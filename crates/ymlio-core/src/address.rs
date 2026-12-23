@@ -1,18 +1,20 @@
 //! Addresses: paths the way people type them, and `line:column`.
 
-use crate::path::{Path, Step, Typed, read_steps};
+use crate::entries::is_gap;
+use crate::find::Found;
+use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
 use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
-use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::tree::{Kind, NodeId, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
 /// A path as typed: also `ports.0` for a list item, `containers[name=web]`, and `env[PORT=]` for a text such as `PORT=80`.
-/// [`Tree::locate`] makes a [`Path`] of it.
+/// [`Tree::locate`] makes a [`Path`] of it. With `[*]` or `[**]` it leads to several places, see [`Tree::matches`].
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Address(Vec<Typed>);
+pub struct Address(pub(crate) Vec<Typed>);
 
 impl FromStr for Address {
     type Err = Problem;
@@ -50,6 +52,10 @@ impl fmt::Display for Address {
                     show(&mut steps, formatter)?;
                     formatter.write_str(&item(key, value))?;
                 }
+                Typed::Every | Typed::Anywhere => {
+                    show(&mut steps, formatter)?;
+                    formatter.write_str(if *step == Typed::Every { "[*]" } else { "[**]" })?;
+                }
             }
         }
         show(&mut steps, formatter)
@@ -72,6 +78,11 @@ fn item(key: &str, value: &str) -> String {
 }
 
 impl Address {
+    /// Splits a condition such as `kind=Deployment` into its path and its value. `None` if there is only a path.
+    pub fn split_value(text: &str) -> Option<(&str, &str)> {
+        split_value(text)
+    }
+
     /// True for a whole document.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -93,16 +104,13 @@ impl Tree<'_> {
         let mut steps: Vec<Step> = Vec::new();
         for typed in &address.0 {
             let collection = here.and_then(|id| self.resolve(id).ok());
-            let step = match typed {
-                Typed::Step(Step::Key(key)) if collection.is_some_and(|id| self.node(id).kind == Kind::List) => {
-                    let number = key.bytes().all(|byte| byte.is_ascii_digit()).then(|| key.parse().ok());
-                    number.flatten().map_or(Step::Key(key.clone()), Step::Index)
-                }
-                Typed::Step(step) => step.clone(),
-                Typed::Item { key, value } => {
-                    let around: Path = steps.iter().cloned().collect();
-                    let list = self.find(document, &around)?.value;
-                    Step::Index(self.item_with(&around, self.resolve(list)?, key, value)?)
+            let around = || steps.iter().cloned().collect();
+            let step = match (collection, typed) {
+                (Some(collection), _) => self.exact_step(collection, typed, around)?,
+                (None, Typed::Step(step)) => step.clone(),
+                (None, _) => {
+                    let found = self.find(document, &around())?;
+                    self.exact_step(self.resolve(found.value)?, typed, around)?
                 }
             };
             here = collection
@@ -111,6 +119,23 @@ impl Tree<'_> {
             steps.push(step);
         }
         Ok(steps.into_iter().collect())
+    }
+
+    /// `around` is the path of the collection.
+    pub(crate) fn exact_step(&self, collection: NodeId, typed: &Typed, around: impl Fn() -> Path) -> Result<Step> {
+        match typed {
+            Typed::Step(Step::Key(key)) if self.node(collection).kind == Kind::List => {
+                let number = key.bytes().all(|byte| byte.is_ascii_digit()).then(|| key.parse().ok());
+                Ok(number.flatten().map_or(Step::Key(key.clone()), Step::Index))
+            }
+            Typed::Step(step) => Ok(step.clone()),
+            Typed::Item { key, value } => self.item_with(&around(), collection, key, value).map(Step::Index),
+            Typed::Every | Typed::Anywhere => {
+                let star = Address(vec![typed.clone()]);
+                let message = format!("{}{star} means several values, and here only one is possible", around());
+                Err(Problem::new("several-places", message, "name one of them"))
+            }
+        }
     }
 
     fn item_with(&self, around: &Path, list: NodeId, key: &str, wanted: &str) -> Result<usize> {
@@ -191,7 +216,7 @@ impl Tree<'_> {
             Some(wanted) => self.document_named(wanted)?,
             None => {
                 let found = self.locate_all(address)?;
-                self.only_document(found.into_iter().map(|(number, _)| number).collect())?
+                self.only_document(found)?
             }
         };
         Ok((number, self.locate(number, address)?))
@@ -217,7 +242,12 @@ impl Tree<'_> {
                 match (values.next(), values.count()) {
                     (Some(value), 0) => Some(value),
                     (Some(_), _) => return Err(self.several_values(line, &on_line)),
-                    (None, _) => on_line.iter().rev().find(|entry| entry.starts_here),
+                    // a dash alone on its line counts only if nothing else starts there
+                    (None, _) => {
+                        let mut from_last = on_line.iter().rev();
+                        let content = from_last.clone().find(|entry| entry.has_content_here);
+                        content.or_else(|| from_last.find(|entry| entry.starts_here))
+                    }
                 }
             }
         };
@@ -229,7 +259,46 @@ impl Tree<'_> {
             let message = format!("the key on line {line} is a map or a list, so no path leads there");
             return Err(Problem::new("no-value", message, ""));
         }
-        Ok((self.node(entry.value).document as usize, path_of(self, entry.value)))
+        Ok(self.locate_value(entry.value))
+    }
+
+    /// The line of a value, and its column if the line alone leads to another one. [`Tree::locate_line`] finds it again there.
+    /// A map or a list is where its key or its dash is.
+    pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {
+        let value = self.node(found.value);
+        let is_single = !value.is_collection() || self.children(found.value).next().is_none();
+        if is_single || self.parent(found.value).is_none() {
+            return (self.place(value.outer_start).line, None);
+        }
+        let start = self.place(match found.key {
+            Some(key) => self.node(key).outer_start,
+            None => self.start_of_item(found.value),
+        });
+        let is_dash_of_two = found.key.is_none() && {
+            let list = self.parent(found.value);
+            let is_item = list
+                .and_then(|list| self.parent(list))
+                .is_some_and(|around| self.node(around).kind == Kind::List);
+            is_item && list.is_some_and(|list| self.place_of(list) == start)
+        };
+        let needs_column = is_dash_of_two || self.place(value.span.start).line == start.line;
+        (start.line, needs_column.then_some(start.column))
+    }
+
+    /// The dash of an item, or its own start in brackets.
+    fn start_of_item(&self, item: NodeId) -> u32 {
+        let start = self.node(item).outer_start;
+        let tokens = self.tokens();
+        let before = tokens.partition_point(|token| token.span.start < start);
+        let mut before = tokens.get(..before).unwrap_or_default().iter().rev();
+        let mark = before.find(|token| !is_gap(token.kind));
+        mark.filter(|token| token.kind == TokenKind::Dash)
+            .map_or(start, |dash| dash.span.start)
+    }
+
+    /// The document and the own path of a value, also if it was found through an alias.
+    pub fn locate_value(&self, value: NodeId) -> (usize, Path) {
+        (self.node(value).document as usize, path_of(self, value))
     }
 
     fn entries_in(&self, range: &Range<usize>) -> Vec<OnLine> {
@@ -271,22 +340,31 @@ impl Tree<'_> {
         let node = self.node(value);
         let key = key.map(|key| self.node(key).outer().range());
         let span = node.outer().range();
-        let starts_here = range.contains(&key.as_ref().map_or(span.start, |key| key.start));
+        let start = key
+            .as_ref()
+            .map_or_else(|| self.start_of_item(value) as usize, |key| key.start);
+        let starts_here = range.contains(&start);
+        let has_content_here = if key.is_some() {
+            starts_here
+        } else {
+            range.contains(&span.start)
+        };
         let is_single = !node.is_collection() || self.children(value).next().is_none();
         // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
             && (if span.is_empty() {
-                starts_here
+                has_content_here
             } else {
                 touches(&span) && span.end > range.start
             });
-        (starts_here || has_value).then(|| OnLine {
+        (starts_here || has_content_here || has_value).then_some(OnLine {
             value,
-            start: key.as_ref().map_or(span.start, |key| key.start),
+            start,
             key,
             span,
             is_single: has_value,
             starts_here,
+            has_content_here,
         })
     }
 
@@ -316,16 +394,32 @@ impl Tree<'_> {
 /// An entry as seen from one line.
 struct OnLine {
     value: NodeId,
+    /// The start of its key or its dash.
     start: usize,
     key: Option<Range<usize>>,
     span: Range<usize>,
     /// The line contains part of a scalar or of an empty collection.
     is_single: bool,
     starts_here: bool,
+    /// Its key, or for an item what stands behind the dash.
+    has_content_here: bool,
 }
 
-/// Falls back to the last entry that starts before `at`.
+impl OnLine {
+    /// Without the dash.
+    fn content_start(&self) -> usize {
+        self.key.as_ref().map_or(self.span.start, |key| key.start)
+    }
+}
+
+/// A dash is its whole item. Everything else falls back to the last entry that starts before `at`.
 fn at_place(entries: &[OnLine], at: usize) -> Option<&OnLine> {
+    let at_dash = entries
+        .iter()
+        .find(|entry| entry.start == at && entry.start < entry.span.start && entry.key.is_none());
+    if at_dash.is_some() {
+        return at_dash;
+    }
     let exact = entries.iter().rev().find(|entry| {
         entry.key.as_ref().is_some_and(|key| key.contains(&at))
             || entry.is_single && entry.span.contains(&at)
@@ -335,7 +429,7 @@ fn at_place(entries: &[OnLine], at: usize) -> Option<&OnLine> {
         entries
             .iter()
             .rev()
-            .find(|entry| entry.starts_here && entry.start <= at)
+            .find(|entry| entry.has_content_here && entry.content_start() <= at)
     };
     let only = || entries.iter().find(|entry| entry.is_single);
     exact.or_else(before).or_else(only).or_else(|| entries.first())
@@ -478,6 +572,8 @@ mod tests {
             "command[-c=]",
             r#"env["a]b\\"=]"#,
             r#"["a=b"=c].d"#,
+            "a[*].b[**].c[name=x].*[*]",
+            "[**].a[*][0]",
         ] {
             let address: Address = text.parse().unwrap();
             assert_eq!(address.to_string(), text);
@@ -540,7 +636,11 @@ mod tests {
             (11, None, "0 services.web.empty"),
             (12, None, "0 services.web.none"),
             (14, None, "0 services.list[0].a"),
+            (14, Some(5), "0 services.list[0]"),
+            (14, Some(4), "0 services.list[0].a"),
+            (14, Some(6), "0 services.list[0].a"),
             (15, None, "0 services.list[0].b"),
+            (16, None, "0 services.list[1]"),
             (17, None, "0 services.list[1].c"),
             (18, None, "0 services.list[2]"),
             (19, None, "0 services.list[2]"),
@@ -558,13 +658,40 @@ mod tests {
                 "several-values",
                 "line 10 has 2 values: services.web.ports[0] (column 13), services.web.ports[1] (column 17)",
             ),
-            (16, "no-value", "there is no value on line 16"),
             (20, "no-value", "there is no value on line 20"),
             (22, "no-such-line", "there is no line 22, the last one is 21"),
             (0, "no-such-line", "there is no line 0, the last one is 21"),
         ] {
             let problem = tree.locate_line(line, None).unwrap_err();
             assert_eq!((problem.code, problem.message.as_str()), (code, expected));
+        }
+        let tree = parse("a:\n  -\n    -\n      - 1\n    - - 2\n").valid().unwrap();
+        for (line, column, expected) in [
+            (2, None, "a[0]"),
+            (3, None, "a[0]"),
+            (3, Some(5), "a[0][0]"),
+            (4, None, "a[0][0][0]"),
+            (5, Some(5), "a[0][1]"),
+            (5, Some(7), "a[0][1][0]"),
+        ] {
+            assert_eq!(
+                tree.locate_line(line, column).unwrap().1.to_string(),
+                expected,
+                "{line} {column:?}"
+            );
+        }
+        for (path, expected) in [
+            ("a", (1, None)),
+            ("a[0]", (2, None)),
+            ("a[0][0]", (3, Some(5))),
+            ("a[0][1]", (5, Some(5))),
+            ("a[0][1][0]", (5, None)),
+        ] {
+            assert_eq!(
+                tree.line_of(&tree.find(0, &path.parse().unwrap()).unwrap()),
+                expected,
+                "{path}"
+            );
         }
         let tree = parse("? [a]\n: {b: 1}\n");
         assert!(

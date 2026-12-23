@@ -1,7 +1,10 @@
 //! Suggestions for wrong names and paths.
 
-use crate::path::{Path, Step};
-use crate::tree::{Kind, NodeId, Tree};
+use crate::address::Address;
+use crate::path::{Path, Step, Typed};
+use crate::several::Match;
+use crate::tree::{Kind, NodeId, Style, Tree};
+use std::collections::HashSet;
 
 const MOST_SUGGESTIONS: usize = 3;
 
@@ -30,10 +33,15 @@ pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) 
 /// The known name that a new one probably misspells, also with a colon, an equals sign or a blank behind it.
 /// Names that differ only in a digit or the last letter do not count.
 pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
+    // a Helm chart has both
+    const TWO_KEYS: [&str; 2] = ["apiVersion", "appVersion"];
     let letters: Vec<char> = new.chars().collect();
     let lower = new.to_lowercase();
     let without_marks = new.trim_start().trim_end_matches([':', '=', ' ']);
     known.into_iter().find(|name| {
+        if TWO_KEYS.contains(name) && TWO_KEYS.contains(&new) {
+            return false;
+        }
         if name.to_lowercase() == lower {
             return *name != new;
         }
@@ -43,6 +51,22 @@ pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name s
         let other: Vec<char> = name.chars().collect();
         is_one_slip(&letters, &other)
     })
+}
+
+/// Like [`typing_mistake`], but also with one letter missing or too many at the end, such as `port` for `ports`.
+/// Only for names that have to be there, because a new key can differ in its last letter.
+pub fn slip<'name>(wrong: &str, known: &[&'name str]) -> Option<&'name str> {
+    const SHORTEST: usize = 3;
+    let is_longer = |long: &str, short: &str| {
+        let mut rest = long.strip_prefix(short).unwrap_or_default().chars();
+        short.len() >= SHORTEST && rest.next().is_some_and(char::is_alphabetic) && rest.next().is_none()
+    };
+    let at_end = || {
+        known
+            .iter()
+            .find(|name| is_longer(name, wrong) || is_longer(wrong, name))
+    };
+    typing_mistake(wrong, known.iter().copied()).or_else(|| at_end().copied())
 }
 
 /// One typo inside the word, not at its end.
@@ -124,12 +148,149 @@ pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
     found
 }
 
-/// Converts a path written for yq, jq, JSONPath or as a folder. `None` for anything else.
-pub fn from_other_tools(typed: &str) -> Option<Path> {
+/// The same address with the closest key in place of each one that leads nowhere. `None` if no such address leads anywhere.
+pub fn closest_address(tree: &Tree, wrong: &Address) -> Option<Address> {
+    corrected(tree, wrong, |key, known| closest(key, known.iter().copied()))
+}
+
+/// Like [`closest_address`], but only for keys that are a [`typing_mistake`].
+pub fn address_without_typing_mistakes(tree: &Tree, wrong: &Address) -> Option<Address> {
+    corrected(tree, wrong, |key, known| typing_mistake(key, known.iter().copied()))
+}
+
+/// Like [`closest_address`], but only for keys that are a [`slip`].
+pub fn address_without_slips(tree: &Tree, wrong: &Address) -> Option<Address> {
+    corrected(tree, wrong, slip)
+}
+
+/// The same address with a `[*]` that was forgotten, such as `services[*].image` for `services.image`.
+/// `None` if it leads nowhere then, or only through a map that has single values too.
+pub fn with_forgotten_star(tree: &Tree, wrong: &Address) -> Option<Address> {
+    let is_star = |typed: Option<&Typed>| matches!(typed, Some(Typed::Every | Typed::Anywhere));
+    let has_only_entries = |id: &NodeId| {
+        let is_single = |child: NodeId| tree.node(child).kind == Kind::Scalar && tree.node(child).style != Style::Empty;
+        tree.node(*id).kind == Kind::List || !tree.entries(*id).any(|(_, value)| is_single(value))
+    };
+    if wrong
+        .0
+        .iter()
+        .any(|typed| matches!(typed, Typed::Step(Step::Pointer(_))))
+    {
+        return None;
+    }
+    (1..wrong.0.len()).find_map(|at| {
+        let (start, rest) = wrong.0.split_at(at);
+        if is_star(start.last()) || is_star(rest.first()) {
+            return None;
+        }
+        let start = Address(start.to_vec());
+        let rest = Address([&[Typed::Every], rest].concat());
+        let around = tree.roots().filter_map(|root| tree.values_below(root, &start).ok());
+        let mut around = around
+            .flatten()
+            .filter_map(|id| tree.resolve(id).ok())
+            .filter(has_only_entries);
+        around
+            .any(|id| tree.values_below(id, &rest).is_ok_and(|found| !found.is_empty()))
+            .then(|| start.join(&rest))
+    })
+}
+
+/// The same condition with the steps between an entry of `path` and the map in which its own `[**]` found the key, such as
+/// `[**].containers[*].resources.limits` for `[**].limits`. `None` if the key is not below an entry. `is_meant` chooses the values.
+pub fn deeper_below_entries(
+    tree: &Tree,
+    path: &Address,
+    condition: &Address,
+    is_meant: impl Fn(NodeId) -> bool,
+) -> Option<Address> {
+    let shared = path.count_shared_stars(condition);
+    let (_, key) = condition.split_at_star(shared);
+    (shared..=path.count_stars()).rev().find_map(|star| {
+        let ways = (0..tree.documents().len()).flat_map(|document| {
+            let places = |address| tree.matches(document, address).unwrap_or_default().into_iter();
+            let entries: HashSet<Path> = places(path).filter_map(|place| place.entry_path(star)).collect();
+            let found = places(condition).filter(|place| place.found.is_some_and(|found| is_meant(found.value)));
+            let from_entry = |place: Match| {
+                let map = place.entry_path(shared)?;
+                let mut entry = map.clone();
+                while !entries.contains(&entry) {
+                    entry = entry.split_last()?.0;
+                }
+                map.steps().get(entry.steps().len()..).map(<[Step]>::to_vec)
+            };
+            found.filter_map(from_entry).collect::<Vec<_>>()
+        });
+        let way = ways.min_by_key(Vec::len)?;
+        let every = |step| match step {
+            Step::Index(_) => Typed::Every,
+            step => Typed::Step(step),
+        };
+        let way = Address(way.into_iter().map(every).collect());
+        let (entry, _) = path.split_at_star(star);
+        Some(entry.join(&way).join(&key))
+    })
+}
+
+fn corrected(
+    tree: &Tree,
+    wrong: &Address,
+    similar: impl for<'name> Fn(&str, &[&'name str]) -> Option<&'name str>,
+) -> Option<Address> {
+    let mut steps: Vec<Typed> = Vec::new();
+    let mut here: Vec<NodeId> = tree.roots().collect();
+    for typed in &wrong.0 {
+        if *typed == Typed::Anywhere {
+            steps.push(typed.clone());
+            continue;
+        }
+        let is_any_depth = steps.last() == Some(&Typed::Anywhere);
+        let follow = |typed: &Typed| {
+            let part = if is_any_depth {
+                vec![Typed::Anywhere, typed.clone()]
+            } else {
+                vec![typed.clone()]
+            };
+            let below = here
+                .iter()
+                .filter_map(|id| tree.values_below(*id, &Address(part.clone())).ok());
+            let mut known = HashSet::new();
+            below.flatten().filter(|id| known.insert(*id)).collect::<Vec<_>>()
+        };
+        let mut next = follow(typed);
+        let mut step = typed.clone();
+        if next.is_empty()
+            && let Typed::Step(Step::Key(key)) = typed
+        {
+            let maps = here.iter().filter_map(|id| tree.resolve(*id).ok());
+            let known: HashSet<String> = if is_any_depth {
+                maps.flat_map(|id| tree.below(id))
+                    .flat_map(|id| keys(tree, id))
+                    .collect()
+            } else {
+                maps.flat_map(|id| keys(tree, id)).collect()
+            };
+            let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
+            known.sort_unstable();
+            step = Typed::Step(Step::Key(similar(key, &known)?.to_string()));
+            next = follow(&step);
+        }
+        if next.is_empty() {
+            return None;
+        }
+        steps.push(step);
+        here = next;
+    }
+    Some(Address(steps)).filter(|address| address != wrong)
+}
+
+/// Converts a path written for yq, jq, JSONPath or as a folder, also with `*` as every entry. `None` for anything else.
+pub fn from_other_tools(typed: &str) -> Option<Address> {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let step = |text: &str| match text.parse() {
-        Ok(index) if is_number(text) => Step::Index(index),
-        _ => Step::Key(text.to_string()),
+        _ if text == "*" => Typed::Every,
+        Ok(index) if is_number(text) => Typed::Step(Step::Index(index)),
+        _ => Typed::Step(Step::Key(text.to_string())),
     };
     if typed.contains('/') {
         let parts: Vec<&str> = typed.trim_end_matches('/').split('/').collect();
@@ -137,36 +298,62 @@ pub fn from_other_tools(typed: &str) -> Option<Path> {
             && parts
                 .iter()
                 .all(|part| !part.is_empty() && !part.contains(['.', '[', '"']));
-        return is_folder.then(|| parts.into_iter().map(step).collect());
+        return is_folder.then(|| Address(parts.into_iter().map(step).collect()));
     }
-    let body = typed.strip_prefix('$').unwrap_or(typed);
+    // yq can write a.b as a | .b, and any depth as ..
+    let joined = typed.replace(".. | .", "..").replace(" | .", ".");
+    let body = joined.strip_prefix('$').unwrap_or(&joined);
     let mut rest = body;
     let (mut steps, mut is_other) = (Vec::new(), body.len() < typed.len() || body.starts_with('.'));
     while !rest.is_empty() {
-        rest = rest.strip_prefix('.').unwrap_or(rest);
+        if let Some(after) = rest
+            .strip_prefix("..")
+            .filter(|after| !after.starts_with(['.', '[', '*']))
+        {
+            is_other = true;
+            steps.push(Typed::Anywhere);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix('.') {
+            is_other |= after.starts_with('[');
+            rest = after;
+        }
         if let Some(inside) = rest.strip_prefix('[') {
             let quote = inside.chars().next().filter(|quote| matches!(quote, '"' | '\''));
             let (text, after) = match quote {
                 Some(quote) => inside.get(1..)?.split_once(&format!("{quote}]"))?,
-                None => inside.split_once(']').filter(|(number, _)| is_number(number))?,
+                None => inside.split_once(']')?,
             };
-            is_other |= quote.is_some();
-            steps.push(if quote.is_some() {
-                Step::Key(text.into())
-            } else {
-                step(text)
-            });
+            is_other |= quote.is_some() || text.is_empty();
+            match quote {
+                Some(_) => steps.push(Typed::Step(Step::Key(text.into()))),
+                None if text.is_empty() => steps.push(Typed::Every),
+                None if text == "*" || is_number(text) => steps.push(step(text)),
+                // such as [name=web]
+                None => steps.extend(format!("[{text}]").parse::<Address>().ok()?.0),
+            }
             rest = after;
             continue;
         }
         let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
-        if key.is_empty() || key.contains(['"', '\'', '*', '|', '(']) {
+        if key.is_empty() || key != "*" && key.contains(['"', '\'', '*', '|', '(']) {
             return None;
         }
-        steps.push(Step::Key(key.into()));
+        is_other |= key == "*";
+        steps.push(if key == "*" {
+            Typed::Every
+        } else {
+            Typed::Step(Step::Key(key.into()))
+        });
         rest = after;
     }
-    (is_other && !steps.is_empty()).then(|| steps.into_iter().collect())
+    (is_other && !steps.is_empty()).then_some(Address(steps))
+}
+
+/// True for an expression of yq, jq or JSONPath that is more than a path.
+pub fn needs_language(typed: &str) -> bool {
+    ["|", "select(", " // ", "[?", " == ", " = "]
+        .iter()
+        .any(|part| typed.contains(part))
 }
 
 fn as_pointer(path: &Path) -> Path {
@@ -251,7 +438,7 @@ fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
 }
 
 /// Includes the keys from merge keys.
-fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
+pub(crate) fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
     let mut keys = Vec::new();
     let (mut open, mut visited) = (vec![map], Vec::new());
     while let Some(map) = open.pop() {
@@ -261,10 +448,7 @@ fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
         visited.push(map);
         for (key, value) in tree.entries(map) {
             if tree.is_merge_key(key) {
-                let Ok(value) = tree.resolve(value) else { continue };
-                let sources = [value].into_iter().chain(tree.children(value));
-                let sources = sources.filter_map(|source| tree.resolve(source).ok());
-                open.extend(sources.filter(|source| tree.node(*source).kind == Kind::Map));
+                open.extend(tree.merged_maps(value));
             } else if tree.node(key).kind == Kind::Scalar {
                 keys.push(tree.value(key).into_owned());
             }
@@ -361,6 +545,51 @@ mod tests {
     }
 
     #[test]
+    fn both_versions_of_a_chart_are_no_typing_mistakes() {
+        assert_eq!(typing_mistake("appVersion", ["apiVersion"]), None);
+        assert_eq!(typing_mistake("apiVersion", ["appVersion"]), None);
+        assert_eq!(typing_mistake("apVersion", ["apiVersion"]), Some("apiVersion"));
+    }
+
+    #[test]
+    fn a_letter_too_many_at_the_end_is_a_slip() {
+        let names = ["ports", "image", "web1", "env", "a"];
+        for (wrong, expected) in [
+            ("port", Some("ports")),
+            ("images", Some("image")),
+            ("imgae", Some("image")),
+            ("envs", Some("env")),
+            ("web12", None),
+            ("web", None),
+            ("portal", None),
+            ("ab", None),
+        ] {
+            assert_eq!(slip(wrong, &names), expected, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_forgotten_star_is_found() {
+        let text = "services:\n  web: {image: nginx, build: {args: [{name: a}]}}\n  db:\n\
+                    metadata: {name: x, labels: {app: y}}\n---\njobs: {test: {steps: [{run: x}]}}\n";
+        let tree = parse(text).valid().unwrap();
+        for (wrong, expected) in [
+            ("services.image", Some("services[*].image")),
+            ("services[*].build.args.name", Some("services[*].build.args[*].name")),
+            ("[**].args.name", Some("[**].args[*].name")),
+            ("jobs.steps", Some("jobs[*].steps")),
+            ("services.args", None),
+            ("services[*].args", None),
+            ("metadata.app", None),
+            ("image", None),
+            ("/services/image", None),
+        ] {
+            let found = with_forgotten_star(&tree, &wrong.parse().unwrap());
+            assert_eq!(found.map(|found| found.to_string()).as_deref(), expected, "{wrong}");
+        }
+    }
+
+    #[test]
     fn distances_count_single_steps() {
         let letters = |text: &str| text.chars().collect::<Vec<_>>();
         for (one, two, expected) in [
@@ -385,11 +614,98 @@ mod tests {
             "$.services.web.ports[0]",
             "services[\"web\"].ports[0]",
             "services/web/ports/0",
+            ".services.web.ports.[0]",
+            ".services | .web.ports[0]",
+            "$['services']['web'].ports[0]",
         ] {
             assert_eq!(from_other_tools(typed).unwrap().to_string(), "services.web.ports[0]");
         }
-        for typed in ["services.web", "services[0]", ".a | keys", "a//b"] {
+        for (typed, expected) in [
+            (".services[].image", "services[*].image"),
+            ("services[].image", "services[*].image"),
+            ("services.*.image", "services[*].image"),
+            ("services/*/image", "services[*].image"),
+            (".services[] | .image", "services[*].image"),
+            ("$.services[*].image", "services[*].image"),
+            (".services.*.ports[]", "services[*].ports[*]"),
+            (".[]", "[*]"),
+            ("..image", "[**].image"),
+            ("$..image", "[**].image"),
+            (".. | .image", "[**].image"),
+            ("$.spec..containers[*].image", "spec[**].containers[*].image"),
+            (".spec.containers[name=web].image", "spec.containers[name=web].image"),
+        ] {
+            let found = from_other_tools(typed).map(|address| address.to_string());
+            assert_eq!(found.as_deref(), Some(expected), "{typed}");
+            assert_eq!(expected.parse::<Address>().ok(), from_other_tools(typed), "{typed}");
+        }
+        for typed in [
+            "services.web",
+            "services[0]",
+            "services[*].image",
+            "[**].image",
+            "a[name=b].c",
+            ".a | keys",
+            "a//b",
+            "web-*",
+            ".a.web-*",
+            ".",
+            "$",
+            "..",
+            "...a",
+            ".a[-1]",
+            ".a[1:2]",
+            ".a[?(@.b)]",
+            "a[",
+            "",
+        ] {
             assert_eq!(from_other_tools(typed), None, "{typed}");
+        }
+        for typed in [".a | keys", ".[] | select(.b)", ".a // 1", "a[?(@.b)]", ".a = 1"] {
+            assert!(needs_language(typed), "{typed}");
+        }
+        for typed in ["a.b", "https://x.y", "a=b", "a[b=c]"] {
+            assert!(!needs_language(typed), "{typed}");
+        }
+    }
+
+    #[test]
+    fn keys_in_an_address_are_repaired() {
+        let text =
+            "services:\n  web: {image: nginx, restart: always, ports: [80]}\n  db: {image: postgres}\n---\nkind: Job\n";
+        let tree = parse(text).valid().unwrap();
+        for (wrong, typo, close) in [
+            (
+                "services[*].restrat",
+                Some("services[*].restart"),
+                Some("services[*].restart"),
+            ),
+            (
+                "servcies[*].imgae",
+                Some("services[*].image"),
+                Some("services[*].image"),
+            ),
+            ("services[*].port", None, Some("services[*].ports")),
+            ("[**].imgae", Some("[**].image"), Some("[**].image")),
+            (
+                "[**].servcies.web",
+                Some("[**].services.web"),
+                Some("[**].services.web"),
+            ),
+            ("knid", Some("kind"), Some("kind")),
+            ("services[*].labels", None, None),
+            ("services[*].ports[*].x", None, None),
+            ("services[*].image", None, None),
+            ("services[name=web].imgae", None, None),
+        ] {
+            let wrong: Address = wrong.parse().unwrap();
+            let show = |found: Option<Address>| found.map(|found| found.to_string());
+            assert_eq!(
+                show(address_without_typing_mistakes(&tree, &wrong)).as_deref(),
+                typo,
+                "{wrong}"
+            );
+            assert_eq!(show(closest_address(&tree, &wrong)).as_deref(), close, "{wrong}");
         }
     }
 

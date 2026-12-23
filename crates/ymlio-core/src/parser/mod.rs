@@ -389,6 +389,7 @@ impl<'text> Parser<'text> {
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
+            large_maps: OnceLock::new(),
         }
     }
 

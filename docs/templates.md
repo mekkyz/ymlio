@@ -35,7 +35,8 @@ $ grep revisionHistoryLimit deployment.yaml
 In most charts the version of an image is in `values.yaml`, and it is easier to [change it there](image-versions.md#helm-and-kustomize).
 
 If you name a folder, `set` leaves out templates with lines such as `{{- if }}`. It names them, but the exit code is still 0, so change
-each of them by its own name, as here.
+each of them by its own name, as here. There you need the path of one value. A path with `[*]` is refused, because only the running
+template knows all entries.
 
 ## What ymlio refuses
 

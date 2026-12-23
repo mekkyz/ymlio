@@ -104,16 +104,9 @@ impl<'a> Expected<'a> {
     pub(crate) fn like(places: &Places<'a>) -> Expected<'a> {
         let tree = places.tree;
         let value = |node| Item::Value(Source { tree, node });
-        let (roots, comments) = match places.only {
-            None => (tree.roots().map(value).collect(), tree.comment_texts().collect()),
-            Some(document) => (
-                places.root(document).map(value).into_iter().collect(),
-                places.comments_in(document).collect(),
-            ),
-        };
-        let mut expected = Expected::documents(roots);
+        let mut expected = Expected::documents(tree.roots().map(value).collect());
         expected.base = Some(tree);
-        expected.comments = comments;
+        expected.comments = tree.comment_texts().collect();
         expected
     }
 
@@ -144,6 +137,12 @@ impl<'a> Expected<'a> {
             self.dropped.push(text);
             self.gone.push(span);
         }
+    }
+
+    /// The comments change like those of a piece of the text.
+    pub(crate) fn comments_change(&mut self, before: &'a Tree<'a>, after: &'a Tree<'a>) {
+        self.dropped.extend(before.comment_texts());
+        self.comments.extend(after.comment_texts());
     }
 
     fn is_base(&self, tree: &Tree) -> bool {

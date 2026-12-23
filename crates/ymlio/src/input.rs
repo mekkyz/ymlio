@@ -1,7 +1,7 @@
 //! Reading files, folders and standard input.
 
 use crate::broken;
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::output::say_messages;
@@ -78,7 +78,11 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     if Path::new(name).is_dir() {
-        return Failure::new(format!("{name} is a folder")).tip("name a file in it");
+        let paths = format!(
+            "name a file in it, or list the values of all files with ymlio paths {}",
+            shell_word(name)
+        );
+        return Failure::new(format!("{name} is a folder")).tip(paths);
     }
     match error.kind() {
         ErrorKind::NotFound => {

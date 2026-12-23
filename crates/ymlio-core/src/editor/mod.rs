@@ -3,12 +3,15 @@
 mod new_entry;
 mod new_value;
 mod same_comments;
+mod same_form;
 #[cfg(test)]
 mod tests;
 mod together;
+mod words;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
+pub(crate) use together::TruePath;
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
@@ -29,6 +32,7 @@ use crate::write::{parse_plain, shortened};
 use new_entry::{first_in_document, wrapped};
 use new_value::{is_given_as_text, new_value};
 use same_comments::with_same_comments;
+use same_form::in_same_form;
 
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -241,6 +245,13 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
     })
 }
 
+fn prove_change(places: &Places, old: NodeId, value: &str, change: Edit) -> Result<(String, Checked)> {
+    let tree = parse_plain(value);
+    let mut expected = Expected::like(places);
+    expected.replace(old, Item::whole(&tree));
+    expected.prove(places, &[change])
+}
+
 /// The comment on the last line of a value outside of brackets.
 fn comment_behind<'p>(places: &'p Places, id: NodeId) -> Option<&'p Comment> {
     let has_own_lines = places.is_block_collection(id) || places.is_block_text(id);
@@ -310,7 +321,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     if is_new_key {
-        notes.insert(0, Note::new(format!("{here} is a new key")));
+        notes.insert(0, Note::new(format!("{} is a new key", places.true_path.of(&here))));
     }
     notes.extend(gap.collection.into_iter().flat_map(|id| alias_notes(places, id)));
     let path = if is_new_key {
@@ -415,9 +426,13 @@ fn set_existing(
     read_as: ReadAs,
 ) -> Result<Done> {
     let old = found.value;
+    let is_text = is_given_as_text(places, old, value, read_as);
+    let same_form = is_text.then(|| in_same_form(places, old, value)).flatten();
     let (value, notes) = new_value(places, Some(old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
-    let (text, checked) = put_value(places, old, &value)
+    let (text, checked) = same_form
+        .and_then(|change| prove_change(places, old, &value, change).ok())
+        .map_or_else(|| put_value(places, old, &value), Ok)
         .map_err(|problem| explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name())))?;
     let place = places.tree.place_of(old);
     let mut all_notes = alias_notes(places, old);

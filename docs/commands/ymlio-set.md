@@ -9,15 +9,15 @@ ymlio set FILE:LINE VALUE [OPTIONS]
 
 All changes are made or none. Comments and blank lines stay as they are.
 
-A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose one of the two ways for all values.
+A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose one of the two ways for all values. A text over several lines keeps its form and its lines.
 
-If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, and `[name=web]` is the item with this name.
+If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, `[name=web]` is the item with this name, `[*]` every entry of all documents.
 
-`FILE` can be a folder or a pattern in quotes. Then all values at `PATH` are changed in all files, or none, and the list of them is shown. Templates with lines such as `{{- if }}` are left out and named. `--create` needs `--where` for several files.
+`FILE` can be a folder or a pattern in quotes. Then all values at `PATH` are changed in all files, or none, and a list shows them. `--create` then needs `--where` or a `[*]`. Templates with lines such as `{{- if }}` are left out and named.
 
-`--where` chooses the documents that have a value. It compares texts, so `port=80` finds 80 and "80", but not 0x50.
+`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries, such as single services. `=80` finds 80 and "80", not 8080.
 
-With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
+With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value there.
 
 ## Examples
 
@@ -39,6 +39,7 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 note: compose.yml: services.db.restart is a new key
 changed compose.yml (1 line added, 7 stay exactly as they are)
 $ ymlio set compose.yml:7 postgres:18
+compose.yml:7  services.db.image  postgres:17 -> postgres:18
 changed compose.yml (1 line changed, 7 stay exactly as they are)
 $ ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
 --- compose.yml
@@ -57,6 +58,16 @@ $ ymlio set compose.yml services.web.deploy.replicas 2 --create
 note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 8 stay exactly as they are)
 ```
+
+With `[*]`, every service gets the value, also the ones without this key. The list shows what changed:
+
+```console
+$ ymlio set compose.yml 'services[*].restart' always
+compose.yml:8  services.web.restart  new: always
+changed compose.yml (1 line added, 10 stay exactly as they are)
+```
+
+`--without 'services[*].restart'` changes only the services that do not have the key yet.
 
 With a folder, the same value is changed in all files that have it:
 
@@ -96,7 +107,7 @@ Write every `VALUE` as a text, exactly as given.
 
 ### `--yaml`
 
-Read every `VALUE` as YAML, also in place of a text.
+Read every `VALUE` as YAML, with its # comment.
 
 ### `--create`
 
@@ -110,9 +121,15 @@ One of several documents: a number, or a name such as `Deployment/web`.
 
 ### `--where`
 
-`--where <PATH=VALUE>`
+`--where <PATH[=VALUE]>`
 
-All documents with this value, such as `kind=Deployment`. It can be given again.
+Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+
+### `--without`
+
+`--without <PATH[=VALUE]>`
+
+Only where this key or value is not.
 
 ### `--all-documents`
 

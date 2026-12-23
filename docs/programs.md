@@ -7,9 +7,12 @@ A script can read the answers of ymlio from its exit code and from JSON. For who
 
 | Code | Meaning |
 |---|---|
-| 0 | fine |
+| 0 | fine. For `get`, `paths` and `delete` also if a path with `[*]` or `[**]` finds nothing |
 | 1 | a difference, a finding or a failed test of a patch |
 | 2 | wrong use or an error, nothing was written |
+
+So `ymlio delete . 'services[*].container_name'` can run twice. `set` ends with 2 if it finds nothing to change, but not if everything is
+right already. A key that is most likely a typo, such as `iamge`, always gives 2.
 
 Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
 
@@ -33,6 +36,43 @@ services.db.image
 $ ymlio lint compose.yml > /dev/null 2>&1 || echo "exit code $?"
 exit code 1
 ```
+
+## Stop if something is missing
+
+If `[*]` finds nothing, the output is empty, a note says so and the exit code is 0. So a script looks at the output. This one stops if a
+service has no `restart`:
+
+<!-- file: server.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    restart: always
+  worker:
+    image: shop/worker:2.1
+```
+
+<!-- file: check-restart.sh -->
+```sh
+set -e
+found=$(ymlio get --path server.yml 'services[*]' --without 'services[*].restart')
+test -z "$found" || { echo "no restart: $found"; exit 1; }
+```
+
+```console
+$ sh check-restart.sh || echo "exit code $?"
+no restart: services.worker
+exit code 1
+$ ymlio set server.yml services.worker.restart always
+note: server.yml: services.worker.restart is a new key
+changed server.yml (1 line added, 6 stay exactly as they are)
+$ sh check-restart.sh && echo "exit code $?"
+note: server.yml: nothing found, 2 entries looked at
+exit code 0
+```
+
+If `server.yml` cannot be read, ymlio ends with 2, and `set -e` stops the script there. Do not put a `!` in front of the call, because it
+also turns an error into a success.
 
 ## Environment variables
 

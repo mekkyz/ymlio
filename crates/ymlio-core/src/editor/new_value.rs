@@ -1,6 +1,7 @@
 //! Reads new values and decides how they are written.
 
 use super::ReadAs;
+use super::same_form::cannot_be_block;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
@@ -202,7 +203,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     }
     match style {
         Some(Style::Double) => {}
-        _ if !is_one_line && !is_in_brackets => styles.push(literal(text)),
+        _ if !is_one_line && !is_in_brackets && !cannot_be_block(text) => styles.push(literal(text)),
         Some(Style::Single) => styles.push(single_quoted(text)),
         _ if can_be_plain(text, spot) || is_one_line && has_own_tag && !text.contains('\t') => {
             styles.push(text.to_string());

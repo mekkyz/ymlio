@@ -1,11 +1,13 @@
 # What stays stable
 
 A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [semantic versioning](https://semver.org) from 1.0.0 on.
+Version 1.1 makes one exception: `FILE:LINE:COLUMN` with exactly the column of a dash now means the whole list item, also in `set` and
+`delete`. In 1.0, it meant the first value in the item.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
-- the form of paths, such as `services.web.ports[0]`, `containers[name=web]` and `compose.yml:14`
+- the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
 - `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
 - the names of the lint rules
@@ -17,6 +19,8 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - lint rules, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
+
+It may also write a changed value in another form, such as `|`, `>` or quotes. What the value says stays the same.
 
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes

@@ -19,7 +19,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Find mistakes, and values that programs read differently than people",
     text: "
 If a file cannot be read, the line, the reason and a possible repair are shown.
-The repair is a guess, so it is never written.
+The repair is a guess, so it is not written here. 'ymlio FILE' opens the file at
+the mistake, and the key r makes the repair there.
 
 In all other files it finds values that programs read differently than people:
 words such as no and on without quotes, versions such as 1.10 that become 1.1,

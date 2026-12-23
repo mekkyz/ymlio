@@ -6,6 +6,7 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
+use ymlio_core::suggest::from_other_tools;
 use ymlio_core::{ReadAs, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -19,28 +20,27 @@ All changes are made or none. Comments and blank lines stay as they are.
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 8080 is a number, '[a, b]' is a list. --text and --yaml choose one of the two
-ways for all values.
+ways for all values. A text over several lines keeps its form and its lines.
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a
-list, and [name=web] is the item with this name.
+list, [name=web] is the item with this name, [*] every entry of all documents.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and the list of them is shown. Templates with lines such
-as '{{- if }}' are left out and named. --create needs --where for several files.
+in all files, or none, and a list shows them. --create then needs --where or a
+[*]. Templates with lines such as '{{- if }}' are left out and named.
 
---where chooses the documents that have a value. It compares texts, so port=80
-finds 80 and \"80\", but not 0x50.
+--where and --without choose documents. If they start with the same [*] as PATH,
+they choose entries, such as single services. =80 finds 80 and \"80\", not 8080.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this
-line.",
+With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
-  ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
   ymlio set compose.yml:7 postgres:18   # the value on line 7
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
+  ymlio set compose.yml 'services[*].restart' always   # every service
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
   ymlio set - metadata.name test < service.yml | kubectl apply -f -",
     define,
@@ -59,7 +59,7 @@ fn define(command: Command) -> Command {
         )
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
-        .arg(switch("yaml", "Read every VALUE as YAML, also in place of a text"))
+        .arg(switch("yaml", "Read every VALUE as YAML, with its # comment"))
         .arg(switch(
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",
@@ -126,11 +126,15 @@ fn without_value(call: &Call, path: &str) -> Failure {
         .split_once('=')
         .filter(|(path, _)| !path.is_empty() && !path.contains('['))
     {
-        Some((left, value)) => failure.tip(format!(
-            "did you mean {} {}",
-            call.corrected(path, left),
-            shell_word(value)
-        )),
+        Some((left, value)) => {
+            // yq writes .a = "b"
+            let value = value.trim();
+            let text = value.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
+            let left = left.trim();
+            let right = from_other_tools(left).map_or(left.to_string(), |right| right.to_string());
+            let command = call.corrected(path, &right);
+            failure.tip(format!("did you mean {command} {}", shell_word(text.unwrap_or(value))))
+        }
         None => failure,
     }
 }

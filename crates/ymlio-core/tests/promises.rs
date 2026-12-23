@@ -7,8 +7,10 @@
     reason = "the helpers of a test may stop at once"
 )]
 
-use std::collections::HashMap;
-use ymlio_core::{Editor, File, Kind, NodeId, Path, PutBackOptions, SplitBy, SplitOptions, Step, Tree, combine, parse};
+use std::collections::{BTreeSet, HashMap};
+use ymlio_core::{
+    Address, Editor, File, Kind, NodeId, Path, PutBackOptions, SplitBy, SplitOptions, Step, Tree, combine, parse,
+};
 
 /// Texts whose values change their meaning easily when they are moved.
 const TEXTS: &[&str] = &[
@@ -288,6 +290,7 @@ fn a_new_value_changes_only_its_place() {
                                 "empty-value" => *value == "...",
                                 "comment-in-brackets" => value.contains('#'),
                                 "lost-anchor" => text.contains('&'),
+                                "merge-without-map" => text.contains("<<"),
                                 _ => false,
                             };
                             assert!(is_justified, "{text:?} {path} {value:?}: {problem:?}");
@@ -301,6 +304,64 @@ fn a_new_value_changes_only_its_place() {
     assert!(
         changed > 2500 && refused < 400,
         "{changed} changes were made and {refused} refused"
+    );
+}
+
+#[test]
+fn a_path_with_a_star_finds_what_is_there_and_nothing_else() {
+    let (mut entries, mut keys) = (0, 0);
+    // an alias as a key has no name to ask for, and merge keys bring entries of other maps
+    for text in TEXTS
+        .iter()
+        .filter(|text| !text.contains("<<") && !text.contains("*a :"))
+    {
+        let tree = parse(text).valid().unwrap();
+        for number in 0..tree.documents().len() {
+            let known: Vec<Vec<Step>> = paths(&tree, number)
+                .iter()
+                .map(|(path, _)| path.steps().to_vec())
+                .collect();
+            let find = |typed: &str| -> Vec<Vec<Step>> {
+                let address: Address = typed.parse().unwrap();
+                let found = tree
+                    .matches(number, &address)
+                    .unwrap_or_else(|problem| panic!("{problem} for {typed} in {text:?}"));
+                found.iter().map(|place| place.path.steps().to_vec()).collect()
+            };
+            let as_set = |steps: Vec<Vec<Step>>| steps.into_iter().collect::<BTreeSet<_>>();
+
+            for (path, id) in paths(&tree, number) {
+                if !matches!(tree.node(id).kind, Kind::Map | Kind::List) {
+                    continue;
+                }
+                let found = find(&format!("{path}[*]"));
+                let is_below =
+                    |steps: &&Vec<Step>| steps.len() == path.steps().len() + 1 && steps.starts_with(path.steps());
+                let expected: Vec<_> = known.iter().filter(is_below).cloned().collect();
+                entries += found.len();
+                assert_eq!(as_set(found), as_set(expected), "{path}[*] in {text:?}");
+            }
+
+            let names: BTreeSet<&str> = known
+                .iter()
+                .filter_map(|steps| match steps.last() {
+                    Some(Step::Key(name)) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect();
+            for name in names {
+                let step = Path::default().join(Step::Key(name.into()));
+                let found = find(&format!("[**].{step}"));
+                let has_name = |steps: &&Vec<Step>| steps.last() == Some(&Step::Key(name.into()));
+                let expected: Vec<_> = known.iter().filter(has_name).cloned().collect();
+                keys += found.len();
+                assert_eq!(as_set(found), as_set(expected), "[**].{step} in {text:?}");
+            }
+        }
+    }
+    assert!(
+        entries > 150 && keys > 100,
+        "only {entries} entries and {keys} keys were found"
     );
 }
 

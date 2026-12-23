@@ -137,6 +137,10 @@ impl FromStr for Path {
         let step = |step| match step {
             Typed::Step(step) => Ok(step),
             Typed::Item { key, value } => Err(no_number(text, &format!("{key}={value}"))),
+            Typed::Every | Typed::Anywhere => {
+                let message = format!("the path {text} means several values, and here only one is possible");
+                Err(Problem::new("several-places", message, "name one of them"))
+            }
         };
         read_steps(text)?.into_iter().map(step).collect()
     }
@@ -151,11 +155,26 @@ pub(crate) enum Typed {
         key: String,
         value: String,
     },
+    /// Every entry of a map or a list, `[*]`.
+    Every,
+    /// Any number of steps, `[**]`. A key follows.
+    Anywhere,
 }
 
 fn no_number(path: &str, inside: &str) -> Problem {
     let message = format!("the path {path} needs a number such as [0] in place of [{inside}]");
-    Problem::new("wrong-path", message, "put a key with brackets in double quotes")
+    let is_from_end = inside
+        .strip_prefix('-')
+        .is_some_and(|number| number.parse::<usize>().is_ok());
+    let is_star = !inside.is_empty() && inside.bytes().all(|byte| matches!(byte, b'*' | b' '));
+    let hint = if is_from_end {
+        "items count from the first one, which is [0]"
+    } else if is_star {
+        "[*] is every entry, and [**] is any depth"
+    } else {
+        "put a key with brackets in double quotes"
+    };
+    Problem::new("wrong-path", message, hint)
 }
 
 pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
@@ -168,7 +187,12 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
     let mut rest = text;
     loop {
         let mut characters = rest.chars();
-        let Some(first) = characters.next() else {
+        let first = characters.next();
+        if steps.last() == Some(&Typed::Anywhere) && (first != Some('.') || rest.starts_with(".[")) {
+            let message = format!("the path {text} needs a key behind [**]");
+            return wrong(message, "[**].image finds every image, however deep");
+        }
+        let Some(first) = first else {
             return Ok(steps);
         };
         let at = text.len() - rest.len() + 1;
@@ -182,12 +206,12 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
             let Some((inside, after)) = inside.split_once(']') else {
                 return wrong(format!("the path {text} has a [ without a ]"), "add a ]");
             };
-            let index = if inside == "+" {
-                Some(Step::NewItem)
-            } else {
-                parse_index(inside).map(Step::Index)
-            };
-            steps.push(Typed::Step(index.ok_or_else(|| no_number(text, inside))?));
+            steps.push(match inside {
+                "*" => Typed::Every,
+                "**" => Typed::Anywhere,
+                "+" => Typed::Step(Step::NewItem),
+                _ => Typed::Step(Step::Index(parse_index(inside).ok_or_else(|| no_number(text, inside))?)),
+            });
             rest = after;
             continue;
         }
@@ -226,6 +250,24 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
         steps.push(Typed::Step(Step::Key(key)));
         rest = after;
     }
+}
+
+/// Splits `path=value` at the first `=` that is not part of the path, as in `list[name=web].on=a[0]`.
+pub(crate) fn split_value(text: &str) -> Option<(&str, &str)> {
+    let mut rest = text;
+    while !text.starts_with('/') && !rest.starts_with('=') {
+        rest = if rest.starts_with('"') {
+            quoted_key(rest)?.1
+        } else if let Some(inside) = rest.strip_prefix('[') {
+            read_item(inside).map_or_else(|| Some(inside.split_once(']')?.1), |(_, after)| Some(after))?
+        } else if let Some(after) = rest.strip_prefix('.') {
+            after
+        } else {
+            rest.get(rest.find(['.', '[', '='])?..)?
+        };
+    }
+    let end = text.len() - rest.len() + rest.find('=')?;
+    Some((text.get(..end)?, text.get(end + 1..)?))
 }
 
 /// Parses `name=web]` and returns the rest. Both parts may be in double quotes.
@@ -382,6 +424,34 @@ mod tests {
     }
 
     #[test]
+    fn a_value_begins_behind_its_whole_path() {
+        for (text, expected) in [
+            ("kind=Deployment", Some(("kind", "Deployment"))),
+            ("a.b=c=d", Some(("a.b", "c=d"))),
+            ("list[name=web].on=x", Some(("list[name=web].on", "x"))),
+            (
+                "a[*].path=spec.rules[0].name",
+                Some(("a[*].path", "spec.rules[0].name")),
+            ),
+            ("a[*].path=x[k=v]", Some(("a[*].path", "x[k=v]"))),
+            ("command=[\"a\", \"b\"]", Some(("command", "[\"a\", \"b\"]"))),
+            ("[**].\"a=b]\".c=\"d", Some(("[**].\"a=b]\".c", "\"d"))),
+            ("env[\"a]=b\"=].x=1", Some(("env[\"a]=b\"=].x", "1"))),
+            ("a[0]=]", Some(("a[0]", "]"))),
+            ("/a[0/b=c]=d", Some(("/a[0/b", "c]=d"))),
+            ("a=", Some(("a", ""))),
+            ("=a", Some(("", "a"))),
+            ("list[name=web].on", None),
+            ("\"a=b\"", None),
+            ("a[b=c", None),
+            ("a", None),
+            ("", None),
+        ] {
+            assert_eq!(split_value(text), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn mistakes_in_a_path_are_explained() {
         let cases = [
             (".a", "must not start with a dot"),
@@ -392,6 +462,7 @@ mod tests {
             ("a[x]", "needs a number"),
             ("a[-1]", "needs a number"),
             ("a[name=web]", "needs a number such as [0] in place of [name=web]"),
+            ("a[-1]", "needs a number such as [0] in place of [-1]"),
             ("a[PORT=]", "needs a number such as [0] in place of [PORT=]"),
             ("a[+1]", "needs a number"),
             ("a[99999999999999999999999]", "needs a number"),
@@ -400,6 +471,16 @@ mod tests {
             (r#""a"b"#, "needs a dot or a bracket"),
             ("/a~2", "needs a 0 or a 1"),
             ("/a~", "needs a 0 or a 1"),
+            ("a[*].b", "the path a[*].b means several values"),
+            ("[**].b", "the path [**].b means several values"),
+            ("a[**]", "the path a[**] needs a key behind [**]"),
+            ("[**][0]", "needs a key behind [**]"),
+            ("[**][*].a", "needs a key behind [**]"),
+            ("[**].[0]", "needs a key behind [**]"),
+            ("[**]a", "needs a key behind [**]"),
+            ("[**].", "ends with a dot"),
+            ("a[***]", "needs a number"),
+            ("a[*]b", "needs a dot or a bracket at position 5"),
         ];
         for (text, expected) in cases {
             let problem = text.parse::<Path>().unwrap_err();

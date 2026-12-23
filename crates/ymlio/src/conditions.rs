@@ -1,0 +1,473 @@
+//! `--where` and `--without`: conditions for whole documents, or for the entries of a `[*]`.
+
+use crate::command_line::{Call, shell_word};
+use crate::failure::{Failure, Result};
+use crate::spelling::read_path;
+use clap::{Arg, ArgAction, Command};
+use std::collections::BTreeSet;
+use ymlio_core::suggest::{closest, deeper_below_entries};
+use ymlio_core::{Address, Kind, Match, NodeId, Tree};
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Condition {
+    pub(crate) typed: String,
+    pub(crate) address: Address,
+    /// `None` if any value counts.
+    value: Option<String>,
+    pub(crate) is_without: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub(crate) struct Conditions(Vec<Condition>);
+
+/// Whether a document or an entry is meant.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Fit {
+    No,
+    /// Only `--without` leaves it out.
+    LeftOut,
+    Yes,
+}
+
+/// How much of a condition is true for at least one entry of the path.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
+pub(crate) enum AtEntries {
+    #[default]
+    NoEntry,
+    Nothing,
+    /// With another value.
+    Key,
+    Value,
+}
+
+impl Conditions {
+    pub(crate) fn flags(command: Command) -> Command {
+        let flag = |name: &'static str, value: &'static str, help: &'static str| {
+            Arg::new(name)
+                .long(name)
+                .value_name(value)
+                .action(ArgAction::Append)
+                .allow_hyphen_values(true)
+                .help(help)
+        };
+        command
+            .arg(flag(
+                "where",
+                "PATH[=VALUE]",
+                "Only where this key or value is, such as\nkind=Deployment. Several must all be true",
+            ))
+            .arg(flag("without", "PATH[=VALUE]", "Only where this key or value is not"))
+    }
+
+    pub(crate) fn of(call: &Call) -> Result<Conditions> {
+        let with = call.values("where").into_iter().map(|typed| (typed, false));
+        let without = call.values("without").into_iter().map(|typed| (typed, true));
+        let read = |(typed, is_without): (String, bool)| {
+            Condition::read(&typed, is_without, |path, end| read_path(call, path, end))
+        };
+        with.chain(without).map(read).collect::<Result<_>>().map(Conditions)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Condition> {
+        self.0.iter()
+    }
+
+    /// Such as `kind=Deployment and no spec.replicas`.
+    pub(crate) fn shown(&self) -> String {
+        Conditions::list(self.0.iter())
+    }
+
+    fn list<'conditions>(conditions: impl Iterator<Item = &'conditions Condition>) -> String {
+        let show = |condition: &Condition| {
+            let no = if condition.is_without { "no " } else { "" };
+            format!("{no}{}", condition.typed)
+        };
+        conditions.map(show).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// Only the ones with `--where`.
+    pub(crate) fn wanted(&self) -> String {
+        Conditions::list(self.0.iter().filter(|one| !one.is_without))
+    }
+
+    /// The ones with `--where` about whole documents, empty if there are none.
+    pub(crate) fn wanted_of_documents(&self, path: &Address) -> String {
+        Conditions::list(
+            self.0
+                .iter()
+                .filter(|one| !one.is_without && !one.is_about_entries(path)),
+        )
+    }
+
+    /// The ones with `--where` about the entries of a path, empty if there are none.
+    pub(crate) fn wanted_of_entries(&self, path: &Address) -> String {
+        Conditions::list(
+            self.0
+                .iter()
+                .filter(|one| !one.is_without && one.is_about_entries(path)),
+        )
+    }
+
+    pub(crate) fn has_without(&self) -> bool {
+        self.0.iter().any(|condition| condition.is_without)
+    }
+
+    /// True for `--without` with the same path, which asks for the places where it is missing.
+    pub(crate) fn wants_missing(&self, path: &Address) -> bool {
+        let mut without = self.0.iter().filter(|condition| condition.is_without);
+        without.any(|condition| condition.value.is_none() && condition.address == *path)
+    }
+
+    /// Refuses conditions that could be read in two ways.
+    pub(crate) fn check(&self, paths: &[&Address]) -> Result<()> {
+        for condition in self.0.iter().filter(|condition| condition.address.count_stars() > 0) {
+            let shares = |path: &&&Address| path.count_shared_stars(&condition.address) > 0;
+            let Some(other) = paths.iter().find(|path| !shares(path)) else {
+                continue;
+            };
+            if let Some(path) = paths.iter().find(shares) {
+                let message = format!("{} fits the path {path}, but not {other}", condition.with_flag());
+                return Err(Failure::wrong_use(message).tip(format!("change {other} in a call of its own")));
+            }
+            if let Some(path) = paths.iter().find(|path| path.count_stars() > 0) {
+                let message = format!(
+                    "{} and the path {path} do not start with the same [*]",
+                    condition.with_flag()
+                );
+                return Err(Failure::wrong_use(message).tip(condition.at_entries_of(path)));
+            }
+        }
+        Ok(())
+    }
+
+    /// The documents that fit in this way. Conditions about the entries of the path do not count here.
+    pub(crate) fn documents(&self, tree: &Tree, path: &Address, wanted: Fit) -> ymlio_core::Result<Vec<usize>> {
+        let mut found = Vec::new();
+        for number in 0..tree.documents().len() {
+            if self.fit_document(tree, number, path)? == wanted {
+                found.push(number);
+            }
+        }
+        Ok(found)
+    }
+
+    pub(crate) fn fit_document(&self, tree: &Tree, number: usize, path: &Address) -> ymlio_core::Result<Fit> {
+        let about_document = self.0.iter().filter(|condition| !condition.is_about_entries(path));
+        fit(about_document, |condition| {
+            Ok(condition.is_true(tree, &condition.values_in(tree, number)?))
+        })
+    }
+
+    /// `before` is the text without the changes that were already made, because the conditions are about that one.
+    pub(crate) fn fit_entry(
+        &self,
+        (tree, before): (&Tree, Option<&Tree>),
+        path: &Address,
+        (document, place): (usize, &Match),
+    ) -> ymlio_core::Result<Fit> {
+        fit(self.0.iter(), |condition| {
+            let star = path.count_shared_stars(&condition.address);
+            let (_, rest) = condition.address.split_at_star(star);
+            let (Some(entry), Some(path)) = (place.entry(star), place.entry_path(star)) else {
+                return Ok(true);
+            };
+            let Some(before) = before else {
+                return Ok(condition.is_true(tree, &tree.values_below(entry, &rest)?));
+            };
+            let values = match before.find(document, &path) {
+                Ok(found) => before.values_below(found.value, &rest)?,
+                Err(_) => Vec::new(),
+            };
+            Ok(condition.is_true(before, &values))
+        })
+    }
+
+    /// The whole command with another value for `--where`, if the file has one that is close to it.
+    pub(crate) fn similar(&self, call: &Call, tree: &Tree) -> Option<String> {
+        self.0
+            .iter()
+            .filter(|condition| !condition.is_without)
+            .find_map(|condition| Some(call.did_you_mean(&condition.typed, &condition.similar(tree)?)))
+    }
+}
+
+impl Condition {
+    /// `read` gets the path and what stands behind it.
+    fn read(typed: &str, is_without: bool, read: impl Fn(&str, &str) -> Result<Address>) -> Result<Condition> {
+        let (path, value) = Address::split_value(typed).unzip();
+        let (path, value) = (path.unwrap_or(typed), value.map(str::to_string));
+        if path.is_empty() {
+            let flag = if is_without { "--without" } else { "--where" };
+            let message = format!("{flag} needs a path, such as kind=Deployment or spec.replicas, not \"{typed}\"");
+            return Err(Failure::wrong_use(message));
+        }
+        Ok(Condition {
+            typed: typed.to_string(),
+            address: read(path, typed.get(path.len()..).unwrap_or_default())?,
+            value,
+            is_without,
+        })
+    }
+
+    /// True if a document has this key or value somewhere.
+    pub(crate) fn is_somewhere(&self, tree: &Tree) -> bool {
+        let is_in = |number| {
+            let values = self.values_in(tree, number);
+            values.map_or(true, |values| self.has(tree, &values))
+        };
+        (0..tree.documents().len()).any(is_in)
+    }
+
+    /// What the entries of the path have, for a condition about the map in which `[**]` finds the path.
+    pub(crate) fn at_entries(&self, tree: &Tree, path: &Address) -> AtEntries {
+        let star = path.count_shared_stars(&self.address);
+        if star == 0 || !path.split_at_star(star).0.is_only_for_existing() {
+            return AtEntries::Value;
+        }
+        let (_, rest) = self.address.split_at_star(star);
+        let of_entry = |entry| match tree.values_below(entry, &rest) {
+            Ok(values) if values.is_empty() => AtEntries::Nothing,
+            Ok(values) if !self.has(tree, &values) => AtEntries::Key,
+            _ => AtEntries::Value,
+        };
+        let places = (0..tree.documents().len()).filter_map(|number| tree.matches(number, path).ok());
+        let entries = places.flatten().filter_map(|place| place.entry(star));
+        entries.map(of_entry).max().unwrap_or_default()
+    }
+
+    /// The way to the same key or value from the entries of the path on, if it is deeper there.
+    pub(crate) fn deeper(&self, tree: &Tree, path: &Address) -> Option<Address> {
+        deeper_below_entries(tree, path, &self.address, |value| self.has(tree, &[value]))
+    }
+
+    /// The operator of another language, such as `!=`, and the condition with the flag that says the same if there is one.
+    pub(crate) fn operator(&self) -> Option<(&'static str, Option<(&'static str, String)>)> {
+        let Some(value) = &self.value else {
+            let operator = ["<", ">"].into_iter().find(|one| self.typed.contains(one))?;
+            return Some((operator, None));
+        };
+        let path = self.typed.strip_suffix(value.as_str())?.strip_suffix('=')?.trim_end();
+        let with = |path: &str, value: &str| format!("{}={}", path.trim_end(), value.trim());
+        if let Some(path) = path.strip_suffix('!') {
+            return Some(("!=", Some((self.opposite_flag(), with(path, value)))));
+        }
+        if let Some(value) = value.trim_start().strip_prefix('=') {
+            return Some(("==", Some((self.flag(), with(path, value)))));
+        }
+        let operators = [('<', "<="), ('>', ">="), ('~', "~=")];
+        let found = operators.into_iter().find(|(end, _)| path.ends_with(*end))?;
+        Some((found.1, None))
+    }
+
+    fn opposite_flag(&self) -> &'static str {
+        if self.is_without { "--where" } else { "--without" }
+    }
+
+    /// The same condition with the value of the file that was probably meant.
+    pub(crate) fn similar(&self, tree: &Tree) -> Option<String> {
+        let wanted = self.value.as_deref()?;
+        let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
+        let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
+        let value = similar_value(wanted, &values)?;
+        Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
+    }
+
+    fn is_about_entries(&self, path: &Address) -> bool {
+        path.count_shared_stars(&self.address) > 0
+    }
+
+    pub(crate) fn flag(&self) -> &'static str {
+        if self.is_without { "--without" } else { "--where" }
+    }
+
+    fn with_flag(&self) -> String {
+        format!("{} {}", self.flag(), self.typed)
+    }
+
+    /// Ready to paste into a shell.
+    pub(crate) fn as_words(&self) -> String {
+        format!("{} {}", self.flag(), shell_word(&self.typed))
+    }
+
+    pub(crate) fn has_value(&self) -> bool {
+        self.value.is_some()
+    }
+
+    /// `=VALUE` as it was typed.
+    pub(crate) fn end(&self) -> String {
+        self.value.as_ref().map(|value| format!("={value}")).unwrap_or_default()
+    }
+
+    /// The same condition for the entries of a path.
+    fn at_entries_of(&self, path: &Address) -> String {
+        let (_, key) = self.address.split_at_star(self.address.count_stars());
+        let (entry, _) = path.split_at_star(path.count_stars());
+        let address = entry.join(&key).to_string();
+        // [**] needs its key
+        if address.parse::<Address>().is_err() {
+            return String::new();
+        }
+        format!("such as {} {}", self.flag(), shell_word(&(address + &self.end())))
+    }
+
+    fn values_in(&self, tree: &Tree, number: usize) -> ymlio_core::Result<Vec<NodeId>> {
+        match tree.matches(number, &self.address) {
+            Ok(places) => Ok(places.iter().filter_map(|place| Some(place.found?.value)).collect()),
+            Err(problem) if problem.is_missing() => Ok(Vec::new()),
+            Err(problem) => Err(problem),
+        }
+    }
+
+    fn is_true(&self, tree: &Tree, values: &[NodeId]) -> bool {
+        self.has(tree, values) != self.is_without
+    }
+
+    /// True if one of the values is the wanted one.
+    fn has(&self, tree: &Tree, values: &[NodeId]) -> bool {
+        match &self.value {
+            Some(wanted) => values
+                .iter()
+                .any(|value| text_of(tree, *value).as_ref() == Some(wanted)),
+            None => !values.is_empty(),
+        }
+    }
+}
+
+fn fit<'conditions>(
+    conditions: impl Iterator<Item = &'conditions Condition>,
+    is_true: impl Fn(&Condition) -> ymlio_core::Result<bool>,
+) -> ymlio_core::Result<Fit> {
+    let mut fit = Fit::Yes;
+    for condition in conditions {
+        if !is_true(condition)? {
+            fit = fit.min(if condition.is_without { Fit::LeftOut } else { Fit::No });
+        }
+    }
+    Ok(fit)
+}
+
+/// The only value that starts with the wanted one, otherwise the closest one. Another number is no slip: `postgres:14` is not
+/// what somebody means with `postgres:16`.
+fn similar_value<'value>(wanted: &str, values: &'value BTreeSet<String>) -> Option<&'value str> {
+    let digits = |text: &str| {
+        let mut digits: Vec<char> = text.chars().filter(char::is_ascii_digit).collect();
+        digits.sort_unstable();
+        digits
+    };
+    let rest = |text: &str| text.replace(|letter: char| letter.is_ascii_digit(), "");
+    let is_other_number = |value: &str| rest(value) == rest(wanted) && digits(value) != digits(wanted);
+    let known = || {
+        let values = values.iter().map(String::as_str);
+        values.filter(|value| *value != wanted && !is_other_number(value))
+    };
+    let mut longer = known().filter(|value| !wanted.is_empty() && value.starts_with(wanted));
+    match (longer.next(), longer.next()) {
+        (Some(only), None) => Some(only),
+        (Some(_), Some(_)) => None,
+        (None, _) => closest(wanted, known()),
+    }
+}
+
+/// `None` for a map or a list.
+pub(crate) fn text_of(tree: &Tree, value: NodeId) -> Option<String> {
+    let value = tree.resolve(value).ok()?;
+    (tree.node(value).kind == Kind::Scalar).then(|| tree.value(value).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn condition(typed: &str, is_without: bool) -> Result<Condition> {
+        Condition::read(typed, is_without, |path, _| path.parse().map_err(Failure::from))
+    }
+
+    fn conditions(with: &[&str], without: &[&str]) -> Conditions {
+        let read = |typed: &[&str], is_without| -> Vec<Condition> {
+            typed
+                .iter()
+                .map(|typed| condition(typed, is_without).unwrap())
+                .collect()
+        };
+        Conditions([read(with, false), read(without, true)].concat())
+    }
+
+    #[test]
+    fn conditions_are_split_behind_their_path() {
+        for (typed, path, value) in [
+            ("kind=Deployment", "kind", "Deployment"),
+            ("a.b=c=d", "a.b", "c=d"),
+            ("list[name=web].on=x", "list[name=web].on", "x"),
+            ("a=", "a", ""),
+            ("a[*].b=1", "a[*].b", "1"),
+        ] {
+            let condition = condition(typed, false).unwrap();
+            assert_eq!(
+                (condition.address.to_string().as_str(), condition.value.as_deref()),
+                (path, Some(value))
+            );
+        }
+        for is_without in [false, true] {
+            for (typed, value) in [("list[name=web].on", None), ("a=", Some("")), ("a", None)] {
+                let found = condition(typed, is_without).unwrap();
+                assert_eq!(found.value.as_deref(), value, "{typed}");
+            }
+            assert!(condition("", is_without).is_err() && condition("=x", is_without).is_err());
+        }
+    }
+
+    #[test]
+    fn a_condition_with_a_star_needs_the_star_of_the_path() {
+        for (paths, with, without, expected) in [
+            (vec!["a[*].b"], vec!["a[*].c=1", "kind=x"], vec!["a[*].b"], None),
+            (vec!["a.b"], vec!["a[*].c=1"], vec![], None),
+            (vec!["a[*].b", "a[*].d"], vec![], vec!["a[*].b"], None),
+            (
+                vec!["a[*].b"],
+                vec![],
+                vec!["[**].c"],
+                Some((
+                    "--without [**].c and the path a[*].b do not start with the same [*]",
+                    "--without 'a[*].c'",
+                )),
+            ),
+            (
+                vec!["[**].b"],
+                vec!["a[*].c=1"],
+                vec![],
+                Some((
+                    "--where a[*].c=1 and the path [**].b do not start with the same [*]",
+                    "--where '[**].c=1'",
+                )),
+            ),
+            (
+                vec!["a[*].b", "version"],
+                vec![],
+                vec!["a[*].b"],
+                Some((
+                    "--without a[*].b fits the path a[*].b, but not version",
+                    "change version in a call of its own",
+                )),
+            ),
+        ] {
+            let paths: Vec<Address> = paths.iter().map(|path| path.parse().unwrap()).collect();
+            let found = conditions(&with, &without).check(&paths.iter().collect::<Vec<_>>());
+            let Some((message, tip)) = expected else {
+                assert_eq!(found, Ok(()));
+                continue;
+            };
+            let failure = found.unwrap_err();
+            assert!(failure.is_wrong_use);
+            assert_eq!(failure.messages[0].text, message);
+            assert!(
+                failure.messages[0].tips[0].contains(tip),
+                "{:?}",
+                failure.messages[0].tips
+            );
+        }
+    }
+}

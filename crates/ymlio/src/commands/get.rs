@@ -1,18 +1,20 @@
-//! `ymlio get`: print one value.
+//! `ymlio get`: print values.
 
-use super::{Entry, Group, path_word, switch, yaml_file};
+use super::questions::{Answered, Answers, Question};
+use super::{Entry, Group, path_word, switch, yaml_files};
 use crate::command_line::{Call, shell_word};
-use crate::failure::{Answer, Result};
+use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{print_text, say_note};
-use crate::places::{Choice, Named, Wanted, document_name};
+use crate::output::{plural, print_text, say_note};
+use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
+use ymlio_core::{Kind, NodeId};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
     group: Some(Group::Change),
-    line: "print one value",
-    summary: "Print one value",
+    line: "print values",
+    summary: "Print values",
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
 file. Values that come from aliases and merge keys (<<) are found too. If an
@@ -22,17 +24,28 @@ Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
 need double quotes. A path that starts with / is a JSON Pointer.
 
+[*] is every entry of a map or a list, and [**] is any depth. Then, and for a
+folder or a pattern in quotes as FILE, each value is one line, from all
+documents. Maps and lists between them are left out, and a note says so. If
+nothing is found, a note says that, and the exit code is 0. 'ymlio paths' has
+the file, the line and the path in front of each value.
+
+--where and --without choose documents. If they start with the same [*] as PATH,
+they choose entries: with the path 'services[*].image', --without
+'services[*].restart' leaves the services that have no restart.
+
 FILE:LINE is the value on this line, and --path prints the path that leads
 there. If several documents (---) have the path, --document chooses one. In a
 template (Helm, Jinja), only values without a template action can be printed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   ymlio get compose.yml services.web.image
-  ymlio get compose.yml services.web
   ymlio get compose.yml 'services.web.ports[0]'
   ymlio get --path compose.yml:7   # the path of the value on line 7
   ymlio get k8s.yml metadata.name --document 2
   ymlio get config.yml '\"database.yml\".port'
+  ymlio get k8s '[**].image'   # all images in the folder k8s
+  ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'
   kubectl get service web -o yaml | ymlio get - spec.clusterIP",
     define,
     run,
@@ -40,15 +53,18 @@ template (Helm, Jinja), only values without a template action can be printed.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file())
+        .arg(yaml_files())
         .arg(path_word())
         .arg(switch("path", "Print the path and not the value").id("path-only"));
-    Choice::flag(command)
+    Choice::flags_for_questions(command)
 }
 
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
+    if let Some(question) = Question::of(call, &named, true)? {
+        return print_several(call, &question);
+    }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
     let source = Source::read(call, &named.file)?;
@@ -70,10 +86,128 @@ fn run(call: &Call) -> Result<Answer> {
         return Ok(Answer::Fine);
     }
     let shown = tree.get(document, &path).map_err(wrong)?;
-    let mut text = shown.single.unwrap_or(shown.text);
+    print_text(&with_line_break(shown.single.unwrap_or(shown.text)))?;
+    Ok(Answer::Fine)
+}
+
+fn with_line_break(mut text: String) -> String {
     if !text.ends_with('\n') {
         text.push('\n');
     }
+    text
+}
+
+fn print_several(call: &Call, question: &Question) -> Result<Answer> {
+    let (mut text, mut left_out) = (String::new(), LeftOut::default());
+    let mut rest = question.ask(|file| {
+        if call.has("path-only") {
+            text += &paths(file, question.is_folder);
+            return Ok(());
+        }
+        // conditions for the whole document can leave one value
+        if let [found] = file.found.as_slice()
+            && !question.is_folder
+            && question.address.count_stars() == 0
+        {
+            let shown = file.tree.get(found.document, &found.path);
+            let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+            text += &with_line_break(shown.single.unwrap_or(shown.text));
+            return Ok(());
+        }
+        for found in &file.found {
+            let value = file.tree.resolve(found.found.value);
+            let value = value.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+            let what = file.tree.describe(value);
+            match file.tree.node(value).kind {
+                Kind::Map => left_out.maps += 1,
+                Kind::List => left_out.lists += 1,
+                Kind::Scalar | Kind::Alias => {
+                    text += &one_line(file, found, value, question)?;
+                    continue;
+                }
+            }
+            let failure = || needs_lines(file, found, question, &format!("is {what}"));
+            left_out.first.get_or_insert_with(failure);
+        }
+        Ok(())
+    })?;
     print_text(&text)?;
-    Ok(Answer::Fine)
+    match left_out.first.take() {
+        Some(failure) if text.is_empty() => rest.add(failure),
+        Some(_) => say_note(left_out.shown(&question.with_command("paths"))),
+        None => {}
+    }
+    rest.finish()
+}
+
+/// Maps and lists between single values.
+#[derive(Default)]
+struct LeftOut {
+    maps: usize,
+    lists: usize,
+    /// The error if there is nothing else.
+    first: Option<Failure>,
+}
+
+impl LeftOut {
+    fn shown(&self, command: &str) -> String {
+        let parts = [(self.maps, "map"), (self.lists, "list")].into_iter();
+        let parts: Vec<_> = parts
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| plural(count, word))
+            .collect();
+        let (verb, them) = if self.maps + self.lists == 1 {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        format!(
+            "{} {verb} left out, {command} lists what is in {them}",
+            parts.join(" and ")
+        )
+    }
+}
+
+/// Each path with its document, or behind the file and the line.
+fn paths(file: &Answers, is_folder: bool) -> String {
+    let names = match file.tree.documents() {
+        [_, _, ..] if !is_folder => document_names(file.tree),
+        _ => Vec::new(),
+    };
+    let line = |found: &Answered| {
+        if is_folder {
+            let line = line_of(file.tree, &found.found);
+            return format!("{}:{line}\t{}\n", file.name, found.path);
+        }
+        match names.get(found.document) {
+            Some(name) => format!("{}\t{name}\n", found.path),
+            None => format!("{}\n", found.path),
+        }
+    };
+    file.found.iter().map(line).collect()
+}
+
+/// An error for a text over several lines, because nobody could tell the values apart.
+fn one_line(file: &Answers, found: &Answered, value: NodeId, question: &Question) -> Result<String> {
+    // a template can have an action there
+    let text = if file.tree.is_template() {
+        let shown = file.tree.get(found.document, &found.path);
+        let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+        shown.single.unwrap_or(shown.text)
+    } else {
+        file.tree.value(value).into_owned()
+    };
+    let line = text.strip_suffix('\n').unwrap_or(&text);
+    if line.contains(['\n', '\r']) {
+        return Err(needs_lines(file, found, question, "has several lines"));
+    }
+    Ok(format!("{line}\n"))
+}
+
+fn needs_lines(file: &Answers, found: &Answered, question: &Question, what: &str) -> Failure {
+    let message = format!("{} {what}, and get prints one line for each value", found.path);
+    Failure::new(message)
+        .in_file(file.name)
+        .tip(format!("{} shows where they are", question.with_command("get --path")))
+        .tip(format!("{} lists what is in them", question.with_command("paths")))
 }

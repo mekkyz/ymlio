@@ -44,7 +44,8 @@ compose.yml:4:26: Programs with YAML 1.1 read no as false, others read it as tex
 exit code 1
 ```
 
-ymlio does not know which keys a program allows in its file. [Other tools check that](problems.md#what-ymlio-does-not-check).
+ymlio does not know which keys a program allows in its file. [Other tools check that](problems.md#what-ymlio-does-not-check). If every
+service needs a key such as `restart`, [a script of three lines](programs.md#stop-if-something-is-missing) finds the ones without it.
 
 ## Do a file and its parts still match?
 

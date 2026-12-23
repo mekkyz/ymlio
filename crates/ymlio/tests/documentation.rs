@@ -241,8 +241,9 @@ fn every_other_command_says_why_it_is_not_run() {
         for piece in pieces(&page) {
             let is_command = matches!(piece.language.as_deref(), Some("sh" | "bash" | "powershell" | "shell"));
             let reason = marked(&piece.mark, "not run");
+            let is_run_below = marked(&piece.mark, "file").is_some_and(|file| page.contains(&format!("\n$ sh {file}")));
             assert!(
-                !is_command || reason.is_some_and(|reason| reason.len() > 5),
+                !is_command || is_run_below || reason.is_some_and(|reason| reason.len() > 5),
                 "{name}: no reason above\n{}",
                 piece.text
             );
