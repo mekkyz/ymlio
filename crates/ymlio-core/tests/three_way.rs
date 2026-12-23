@@ -202,6 +202,28 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "# x\na: 1\n\n# y\nb: 1\n\nn: 1\n",
             "n would be in another part",
         ),
+        ("a: 1\n", "a: 1\n\nb: 1\n", "a: 1\nn: 1\n", "a: 1\nn: 1\n\nb: 1\n", ""),
+        (
+            "a: 1\n",
+            "a: 1\n\nb: 1\n",
+            "a: 1\nn: 1\n",
+            "a: 1\n\nb: 1\nn: 1\n",
+            "n would be in another part",
+        ),
+        (
+            "# x\na: 1\n",
+            "# y\na: 1\n",
+            "# x\na: 1\nn: 1\n",
+            "# y\na: 1\nn: 1\n",
+            "n would be in another part",
+        ),
+        (
+            "z: 1\n# x\n\na: 1\n",
+            "z: 1\n# y\n\na: 1\n",
+            "z: 1\n# x\n\na: 1\nn: 1\n",
+            "z: 1\n# y\n\na: 1\nn: 1\n",
+            "n would be in another part",
+        ),
         // and beside the entry that it was written to
         (
             "a: 1\nz: 1\n",
@@ -449,6 +471,34 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "- w\n- x\n- y\n",
             "- w\n- x\n- y\n- z\n",
             "",
+        ),
+        (
+            "- name: a\n- name: b\n- name: c\n",
+            "- name: c\n- name: a\n- name: b\n",
+            "- name: c\n- name: a\n- name: b\n",
+            "- name: a\n- name: c\n- name: b\n",
+            "the file has another order than the two sides wrote",
+        ),
+        (
+            "a: |\n  x one\n  y two\n",
+            "a: |\n  x 1\n  y two\n",
+            "a: |\n  x one\n  y 2\n",
+            "a: |\n  x 1\n  y 2\n",
+            "",
+        ),
+        (
+            "a: |\n  x one\n  y two\n",
+            "a: |\n  x 1\n  y two\n",
+            "a: |\n  x one\n  y 2\n",
+            "a: |\n  x 1\n  y two\n",
+            "both sides changed a",
+        ),
+        (
+            "- x\n- job:\n    name: a\n    v: 1\n    w: 1\n",
+            "- x\n- job:\n    name: b\n    v: 2\n    w: 1\n",
+            "- x\n- job:\n    name: a\n    v: 1\n    w: 2\n",
+            "- x\n- job:\n    name: b\n    v: 2\n    w: 2\n",
+            "the file has other items",
         ),
     ] {
         let mistake = find_mistake(base, ours, theirs, joined).unwrap().unwrap_or_default();
