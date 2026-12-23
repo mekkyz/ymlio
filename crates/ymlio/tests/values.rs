@@ -123,6 +123,20 @@ fn set_keeps_texts_and_all_other_lines() {
     place
         .run_with("say: hello\n", &["set", "-", "say", "\"hi\"", "--text"])
         .expect(0, "say: \"\\\"hi\\\"\"\n", &[]);
+    let action = "uses: x@1f # v7\n";
+    place.run_with(action, &["set", "-", "uses", "x@2e # v8"]).expect(
+        0,
+        "uses: \"x@2e # v8\" # v7\n",
+        &["# v8 is a part of the text and not a comment, use --yaml to write a comment"],
+    );
+    place.run_with(action, &["set", "-", "uses", "x@2e"]).expect(
+        0,
+        "uses: x@2e # v7\n",
+        &["'VALUE # COMMENT' with --yaml changes both"],
+    );
+    place
+        .run_with(action, &["set", "-", "uses", "x@2e # v8", "--yaml"])
+        .expect(0, "uses: x@2e # v8\n", &["# v8 is read as a comment"]);
     place
         .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
         .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);
