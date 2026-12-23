@@ -275,3 +275,10 @@ fn the_path_and_the_value_are_copied() {
         ["services.web.ports", "- \"8080:80\"\n- \"8443:443\"\n", "no"]
     );
 }
+
+#[test]
+fn a_trap_in_a_file_without_entries_chooses_none() {
+    let mut player = Player::new("# a\u{10}b\n");
+    player.press("w").has("trap 1 of 1");
+    assert_eq!(player.view.session.here, None);
+}
