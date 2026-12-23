@@ -99,7 +99,8 @@ Merge made by the 'ort' strategy.
 - The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` go into your own attributes file, mostly `~/.config/git/attributes`. A rule
   about `merge` in the `.gitattributes` of a project counts more. In repositories without `--install`, the two lines do nothing.
 - If ymlio is missing later, git merges these files alone.
-- `-X ours` and `-X theirs` do nothing for these files, because git does not tell ymlio about them.
+- `-X ours`, `-X ignore-all-space` and `git checkout --conflict=diff3` do nothing for these files, because git does not tell ymlio about
+  them. The setting `merge.conflictStyle` works.
 
 ## Files that git joined
 
@@ -137,15 +138,20 @@ services:
 ymlio changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
 it. Repair the place and `git add` the file.
 
-This check is careful. If one side renamed an item and the other one changed something in it, ymlio stops too, although the result can
-be right.
+This check is careful. Sometimes it stops although the result can be right:
+
+- One side renamed an item, and the other one changed something in it.
+- Both sides added the same item to a list, but at different places. It is then there twice.
+- One side changed what stands behind an anchor, and the other one uses it at a new place, such as with `<<: *common`.
 
 ## What is left to git
 
 - Entries or items that both sides changed, and entries that one side moved, renamed or sorted.
+- New entries, if the other side replaced the entry beside them, or the comment above their part of the block.
 - Lists that both sides changed, unless every item has its own `name`. Everything in brackets counts as one value.
+- Lists with names too, if both sides added or removed items and git has a conflict anywhere in the file.
 - Templates, files over 5 MB, and files with a key that is there twice or with other mistakes. In these files, ymlio does not look at
-  what git joined either. By hand, it says why.
+  what git joined either. By hand, it says why. If a key was there twice before, it still names a new one.
 
 ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
 result.
