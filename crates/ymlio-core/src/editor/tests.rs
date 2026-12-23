@@ -460,6 +460,14 @@ fn new_entries_stand_like_the_others() {
     for (name, text, path, value, creates_path, expected) in [
         ("key at the end", "a: 1\nb: 2\n", "c", "3", false, "a: 1\nb: 2\nc: 3\n"),
         (
+            "above three dots",
+            "a: 1\n... # c\n",
+            "b",
+            "2",
+            false,
+            "a: 1\nb: 2\n... # c\n",
+        ),
+        (
             "same indentation",
             "a:\n    b: 1\nc: 2\n",
             "a.d",

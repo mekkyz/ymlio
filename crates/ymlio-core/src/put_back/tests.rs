@@ -101,6 +101,22 @@ fn changed_parts_go_back_to_their_place() {
             "replaced web.yml".to_string(),
         ),
         (
+            "three dots stay",
+            "a: 1\n...\n\n# end\n",
+            whole,
+            vec![("a.yml", "2\n# end\n")],
+            "a: 2\n...\n\n# end\n".to_string(),
+            "replaced a.yml".to_string(),
+        ),
+        (
+            "a comment behind three dots changes",
+            "a:\n  b: 1\n... # one\n# two\n",
+            whole,
+            vec![("a.yml", "b: 2\n# new\n# two\n")],
+            "a:\n  b: 2\n... # new\n# two\n".to_string(),
+            "replaced a.yml".to_string(),
+        ),
+        (
             "aliases outside of the parts",
             "services:\n  web: &w\n    p: 1\n    q: &q 1\n  db: {p: 2}\ncopy: *w\nsame: *q\n",
             services,
@@ -728,6 +744,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             &[],
             "---\nb: 2\n".into(),
             "removed a.yml".into(),
+        ),
+        (
+            "last part above three dots",
+            "a: 1\nb: 1\n...\n# c\n",
+            whole,
+            vec!["b.yml"],
+            &[],
+            "a: 1\n...\n".into(),
+            "removed b.yml".into(),
         ),
         (
             "part with the comment beside the key",

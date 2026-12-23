@@ -228,7 +228,12 @@ fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str)
     };
     let stays_above = |piece: &&Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
     let above = pieces.list.iter().take_while(stays_above).count();
-    let stays_below = |piece: &&Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
+    let end = if is_flow {
+        places.end(entry.owner)
+    } else {
+        places.end_of_content(entry.value)
+    };
+    let stays_below = |piece: &&Piece| piece.source.start as usize >= end;
     let below = pieces.list.iter().rev().take_while(stays_below).count();
     let all: Vec<&str> = lines(text).collect();
     let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
@@ -685,6 +690,7 @@ mod tests {
                 "# top\n{a: 1, b: 2} # side\n# end\n",
                 "# top\n{b: 2, z: 1} # side\n# end\n",
             ),
+            ("a: 1 # x\n...\n# end\n", "z: 1 # x\n...\n# end\n"),
         ] {
             assert_eq!(patch(text, r#"[{"op": "move", "from": "/a", "path": "/z"}]"#), moved);
         }

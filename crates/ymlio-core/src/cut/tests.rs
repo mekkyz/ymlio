@@ -16,6 +16,7 @@ fn parts_stand_on_their_own() {
         ("map", "a:\n  b: 1\n  c:\n    - 2\nd: 3\n", "a", "b: 1\nc:\n  - 2\n"),
         ("nested path", "a:\n  b:\n    c: 1\n  d: 2\n", "a.b", "c: 1\n"),
         ("single value", "a: 1.10\nb: 2\n", "a", "1.10\n"),
+        ("last above three dots", "a: 1\n...\n\n# c\n", "a", "1\n# c\n"),
         (
             "list without indentation",
             "a:\n- x: 1\n  y: 2\n- z\nb: 1\n",

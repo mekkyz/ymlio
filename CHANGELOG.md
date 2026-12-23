@@ -8,6 +8,8 @@
   read. Before, the result was a broken template or a key that was there twice.
 - `set` with the text that is there already changes nothing, also if it stands behind `>` or `|-`, goes over several lines or is written like
   `"\u00e4"`.
+- The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
+  that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
 
 ## Not released yet
 
