@@ -59,9 +59,9 @@ describe("for search engines", () => {
   });
 
   test("the start page, the README and the docs install ymlio with the same lines", () => {
-    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio"];
+    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio", "scoop install mekkyz/ymlio"];
     for (const page of [read("index.html"), inProject("README.md"), inProject("docs/installation.md")]) {
-      const text = page.replaceAll("\\|", "|");
+      const text = page.replaceAll("\\|", "|").replace(/<\/?span[^>]*>/g, "");
       assert.deepEqual(lines.filter((line) => !text.includes(line)), []);
       for (const [address] of text.matchAll(/https:[^ ]*install\.sh(?= \|)/g)) assert.equal(address, `${homepage}install.sh`);
     }
@@ -261,7 +261,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
             return [...part.textContent.matchAll(pattern)].filter(({ index, 0: text }) => top(letters[index + text.length - 1]) > top(letters[index]) + 5).map(([text]) => text);
           });
         const wide = [...document.querySelectorAll("table")].filter((table) => table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40));
-        return [...cutIn(".ec-line, :not(pre) > code", /(?<!\S)--?[a-z]+/g), ...cutIn("td code", /\w+/g), ...wide];
+        return [...cutIn(".ec-line, :not(pre) > code", /(?<!\S)--?[a-z][\w-]*/g), ...cutIn("td code", /\w+/g), ...wide];
       });
       found.push(...cut.map((text) => `${path}: ${text}`));
     }
