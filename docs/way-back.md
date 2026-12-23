@@ -153,3 +153,6 @@ web:
   image:   "nginx:1.29"   # pinned
   ports: [80, 443]
 ```
+
+If you split this new file, every part has the same values and comments as before. A `---`, blank lines at both ends, the indentation of
+the whole part and the kind of line break can be different.
