@@ -513,6 +513,20 @@ fn a_folder_answers_for_all_its_files() {
         "CronJob\nDeployment\nService\n",
         &["note: k8s/chart.yml is a template and is left out\n"],
     );
+    // this one is not even readable as a template
+    place.write(
+        "charts/hpa.yml",
+        "a: x/{{ if .x -}}\nv2\n{{- else -}}\nv1\n{{- end }}\n",
+    );
+    place.write("charts/web.yml", "a: 1\n");
+    let note = "note: charts/hpa.yml is a template and is left out\n";
+    place.run(&["get", "charts", "a"]).expect(0, "1\n", &[note]);
+    place
+        .run(&["paths", "charts", "[**].a"])
+        .expect(0, "charts/web.yml:1\ta\t1\n", &[note]);
+    place
+        .run(&["get", "charts/hpa.yml", "a"])
+        .expect(2, "", &["charts/hpa.yml:2: this template cannot be read"]);
     place.write("k8s/broken.yml", "a: [1\n");
     place.run(&["get", "k8s", "kind"]).expect(
         2,
