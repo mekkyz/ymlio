@@ -183,6 +183,22 @@ dry run, nothing was written (1 line changed, 19 stay exactly as they are)
 `--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes. `--where spec.replicas` picks the
 documents that have this key, `--without spec.replicas` those that do not, and `--without kind=Deployment` those of another kind.
 
+## Delete an object
+
+`ymlio delete` removes keys and items, but no whole document. Take the file apart, remove the part, and put the rest back:
+
+```console
+$ ymlio split k8s.yml -o apart
+created apart/deployment-web.yml
+created apart/deployment-worker.yml
+created apart/service-web.yml
+the way back: ymlio combine apart --into k8s.yml
+$ rm apart/service-web.yml
+$ ymlio combine apart --into k8s.yml --delete
+removed: document 3 (line 15), because apart/service-web.yml is gone
+changed k8s.yml (7 lines removed, 13 stay exactly as they are)
+```
+
 ---
 
 Next: [update an image version from a script](image-versions.md)

@@ -89,6 +89,9 @@ dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 
 The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line.
 
+Without a new comment the old one stays, and then it can be wrong. For a GitHub action such as `actions/checkout@3d3c42e # v7`, give both
+at once: `'actions/checkout@9f69817 # v8' --yaml`.
+
 ## A text over several lines
 
 A text after `|` or `>`, or in quotes over several lines, keeps this form. Lines in which nothing changed stay as they are:
