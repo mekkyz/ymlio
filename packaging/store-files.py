@@ -54,13 +54,17 @@ end
 
 WINGET = {
     "": """\
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
+
 PackageIdentifier: mekkyz.ymlio
 PackageVersion: {version}
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
 """,
     ".installer": """\
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
 PackageIdentifier: mekkyz.ymlio
 PackageVersion: {version}
 InstallerType: zip
@@ -81,24 +85,36 @@ Installers:
   - RelativeFilePath: ymlio-{version}-windows-aarch64\\ymlio.exe
     PortableCommandAlias: ymlio
 ManifestType: installer
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
 """,
     ".locale.en-US": """\
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+
 PackageIdentifier: mekkyz.ymlio
 PackageVersion: {version}
 PackageLocale: en-US
 Publisher: mekkyz
+PublisherUrl: https://github.com/mekkyz
+PublisherSupportUrl: {repository}/issues
 PackageName: ymlio
 PackageUrl: {homepage}
 License: MIT
-LicenseUrl: {repository}/blob/main/LICENSE
+LicenseUrl: {repository}/blob/v{version}/LICENSE
 ShortDescription: {description}
 Moniker: ymlio
 Tags:
 - cli
+- docker-compose
+- helm
+- kubernetes
+- linter
 - yaml
+ReleaseNotesUrl: {repository}/releases/tag/v{version}
+Documentations:
+- DocumentLabel: Documentation
+  DocumentUrl: {homepage}/docs/
 ManifestType: defaultLocale
-ManifestVersion: 1.10.0
+ManifestVersion: 1.28.0
 """,
 }
 
