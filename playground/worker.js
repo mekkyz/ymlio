@@ -1,21 +1,19 @@
-// Runs the library beside the page, so that typing never waits for it.
+// Runs the library beside the page.
 import { Library } from "./library.js";
 
 let bytes, library;
 
-onmessage = async ({ data }) => {
-  const { id, kind, texts } = data;
+onmessage = async ({ data: { id, kind, texts } }) => {
   try {
     if (kind === "start") {
-      bytes = texts;
-      library = await Library.from(bytes);
-      postMessage({ id, answer: true });
-    } else {
-      postMessage({ id, answer: library[kind](...texts) });
+      [bytes] = texts;
+      library = Library.from(bytes);
     }
+    const ready = await library;
+    postMessage({ id, answer: kind === "start" || ready[kind](...texts) });
   } catch (error) {
     // after a crash its memory cannot be trusted
-    if (bytes) library = await Library.from(bytes).catch(() => undefined);
+    if (bytes) library = Library.from(bytes);
     postMessage({ id, error: String(error) });
   }
 };

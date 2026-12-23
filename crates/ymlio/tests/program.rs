@@ -577,6 +577,11 @@ fn an_answer_that_cannot_be_written_is_an_error() {
     }
 }
 
+/// The file of the examples, the same as on the pages about the commands.
+#[cfg(unix)]
+const SHOP: &str = "services:\n  web:\n    image: nginx:1.27   # the page\n    ports: [\"80:80\"]\n    environment: {DEBUG: no}\n  \
+                    db:\n    image: postgres:17\n";
+
 /// Runs every example of the help. Small scripts stand in for other programs.
 #[cfg(unix)]
 #[test]
@@ -593,26 +598,26 @@ fn every_example_of_the_help_works() {
             "case $1 in show) cat compose.yml;; *) PATH=${PATH#*:} exec git \"$@\";; esac",
         ),
         ("code", "test \"$1\" = --wait && test -f \"$2\""),
+        ("fzf", "head -n 1"),
     ];
     let files = [
-        ("compose.yml", COMPOSE),
-        ("compose.new.yml", COMPOSE),
-        ("app.yml", "a: 1\n"),
-        ("database.yml", "production: {port: 1}\n"),
+        ("compose.yml", SHOP),
+        ("compose.new.yml", SHOP),
+        ("app.yml", "port: 80\n"),
+        ("database.yml", "port: 5432\n"),
         ("notes.txt", "x\n"),
-        ("new.yml", "n: 1\n"),
-        ("conf/app.yml", "a: 1\n"),
-        ("k8s/pod.yml", "kind: Deployment\nspec: {replicas: 1, x: 1}\n"),
-        ("deployment.yml", "metadata: {name: web}\n"),
+        ("cache.yml", "port: 6379\n"),
+        ("service.yml", "metadata: {name: web}\n"),
         (
             "k8s.yml",
-            "kind: Pod\nmetadata: {name: a, namespace: x}\n---\nkind: Pod\nmetadata: {name: b}\n",
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no}\n\
+             ---\napiVersion: v1\nkind: Service\nmetadata: {name: web}\n",
         ),
         (
-            "all.yml",
-            "app.yml:\n  a: 1\ndatabase.yml:\n  production: {port: 1}\nnotes.txt:\n  __RAW: |\n    x\n",
+            "config.yml",
+            "app.yml:\n  port: 80\ndatabase.yml:\n  port: 5432\nnotes.txt:\n  __RAW: |\n    x\n",
         ),
-        ("patch.json", "[{\"op\": \"remove\", \"path\": \"/services/db\"}]"),
+        ("patch.yml", "- {op: remove, path: /services/db}\n"),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
     ];
@@ -631,10 +636,13 @@ fn every_example_of_the_help_works() {
             // an explanation comes after at least three spaces
             let example = line.trim().split("   ").next().unwrap();
             let place = Workplace::new(&files);
-            place.run(&["split", "all.yml", "-o", "parts"]).expect(0, "", &[]);
-            place
-                .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
-                .expect(0, "", &[]);
+            for split in [
+                vec!["config.yml", "-o", "config"],
+                vec!["k8s.yml", "-o", "k8s"],
+                vec!["compose.yml", "--at", "services", "-o", "services"],
+            ] {
+                place.run(&[vec!["split"], split].concat()).expect(0, "", &[]);
+            }
             let made = std::process::Command::new("sh")
                 .args(["-c", "git init -q && git add -A && git commit -q -m first"])
                 .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "test")))
@@ -642,9 +650,9 @@ fn every_example_of_the_help_works() {
                 .current_dir(place.path(""))
                 .status();
             assert!(made.unwrap().success());
-            // these make a new all.yml, and combine does not drop the entries of an old one
+            // these make a new config.yml, and combine does not drop the entries of an old one
             if example.contains("combine") && !example.contains("--into") && !example.contains("--extend") {
-                std::fs::remove_file(place.path("all.yml")).unwrap();
+                std::fs::remove_file(place.path("config.yml")).unwrap();
             }
             let ran = std::process::Command::new("bash")
                 .args([

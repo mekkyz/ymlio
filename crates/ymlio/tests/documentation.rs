@@ -27,16 +27,18 @@ fn is_renewing() -> bool {
     std::env::var_os("YMLIO_RENEW").is_some()
 }
 
-/// All pages that are written by hand, by their path in the project.
+/// All pages with commands or links, by their path in the project.
 fn pages() -> BTreeMap<String, String> {
     let mut names: Vec<String> = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
         .map(String::from)
         .to_vec();
-    names.extend(["packaging/README.md", "playground/README.md"].map(String::from));
-    for entry in fs::read_dir(project().join("docs")).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        if name.ends_with(".md") {
-            names.push(format!("docs/{name}"));
+    names.extend(["packaging/README.md", "playground/README.md", "website/README.md"].map(String::from));
+    for folder in ["docs", "docs/commands"] {
+        for entry in fs::read_dir(project().join(folder)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".md") {
+                names.push(format!("{folder}/{name}"));
+            }
         }
     }
     let read = |name: String| (name.clone(), fs::read_to_string(project().join(name)).unwrap());
@@ -171,6 +173,26 @@ fn played(name: &str, page: &str) -> String {
     result
 }
 
+/// Names of files and calls get the version of today.
+fn with_version(mut page: String) -> String {
+    for start in ["ymlio@v", "ymlio@", "ymlio-", "ymlio_", "YMLIO_VERSION="] {
+        let mut pieces = page.split(start);
+        let mut renewed = pieces.next().unwrap().to_owned();
+        for piece in pieces {
+            let is_number = |letter: char| letter.is_ascii_digit() || letter == '.';
+            let rest = piece.trim_start_matches(is_number);
+            let (version, rest) = if piece.strip_suffix(rest).unwrap().matches('.').count() == 2 {
+                (env!("CARGO_PKG_VERSION"), rest)
+            } else {
+                ("", piece)
+            };
+            renewed.extend([start, version, rest]);
+        }
+        page = renewed;
+    }
+    page
+}
+
 /// Some versions of git show 8 letters of a commit, others 7.
 fn with_short_ids(text: &str) -> String {
     let short = |word: &str| -> String {
@@ -186,7 +208,7 @@ fn every_command_gives_the_output_of_the_page() {
     let mut count = 0;
     let mut wrong = Vec::new();
     for (name, page) in pages() {
-        let played = played(&name, &page);
+        let played = with_version(played(&name, &page));
         count += page.matches("\n$ ").count();
         if with_short_ids(&played) == with_short_ids(&page) {
             continue;
@@ -203,7 +225,7 @@ fn every_command_gives_the_output_of_the_page() {
         let shown: Vec<&str> = page.lines().skip(first).take(6).collect();
         let real: Vec<&str> = played.lines().skip(first).take(6).collect();
         wrong.push(format!(
-            "{name}:{} shows\n{}\nbut the program says\n{}\n",
+            "{name}:{} shows\n{}\nbut it should be\n{}\n",
             first + 1,
             shown.join("\n"),
             real.join("\n")
@@ -256,7 +278,8 @@ fn mentioned_commands_and_flags_exist() {
         for piece in pieces(&page) {
             let mentioned = if piece.language.is_none() {
                 code_spans(&piece.text)
-            } else if marked(&piece.mark, "not run").is_some() {
+            } else if piece.language.as_deref() == Some("yaml") || marked(&piece.mark, "not run").is_some() {
+                // workflows and hooks have commands too
                 piece.text.lines().map(String::from).collect()
             } else {
                 continue;
@@ -307,6 +330,24 @@ fn anchor(heading: &str) -> String {
         .collect()
 }
 
+/// The file of the project behind an address of the site or of GitHub.
+fn file_at(address: &str) -> Option<String> {
+    let Some(page) = address.strip_prefix("https://ymlio.com/docs/") else {
+        let file = address.strip_prefix("https://github.com/mekkyz/ymlio/blob/main/");
+        return file
+            .or_else(|| address.strip_prefix("https://raw.githubusercontent.com/mekkyz/ymlio/main/"))
+            .map(String::from);
+    };
+    let page = page.trim_end_matches('/');
+    Some(match page.strip_prefix("commands/") {
+        Some(command) => format!("docs/commands/ymlio-{command}.md"),
+        None if page.is_empty() => "docs/README.md".into(),
+        None if page == "changelog" => "CHANGELOG.md".into(),
+        None if page == "commands" => "docs/commands/ymlio.md".into(),
+        None => format!("docs/{page}.md"),
+    })
+}
+
 #[test]
 fn every_link_leads_to_a_place_that_is_there() {
     let anchors = |page: &str| -> BTreeSet<String> {
@@ -330,13 +371,18 @@ fn every_link_leads_to_a_place_that_is_there() {
         let folder = project().join(&name).parent().unwrap().to_owned();
         for link in text.split("](").skip(1) {
             let link = link.split(')').next().unwrap();
-            if link.starts_with("https://") {
-                continue;
-            }
             let (file, place) = link.split_once('#').unwrap_or((link, ""));
-            let target = if file.is_empty() {
+            let target = if let Some(file) = file_at(file) {
+                project().join(file)
+            } else if link.starts_with("https://") {
+                continue;
+            } else if file.is_empty() {
                 project().join(&name)
             } else {
+                assert_ne!(
+                    name, "README.md",
+                    "crates.io, npm and PyPI need the whole address of {link}"
+                );
                 folder.join(file)
             };
             assert!(target.exists(), "{name}: there is no {link}");
@@ -348,6 +394,23 @@ fn every_link_leads_to_a_place_that_is_there() {
         }
     }
     assert!(count > 20, "only {count} links were found");
+}
+
+/// A page of a command in three pieces. The one in the middle is written by hand.
+fn around_the_examples(page: &str) -> (&str, &str, &str) {
+    let (rest, flags) = page.split_at(page.find("\n## Flags\n").unwrap_or(page.len()));
+    let (start, examples) = rest.split_at(rest.find("## Examples\n").unwrap_or(rest.len()));
+    (start, examples, flags)
+}
+
+/// The lines of the blocks, each without its explanation.
+fn typed_lines(examples: &str) -> BTreeSet<String> {
+    let blocks = pieces(examples).into_iter().filter(|piece| piece.language.is_some());
+    let lines: Vec<String> = blocks
+        .flat_map(|piece| piece.text.lines().map(String::from).collect::<Vec<_>>())
+        .collect();
+    let typed = |line: &String| line.trim_start_matches("$ ").split("   ").next().unwrap().to_owned();
+    lines.iter().map(typed).collect()
 }
 
 #[test]
@@ -363,7 +426,10 @@ fn the_pages_of_the_commands_are_the_help() {
         .collect();
     if is_renewing() {
         for (name, text) in &written {
-            fs::write(folder.join(name), text).unwrap();
+            let kept = fs::read_to_string(folder.join(name)).unwrap_or_default();
+            let ((start, examples, end), (_, by_hand, _)) = (around_the_examples(text), around_the_examples(&kept));
+            let examples = if by_hand.is_empty() { examples } else { by_hand };
+            fs::write(folder.join(name), format!("{start}{examples}{end}")).unwrap();
         }
     }
     let mut kept = BTreeMap::new();
@@ -377,7 +443,14 @@ fn the_pages_of_the_commands_are_the_help() {
         kept.insert(name, fs::read_to_string(path).unwrap());
     }
     for (name, text) in &written {
-        assert_eq!(kept.get(name), Some(text), "{name} is not the help of today");
+        let kept = kept.get(name).unwrap_or_else(|| panic!("there is no {name}"));
+        let ((start, examples, end), (kept_start, by_hand, kept_end)) =
+            (around_the_examples(text), around_the_examples(kept));
+        assert_eq!((kept_start, kept_end), (start, end), "{name} is not the help of today");
+        let shown = typed_lines(by_hand);
+        for example in typed_lines(examples) {
+            assert!(shown.contains(&example), "{name} does not show the example {example}");
+        }
     }
     assert_eq!(
         kept.keys().collect::<Vec<_>>(),

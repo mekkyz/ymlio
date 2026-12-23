@@ -1,6 +1,6 @@
-# Change, add and delete values
+# Change a YAML value and keep comments and blank lines
 
-`set` and `delete` only touch the lines they have to. All changes of one command are made, or none.
+`ymlio set` changes a value in a YAML file and leaves every other line alone, with its comments, quotes and blank lines.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -19,14 +19,18 @@ services:
 ```console
 $ ymlio set compose.yml services.web.image python:3.12 services.db.image postgres:18
 changed compose.yml (2 lines changed, 8 stay exactly as they are)
-$ ymlio get compose.yml services.db.image
-postgres:18
+$ ymlio get compose.yml services.web.image
+python:3.12
 ```
+
+`get` prints a value and `set` replaces it. You can give several paths and values at once, and either all of them are changed or none. Keys
+are joined with a dot. For lists, and for keys that have a dot themselves, see [how to write a path](path-syntax.md). `--dry-run` shows the
+changed lines and writes nothing.
 
 ## A text stays a text
 
-Without quotes, YAML reads `3.10` as the number 3.1, and some programs read `no` as false. So if the old value is a text, `set` writes
-a text and adds quotes where they are needed:
+Without quotes, YAML reads `3.10` as the number 3.1. So if the old value is a text (a string), `set` writes a text again, with quotes where
+it needs them:
 
 ```console
 $ ymlio set compose.yml services.web.environment.VERSION 3.10
@@ -36,14 +40,15 @@ $ ymlio get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
-For a new key, and if the old value is anything else, the new value is read as YAML. The same goes for a new value with a tag in place
-of another one with a tag, such as `!Ref New` for `!Ref Old`:
+If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
+so. `--text` keeps it a text:
 
 ```console
 $ ymlio set compose.yml services.web.environment.WORKERS 8
 changed compose.yml (1 line changed, 9 stay exactly as they are)
-$ ymlio set compose.yml services.web.environment.WORKERS 8.10 --dry-run
-note: compose.yml: line 8: 8.10 is read as the number 8.1, use --text to keep it a text
+$ ymlio set compose.yml services.web.environment.PYTHON 3.10 --dry-run
+note: compose.yml: services.web.environment.PYTHON is a new key
+note: compose.yml: 3.10 is read as the number 3.1, use --text to keep it a text
 --- compose.yml
 +++ compose.yml (changed)
 @@ -5,6 +5,6 @@
@@ -51,38 +56,62 @@ note: compose.yml: line 8: 8.10 is read as the number 8.1, use --text to keep it
        - 80
        # - 443
 -    environment: {VERSION: "3.10", WORKERS: 8}
-+    environment: {VERSION: "3.10", WORKERS: 8.10}
++    environment: {VERSION: "3.10", WORKERS: 8, PYTHON: 3.10}
    db:
      image: postgres:18
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
+$ ymlio set compose.yml services.web.environment.PYTHON 3.10 --text
+note: compose.yml: services.web.environment.PYTHON is a new key
+changed compose.yml (1 line changed, 9 stay exactly as they are)
 ```
 
-With a comment behind the new value, as in `'8080 # for the proxy'`, it takes the place of the old comment on that line. For a list or a
-map, this is the comment on its last line. If the old value is a text, this needs `--yaml`, otherwise the comment becomes part of the text.
-`move` in a [patch](programs.md) replaces the old comment too. Setting the same value again changes nothing.
-
-`--text` always writes a text, also an empty one or one with ` #`, which starts a comment in YAML. `--yaml` always reads YAML:
+`--yaml` is the opposite and always reads the new value as YAML. You need it to put a list or a number in place of a text, or to write a
+new comment after the value:
 
 ```console
-$ ymlio set compose.yml services.web.ports '[80, 443]' --yaml --dry-run
+$ ymlio set compose.yml services.web.image 'python:3.13 # the slim one works now' --yaml --dry-run
+note: compose.yml: line 4: # the slim one works now is read as a comment, use --text to keep it a text
 --- compose.yml
 +++ compose.yml (changed)
-@@ -2,8 +2,7 @@
+@@ -1,7 +1,7 @@
+ # The shop
  services:
    web:
-     image: 'python:3.12' # the slim one is too small
--    ports:
--      - 80
-+    ports: [80, 443]
+-    image: 'python:3.12' # the slim one is too small
++    image: python:3.13 # the slim one works now
+     ports:
+       - 80
        # - 443
-     environment: {VERSION: "3.10", WORKERS: 8}
-   db:
-dry run, nothing was written (1 line changed, 1 removed, 8 stay exactly as they are)
+dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-## Add
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line.
 
-If only the last key is missing, it is added at the end of its map. `[+]` adds an item at the end of a list:
+## A text over several lines
+
+For a multiline text, use `--text` too. Here it is the content of `notice.txt`:
+
+<!-- run
+printf 'We close at 6.\nClosed on Mondays.\n' > notice.txt
+-->
+```console
+$ ymlio set compose.yml x-notice "$(cat notice.txt)" --text --dry-run
+note: compose.yml: x-notice is a new key
+--- compose.yml
++++ compose.yml (changed)
+@@ -8,3 +8,6 @@
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+   db:
+     image: postgres:18
++x-notice: |-
++  We close at 6.
++  Closed on Mondays.
+dry run, nothing was written (3 lines added, 10 stay exactly as they are)
+```
+
+## Add a key or a list item
+
+If only the last key of the path is missing, it is added below the others. `[+]` adds an item at the end of a list:
 
 ```console
 $ ymlio set compose.yml services.db.user shop 'services.web.ports[+]' 8080 --dry-run
@@ -94,7 +123,7 @@ note: compose.yml: services.db.user is a new key
        - 80
        # - 443
 +      - 8080
-     environment: {VERSION: "3.10", WORKERS: 8}
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
    db:
      image: postgres:18
 +    user: shop
@@ -104,7 +133,7 @@ note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
-If more is missing, it could be a typo, so `set` stops. `--create` adds all of it:
+If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2
@@ -114,38 +143,99 @@ note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
 
-## Delete
+## In many files at once
 
-Comments directly above, beside and below an entry go with it. Comments after a blank line stay.
+Name a folder instead of a file. Here `k8s` has a Deployment in `web.yml`, and a Deployment and a Service in `cart/all.yaml`. `--where` picks
+the objects by one of their values:
+
+<!-- run
+mkdir -p k8s/cart
+printf 'kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1 # enough for now\n' > k8s/web.yml
+printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 2\n---\nkind: Service\nmetadata: {name: cart}\n' > k8s/cart/all.yaml
+-->
+```console
+$ ymlio set k8s spec.replicas 3 --where kind=Deployment
+k8s/cart/all.yaml:4  spec.replicas  2 -> 3
+k8s/web.yml:4        spec.replicas  1 -> 3
+2 values in 2 files changed
+```
+
+A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed.
+But templates with lines such as `{{- if }}` are only left out and named, so [change those one by one](templates.md).
+
+A pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
+your shell leaves it alone.
+
+A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` that says which objects get it.
+
+## Edit one part in your editor
+
+`ymlio edit` opens only the part you name. When you close the editor, the part goes back to its place in the file:
+
+<!-- run
+cat > "$HOME/my-editor" <<'EDITOR'
+#!/bin/sh
+text=$(sed "s/postgres:18/postgres:18.1/" "$1") && printf '%s\n' "$text" > "$1"
+EDITOR
+chmod +x "$HOME/my-editor"
+-->
+```console
+$ EDITOR=~/my-editor ymlio edit compose.yml services.db
+changed compose.yml (1 line changed, 13 stay exactly as they are)
+```
+
+The editor is the one in `VISUAL` or `EDITOR`. Without both it is `editor`, `nano` or `vi`, and Notepad on Windows. VS Code needs `--wait`,
+otherwise ymlio thinks that you are done at once:
+
+<!-- not run: opens a window -->
+```sh
+EDITOR="code --wait" ymlio edit compose.yml services.db
+```
+
+In PowerShell, write `$env:EDITOR = 'code --wait'` on a line before. If your text is not valid YAML, ymlio says where and asks if you want
+to edit it again. If somebody else changed `compose.yml` in the meantime, the file stays as it is and your text is kept next to it, in
+`compose.yml.edited`.
+
+## Delete
 
 ```console
 $ ymlio delete compose.yml services.web.deploy 'services.web.ports[1]'
 changed compose.yml (4 lines removed, 10 stay exactly as they are)
-$ ymlio delete compose.yml 'services.web.ports[0]'
-changed compose.yml (1 line changed, 1 removed, 8 stay exactly as they are)
-$ cat compose.yml
-# The shop
-services:
-  web:
-    image: 'python:3.12' # the slim one is too small
-    ports: []
-    environment: {VERSION: "3.10", WORKERS: 8}
-  db:
-    image: postgres:18
-    user: shop
+$ ymlio delete compose.yml services.web --dry-run
+--- compose.yml
++++ compose.yml (changed)
+@@ -1,10 +1,5 @@
+ # The shop
+ services:
+-  web:
+-    image: 'python:3.12' # the slim one is too small
+-    ports:
+-      - 80
+-    environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+   db:
+     image: postgres:18.1
+     user: shop
+dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 ```
 
-An entry whose anchor is used elsewhere is not deleted.
+Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
+belong to it and stay. So a service that is commented out right below the deleted one can go too. Put a blank line above it if you want to
+keep it, because everything after a blank line stays.
 
-With `-` as the file, both commands read standard input and print the changed text.
+If another place still uses the entry with an alias (`*name`), it is not deleted.
 
-## Permissions, links and stopped commands
+## Rename a key
 
-- A changed file keeps its owner, permissions and extended attributes. Its access list (ACL) is only kept on Linux.
-- A symbolic link stays a link, and the file it leads to is changed. If that file is outside of the current folder, a note says where.
-- The other names of a hard link keep the old content, and a note says so.
-- If two commands change files in the same folder at the same moment, one waits or stops, so no change gets lost. A command for a folder
-  and one for a folder below it do not see each other, so run them one after the other.
-- If a command is killed while it writes many files, every later command says so, and the next change in this folder undoes the
-  unfinished one first. To recognise its own notes about this, ymlio keeps a random key in `~/.local/state/ymlio`, on macOS in
-  `~/Library/Application Support/ymlio` and on Windows in `%LOCALAPPDATA%\ymlio`.
+Open the map around the key, here with `ymlio edit compose.yml services`, and write `frontend:` in place of `web:`. The rest stays as it is,
+also other places that name the service, such as `depends_on`. Change those yourself.
+
+## If another tool fits better
+
+[yq](https://github.com/mikefarah/yq) is the better choice for searching in files, for a value that has to be computed, and for JSON, XML
+or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
+[ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
+it does not know which `image:` belongs to which service.
+
+---
+
+Next: [update an image version from a script](image-versions.md)
