@@ -49,6 +49,15 @@ impl Editor<'_> {
     }
 }
 
+/// A single value as it is written, if it fits into a message.
+fn short_value<'t>(tree: &Tree<'t>, value: NodeId) -> Option<&'t str> {
+    const LONGEST: usize = 40;
+    let node = tree.node(value);
+    let text = tree.raw(node.span);
+    let is_short = !text.is_empty() && text.chars().count() <= LONGEST && !text.contains(char::is_control);
+    (node.kind == Kind::Scalar && is_short).then_some(text)
+}
+
 struct Operation<'p> {
     tree: &'p Tree<'p>,
     name: String,
@@ -123,7 +132,14 @@ impl Operation<'_> {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
-                places.tree.find(document, &self.path)?;
+                places.tree.find(document, &self.path).map_err(|problem| Problem {
+                    hint: if problem.code == "no-such-key" && problem.hint.is_empty() {
+                        "the operation add makes a new key".into()
+                    } else {
+                        problem.hint
+                    },
+                    ..problem
+                })?;
                 replace(places, document, &self.path, &small(self.written(places, value)?)?)
             }
             ("add", _, Some(value)) => add(places, document, &self.path, &small(self.written(places, value)?)?),
@@ -163,9 +179,12 @@ impl Operation<'_> {
 
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
         let found = places.tree.find(document, &self.path)?;
-        if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
-            let name = self.path.name();
-            let message = format!("{name} has another value than the test wants");
+        let there = places.tree.resolve(found.value)?;
+        if !is_equal(places.tree, there, self.tree, value) {
+            let mut message = format!("{} has another value than the test wants", self.path.name());
+            if let (Some(there), Some(wanted)) = (short_value(places.tree, there), short_value(self.tree, value)) {
+                message.push_str(&format!(": {there} and not {wanted}"));
+            }
             let place = places.tree.place_of(found.value);
             return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
         }
@@ -712,7 +731,11 @@ mod tests {
                 r#"[{"op": "replace", "path": "/a", "value": 5}, {"op": "test", "path": "/a", "value": 1}]"#,
                 "operation 2 of the patch: /a has another",
             ),
-            (r#"[{"op": "test", "path": "/a", "value": "1"}]"#, "another value"),
+            (
+                r#"[{"op": "test", "path": "/a", "value": "1"}]"#,
+                r#"wants: 1 and not "1""#,
+            ),
+            (r#"[{"op": "test", "path": "/a", "value": [1]}]"#, "than the test wants"),
             (r#"[{"op": "remove", "path": "/x"}]"#, "there is nothing at /x"),
             (
                 r#"[{"op": "add", "path": "/x/y", "value": 1}]"#,
