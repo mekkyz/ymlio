@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "ymlio"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "clap",
  "clap_complete",
@@ -589,14 +589,14 @@ dependencies = [
 
 [[package]]
 name = "ymlio-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "granit-parser",
 ]
 
 [[package]]
 name = "ymlio-wasm"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ymlio-core",
 ]
