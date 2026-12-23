@@ -1129,3 +1129,23 @@ fn a_changed_line_says_which_value_it_was() {
         );
     }
 }
+
+#[test]
+fn a_new_key_at_the_top_names_the_same_one_further_down() {
+    let text = "alias: x\nactions:\n  - entity_id: a\n    target: {area: b}\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    for (arguments, other) in [
+        (vec!["entity_id", "light.b"], Some("actions[0].entity_id")),
+        (vec!["target.area", "c", "--create"], Some("actions[0].target")),
+        (vec!["mode", "single"], None),
+        (vec!["actions[0].alias", "y"], None),
+    ] {
+        let ran = place.run(&[&["set", "a.yml"][..], &arguments, &["--dry-run"]].concat());
+        ran.says(0, &[" is a new key\n"]);
+        if let Some(other) = other {
+            ran.says(0, &[&format!("note: a.yml: there is {other} already\n")]);
+        } else {
+            assert!(!ran.messages.contains("already"), "{}", ran.messages);
+        }
+    }
+}

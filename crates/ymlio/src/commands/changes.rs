@@ -12,10 +12,10 @@ use crate::spelling::has_entries;
 use crate::writing::save;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use ymlio_core::suggest::{from_other_tools, typing_mistake};
+use ymlio_core::suggest::{from_other_tools, paths, typing_mistake};
 use ymlio_core::{
-    Address, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, is_go_action,
-    json, parse,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
+    is_go_action, json, parse,
 };
 
 /// For one entry of several that cannot change.
@@ -225,7 +225,14 @@ impl Changing<'_> {
             }
         }
         deleted.delete(&mut editor).map_err(in_file)?;
-        editor.finish().map_err(in_file)
+        let mut changed = editor.finish().map_err(in_file)?;
+        let elsewhere = changed
+            .changes
+            .iter()
+            .filter_map(|change| already_elsewhere(tree, change));
+        let elsewhere: Vec<Note> = elsewhere.collect();
+        changed.notes.extend(elsewhere);
+        Ok(changed)
     }
 
     /// Why a value could not be written in one of the places.
@@ -290,6 +297,15 @@ impl Deleted {
             .map(drop)
             .map_err(|(_, problem)| problem)
     }
+}
+
+/// Whoever adds a key at the top can mean one that is deeper.
+fn already_elsewhere(tree: &Tree, change: &Change) -> Option<Note> {
+    let Action::Add(_) = &change.action else { return None };
+    let new = change.path.steps();
+    let similar = paths(tree, change.document, &change.path);
+    let same = similar.iter().find(|path| path.steps().ends_with(new))?;
+    Some(Note::new(format!("there is {same} already")))
 }
 
 /// The failure if the new value itself is broken, and not the file.

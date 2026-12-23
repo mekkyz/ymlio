@@ -33,6 +33,7 @@ What changed for users of ymlio, the newest version first.
 - `set FILE:LINE` and `delete FILE:LINE` say which value was on that line.
 - If several documents have a path, the list of them names the line of the value in each one. Before, it named the line where the document
   starts, and `set FILE:LINE` with that line changed something else.
+- `set` says so if a new key is further down in the file already, such as `entity_id` in `actions`.
 
 ### Fixed
 
