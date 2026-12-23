@@ -242,7 +242,12 @@ impl Tree<'_> {
                 match (values.next(), values.count()) {
                     (Some(value), 0) => Some(value),
                     (Some(_), _) => return Err(self.several_values(line, &on_line)),
-                    (None, _) => on_line.iter().rev().find(|entry| entry.starts_here),
+                    // a dash alone on its line counts only if nothing else starts there
+                    (None, _) => {
+                        let mut from_last = on_line.iter().rev();
+                        let content = from_last.clone().find(|entry| entry.has_content_here);
+                        content.or_else(|| from_last.find(|entry| entry.starts_here))
+                    }
                 }
             }
         };
@@ -269,8 +274,15 @@ impl Tree<'_> {
             Some(key) => self.node(key).outer_start,
             None => self.start_of_item(found.value),
         });
-        let has_values_beside = self.place(value.span.start).line == start.line;
-        (start.line, has_values_beside.then_some(start.column))
+        let is_dash_of_two = found.key.is_none() && {
+            let list = self.parent(found.value);
+            let is_item = list
+                .and_then(|list| self.parent(list))
+                .is_some_and(|around| self.node(around).kind == Kind::List);
+            is_item && list.is_some_and(|list| self.place_of(list) == start)
+        };
+        let needs_column = is_dash_of_two || self.place(value.span.start).line == start.line;
+        (start.line, needs_column.then_some(start.column))
     }
 
     /// The dash of an item, or its own start in brackets.
@@ -332,21 +344,27 @@ impl Tree<'_> {
             .as_ref()
             .map_or_else(|| self.start_of_item(value) as usize, |key| key.start);
         let starts_here = range.contains(&start);
+        let has_content_here = if key.is_some() {
+            starts_here
+        } else {
+            range.contains(&span.start)
+        };
         let is_single = !node.is_collection() || self.children(value).next().is_none();
         // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
             && (if span.is_empty() {
-                starts_here
+                has_content_here
             } else {
                 touches(&span) && span.end > range.start
             });
-        (starts_here || has_value).then_some(OnLine {
+        (starts_here || has_content_here || has_value).then_some(OnLine {
             value,
             start,
             key,
             span,
             is_single: has_value,
             starts_here,
+            has_content_here,
         })
     }
 
@@ -383,10 +401,25 @@ struct OnLine {
     /// The line contains part of a scalar or of an empty collection.
     is_single: bool,
     starts_here: bool,
+    /// Its key, or for an item what stands behind the dash.
+    has_content_here: bool,
 }
 
-/// Falls back to the last entry that starts before `at`.
+impl OnLine {
+    /// Without the dash.
+    fn content_start(&self) -> usize {
+        self.key.as_ref().map_or(self.span.start, |key| key.start)
+    }
+}
+
+/// A dash is its whole item. Everything else falls back to the last entry that starts before `at`.
 fn at_place(entries: &[OnLine], at: usize) -> Option<&OnLine> {
+    let at_dash = entries
+        .iter()
+        .find(|entry| entry.start == at && entry.start < entry.span.start && entry.key.is_none());
+    if at_dash.is_some() {
+        return at_dash;
+    }
     let exact = entries.iter().rev().find(|entry| {
         entry.key.as_ref().is_some_and(|key| key.contains(&at))
             || entry.is_single && entry.span.contains(&at)
@@ -396,7 +429,7 @@ fn at_place(entries: &[OnLine], at: usize) -> Option<&OnLine> {
         entries
             .iter()
             .rev()
-            .find(|entry| entry.starts_here && entry.start <= at)
+            .find(|entry| entry.has_content_here && entry.content_start() <= at)
     };
     let only = || entries.iter().find(|entry| entry.is_single);
     exact.or_else(before).or_else(only).or_else(|| entries.first())
@@ -604,6 +637,8 @@ mod tests {
             (12, None, "0 services.web.none"),
             (14, None, "0 services.list[0].a"),
             (14, Some(5), "0 services.list[0]"),
+            (14, Some(4), "0 services.list[0].a"),
+            (14, Some(6), "0 services.list[0].a"),
             (15, None, "0 services.list[0].b"),
             (16, None, "0 services.list[1]"),
             (17, None, "0 services.list[1].c"),
@@ -629,6 +664,34 @@ mod tests {
         ] {
             let problem = tree.locate_line(line, None).unwrap_err();
             assert_eq!((problem.code, problem.message.as_str()), (code, expected));
+        }
+        let tree = parse("a:\n  -\n    -\n      - 1\n    - - 2\n").valid().unwrap();
+        for (line, column, expected) in [
+            (2, None, "a[0]"),
+            (3, None, "a[0]"),
+            (3, Some(5), "a[0][0]"),
+            (4, None, "a[0][0][0]"),
+            (5, Some(5), "a[0][1]"),
+            (5, Some(7), "a[0][1][0]"),
+        ] {
+            assert_eq!(
+                tree.locate_line(line, column).unwrap().1.to_string(),
+                expected,
+                "{line} {column:?}"
+            );
+        }
+        for (path, expected) in [
+            ("a", (1, None)),
+            ("a[0]", (2, None)),
+            ("a[0][0]", (3, Some(5))),
+            ("a[0][1]", (5, Some(5))),
+            ("a[0][1][0]", (5, None)),
+        ] {
+            assert_eq!(
+                tree.line_of(&tree.find(0, &path.parse().unwrap()).unwrap()),
+                expected,
+                "{path}"
+            );
         }
         let tree = parse("? [a]\n: {b: 1}\n");
         assert!(
