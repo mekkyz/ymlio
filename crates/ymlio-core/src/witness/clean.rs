@@ -8,6 +8,7 @@ use super::{Doubt, allowed, rule};
 use crate::address::Address;
 use crate::path::{Step, Typed};
 use crate::text::excerpt;
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The fields that can name an item of a list.
@@ -469,10 +470,7 @@ impl<'data> Search<'data> {
             .enumerate()
             .map(|(place, item)| (item.one.data, place))
             .collect();
-        let is_sure = |side: usize, old: &One, new: &One| {
-            let pair = [old, new].map(|one| places.get(&one.data).copied().unwrap_or_default());
-            old.data == new.data || is_changed_into(counted, side, pair, true)
-        };
+        let place_of = |one: &One| places.get(&one.data).copied().unwrap_or_default();
         let versions = b.iter().zip(o).zip(t).zip(r).map(|(((b, o), t), r)| [*b, *o, *t, *r]);
         !has_moved
             && versions.enumerate().all(|(number, versions)| {
@@ -483,8 +481,9 @@ impl<'data> Search<'data> {
                     Group::Items => Ok(Typed::Step(Step::Index(number))),
                     Group::Documents => Err(format!("document {}", number + 1)),
                 };
-                let [old, ours, theirs, _] = &versions;
-                let is_sure = b == o || b == t || is_sure(1, old, ours) && is_sure(2, old, theirs);
+                let [old, ours, theirs, _] = versions.each_ref().map(place_of);
+                let mut is_sure = |side, new| old == new || self.is_changed_into(counted, side, [old, new], true);
+                let is_sure = b == o || b == t || is_sure(1, ours) && is_sure(2, theirs);
                 is_same && is_sure && self.below(step, versions).is_none()
             })
     }
@@ -570,7 +569,7 @@ impl<'data> Search<'data> {
                     let [old, our, their, _] = places;
                     let is_sure = [(1, our), (2, their)]
                         .iter()
-                        .all(|(side, new)| is_changed_into(counted, *side, [old, *new], false));
+                        .all(|(side, new)| self.is_changed_into(counted, *side, [old, *new], false));
                     if is_sure && self.compare(versions).is_none() && !found.contains(&places) {
                         found.push(places);
                     }
@@ -581,6 +580,38 @@ impl<'data> Search<'data> {
             }
         }
         found
+    }
+
+    /// True if `side` can have changed the item `old` into `new`, and no other item fits better.
+    fn is_changed_into(
+        &mut self,
+        counted: &[Counted],
+        side: usize,
+        [old, new]: [usize; 2],
+        is_same_place: bool,
+    ) -> bool {
+        const COMPARED_IN_ONE_TRY: usize = 4;
+        let (Some(one), Some(two)) = (counted.get(old), counted.get(new)) else {
+            return false;
+        };
+        if one.look.is_known_as_other(&two.look, side) || two.look.is_known_as_other(&one.look, 0) {
+            return false;
+        }
+        if one.look.has_same_mark(&two.look) {
+            return true;
+        }
+        self.tries += counted.len() / COMPARED_IN_ONE_TRY;
+        let own = one.look.likeness(&two.look) + usize::from(is_same_place);
+        self.tries <= MOST_TRIES
+            && counted.iter().enumerate().all(|(place, item)| {
+                let count = |list: usize| item.before.get(list).copied().unwrap_or_default();
+                let other = match count(side).cmp(&count(0)) {
+                    Ordering::Greater if place != new => one.look.likeness(&item.look),
+                    Ordering::Less if place != old => two.look.likeness(&item.look),
+                    _ => return true,
+                };
+                other < own
+            })
     }
 
     /// True if a merge of the first item can be the last one, as far as this side can say.
@@ -633,34 +664,6 @@ impl Counted<'_> {
         let [_, o, t, r] = self.counts;
         r > 1 && r > o.max(t)
     }
-}
-
-/// True if `side` can have changed the item `old` into `new`, and no other item fits better.
-fn is_changed_into<'data>(
-    counted: &[Counted<'data>],
-    side: usize,
-    [old, new]: [usize; 2],
-    is_same_place: bool,
-) -> bool {
-    let (Some(one), Some(two)) = (counted.get(old), counted.get(new)) else {
-        return false;
-    };
-    let count = |item: &Counted, list: usize| item.before.get(list).copied().unwrap_or_default();
-    let there = |list: usize| counted.iter().filter(move |item| count(item, list) > 0);
-    if one
-        .look
-        .is_known_as_other(&two.look, there(side).map(|item| &item.look))
-        || two.look.is_known_as_other(&one.look, there(0).map(|item| &item.look))
-    {
-        return false;
-    }
-    let is_better = |place: usize, item: &Counted| {
-        let (before, after) = (count(item, 0), count(item, side));
-        let own = one.look.likeness(&two.look) + usize::from(is_same_place);
-        after > before && place != new && one.look.likeness(&item.look) >= own
-            || after < before && place != old && two.look.likeness(&item.look) >= own
-    };
-    one.look.has_same_mark(&two.look) || !counted.iter().enumerate().any(|(place, item)| is_better(place, item))
 }
 
 /// The different items of all lists.
