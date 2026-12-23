@@ -238,8 +238,18 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         let template = read(Templates::Always);
         let other = template.problems().first();
         if !other.is_some_and(|other| is_wrong_in_any_case(text, problem, other)) {
+            // git leaves this mark, and no template needs it
+            let mark = template
+                .problems()
+                .iter()
+                .find(|problem| problem.code == "merge-conflict");
+            let place = mark.and_then(|mark| mark.place);
+            let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
+            findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
+            add_line_hashes(text, &mut findings);
             return Ok(Report {
-                template: problem.place,
+                template: problem.place.filter(|_| findings.is_empty()),
+                findings,
                 ..Report::default()
             });
         }
@@ -256,18 +266,23 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
-    if !findings.is_empty() {
-        let hashes = line_hash::line_hashes(text);
-        for finding in &mut findings {
-            let hash = hashes.get(finding.place.line - 1);
-            finding.line_hash = hash.cloned().unwrap_or_default();
-        }
-    }
+    add_line_hashes(text, &mut findings);
     Ok(Report {
         findings,
         template: None,
         notes,
     })
+}
+
+fn add_line_hashes(text: &str, findings: &mut [Finding]) {
+    if findings.is_empty() {
+        return;
+    }
+    let hashes = line_hash::line_hashes(text);
+    for finding in findings {
+        let hash = hashes.get(finding.place.line - 1);
+        finding.line_hash = hash.cloned().unwrap_or_default();
+    }
 }
 
 /// True if the line is wrong in both readings, no action is in it, and none above joins it to its line with `-}}`.
