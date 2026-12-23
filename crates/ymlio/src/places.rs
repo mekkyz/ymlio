@@ -159,6 +159,14 @@ pub(crate) fn line_of(tree: &Tree, found: &Found) -> String {
     }
 }
 
+/// The same for a list of changes. As in 1.0, a key has no column there.
+pub(crate) fn line_in_list(tree: &Tree, found: &Found) -> String {
+    if found.key.is_some() {
+        return tree.line_of(found).0.to_string();
+    }
+    line_of(tree, found)
+}
+
 /// True if a key `*` is missing. Whoever types it hardly wants a new key with this name.
 pub(crate) fn misses_star(tree: &Tree, document: usize, address: &Address) -> bool {
     let path = tree.locate(document, address).unwrap_or_default();
