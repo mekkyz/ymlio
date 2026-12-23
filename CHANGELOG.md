@@ -4,6 +4,11 @@ What changed for users of ymlio, the newest version first.
 
 ## Not released yet
 
+### Changed
+
+- `set` keeps the form of a text over several lines, such as `>`, `|` or quotes, and every line in which nothing changed. Before, a changed
+  text behind `>` was written again behind `|`, and one line behind `|` moved up to its key.
+
 ### Fixed
 
 - `set` with a list or a map that has a comment, such as `'- 80 # web'`, no longer adds the comment once more every time. A comment on its

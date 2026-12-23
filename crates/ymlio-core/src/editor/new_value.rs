@@ -1,6 +1,7 @@
 //! Reads new values and decides how they are written.
 
 use super::ReadAs;
+use super::same_form::cannot_be_block;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
@@ -27,8 +28,7 @@ pub(super) fn new_value(
     text: &str,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
-    let stays_text = |old| is_text(places, old) && !(keeps_tag(places.tree, old) && has_tag(text));
-    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(stays_text);
+    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| stays_text(places, old, text));
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
             return Err(empty_value());
@@ -56,6 +56,19 @@ pub(super) fn new_value(
     }
     let kept = with_old_style(places, old, &Places::new(&tree), root);
     Ok((kept, notes))
+}
+
+fn stays_text(places: &Places, old: NodeId, text: &str) -> bool {
+    is_text(places, old) && !(keeps_tag(places.tree, old) && has_tag(text))
+}
+
+/// False for YAML and for a text that brings its own quotes.
+pub(super) fn is_given_as_text(places: &Places, old: NodeId, text: &str, read_as: ReadAs) -> bool {
+    match read_as {
+        ReadAs::Text => true,
+        ReadAs::LikeBefore => stays_text(places, old, text) && !is_quoted_alone(text),
+        ReadAs::Yaml => false,
+    }
 }
 
 /// Returns the root, `None` for an empty text.
@@ -172,7 +185,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     }
     match style {
         Some(Style::Double) => {}
-        _ if !is_one_line && !is_in_brackets => styles.push(literal(text)),
+        _ if !is_one_line && !is_in_brackets && !cannot_be_block(text) => styles.push(literal(text)),
         Some(Style::Single) => styles.push(single_quoted(text)),
         _ if can_be_plain(text, spot) || is_one_line && has_own_tag && !text.contains('\t') => {
             styles.push(text.to_string());

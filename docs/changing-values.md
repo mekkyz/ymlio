@@ -87,6 +87,40 @@ dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 
 The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line.
 
+## A text over several lines
+
+A text behind `|` or `>`, or in quotes over several lines, keeps this form. Lines in which nothing changed stay as they are:
+
+<!-- file: deploy.yml -->
+```yaml
+about: >
+  Builds the shop
+  and puts it online.
+run: |
+  npm ci
+  npm test
+```
+
+```console
+$ ymlio set deploy.yml about 'Builds the shop and puts it on the test server.' run 'npm test' --dry-run
+--- deploy.yml
++++ deploy.yml (changed)
+@@ -1,6 +1,5 @@
+-about: >
++about: >-
+   Builds the shop
+-  and puts it online.
+-run: |
+-  npm ci
++  and puts it on the test server.
++run: |-
+   npm test
+dry run, nothing was written (2 lines changed, 1 added, 2 removed, 2 stay exactly as they are)
+```
+
+An argument such as `'npm test'` has no line break at its end, and the `-` behind `|` says so. In bash, `$'npm test\n'` has one, and the `|`
+stays. If less than half of the old words are left, the text is written like a new one.
+
 ## Add a key or a list item
 
 If only the last key of the path is missing, it is added below the others. `[+]` adds an item at the end of a list:

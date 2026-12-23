@@ -16,6 +16,7 @@
 pub mod changes;
 pub mod circle;
 pub mod data;
+pub mod long_texts;
 pub mod places;
 pub mod repairs;
 pub mod templates;

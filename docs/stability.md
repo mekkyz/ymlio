@@ -18,6 +18,8 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
 
+It may also write a changed value in another form, such as `|`, `>` or quotes. What the value says stays the same.
+
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
