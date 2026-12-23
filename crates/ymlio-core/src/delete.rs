@@ -92,11 +92,29 @@ pub(crate) fn note_between(places: &Places, entry: &Entry, name: &str) -> Option
     let entries = places.entries(entry.owner);
     let own = comments_of(places, &entries, entry.index, false);
     let all = comments_of(places, &entries, entry.index, true).iter();
-    note_about(
-        places,
-        all.filter(|comment| !own.contains(comment)),
-        &format!("this comment goes too, because it was in {name}"),
-    )
+    note_about(places, all.filter(|comment| !own.contains(comment)), &was_in(name))
+}
+
+/// The same for a document that is removed up to `end`. A comment at the top can be about the whole file.
+pub(crate) fn note_around(places: &Places, number: usize, end: usize, name: &str) -> Option<Note> {
+    let comments = places.comments_between(places.region(number).span.start as usize, end);
+    let root = places.root(number).filter(|root| !places.is_absent(*root));
+    let (value_start, value_end) = root.map_or((end, end), |root| (places.start(root), places.end(root)));
+    let start = |comment: &Comment| comment.span.start as usize;
+    let is_top = |comment: &Comment| number == 0 && comments.first() == Some(comment);
+    let mut own = value_start;
+    for comment in comments.iter().rev().filter(|comment| start(comment) < value_start) {
+        if is_top(comment) || root.is_none() || places.has_blank_line(comment.span.end as usize, own) {
+            break;
+        }
+        own = start(comment);
+    }
+    let is_named = |comment: &&Comment| start(comment) < own || start(comment) >= value_end && comment.has_own_line;
+    note_about(places, comments.iter().filter(is_named), &was_in(name))
+}
+
+fn was_in(name: &str) -> String {
+    format!("this comment goes too, because it was in {name}")
 }
 
 /// Shows the first comment and counts the others.
