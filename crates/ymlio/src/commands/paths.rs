@@ -102,7 +102,7 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
                 lines: Vec::new(),
             });
         }
-        let mut lines = lines(file.tree, found.value, &found.path);
+        let mut lines = lines(file.tree, found.found.value, &found.path);
         lines.retain(|line| known.insert((found.document, line.path.clone())));
         if let Some(part) = parts.last_mut() {
             part.lines.append(&mut lines);

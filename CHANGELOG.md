@@ -48,6 +48,8 @@ What changed for users of ymlio, the newest version first.
 - `set FILE:LINE` and `delete FILE:LINE` stop if the document of this line does not have the value of `--where`. Before, they did not look
   at `--where`.
 - `delete` in a folder counts an entry only once if its path is named twice.
+- The list of `set` in a folder has the line of the key for a map or a list, and not the first line in it. `FILE:LINE:COLUMN` with the
+  column of a dash is the whole item, not its first value.
 
 ## 1.0.0, 2026-12-22
 

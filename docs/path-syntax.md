@@ -138,6 +138,9 @@ $ ymlio get shop.yml:6:23
 8443:443
 ```
 
+`get --path` and the lists of `set` and `delete` name a value in a folder in the same way. For a map or a list, this is the line of its
+key or its dash. The column is there too if a value stands on this line, as in `web: {image: nginx:1.27}` or `- name: web`.
+
 For standard input it is `-:5`.
 
 ## Find a path

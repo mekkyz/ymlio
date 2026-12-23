@@ -6,10 +6,10 @@ use crate::command_line::Call;
 use crate::conditions::Fit;
 use crate::failure::{Failure, Result};
 use crate::output::say_note;
-use crate::places::{Wanted, has_value};
+use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
 use std::collections::BTreeSet;
-use ymlio_core::{Address, Changed, Editor, NodeId, Note, Path, Problem, Step, Tree, parse};
+use ymlio_core::{Address, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -143,7 +143,7 @@ impl Changing<'_> {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
                 if deleted.insert((document, path.clone())) {
                     values.push(ChangedValue {
-                        line: line.unwrap_or(1),
+                        line: line.unwrap_or_default(),
                         path: path.to_string(),
                         old,
                         new: None,
@@ -257,9 +257,9 @@ impl Changing<'_> {
             }
             let (line, old) = old_value(now, document, &path).unzip();
             let path = new_path(&after, document, &path);
-            let added = || after.find(document, &path).map(|found| line_of(&after, found.value));
+            let added = || after.find(document, &path).map(|found| line_of(&after, &found));
             values.push(ChangedValue {
-                line: line.or_else(|| added().ok()).unwrap_or(1),
+                line: line.or_else(|| added().ok()).unwrap_or_default(),
                 path: path.to_string(),
                 old,
                 new: Some(text_of(&after, document, &path)),
@@ -323,9 +323,9 @@ impl Changing<'_> {
     }
 }
 
-fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(usize, String)> {
+fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let found = tree.find(document, path).ok()?;
-    Some((line_of(tree, found.value), text_of(tree, document, path)))
+    Some((line_of(tree, &found), text_of(tree, document, path)))
 }
 
 /// The place of a new item is only known after it is there.
@@ -336,10 +336,6 @@ fn new_path(after: &Tree, document: usize, path: &Path) -> Path {
     let found = after.find(document, &list).and_then(|found| after.resolve(found.value));
     let count = found.map(|list| after.children(list).count()).unwrap_or_default();
     list.join(Step::Index(count.saturating_sub(1)))
-}
-
-fn line_of(tree: &Tree, value: NodeId) -> usize {
-    tree.place(tree.node(value).outer_start).line
 }
 
 fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
