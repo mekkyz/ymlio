@@ -232,6 +232,21 @@ pub fn deeper_below_entries(
     })
 }
 
+/// The same correction for another address with the wrong key, such as `spec.paused` for `sepc.paused` if `sepc.replicas` was
+/// corrected to `spec.replicas`.
+pub fn corrected_alike(address: &Address, wrong: &Address, right: &Address) -> Option<Address> {
+    if address == wrong {
+        return Some(right.clone());
+    }
+    let changed = wrong.0.iter().zip(&right.0).rposition(|(one, two)| one != two)?;
+    let (before, after) = (wrong.0.get(..=changed)?, right.0.get(..=changed)?);
+    let rest = address
+        .0
+        .strip_prefix(before)
+        .filter(|_| wrong.0.len() == right.0.len())?;
+    Some(Address(after.iter().chain(rest).cloned().collect()))
+}
+
 /// The same address with a `[*]`, such as `services[*].image` for `[**].image`. `None` if that leads to other places, or also to
 /// entries that lack the key.
 pub fn with_star_for_any_depth(tree: &Tree, address: &Address) -> Option<Address> {

@@ -7,8 +7,8 @@ use crate::files::read_content;
 use crate::input::STANDARD_INPUT;
 use crate::places::{Named, lists_them, takes_one_value};
 use ymlio_core::suggest::{
-    address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
-    with_forgotten_star, with_star_for_any_depth,
+    address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
+    needs_language, with_forgotten_star, with_star_for_any_depth,
 };
 use ymlio_core::{Address, Path, Step, Tree};
 
@@ -41,6 +41,23 @@ pub(crate) struct Spelling {
     similar: Option<Address>,
     /// With another key in front of the first `[*]`.
     other_start: Option<Address>,
+}
+
+/// A path or a condition as it was typed, its address and what stands behind it, such as `=nginx:1.27`.
+pub(crate) type Word<'typed> = (&'typed str, &'typed Address, &'typed str);
+
+/// The command with the same correction in several paths and conditions, `None` if only one of them has the mistake.
+pub(crate) fn corrected_everywhere(call: &Call, words: &[Word], wrong: &Address, right: &Address) -> Option<String> {
+    let corrected = words.iter().filter_map(|(typed, address, end)| {
+        let right = corrected_alike(address, wrong, right)?;
+        Some((*typed, format!("{right}{end}")))
+    });
+    let corrected: Vec<_> = corrected.collect();
+    let pairs: Vec<_> = corrected
+        .iter()
+        .map(|(typed, right)| (*typed, right.as_str()))
+        .collect();
+    (pairs.len() > 1).then(|| format!("did you mean {}", call.corrected_words(&pairs)))
 }
 
 /// The path with the closest key in place of a wrong one in front of its first `[*]`.
@@ -256,8 +273,14 @@ impl Spelling {
         }
     }
 
+    /// The word on the command line, its address and what stands behind it.
+    pub(crate) fn word(&self) -> Word<'_> {
+        (&self.typed, &self.address, &self.end)
+    }
+
     /// The failure if the key is most likely a mistake, or if a condition is written as for another program.
-    pub(crate) fn mistake(&self, call: &Call) -> Option<Failure> {
+    /// `words` are all paths and conditions of the call, so that the tip corrects the same mistake in each of them.
+    pub(crate) fn mistake(&self, call: &Call, words: &[Word]) -> Option<Failure> {
         if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
             && let Some((operator, right)) = condition.operator()
         {
@@ -270,7 +293,8 @@ impl Spelling {
         }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
-        Some(Failure::new(message).tip(self.tip(call, meant)))
+        let tip = corrected_everywhere(call, words, &self.address, meant).unwrap_or_else(|| self.tip(call, meant));
+        Some(Failure::new(message).tip(tip))
     }
 
     /// What to say about a condition whose key is only deeper than the entries, and the command with that key.
