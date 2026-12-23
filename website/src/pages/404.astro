@@ -1,0 +1,25 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import "../menu-on-phones.css";
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+---
+
+<StarlightPage
+  hasSidebar
+  frontmatter={{
+    title: "This page does not exist",
+    description: "There is no page at this address.",
+    template: "splash",
+    editUrl: false,
+    pagefind: false,
+    head: [
+      { tag: "meta", attrs: { name: "robots", content: "noindex" } },
+      { tag: "link", attrs: { rel: "canonical", href: new URL(base, Astro.site).href } },
+    ],
+  }}
+>
+  <p>
+    Search for it above, look into the <a href={`${base}docs/`}>documentation</a>, or go to the <a href={base}>start page</a>.
+  </p>
+</StarlightPage>

@@ -1,16 +1,19 @@
-# The interactive view
+# The keys of the interactive view
 
-`ymlio FILE` opens it. `ymlio` alone lets you choose a file first. The tree is on the left, the text on the right, and they move
-together. The last line shows the keys that work where you are.
+`ymlio compose.yml` opens a file in the terminal, with the tree on the left and the text on the right. `ymlio compose.yml:14` starts at
+that line, and `ymlio` alone lets you choose a file first.
 
 ![The changed lines before they are saved, and below them the same change as a command](pictures/save.png)
+
+The last line on the screen shows the keys that work where you are. All of them:
 
 | Key | What it does |
 |---|---|
 | arrows, `j` `k` | one line up or down, and open or close |
 | `space`, `+` `-` | open or close, or everything below it |
 | `J` `K` | next or previous entry at the same level |
-| `g` `G`, `ctrl-d` `ctrl-u` | top, end, half a page |
+| `g` `G`, `home` `end` | top, end |
+| `ctrl-d` `ctrl-u`, `page down` `page up` | half a page, a page |
 | `tab` | switch between tree and text. In the text, left and right scroll long lines |
 | `/`, then `n` `N` | search names, values and comments, also for several words |
 | `w` | the next trap, such as `no` or `3.10` |
@@ -28,25 +31,25 @@ together. The last line shows the keys that work where you are.
 | `ctrl-l` | draw the screen again |
 | `?`, `q` | all keys, quit |
 
-The mouse works too, also on the key names in the last line. Hold shift to select text as usual, or turn the mouse off with
-`--no-mouse`.
+`p` first lists the files. There `f` changes the folder, `n` changes the names, `o` allows overwriting and `enter` writes them.
 
-`y` and `Y` copy through the terminal, and some terminals do not allow that. If nothing arrives, select the text with the mouse or
-use `ymlio get`.
+The mouse works too, also on the key names in the last line. Hold shift to select text as usual, or start with `--no-mouse`. If `y`
+copies nothing, your terminal does not allow it.
 
 ## Saving
 
-`s` shows the changed lines first, and below them the same change as a command for a script.
+`s` shows the changed lines, and below them the same change as a command for a script. `enter` writes the file and `y` copies the command.
 
-If another program changed the file in the meantime, nothing is overwritten. `r` then reads the new file and makes your changes there.
-It finds the items of a list by `name`, `id` or content, and documents by kind and name. If some of your changes do not fit there or
-their place is not certain, they are named, and `r` makes only the others. `y` copies your changes as a command before that.
+If another program changed the file in the meantime, nothing is overwritten. `r` reads the new file and makes your changes there. If one of
+them has no certain place any more, it is left out and named.
 
-If the file was deleted, `s` writes it again. A text from standard input (`ymlio -`) cannot be saved, but `s` shows your changes as a
-command. If you close the terminal, unsaved changes are lost.
+A text from standard input (`ymlio -`) cannot be saved, only copied as a command. If you close the terminal, unsaved changes are lost.
 
 ## Without colours or a screen
 
-- `NO_COLOR=1` shows signs (`~` `+` `-` `!`) instead of colours. `--theme dark`, `light` or `terminal` picks the colours.
-- `ymlio FILE --plain` works line by line without control sequences, for example with a screen reader. `help` lists its commands.
-- In a pipe or on a build server, `ymlio compose.yml | grep image` prints paths and values.
+With `NO_COLOR=1` you see signs (`~` `+` `-` `!`) instead of colours. `--theme dark`, `light` or `terminal` chooses the colours.
+
+`ymlio compose.yml --plain` works line by line, for example with a screen reader, and `help` lists its commands. `YMLIO_PLAIN=1` turns
+this on for every file.
+
+In a pipe or on a build server, `ymlio compose.yml | grep image` prints paths and values.
