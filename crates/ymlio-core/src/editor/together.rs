@@ -9,7 +9,8 @@ use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_lin
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span, line_start};
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Tree, Visit};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
 /// A problem comes with the number of its document.
@@ -61,15 +62,24 @@ impl Editor<'_> {
     ) -> Result<&mut Self> {
         let value = self.given(value);
         let change = |text: &Places, document, path: &Path| set(text, document, path, &value, options);
-        self.step_in_places(places, &change, FEW)
+        // the new key in a merged map would look like one that is there in the others
+        let order = |tree: &Tree| merge_depths(tree, places);
+        self.step_in_places(places, &change, FEW, &order)
     }
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
-        self.step_in_places(places, &delete::delete, FEW)
+        self.step_in_places(places, &delete::delete, FEW, &|_| Vec::new())
     }
 
-    fn step_in_places(&mut self, places: &[(usize, Path)], change: Change, few: usize) -> Result<&mut Self> {
+    /// `order` has a number for each place, and places with a higher one change first.
+    fn step_in_places(
+        &mut self,
+        places: &[(usize, Path)],
+        change: Change,
+        few: usize,
+        order: &dyn Fn(&Tree) -> Vec<usize>,
+    ) -> Result<&mut Self> {
         let tree = (places.len() > 1).then(|| read_again(&self.text, self.is_template));
         let text = tree.as_ref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {
@@ -79,25 +89,32 @@ impl Editor<'_> {
             true_path: TruePath::default(),
             indent_step: text.as_ref().map(|text| text.indent_step(*document)),
         };
-        let mut open: Vec<Target> = places.iter().enumerate().map(target).collect();
+        let depths = tree.as_ref().map(order).unwrap_or_default();
+        let mut groups: BTreeMap<Reverse<usize>, Vec<Target>> = BTreeMap::new();
+        for target in places.iter().enumerate().map(target) {
+            let depth = depths.get(target.number).copied().unwrap_or(0);
+            groups.entry(Reverse(depth)).or_default().push(target);
+        }
         let before = self.clone();
         let mut moves = Moves::of(&before.text);
         let mut remarks = Remarks::new();
         let mut stopped = None;
-        let mut steps = || {
-            while open.len() > few && !self.is_template {
-                let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves)? else {
-                    break;
-                };
-                open = rest;
-            }
-            for target in &open {
-                let done = self.one(target, change, &mut moves);
-                let done = done.map_err(|problem| {
-                    stopped = Some(target.path.clone());
-                    (target.document, problem)
-                })?;
-                remarks.insert(target.number, done);
+        let steps = || {
+            for mut open in groups.into_values() {
+                while open.len() > few && !self.is_template {
+                    let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves)? else {
+                        break;
+                    };
+                    open = rest;
+                }
+                for target in &open {
+                    let done = self.one(target, change, &mut moves);
+                    let done = done.map_err(|problem| {
+                        stopped = Some(target.path.clone());
+                        (target.document, problem)
+                    })?;
+                    remarks.insert(target.number, done);
+                }
             }
             Ok(())
         };
@@ -226,6 +243,35 @@ impl Editor<'_> {
         self.checked += checked;
         Ok(Some(rest))
     }
+}
+
+/// For each place, how many merge keys lie between the map that gets a new key there and the last map it takes in.
+fn merge_depths(tree: &Tree, places: &[(usize, Path)]) -> Vec<usize> {
+    if tree.anchors().are_unused() {
+        return Vec::new();
+    }
+    let mut depths: HashMap<NodeId, usize> = HashMap::new();
+    // an anchor comes before its aliases, so the merged maps are known already
+    for visit in tree.roots().flat_map(|root| tree.walk(root)) {
+        let Visit::Leave(map) = visit else { continue };
+        let merged = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key));
+        let merged = merged.flat_map(|(_, value)| tree.merged_maps(value));
+        let deepest = merged.map(|map| depths.get(&map).copied().unwrap_or(0)).max();
+        if let Some(deepest) = deepest {
+            depths.insert(map, deepest + 1);
+        }
+    }
+    let depth = |(document, path): &(usize, Path)| {
+        let mut here = tree.documents().get(*document)?.root?;
+        for step in path.steps() {
+            match tree.child(here, step) {
+                Ok(found) if found.alias.is_none() => here = found.value,
+                _ => break,
+            }
+        }
+        depths.get(&here).copied()
+    };
+    places.iter().map(|place| depth(place).unwrap_or(0)).collect()
 }
 
 /// Leads from the text as it is now back to the text before the call, because messages name lines of that one.
@@ -691,7 +737,7 @@ mod tests {
         let set = |text: &Places, document, path: &Path| set(text, document, path, &new, OPTIONS);
         let change: Change = if value.is_some() { &set } else { &delete::delete };
         editor
-            .step_in_places(targets, change, few)
+            .step_in_places(targets, change, few, &|_| Vec::new())
             .map_err(|(_, problem)| problem)?;
         editor.finish()
     }
@@ -708,6 +754,29 @@ mod tests {
         "l:\n- - image: 1\n  - image: 2\n  - image: 3\n- [{image: 1}, {image: 2}, {image: 3}]\n- a: 1\n  image: 2\n  b: 3\n",
         "a:\n  b:\n    c:\n      image: 1\n      d: 2\n      image2: 3\n    e: {image: 1}\n  f: 1\ng: {image: 2}\n",
     ];
+
+    #[test]
+    fn a_map_that_takes_in_another_one_gets_a_key_of_its_own() {
+        let entry = |number: usize, extra: &str| format!("  s{number}: &s{number}\n{extra}    a: 1\n");
+        for count in [2, 5, 20] {
+            // each one takes in the one before it
+            let extra = |number: usize| match number.checked_sub(1) {
+                Some(previous) => format!("    <<: *s{previous}\n"),
+                None => String::new(),
+            };
+            let text = |new: &str| {
+                let entries = (0..count).map(|number| entry(number, &extra(number)) + new);
+                format!("m:\n{}", entries.collect::<String>())
+            };
+            let place = |number: usize| (0, format!("m.s{number}.b").parse().unwrap());
+            let places: Vec<(usize, Path)> = (0..count).map(place).collect();
+            let old = text("");
+            let tree = parse(&old).valid().unwrap();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.set_in_documents(&places, "2", OPTIONS).unwrap();
+            assert_eq!(editor.finish().unwrap().text, text("    b: 2\n"));
+        }
+    }
 
     #[test]
     fn pieces_give_the_same_text_as_one_place_after_the_other() {
@@ -781,7 +850,7 @@ mod tests {
         let tree = parse(text).valid().unwrap();
         for few in [1, FEW] {
             let mut editor = Editor::new(&tree).unwrap();
-            let failed = editor.step_in_places(&targets("a", 0..3), &delete::delete, few);
+            let failed = editor.step_in_places(&targets("a", 0..3), &delete::delete, few, &|_| Vec::new());
             let (document, problem) = failed.unwrap_err();
             assert_eq!((document, problem.code), (1, "lost-anchor"));
             assert_eq!(problem.place.unwrap().line, 4);

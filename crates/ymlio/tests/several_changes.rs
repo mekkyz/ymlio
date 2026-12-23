@@ -2170,3 +2170,22 @@ fn a_new_key_in_several_documents_names_the_known_one_too() {
         }
     }
 }
+
+#[test]
+fn a_new_key_in_a_merged_map_does_not_stop_the_other_entries() {
+    let text = "services:\n  web: &web\n    image: a\n  worker:\n    <<: *web\n    command: run\n";
+    let place = Workplace::new(&[("c.yml", text)]);
+    let set = ["set", "c.yml", "services[*].restart", "always"];
+    let changed = "c.yml:4  services.web.restart     new\nc.yml:8  services.worker.restart  new\n";
+    place.run(&set).expect(0, "", &[changed]);
+    let expected = text
+        .replace("image: a\n", "image: a\n    restart: always\n")
+        .replace("command: run\n", "command: run\n    restart: always\n");
+    assert_eq!(place.read("c.yml"), expected);
+    // a key that is really there through the alias still stops
+    let shared = place.run_with(
+        "a: &a {x: {k: 1}}\nb: {<<: *a}\n",
+        &["set", "-", "[*].x.new", "1", "--create"],
+    );
+    shared.says(2, &["b.x comes from the alias on line 2"]);
+}
