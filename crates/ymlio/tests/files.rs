@@ -1017,3 +1017,25 @@ fn marks_with_a_comment_and_lists_of_objects_are_split() {
         .expect(0, "", &["stays as it is"]);
     assert_eq!(place.read("list.yml"), list);
 }
+
+#[test]
+fn a_removed_folder_has_its_line_in_the_file() {
+    let place = Workplace::new(&[("a.yml", "z: 1\npaths/:\n  a: 1\n  b: 2\n")]);
+    place.run(&["split", "a.yml", "-o", "parts"]).expect(0, "", &[]);
+    // the text before it gets longer
+    place.write("parts/z.yml", "x: 1\ny: 2\nw: 3\n");
+    std::fs::remove_dir_all(place.path("parts/paths")).unwrap();
+    let combine = ["combine", "parts", "--into", "a.yml", "--dry-run"];
+    place.run(&combine).expect(
+        2,
+        "",
+        &["tip: ymlio combine parts --into a.yml --dry-run --delete shows what would go\n"],
+    );
+    place.run(&[&combine[..], &["--delete"]].concat()).says(
+        0,
+        &[
+            "removed: paths/.b (line 4), because parts/paths/b.yml is gone\n",
+            "removed: paths/ (line 2), because parts/paths/ is gone\n",
+        ],
+    );
+}

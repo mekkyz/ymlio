@@ -41,6 +41,7 @@ What changed for users of ymlio, the newest version first.
 - `--where` is about the file as it is before the call. Before, `set` with two pairs stopped if the first one changed the value that
   `--where` asks for.
 - `delete` in a folder counts an entry only once if its path is named twice.
+- `combine --into --delete` names the line of a removed folder as it is in the file. Before, it could name a line after the end of the file.
 - The list of `set` in a folder has the line of the key for a map or a list, and not the first line in it. `FILE:LINE:COLUMN` with the
   column of a dash is the whole item, not its first value.
 - `ymlio log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04. Before, it
