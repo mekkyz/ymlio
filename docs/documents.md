@@ -142,8 +142,8 @@ $ ymlio get k8s.yml spec.type
 NodePort
 $ ymlio set k8s.yml spec.replicas 3
 error: k8s.yml: 2 documents have this path, choose one with --document:
-  1   Deployment/web     line 1
-  2   Deployment/worker  line 8
+  1   Deployment/web     line 6
+  2   Deployment/worker  line 13
 
   tip: ymlio set k8s.yml spec.replicas 3 --document Deployment/web
 ```

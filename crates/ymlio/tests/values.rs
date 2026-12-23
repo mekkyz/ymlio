@@ -51,7 +51,7 @@ fn get_takes_paths_lines_and_names_of_items() {
         (
             vec!["k8s.yml", "spec.replicas"],
             vec![
-                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 1\n  2   Deployment/worker  line 6",
+                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 4\n  2   Deployment/worker  line 9",
                 "tip: ymlio get k8s.yml spec.replicas --document Deployment/web",
             ],
         ),
@@ -1081,6 +1081,25 @@ fn delete_removes_exactly_the_named_items() {
             let shown = place.run(&["delete", name, paths[0], paths[1]]);
             assert_eq!(shown.code, 0, "{}", shown.messages);
             assert_eq!(place.read(file), list(left), "{file} without {paths:?}");
+        }
+    }
+}
+
+#[test]
+fn the_list_of_documents_has_the_lines_of_the_value() {
+    let place = Workplace::new(&[("k8s.yml", STREAM)]);
+    for (path, lines) in [
+        ("spec.replicas", ["4", "9"]),
+        ("spec", ["3", "8"]),
+        ("metadata", ["2:1", "7:1"]),
+    ] {
+        let ran = place.run(&["get", "k8s.yml", path]);
+        for (name, line) in [("Deployment/web", lines[0]), ("Deployment/worker", lines[1])] {
+            let shown = ran.messages.lines().find(|shown| shown.contains(name)).unwrap();
+            assert!(shown.ends_with(&format!(" line {line}")), "{shown}");
+            // the line leads to the value
+            let named = place.run(&["get", "--path", &format!("k8s.yml:{line}")]);
+            assert_eq!(named.output, format!("{path}\n"));
         }
     }
 }
