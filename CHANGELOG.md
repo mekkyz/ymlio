@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## After 1.1, not released yet
+
+### Fixed
+
+- The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
+  a part of a split file.
+
 ## 1.1.0, 2026-12-24
 
 The most important changes:
