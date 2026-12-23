@@ -75,8 +75,9 @@ $ ymlio get --path shop.yml 'containers[*]' --without 'containers[*].image=nginx
 containers[1]
 ```
 
-`--without 'containers[*].image'`, with no value behind it, finds the containers that have no `image` at all. If the value behind a
-`--without` is nowhere, it would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note.
+With no value behind it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
+those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value behind a `--without` is nowhere, it
+would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note.
 
 If a condition starts with the same `[*]` as the path, it is about the same entry. With the same `[**]`, it is about the map in which the
 key was found, so `'[**].image' --without '[**].restart'` finds each image that has no `restart` next to it. Any other condition is about

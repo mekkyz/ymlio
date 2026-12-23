@@ -154,9 +154,9 @@ One of several documents: a number, or a name such as `Deployment/web`.
 
 ### `--where`
 
-`--where <PATH=VALUE>`
+`--where <PATH[=VALUE]>`
 
-Only where this value is, such as `kind=Deployment`. It can be given again.
+Only where this key or value is, such as `kind=Deployment`. Several must all be true.
 
 ### `--without`
 

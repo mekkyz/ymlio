@@ -97,6 +97,18 @@ impl Call {
         }
     }
 
+    /// The whole command with another flag and word in place of a flag and its value.
+    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
+        let mut arguments = self.arguments.clone();
+        let joined = format!("{flag}={word}");
+        if let Some(at) = arguments.iter().position(|argument| *argument == joined) {
+            arguments.splice(at..=at, [other.to_string(), right.to_string()]);
+        } else if let Some(at) = arguments.windows(2).position(|pair| pair == [flag, word]) {
+            arguments.splice(at..at + 2, [other.to_string(), right.to_string()]);
+        }
+        format!("did you mean {}", corrected(&arguments, "", ""))
+    }
+
     /// The whole command with a flag in front of one of its words.
     pub(crate) fn did_you_mean_with(&self, flag: &str, word: &str) -> String {
         let at = self.arguments.iter().rposition(|argument| argument == word);

@@ -10,10 +10,11 @@ What changed for users of ymlio, the newest version first.
 - `get` prints one line for each of them, and also takes a folder or a pattern in quotes: `ymlio get k8s '[**].image'` lists the images of
   all manifests. Maps and lists between them are left out, and a note counts them. `paths` does the same with the file and the line in
   front.
-- `get` and `paths` have `--where PATH=VALUE` and `--without PATH[=VALUE]`:
+- `get` and `paths` have `--where PATH[=VALUE]` and `--without PATH[=VALUE]`. Without a value, they ask for the key:
   `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
 - `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
   set compose.yml 'services[*].restart' always`. Either all of them change or none. Such a path is about all documents of a file.
+- `--where` of `set` and `delete` takes a key without a value: `--where spec.replicas` means every document that has it.
 - `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
   If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets the whole command with the path for ymlio

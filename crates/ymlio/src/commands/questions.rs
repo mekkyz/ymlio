@@ -188,9 +188,7 @@ impl<'call> Question<'call> {
             return Err(rest.into_failure());
         }
         if !has_answer {
-            let similar = path.similar().map(|similar| format!(", but there is {similar}"));
-            let note = self.nothing_found(looked_at, files_looked_at);
-            rest.note = Some(note + &similar.unwrap_or_default());
+            rest.note = Some(self.nothing_found(looked_at, files_looked_at) + &path.close());
         }
         Ok(rest)
     }

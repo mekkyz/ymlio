@@ -17,8 +17,10 @@ pub(crate) struct Spelling {
     address: Address,
     /// `None` for a path.
     condition: Option<Condition>,
-    /// The `--without` of this condition has a value that no file has so far.
-    is_idle: bool,
+    /// A path of `set` or `delete`, which can be new or gone. Then a letter at the end does not count as a mistake.
+    can_be_missing: bool,
+    /// True if a file has the key and the value of the condition.
+    fits: bool,
     /// The same `--without` with a value that is there.
     other_value: Option<String>,
     /// What stands behind the address, such as `=nginx:1.27`.
@@ -113,9 +115,10 @@ pub(crate) fn instead_of(call: &Call, typed: &str, right: &Address) -> String {
     }
 }
 
+const YQ: &str = "https://github.com/mikefarah/yq can do this";
+
 pub(crate) fn no_language() -> Failure {
-    Failure::wrong_use("ymlio has paths, but no language like the one of yq")
-        .tip("https://github.com/mikefarah/yq can do this")
+    Failure::wrong_use("ymlio has paths, but no language like the one of yq").tip(YQ)
 }
 
 impl Spelling {
@@ -124,7 +127,8 @@ impl Spelling {
             typed: typed.to_string(),
             address: address.clone(),
             condition: None,
-            is_idle: true,
+            can_be_missing: false,
+            fits: false,
             other_value: None,
             end: String::new(),
             entries: None,
@@ -132,6 +136,14 @@ impl Spelling {
             meant: None,
             similar: None,
             other_start: None,
+        }
+    }
+
+    /// A path of a change.
+    pub(crate) fn of_changed_path(address: &Address) -> Spelling {
+        Spelling {
+            can_be_missing: true,
+            ..Spelling::of_path(&address.to_string(), address)
         }
     }
 
@@ -147,8 +159,8 @@ impl Spelling {
 
     pub(crate) fn look(&mut self, tree: &Tree) {
         if let Some(condition) = &self.condition {
-            self.is_idle = self.is_idle && condition.is_idle(tree);
-            if self.is_idle && self.other_value.is_none() {
+            self.fits = self.fits || condition.is_somewhere(tree);
+            if !self.fits && self.other_value.is_none() {
                 self.other_value = condition.similar(tree);
             }
         }
@@ -158,9 +170,11 @@ impl Spelling {
         }
         let below_entries = self.entries.as_ref().map(|entries| entries.join(&self.address));
         let other = from_other_tools(&self.address.to_string());
-        let without_mistakes = match self.condition {
-            Some(_) => address_without_slips(tree, &self.address).or_else(|| with_forgotten_star(tree, &self.address)),
-            None => address_without_typing_mistakes(tree, &self.address),
+        let without_mistakes = if self.can_be_missing {
+            address_without_typing_mistakes(tree, &self.address)
+        } else {
+            let with_star = || with_forgotten_star(tree, &self.address).filter(|_| self.condition.is_some());
+            address_without_slips(tree, &self.address).or_else(with_star)
         };
         self.meant = without_mistakes.or_else(|| {
             let mut others = below_entries.into_iter().chain(other);
@@ -174,8 +188,18 @@ impl Spelling {
         }
     }
 
-    /// The failure if the key is most likely a mistake.
+    /// The failure if the key is most likely a mistake, or if a condition is written as for another program.
     pub(crate) fn mistake(&self, call: &Call) -> Option<Failure> {
+        if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
+            && let Some((operator, right)) = condition.operator()
+        {
+            let flag = condition.flag();
+            let failure = Failure::wrong_use(format!("{flag} compares with = and knows no {operator}"));
+            return Some(match right {
+                Some((other, right)) => failure.tip(call.did_you_mean_flag((flag, &condition.typed), (other, &right))),
+                None => failure.tip(YQ),
+            });
+        }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         Some(Failure::new(message).tip(self.tip(call, meant)))
@@ -183,7 +207,8 @@ impl Spelling {
 
     /// What to say about a `--without` that leaves out nothing because its value is nowhere, and what was probably meant.
     pub(crate) fn idle(&self, call: &Call) -> Option<(String, String)> {
-        let condition = self.condition.as_ref().filter(|_| self.is_idle)?;
+        let condition = self.condition.as_ref().filter(|one| one.is_without && !self.fits)?;
+        condition.has_value().then_some(())?;
         let tip = |other: &String| call.did_you_mean_everywhere(&self.typed, other);
         let message = nothing_has(&condition.typed);
         Some((message, self.other_value.as_ref().map(tip).unwrap_or_default()))
@@ -207,9 +232,10 @@ impl Spelling {
             .unwrap_or_default()
     }
 
-    /// The closest path, if this one leads nowhere.
-    pub(crate) fn similar(&self) -> Option<&Address> {
-        self.similar.as_ref().filter(|_| !self.is_there)
+    /// For the end of a note: the closest path, if this one leads nowhere.
+    pub(crate) fn close(&self) -> String {
+        let similar = self.similar.as_ref().filter(|_| !self.is_there);
+        similar.map_or_else(String::new, |similar| format!(", close to it is {similar}"))
     }
 
     fn tip(&self, call: &Call, right: &Address) -> String {
