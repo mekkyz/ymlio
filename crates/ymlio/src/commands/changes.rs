@@ -299,7 +299,7 @@ impl Changing<'_> {
             problem.message = format!("document {}: {}", document + 1, problem.message);
         }
         let tip = (problem.code == "through-alias")
-            .then(|| own_value_tip(source, now, places, &problem))
+            .then(|| own_value_tip(source, now, places, (document, &problem)))
             .flatten();
         let failure = request.choice.explain(call, source, now, wanted, problem);
         failure.tip(tip.unwrap_or_default())
@@ -307,10 +307,17 @@ impl Changing<'_> {
 }
 
 /// The command that opens the only map which should get another value than the one from its merge key.
-fn own_value_tip(source: &Source, tree: &Tree, places: &[(usize, Path)], problem: &Problem) -> Option<String> {
+fn own_value_tip(
+    source: &Source,
+    tree: &Tree,
+    places: &[(usize, Path)],
+    (document, problem): (usize, &Problem),
+) -> Option<String> {
+    let number = format!("document {}: ", document + 1);
+    let message = problem.message.strip_prefix(&number).unwrap_or(&problem.message);
     let (document, path) = places
         .iter()
-        .find(|(_, path)| problem.message.contains(&format!("{path} comes from ")))?;
+        .find(|(other, path)| *other == document && message.starts_with(&format!("{path} comes from ")))?;
     let (mut map, _) = path.split_last()?;
     while tree.find(*document, &map).ok()?.alias.is_some() {
         map = map.split_last()?.0;
@@ -359,7 +366,7 @@ impl Deleted {
 
 /// Whoever adds a key can mean the same one deeper in the file, or one with another end beside it. `is_wanted` is true if the
 /// command line says that it is new.
-fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
+pub(super) fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
     let Action::Add(_) = &change.action else { return None };
     let (path, new) = (&change.path, change.path.steps());
     let deeper = match tree.find(change.document, &Path::from_iter(new.first().cloned())) {

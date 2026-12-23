@@ -2044,3 +2044,86 @@ fn a_problem_names_the_line_of_the_file_and_not_of_the_new_text() {
         );
     }
 }
+
+#[test]
+fn a_quoted_star_is_a_key_and_no_tip_goes_further() {
+    let text = "\"*\":\n  - a\nb: [1]\n";
+    let place = Workplace::new(&[("s.yml", text), ("k/s.yml", text)]);
+    for file in ["s.yml", "k"] {
+        let delete = ["delete", file, "\"*\"[*]"];
+        place.run(&delete).says(0, &["*[0]  removed"]);
+        let again = place.run(&delete);
+        assert!(
+            again.code == 0 && !again.messages.contains("[*][*]"),
+            "{}",
+            again.messages
+        );
+        for start in [vec!["get"], vec!["paths"], vec!["set"]] {
+            let value = if start == ["set"] { vec!["1"] } else { vec![] };
+            for path in ["\"*\"[*]", "\"*\"[*].x"] {
+                let ran = place.run(&[&start[..], &[file, path], &value].concat());
+                assert!(!ran.messages.contains("[*][*]"), "{}", ran.messages);
+            }
+        }
+        let ran = place.run(&["delete", file, "b[*]", "--where", "\"*\"[*]"]);
+        assert!(!ran.messages.contains("[*][*]"), "{}", ran.messages);
+    }
+    assert_eq!(place.read("s.yml"), "\"*\": []\nb: [1]\n");
+    // without quotes it can be the star of another program
+    let place = Workplace::new(&[("a.yml", "s: {a: {i: x}}\n")]);
+    place
+        .run(&["get", "a.yml", "s.*.i"])
+        .says(2, &["ymlio get a.yml 's[*].i'\n"]);
+    place
+        .run(&["get", "a.yml", "s", "--where", "s.*.i=x"])
+        .says(2, &["--where 's[*].i=x'\n"]);
+}
+
+#[test]
+fn the_tip_for_a_merge_key_opens_the_place_of_the_problem() {
+    let place = Workplace::new(&[
+        (
+            "two.yml",
+            "web: {restart: \"no\"}\n---\nbase: &base {restart: always}\nweb:\n  <<: *base\n",
+        ),
+        ("names.yml", "x: {y: &b {r: 1}}\nweb: {r: 1}\nmyweb:\n  <<: *b\n"),
+    ]);
+    let ran = place.run(&["set", "two.yml", "web.restart", "never", "--all-documents"]);
+    ran.says(2, &["ymlio edit two.yml web --document 2 opens web,"]);
+    let ran = place.run(&["set", "names.yml", "[*].r", "2"]);
+    ran.says(
+        2,
+        &[
+            "myweb.r comes from the alias",
+            "ymlio edit names.yml myweb opens myweb,",
+        ],
+    );
+}
+
+#[test]
+fn a_new_key_in_several_documents_names_the_known_one_too() {
+    let one = "kind: A\nspec: {replicas: 1, t: {entity_id: 1}}\n";
+    let text = format!("{one}---\n{one}---\nkind: B\nspec: {{replica: 1}}\nentity_id: 1\n");
+    let place = Workplace::new(&[("m.yml", &text)]);
+    for (path, conditions, known) in [
+        ("spec.replica", vec!["--without", "spec.replica"], Some("spec.replicas")),
+        ("entity_id", vec!["--without", "entity_id"], Some("spec.t.entity_id")),
+        (
+            "entity_id",
+            vec!["--where", "kind=A", "--create"],
+            Some("spec.t.entity_id"),
+        ),
+        // whoever writes --create knows that it is new
+        ("spec.replica", vec!["--where", "kind=A", "--create"], None),
+        ("spec.other", vec!["--where", "kind=A", "--create"], None),
+    ] {
+        let ran = place.run(&[&["set", "m.yml", path, "2", "--dry-run"], &conditions[..]].concat());
+        assert_eq!(
+            (ran.code, ran.messages.matches(" already\n").count()),
+            (0, usize::from(known.is_some()))
+        );
+        if let Some(known) = known {
+            ran.says(0, &[&format!("note: m.yml: there is {known} already\n")]);
+        }
+    }
+}

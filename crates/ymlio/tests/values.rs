@@ -1395,3 +1395,27 @@ fn a_failed_test_of_a_patch_does_not_show_the_value() {
     assert!(!ran.messages.contains("ymlio get") && !ran.messages.contains("hunter2"));
     assert_eq!(place.all(), before);
 }
+
+#[test]
+fn patch_names_add_only_where_it_works() {
+    let text = "services:\n  web: {image: x}\n";
+    for (path, is_right) in [
+        ("/services/web/port", true),
+        ("/services/nn", true),
+        ("/services/nn/zz", false),
+        ("/nn/zz/y", false),
+    ] {
+        let place = Workplace::new(&[("p.yml", text)]);
+        let patch = |name: &str| format!("[{{op: {name}, path: {path}, value: 1}}]");
+        let ran = place.run_with(&patch("replace"), &["patch", "p.yml", "-"]);
+        assert_eq!(ran.code, 2, "{}", ran.messages);
+        assert_eq!(
+            ran.messages.contains("the operation add makes a new key"),
+            is_right,
+            "{}",
+            ran.messages
+        );
+        let added = place.run_with(&patch("add"), &["patch", "p.yml", "-"]);
+        assert_eq!(added.code == 0, is_right, "{}", added.messages);
+    }
+}

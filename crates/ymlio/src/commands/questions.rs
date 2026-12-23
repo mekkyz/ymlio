@@ -108,8 +108,10 @@ impl<'call> Question<'call> {
             let message = format!("there are no .yml or .yaml files in {}", self.word);
             return Err(Failure::new(message));
         }
-        let typed = self.address.to_string();
-        let mut path = Spelling::of_path(&typed, &self.address);
+        let typed = match &self.wanted {
+            Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
+        };
+        let mut path = Spelling::of_path(typed, &self.address);
         let conditions = self.choice.conditions().iter();
         let mut conditions: Vec<_> = conditions
             .map(|condition| Spelling::of_condition(condition, &self.address))
@@ -200,7 +202,7 @@ impl<'call> Question<'call> {
                 say_note(format!("{}: {message}{tip}", shown_name(&self.word)));
             }
         }
-        if !has_start && needs_language(&typed) {
+        if !has_start && needs_language(typed) {
             rest.failures.push(no_language());
             return Err(rest.into_failure());
         }

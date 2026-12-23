@@ -1,7 +1,8 @@
 //! The changes of one file, alone or as one of several.
 
 use super::changes::{
-    ChangedValue, Changing, Deleted, Request, Work, check_value, close_key, leave_out, say_typed_break, there_is,
+    ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out, say_typed_break,
+    there_is,
 };
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
@@ -59,14 +60,14 @@ impl Count {
         let paths = || request.steps.iter().map(|work| work.wanted().address());
         let with_star = |path: &&Address| path.count_stars() > 0;
         let entries = paths().flatten().find(with_star).cloned().unwrap_or_default();
-        let path_of = |address: Option<&Address>| {
-            let address = address.filter(with_star)?;
-            Some(Spelling::of_changed_path(address))
+        let path_of = |work: &Work| match work.wanted() {
+            Wanted::Path { typed, address } if with_star(&address) => Some(Spelling::of_changed_path(typed, address)),
+            _ => None,
         };
         let conditions = request.choice.conditions().iter();
         Count {
             seen: request.steps.iter().map(|_| Seen::default()).collect(),
-            paths: paths().map(path_of).collect(),
+            paths: request.steps.iter().map(path_of).collect(),
             conditions: conditions
                 .map(|condition| Spelling::of_changed_places(condition, &entries))
                 .collect(),
@@ -287,6 +288,12 @@ impl Changing<'_> {
         if !self.request.options.creates_path {
             let close = |work| self.close_to_new_key(work, &after.changes);
             notes.extend(self.request.steps.iter().filter_map(close));
+        }
+        if !self.is_one_of_several && !self.request.has_star() {
+            for change in &after.changes {
+                let note = already_there(self.tree, change, self.request.options.creates_path);
+                notes.extend(note.filter(|note| !notes.contains(note)));
+            }
         }
         after.notes = notes;
         Ok(Some(FileChange {
