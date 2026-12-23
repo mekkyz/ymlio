@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## After 1.1, not released yet
+
+### Fixed
+
+- If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,
+  and for an escape that only YAML has, such as `"\x41"`. Before, the file was no JSON any more.
+
 ## 1.1.0, 2026-12-24
 
 The most important changes:

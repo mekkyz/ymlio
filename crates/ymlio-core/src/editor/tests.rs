@@ -361,6 +361,27 @@ fn a_text_stays_a_text() {
             "the old value is a text, so on is written as a text too",
         ),
         ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+        (
+            "{\"a\": \"x\"}\n",
+            "'8080'",
+            LikeBefore,
+            "{\"a\": \"8080\"}\n",
+            "the quotes of '8080' are read as YAML and are not part of the text",
+        ),
+        (
+            "{\"a\": \"x\"}\n",
+            r#""\x41""#,
+            LikeBefore,
+            "{\"a\": \"A\"}\n",
+            r#"the quotes of "\x41" are read as YAML and are not part of the text"#,
+        ),
+        (
+            "{\"a\": \"x\"}\n",
+            r#""\u00e9\/\\x\"""#,
+            LikeBefore,
+            "{\"a\": \"\\u00e9\\/\\\\x\\\"\"}\n",
+            r#"the quotes of "\u00e9\/\\x\"" are read as YAML and are not part of the text"#,
+        ),
         ("a: !t  &x   |\n  x\n", "z", LikeBefore, "a: !t  &x   z\n", ""),
         // for programs with YAML 1.1 these characters are line breaks
         ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),

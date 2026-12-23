@@ -205,7 +205,13 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
             let message = format!("the quotes of {shown} are read as YAML and are not part of the text");
             Note::new(message).advise(Advice::KeepQuotes)
         });
-        let text = adapted_breaks(text, places.newline);
+        let braces = Braces::of(places);
+        let has_file_form = match braces {
+            Braces::Json => json::is_string(text.trim()),
+            _ => text.trim_start().starts_with('"'),
+        };
+        let in_form = in_file_form(braces, &parse_plain(text)).filter(|_| !has_file_form);
+        let text = in_form.unwrap_or_else(|| adapted_breaks(text, places.newline));
         return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
     for candidate in text_styles(places, old, text) {
