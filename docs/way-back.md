@@ -236,7 +236,7 @@ you back.
 
 ## A new file from many parts
 
-Without `--into`, `combine` makes a new file from a folder, with one key for each file:
+Without `--into`, `combine` makes a new file from a folder, with one key for each file. Here `conf` has `app.yml` and `motd.txt`:
 
 <!-- run
 mkdir conf

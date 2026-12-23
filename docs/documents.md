@@ -95,7 +95,7 @@ kind: Service
 ## One object, or a list from kubectl
 
 A file with a single object has no `---`, so ymlio takes it for a normal YAML file and makes a file of each key. A chart that renders only
-one object is such a case. `--by document` tells it what you want:
+one object is such a case. Here `service.yml` has only the Service from above. `--by document` tells ymlio what you want:
 
 <!-- run
 ymlio get k8s.yml '' --document 3 > service.yml
@@ -111,11 +111,21 @@ created parts/service-web.yml
 the way back: ymlio combine parts --into service.yml --by document
 ```
 
-`kubectl get deployments -o yaml` prints one object too, with all the others in a list called `items`. Take the list apart:
+`kubectl get deployments -o yaml` prints one object too, with all the others in a list called `items`. In short:
 
-<!-- run
-printf 'apiVersion: v1\nkind: List\nitems:\n  - kind: Deployment\n    metadata: {name: web}\n  - kind: Deployment\n    metadata: {name: worker}\n' > list.yml
--->
+<!-- file: list.yml -->
+```yaml
+apiVersion: v1
+kind: List
+items:
+  - kind: Deployment
+    metadata: {name: web}
+  - kind: Deployment
+    metadata: {name: worker}
+```
+
+Take the list apart:
+
 ```console
 $ ymlio split list.yml -o deployments --at items --name '{metadata.name}.yml'
 created deployments/web.yml

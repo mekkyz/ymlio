@@ -123,7 +123,8 @@ changed compose.yml (2 lines added, 12 stay exactly as they are)
 
 ## In many files at once
 
-Name a folder instead of a file. `--where` picks the objects by one of their values:
+Name a folder instead of a file. Here `k8s` has a Deployment in `web.yml`, and a Deployment and a Service in `cart/all.yaml`. `--where` picks
+the objects by one of their values:
 
 <!-- run
 mkdir -p k8s/cart
