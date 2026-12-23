@@ -5381,3 +5381,47 @@ port: 53
 - run: lint
   shell: sh
 -> fine
+=== an item moves and changes, the other side takes it out
+- name: db
+- name: queue
+-> ours
+- name: queue
+- name: db
+  size: 2
+-> theirs
+- name: queue
+-> git joins them
+- name: queue
+- name: db
+  size: 2
+-> stop: one side took [name=db] out, the other one changed it
+=== two equal items, and each side takes out another one
+- a
+- b
+- a
+-> ours
+- a
+- b
+-> theirs
+- b
+- a
+-> git joins them
+- b
+-> stop: the file has lost an item that both sides kept
+=== two equal items, and each side changes another one
+- a
+- b
+- a
+-> ours
+- c
+- b
+- a
+-> theirs
+- a
+- b
+- d
+-> git joins them
+- c
+- b
+- d
+-> fine
