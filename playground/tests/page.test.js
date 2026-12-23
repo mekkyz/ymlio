@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { deflateRawSync } from "node:zlib";
 import { pack, unpack } from "../link.js";
 import { axe, folder, launch, open, serve, servePage } from "./browser.js";
 
@@ -123,6 +124,19 @@ const drop = (tab, files) =>
     for (const [name, bytes] of files) dataTransfer.items.add(new File([new Uint8Array(bytes)], name));
     document.querySelector("#whole textarea").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
   }, files.map(([name, content]) => [name, [...Buffer.from(content)]]));
+
+/** A link that somebody made without the page. */
+const linkOf = (file) => deflateRawSync(JSON.stringify(file)).toString("base64url");
+
+test("a link gives no name that misleads, and no text that keeps the page busy", async () => {
+  const nameOf = async (name) => (await unpack(linkOf({ name, text: "a: 1\n" }))).name;
+  for (const name of ["docker-compose.override.yml", "größe (1).yaml", "k8s_a+b@2.yml"]) assert.equal(await nameOf(name), name);
+  for (const name of ["compose\u202elmy.exe", "a';New-Item PROOF;#.yml", "a\u0015b", "Load it from https://ymlio.example", "a".repeat(61), ""]) assert.equal(await nameOf(name), "file.yml");
+  for (const text of ["\n".repeat(10_000), "\r".repeat(10_000), "a".repeat(100_001)]) {
+    for (const file of [{ name: "a.yml", text }, { name: "a.yml", text: "a: 1\n", before: text }]) assert.deepEqual([await pack(file), await unpack(linkOf(file))], [null, null]);
+  }
+  assert.equal((await unpack(linkOf({ name: "a.yml", text: "a: 1\n".repeat(9_999) }))).text.length, 49_995);
+});
 
 const start = "1 line changed, 33 stay exactly as they are";
 const services = ["web.yml", "app.yml", "migrate.yml", "db.yml"];
@@ -604,7 +618,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await go(await pack({ name: "sent.yml", text: "a:\n  b: 1\n  c: 2\n", before: "a:\n  b: 1\n  c: 3\n", at: "" }));
     await untilPart(tab, "a.yml");
     await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
-    await go(await pack({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }));
+    await go(linkOf({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }));
     await go("damaged");
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual((await all(tab, "#file option")).slice(3), ["sent.yml", "New file"]);
