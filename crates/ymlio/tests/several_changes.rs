@@ -2208,3 +2208,18 @@ fn a_refused_delete_with_a_star_is_fast() {
     );
     assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
 }
+
+/// Many entries change in pieces, and each piece alone does not know what the alias brings.
+#[test]
+fn a_map_from_a_merge_key_is_not_hidden_by_a_new_one() {
+    let entries: String = (0..12).map(|number| format!("  s{number}:\n    <<: *base\n")).collect();
+    let text = format!("x: &base\n  deploy: {{memory: 4G}}\ns:\n  first: {{i: 1}}\n{entries}  last: {{i: 1}}\n");
+    let place = Workplace::new(&[("c.yml", &text)]);
+    let ran = place.run(&["set", "c.yml", "s[*].deploy.replicas", "2", "--create"]);
+    ran.expect(
+        2,
+        "",
+        &["s.s0.deploy comes from the alias on line 6, change it at the anchor &base"],
+    );
+    assert_eq!(place.read("c.yml"), text);
+}
