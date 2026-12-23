@@ -146,13 +146,12 @@ pub(super) fn is_simple(letter: char) -> bool {
 pub(crate) fn shell_word(word: &str) -> String {
     // PowerShell also takes the curly ones as quotes
     let is_single = |letter: char| "'‘’‚‛".contains(letter);
-    let is_double = |letter: char| "\"“”„".contains(letter);
-    let is_plain = |letter: char| is_simple(letter) && !is_single(letter) && !is_double(letter);
+    let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@%+=,".contains(letter);
     if !word.is_empty() && !word.starts_with('@') && word.chars().all(is_plain) {
         word.to_string()
     } else if !word.contains(is_single) {
         format!("'{word}'")
-    } else if !word.contains(|letter| is_double(letter) || r"$`\!%".contains(letter)) {
+    } else if !word.contains(|letter| "\"“”„$`\\!%".contains(letter)) {
         format!("\"{word}\"")
     } else if cfg!(windows) {
         let times = |letter| 1 + usize::from(is_single(letter));
@@ -181,7 +180,8 @@ mod tests {
             ("“a”", "'“a”'"),
             ("@home", "'@home'"),
             ("a@b", "a@b"),
-            ("ü", "ü"),
+            ("größe", "größe"),
+            ("a\u{a0}b", "'a\u{a0}b'"),
         ] {
             assert_eq!(shell_word(word), expected);
         }

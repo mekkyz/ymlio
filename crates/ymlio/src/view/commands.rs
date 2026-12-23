@@ -2,18 +2,10 @@
 
 use super::engine::{Action, Change};
 use super::pen::width;
+use crate::command_line::shell_word;
 use ymlio_core::ReadAs;
 
 const LONGEST: usize = 74;
-
-pub(super) fn quoted(word: &str) -> String {
-    let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@=,+%".contains(letter);
-    if !word.is_empty() && word.chars().all(is_plain) {
-        word.into()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
-}
 
 struct Call {
     command: String,
@@ -26,7 +18,7 @@ struct Call {
 pub(super) fn for_changes(file: Option<&str>, changes: &[Change], has_documents: bool) -> Vec<String> {
     let mut calls: Vec<Call> = Vec::new();
     for change in changes {
-        let path = quoted(&change.path.to_string());
+        let path = shell_word(&change.path.to_string());
         let mut has_dash = path.starts_with('-');
         let (name, argument) = match &change.action {
             Action::Set {
@@ -41,7 +33,7 @@ pub(super) fn for_changes(file: Option<&str>, changes: &[Change], has_documents:
                     ReadAs::Yaml => "set --yaml",
                 };
                 has_dash |= value.starts_with('-');
-                (name, format!("{path} {}", quoted(value)))
+                (name, format!("{path} {}", shell_word(value)))
             }
             Action::Delete => ("delete", path),
             Action::Edit { .. } => ("edit", path),
@@ -70,7 +62,7 @@ pub(super) fn for_changes(file: Option<&str>, changes: &[Change], has_documents:
 
 fn show(call: &Call, file: Option<&str>) -> String {
     let end = if call.has_dash { " --" } else { "" };
-    let start = format!("{}{end} {}", call.command, quoted(file.unwrap_or("-")));
+    let start = format!("{}{end} {}", call.command, shell_word(file.unwrap_or("-")));
     let input = if file.is_none() { " < FILE" } else { "" };
     let short = format!("{start} {}{input}", call.arguments.join(" "));
     if width(&short) <= LONGEST {
@@ -92,21 +84,6 @@ mod tests {
                 read_as,
                 is_odd_key: false,
             },
-        }
-    }
-
-    #[test]
-    fn words_are_safe_for_a_shell() {
-        for (word, expected) in [
-            ("nginx:1.29", "nginx:1.29"),
-            ("", "''"),
-            ("a b", "'a b'"),
-            ("it's", "'it'\\''s'"),
-            ("a[0]", "'a[0]'"),
-            ("$HOME", "'$HOME'"),
-            ("größe", "größe"),
-        ] {
-            assert_eq!(quoted(word), expected);
         }
     }
 

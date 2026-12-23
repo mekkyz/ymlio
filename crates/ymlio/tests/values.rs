@@ -435,7 +435,12 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
             "'' --text writes an empty text, null with",
             "port: \"\"",
         ),
-        ("web.new", "@ops", "@ops --text writes it as a text\n", "new: \"@ops\""),
+        (
+            "web.new",
+            "@ops",
+            "'@ops' --text writes it as a text\n",
+            "new: \"@ops\"",
+        ),
         (
             "web.new",
             "%d.%m",
@@ -484,7 +489,7 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
     place.write("k8s/a.yml", text);
     for (path, value, shown) in [
         ("web.image", "", "'' --text writes an empty text"),
-        ("web.port", "@ops", "@ops --text writes it as a text"),
+        ("web.port", "@ops", "'@ops' --text writes it as a text"),
         ("web.port", "*x", "'*x' --text writes it as a text"),
     ] {
         let tip = format!("  tip: ymlio set k8s {path} {shown}");
