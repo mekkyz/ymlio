@@ -167,12 +167,15 @@ note: kustomization.yaml: line 3: the old value is a text, so 1.10 is written as
 changed kustomization.yaml (1 line changed, 2 stay exactly as they are)
 ```
 
+If the image also has a `digest`, delete it, because a new tag does nothing next to it.
+
 Without quotes `1.10` would be the number 1.1. Then Helm writes an image with the tag 1.1, and Kustomize stops with
 [an error](surprising-values.md#cannot-unmarshal-number-into-go-struct-field). Here the old value was a text, so the new one is written as a
 text too. If yours is still a number, add `--text`.
 
 Kustomize has a command for this, `kustomize edit set image ghcr.io/shop/web:1.10`. It is shorter and adds the image if it is not in the
 list yet. But it writes the whole file anew, so comments can get lost or move to another place, also outside of the list.
+[The page about this command](kustomize-edit.md) shows how to do it in another folder, or for all overlays at once.
 
 ## Only the tag
 

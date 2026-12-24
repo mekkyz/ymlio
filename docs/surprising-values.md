@@ -86,7 +86,7 @@ There are more traps than the ones on this page, for example large numbers and a
 them, and says what is not reported. If a value such as `become: yes` is what you want, [allow it with a comment](lint.md#exceptions).
 
 [yamllint](https://yamllint.readthedocs.io) finds `no` too, and `01234` if you turn on its rule `octal-values`. It also checks the style of
-your files.
+your files. [What ymlio, yamllint and ryl are for](yamllint-and-ryl.md) has the differences.
 
 ## When a text needs quotes
 

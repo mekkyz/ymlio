@@ -13,12 +13,18 @@ What changed for users of ymlio, the newest version first.
 - `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
 - `get` and `paths` can print [JSON](docs/programs.md#json) with `--format json`: a list with the file, the document, the path, the line, the
   type, the text and the data of each value.
+- A new page shows how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in another folder, or in all overlays at once.
+- Another new page shows how to [get lost comments back](docs/lost-comments.md) from git and keep the new values, after a program has
+  written a file again.
+- A third one says what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for, and how two of them run together before a commit.
 
 ### Changed
 
 - In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
   map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
 - `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
+- [The comparison](docs/comparison.md#where-the-other-tools-are-better) says how much of a file and which schemas yqr, yerba and yaml-rt can
+  check.
 
 ### Fixed
 
@@ -26,6 +32,8 @@ What changed for users of ymlio, the newest version first.
   js-yaml 5 and the npm package `yaml` only know it with an option. If a map has two `<<`, `why` says that programs disagree.
 - If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,
   and for an escape that only YAML has, such as `"\x41"`. Before, the file was no JSON any more.
+- The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
+  a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
 
 ## 1.1.0, 2026-12-24
 
