@@ -56,7 +56,7 @@ services:
 
 ```console
 $ ymlio merge base.yml other.yml theirs.yml
-other.yml: a conflict is left: both sides changed line 3 of the base
+other.yml: a conflict is left: both sides changed services.web.image (line 3 of the base)
 services:
   web:
 <<<<<<< other.yml

@@ -30,6 +30,26 @@ impl Doubt {
     fn other_version() -> Doubt {
         Doubt::new("the line %YAML is another one")
     }
+
+    /// Says which text it is about.
+    fn about(self, text: &str) -> Doubt {
+        let Doubt(reason) = self;
+        Doubt(match reason.strip_prefix("it ") {
+            Some(rest) => format!("{text} {rest}"),
+            None => format!("in {text}, {reason}"),
+        })
+    }
+}
+
+/// What was found in the base, ours, theirs and the result, or the first doubt with the name of its text.
+fn each<T>([base, ours, theirs, result]: [Result<T, Doubt>; 4]) -> Result<[T; 4], Doubt> {
+    let named = |found: Result<T, Doubt>, text: &str| found.map_err(|doubt| doubt.about(text));
+    Ok([
+        named(base, "the base")?,
+        named(ours, "ours")?,
+        named(theirs, "theirs")?,
+        named(result, "the result")?,
+    ])
 }
 
 /// Who changed an entry.

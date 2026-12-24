@@ -524,7 +524,13 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "{joined:?}: {mistake}"
         );
     }
-    assert!(judge("a: 1\na: 1\n", "a: 1\na: 2\n", "a: 1\na: 1\n", "a: 1\na: 2\n").is_err());
+    // what is in such a map is unclear
+    assert_eq!(
+        judge("a: 1\na: 1\n", "a: 1\na: 2\n", "a: 1\na: 1\n", "a: 1\na: 2\n").unwrap(),
+        Some(Finding::NotAll(
+            "in the base, the key a is there twice (lines 1 and 2)".into()
+        ))
+    );
     assert!(
         judge(
             "a: {{ x }}\n",
@@ -589,6 +595,75 @@ fn known_changes_come_out_as_they_are_or_not_at_all() {
 }
 
 #[test]
+fn a_refusal_names_the_version_and_its_reason() {
+    for (base, ours, theirs, reason) in [
+        (
+            "a: 1\nb: 1\n",
+            "a: 2\nb: 1\n",
+            "a: 1\nb: 2\nc:\n\td: 1\n",
+            "theirs has a mistake in line 4: a tab is used for the indentation",
+        ),
+        (
+            "<<<<<<< x\na: 1\n",
+            "a: 2\n",
+            "a: 3\n",
+            "the base has a mistake in line 1: this line is a mark of a merge conflict in git",
+        ),
+        ("", "a: 1\nb: 1\n", "a: 1\nc: 1\n", "the base has no data"),
+        (
+            "a: 1\nb: 1\n",
+            "a: 2\nb: 1\nb: 1\n",
+            "a: 1\nb: 2\n",
+            "in ours, the key b is there twice (lines 2 and 3)",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "a: 2\nb: 1\n",
+            "a: 1\nb: {{ .b }}\n",
+            "in theirs, line 2 has {{ }} without quotes",
+        ),
+        (
+            "a: 1\nb: 1\n",
+            "{{ if x }}\na: 1\n{{ end }}\n",
+            "a: 1\nb: 2\n",
+            "ours is a template",
+        ),
+        (
+            "{a: 1, b: 1}\n",
+            "{a: 2, b: 1}\n",
+            "{a: 1, b: 2}\n",
+            "everything in the base is in brackets, which counts as one value",
+        ),
+        (
+            "a: 1\n",
+            "- name: a\n",
+            "a: 2\n",
+            "ours made a map out of a list or a list out of a map",
+        ),
+        (
+            "e:\n  - a\n",
+            "e:\n  - a\n  - b\n",
+            "e:\n  - a\n  - c\n",
+            "both sides changed e (line 1 of the base)",
+        ),
+        (
+            "l:\n  - name: web\n    x: 1\n",
+            "l:\n  - name: web\n    x: 2\n",
+            "l:\n  - name: web\n    x: 3\n",
+            "both sides changed l[name=web].x (line 3 of the base)",
+        ),
+        (
+            "a: 1\n",
+            "a: 1\nb: 2\n",
+            "a: 1\nb: 3\n",
+            "both sides added the key b, so it would be there twice",
+        ),
+    ] {
+        assert_eq!(merge(base, ours, theirs).unwrap_err().message, reason, "{base:?}");
+    }
+}
+
+#[test]
 fn every_case_has_its_answer_from_both_sides() {
     let cases = merges::read(include_str!("merges.txt"));
     assert!(cases.len() > 200);
@@ -619,6 +694,7 @@ fn every_case_has_its_answer_from_both_sides() {
                         Ok(None) => "fine".into(),
                         Ok(Some(Finding::Look(place))) => format!("look: {place}"),
                         Ok(Some(Finding::Mistake(mistake))) => format!("stop: {mistake}"),
+                        Ok(Some(Finding::NotAll(reason))) => format!("not all checked: {reason}"),
                         Err(problem) => format!("nobody can say: {}", problem.message),
                     };
                     assert_eq!(shown(&found), shown(said), "{}", case.title);

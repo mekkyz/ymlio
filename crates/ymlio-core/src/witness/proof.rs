@@ -1,17 +1,14 @@
 //! The five laws. The names of the texts are base (`b`), ours (`o`), theirs (`t`) and result (`r`).
 
-use super::data::Data;
+use super::data::{Data, twice};
 use super::tables::{Names, Place, Tables, Text, Value, is_comment};
-use super::{Change, Doubt, Side, allowed, rule};
+use super::{Change, Doubt, Side, allowed, each, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Proves that the result has exactly the changes of both sides, each one at its place. Returns these changes.
 pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<Change>, Doubt> {
-    let [b, o, t, r] = [base, ours, theirs, result].map(Text::read);
-    let texts = [&b?, &o?, &t?, &r?];
-    if texts.iter().any(|text| text.documents.is_empty()) {
-        return Err(Doubt::no_data());
-    }
+    let texts = each([base, ours, theirs, result].map(Text::with_data))?;
+    let texts = texts.each_ref();
     let [first, others @ ..] = texts;
     if others.iter().any(|text| text.source.shape != first.source.shape) {
         return Err(Doubt::new(
@@ -24,18 +21,20 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
     {
         return Err(Doubt::other_version());
     }
-    if let Some(double) = texts.iter().find_map(|text| text.double_keys.first()) {
-        return Err(Doubt::new(double.show()));
+    let doubles = texts.map(Text::double);
+    if let [None, None, None, Some((what, name, _))] = doubles {
+        return Err(Doubt::new(format!(
+            "both sides added the {what} {name}, so it would be there twice"
+        )));
     }
-    if let Some((name, lines)) = texts.iter().find_map(|text| text.source.double_anchors.first()) {
-        return Err(Doubt::new(super::data::twice("anchor", name, *lines)));
-    }
+    let as_doubt = |(what, name, lines)| Err(Doubt::new(twice(what, name, lines)));
+    each(doubles.map(|double| double.map_or(Ok(()), as_doubt)))?;
     check_documents(texts, base, ours, theirs)?;
     let has_several = texts.iter().any(|text| text.documents.len() > 1);
     let by_title = has_several && texts.iter().all(|text| text.titles().is_some());
     let mut names = Names::default();
-    let [b, o, t, r] = texts.map(|text| Tables::of(text, by_title, &mut names));
-    let [b, o, t, r] = [&b?, &o?, &t?, &r?];
+    let tables = each(texts.map(|text| Tables::of(text, by_title, &mut names)))?;
+    let [b, o, t, r] = tables.each_ref();
     check_kinds([b, o, t], &names)?;
     one_rule([b, o, t, r].map(|tables| &tables.values), &names)?;
     one_rule([b, o, t, r].map(|tables| &tables.lines), &names)?;

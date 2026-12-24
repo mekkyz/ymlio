@@ -17,6 +17,9 @@ use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Finding, Side};
 use edits::{join, refuse};
 
+/// How messages call the three versions.
+const NAMES: [&str; 3] = ["the base", "ours", "theirs"];
+
 /// Longer texts are left to git.
 const LONGEST: usize = 5_000_000;
 
@@ -31,7 +34,7 @@ pub struct Merged {
 
 /// Merges by entries. It refuses, with a reason, whatever it cannot prove.
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Merged> {
-    check_length(&[base, ours, theirs])?;
+    check_length([base, ours, theirs])?;
     let [text, swapped] = join(base, ours, theirs)?;
     let changes = prove(base, ours, theirs, &text)?;
     // the answer may not depend on which side is called ours
@@ -49,17 +52,17 @@ pub fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<C
 /// Looks at a text that git joined from the lines of both sides. An error means that not everything in it can be judged.
 pub fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<Finding>> {
     let texts = [base, ours, theirs];
-    check_length(&texts)?;
-    let is_template = |text: &&str| has_marks(text) && parse(text).is_template();
-    if texts.iter().any(is_template) {
-        return Err(refuse("it is a template"));
+    check_length(texts)?;
+    let is_template = |(text, _): &(&str, &str)| has_marks(text) && parse(text).is_template();
+    if let Some((_, name)) = texts.into_iter().zip(NAMES).find(is_template) {
+        return Err(refuse(format!("{name} is a template")));
     }
     witness::judge(base, ours, theirs, joined).map_err(|Doubt(reason)| refuse(reason))
 }
 
-fn check_length(texts: &[&str]) -> Result<()> {
-    if texts.iter().any(|text| text.len() > LONGEST) {
-        return Err(refuse("it is longer than 5 MB"));
+fn check_length(texts: [&str; 3]) -> Result<()> {
+    match texts.into_iter().zip(NAMES).find(|(text, _)| text.len() > LONGEST) {
+        Some((_, name)) => Err(refuse(format!("{name} is longer than 5 MB"))),
+        None => Ok(()),
     }
-    Ok(())
 }

@@ -38,7 +38,9 @@ pub(crate) enum Outcome {
     Lines,
     /// git joined the lines, and both sides changed this place.
     Look(String),
-    /// git joined the lines, and not all of them could be checked for this reason.
+    /// git joined the lines, and nothing is wrong outside of a map that could not be checked for this reason.
+    NotAll(String),
+    /// git joined the lines, and they could not be checked for this reason.
     Unchecked(String),
     /// git joined the lines into something that neither side wrote.
     Mistake(String),
@@ -75,13 +77,13 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             outcome: Outcome::Binary,
         });
     };
-    let unchecked = |reason: String| {
+    let unchecked = |outcome: fn(String) -> Outcome, reason: String| {
         if joined.is_unsure {
             Outcome::Mistake(format!(
                 "a git before 2.44 can be wrong here, and ymlio could not check it: {reason}"
             ))
         } else {
-            Outcome::Unchecked(reason)
+            outcome(reason)
         }
     };
     let texts = read_texts([&base.content, &ours.content, &theirs.content, &joined.content]);
@@ -99,10 +101,11 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             Ok(None) => Outcome::Lines,
             Ok(Some(Finding::Look(place))) => Outcome::Look(place),
             Ok(Some(Finding::Mistake(mistake))) => Outcome::Mistake(mistake),
-            Err(problem) => unchecked(problem.message),
+            Ok(Some(Finding::NotAll(reason))) => unchecked(Outcome::NotAll, reason),
+            Err(problem) => unchecked(Outcome::Unchecked, problem.message),
         },
         Err(_) if joined.has_conflict => Outcome::Conflict(NOT_UTF8.into()),
-        Err(_) => unchecked(NOT_UTF8.into()),
+        Err(_) => unchecked(Outcome::Unchecked, NOT_UTF8.into()),
     };
     Ok(Merged {
         content: joined.content,

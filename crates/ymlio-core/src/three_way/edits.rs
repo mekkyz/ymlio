@@ -1,11 +1,13 @@
 //! The merge itself: what each side did to the lines of the base, put together. It may refuse, and only the proof decides.
 
+use crate::address::Address;
 use crate::parser::parse;
+use crate::path::{Step, Typed};
 use crate::problem::{Problem, Result};
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn refuse(reason: impl Into<String>) -> Problem {
     Problem::new("not-merged", reason, "")
@@ -23,6 +25,8 @@ struct Entry<'side> {
 
 #[derive(Debug)]
 struct Version<'text> {
+    /// How messages call it.
+    name: &'static str,
     lines: Vec<&'text str>,
     tree: Tree<'text>,
 }
@@ -67,8 +71,9 @@ fn is_free(line: &&str) -> bool {
 
 /// Puts the changes of both sides into the base, once with ours first and once with theirs, if both add something at one place.
 pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> {
-    let [b, o, t] = [base, ours, theirs].map(Version::read);
-    let (b, o, t) = (b?, o?, t?);
+    let b = Version::read(base, "the base")?;
+    let o = Version::read(ours, "ours")?;
+    let t = Version::read(theirs, "theirs")?;
     let (ours, theirs) = (b.edits_of(&o)?, b.edits_of(&t)?);
     Ok([put_in(base, &b, &ours, &theirs)?, put_in(base, &b, &theirs, &ours)?])
 }
@@ -129,14 +134,9 @@ fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
                 (false, false) => one.first.max(two.first) >= one.last.min(two.last),
             };
             if !is_clear {
-                let mut lines = [one, two].map(|edit| base.first_change(edit) + 1);
+                let mut lines = [one, two].map(|edit| base.first_change(edit));
                 lines.sort_unstable();
-                let [first, second] = lines;
-                return Err(refuse(if first == second {
-                    format!("both sides changed line {first} of the base")
-                } else {
-                    format!("both sides changed the same part, in lines {first} and {second} of the base")
-                }));
+                return Err(base.changed_twice(lines));
             }
         }
     }
@@ -144,13 +144,22 @@ fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
 }
 
 impl<'text> Version<'text> {
-    fn read(text: &'text str) -> Result<Version<'text>> {
+    fn read(text: &'text str, name: &'static str) -> Result<Version<'text>> {
         let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
-        let tree = parse(text).valid()?;
+        let tree = parse(text);
         if tree.is_template() {
-            return Err(refuse("it is a template"));
+            return Err(refuse(format!("{name} is a template")));
         }
+        let tree = tree.valid().map_err(|problem| {
+            let line = problem.place.map(|place| format!(" in line {}", place.line));
+            refuse(format!(
+                "{name} has a mistake{}: {}",
+                line.unwrap_or_default(),
+                problem.message
+            ))
+        })?;
         Ok(Version {
+            name,
             lines: text.lines().collect(),
             tree,
         })
@@ -168,6 +177,43 @@ impl<'text> Version<'text> {
         let old = self.lines.get(edit.first..edit.last).unwrap_or_default();
         let same = old.iter().zip(&edit.new).take_while(|(old, new)| old == new).count();
         edit.first + if same == old.len() { 0 } else { same }
+    }
+
+    /// Names the smallest entry around both lines.
+    fn changed_twice(&self, [first, last]: [usize; 2]) -> Problem {
+        let mut steps = Vec::new();
+        let roots = self.tree.documents().iter().filter_map(|document| document.root);
+        let mut here = roots
+            .filter(|root| self.line_of(self.tree.node(*root).outer_start) <= first)
+            .last();
+        while let Some(value) = here {
+            let entries = self.entries(value).unwrap_or_default().into_iter();
+            let around = |entry: &Entry| entry.first <= first && last < entry.last;
+            here = entries.filter(around).last().map(|entry| {
+                let is_list = self.tree.node(value).kind == Kind::List;
+                let name = entry.name.into_owned();
+                steps.push(if is_list {
+                    Typed::Item {
+                        key: "name".into(),
+                        value: name,
+                    }
+                } else {
+                    Typed::Step(Step::Key(name))
+                });
+                entry.value
+            });
+        }
+        let lines = if first == last {
+            format!("line {}", first + 1)
+        } else {
+            format!("lines {} and {}", first + 1, last + 1)
+        };
+        refuse(if steps.is_empty() {
+            format!("both sides changed {lines} of the base")
+        } else {
+            let place = Address::from_steps(steps);
+            format!("both sides changed {place} ({lines} of the base)")
+        })
     }
 
     fn line_of(&self, at: u32) -> usize {
@@ -227,6 +273,39 @@ impl<'text> Version<'text> {
         (names.len() == entries.len()).then_some(entries)
     }
 
+    /// Why a document cannot be merged by its entries. `None` if it can.
+    fn why_no_entries(&self, root: Option<NodeId>) -> Option<String> {
+        let name = self.name;
+        let Some(root) = root else {
+            return Some(format!("{name} has no data"));
+        };
+        if self.entries(root).is_some() {
+            return None;
+        }
+        let node = self.tree.node(root);
+        Some(match node.kind {
+            _ if node.is_collection() && node.style != Style::Block => {
+                format!("everything in {name} is in brackets, which counts as one value")
+            }
+            Kind::Map => {
+                let mut lines = HashMap::new();
+                let mut keys = self.tree.entries(root).map(|(key, _)| {
+                    let line = self.line_of(self.tree.node(key).span.start) + 1;
+                    let key = self.tree.value(key);
+                    Some((lines.insert(key.clone(), line)?, line, key))
+                });
+                match keys.find_map(|double| double) {
+                    Some((first, line, key)) => {
+                        format!("in {name}, the key {key} is there twice (lines {first} and {line})")
+                    }
+                    None => format!("{name} has a key that is no plain word"),
+                }
+            }
+            Kind::List => format!("{name} is a list, and not every item has its own name"),
+            _ => format!("{name} is a single value"),
+        })
+    }
+
     /// The `name` of a list item, if it is a block map with one.
     fn name_of(&self, item: NodeId) -> Option<Cow<'_, str>> {
         if self.tree.node(item).style != Style::Block {
@@ -268,7 +347,12 @@ impl<'text> Version<'text> {
                 let is_same_kind = self.tree.node(one).kind == side.tree.node(two).kind;
                 self.entries(one).zip(side.entries(two)).filter(|_| is_same_kind)
             });
-            let (old, new) = blocks.ok_or_else(|| refuse("it is no block of entries"))?;
+            let (old, new) = blocks.ok_or_else(|| {
+                let reason = self.why_no_entries(one.root).or_else(|| side.why_no_entries(two.root));
+                refuse(
+                    reason.unwrap_or_else(|| format!("{} made a map out of a list or a list out of a map", side.name)),
+                )
+            })?;
             edits.compare(&old, &new, 1)?;
             let end = |version: &Version, documents: &[crate::tree::Document]| {
                 let next = documents.get(number + 1);

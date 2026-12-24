@@ -51,7 +51,7 @@ fn a_conflict_has_the_marks_of_git_and_a_reason() {
     ran.expect(
         1,
         marked,
-        &["ours.yml: a conflict is left: both sides changed line 1 of the base\n"],
+        &["ours.yml: a conflict is left: both sides changed tag (line 1 of the base)\n"],
     );
     let ran = place
         .0
@@ -117,7 +117,7 @@ fn a_file_with_other_bytes_gets_the_answer_of_git() {
         (output.status.code(), output.stdout),
         (Some(0), b"n: \xFC\na: 2\nb: 1\nc: 1\nd: 2\n".to_vec())
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("could not check all of them: it is not UTF-8 text"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("could not check them: it is not UTF-8 text"));
     write("theirs.yml", b"n: \xFC\na: 3\nb: 1\nc: 1\nd: 1\n");
     let output = run();
     assert_eq!(output.status.code(), Some(1));
@@ -190,7 +190,7 @@ fn an_old_git_joins_the_same_lines_as_a_new_one() {
         place.0.run(&["merge", "base.yml", "ours.yml", "theirs.yml"])
     };
     let changed = WEB.replace("s: 1\n  m", "s: 9\n  m");
-    run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check all of them: it is a template"]);
+    run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check them: the base is a template"]);
     let returns = |text: &str| text.replace('\n', "\r\n");
     run(&returns(WEB), &returns(&changed), &returns(API)).expect(0, &returns(WEB_AND_API), &[]);
     // git looks at the end of the files in another way if it is the same over more than 1024 bytes
@@ -214,6 +214,6 @@ fn an_old_git_joins_the_same_lines_as_a_new_one() {
     );
     ran.says(
         1,
-        &["a git before 2.44 can be wrong here, and ymlio could not check it: it is a template"],
+        &["a git before 2.44 can be wrong here, and ymlio could not check it: the base is a template"],
     );
 }

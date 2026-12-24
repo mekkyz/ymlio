@@ -537,7 +537,7 @@ a: 1
 a: 2
 -> theirs
 a: 3
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed a (line 1 of the base)
 === one takes the entry out, the other one changes it
 a: 1
 b: 1
@@ -546,7 +546,7 @@ b: 1
 -> theirs
 a: 2
 b: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed a (line 1 of the base)
 === one takes a block out, the other one changes a value deep inside
 a: 1
 web:
@@ -564,7 +564,7 @@ web:
     x: 1
     y: 2
 z: 1
--> like git: both sides changed the same part, in lines 2 and 5 of the base
+-> like git: both sides changed web (lines 2 and 5 of the base)
 === both add the same key with other values
 a: 1
 -> ours
@@ -573,7 +573,7 @@ b: 2
 -> theirs
 a: 1
 b: 3
--> like git: the key b is there twice (lines 2 and 3)
+-> like git: both sides added the key b, so it would be there twice
 === both add the same block with other keys in it
 a: 1
 -> ours
@@ -584,28 +584,28 @@ db:
 a: 1
 db:
   port: 5432
--> like git: the key db is there twice (lines 2 and 4)
+-> like git: both sides added the key db, so it would be there twice
 === the same new value in other words
 a: x
 -> ours
 a: "y"
 -> theirs
 a: 'y'
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed a (line 1 of the base)
 === one changes the quotes, the other one the value
 a: 'x'
 -> ours
 a: "x"
 -> theirs
 a: 'y'
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed a (line 1 of the base)
 === one changes the value, the other one the comment behind it
 cpu: 1 # cores
 -> ours
 cpu: 2 # cores
 -> theirs
 cpu: 1 # one is enough
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed cpu (line 1 of the base)
 === a new comment above an entry that the other side changes
 a: 1
 b: 1
@@ -639,7 +639,7 @@ c: 1
 a: 1
 b: 2
 c: 1
--> like git: both sides changed line 2 of the base
+-> like git: both sides changed b (line 2 of the base)
 === one puts an entry under another key, the other one changes it
 a: 1
 b: 1
@@ -650,7 +650,7 @@ b: 1
 -> theirs
 a: 5
 b: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed a (line 1 of the base)
 === a value becomes a block, the other side changes the value
 db: old
 z: 1
@@ -661,7 +661,7 @@ z: 1
 -> theirs
 db: other
 z: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed db (line 1 of the base)
 === one empties a value, the other one takes the entry out
 a: 1
 b: 1
@@ -673,7 +673,7 @@ z: 1
 -> theirs
 a: 1
 z: 1
--> like git: both sides changed line 2 of the base
+-> like git: both sides changed b (line 2 of the base)
 === both fill an empty map
 a: {}
 -> ours
@@ -682,7 +682,7 @@ a:
 -> theirs
 a:
   y: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed a (line 1 of the base)
 === each side takes out one half of a map
 web:
   a: 1
@@ -710,7 +710,7 @@ z: 1
 x:
   - a
 z: 1
--> like git: both sides changed the same part, in lines 2 and 3 of the base
+-> like git: both sides changed x (lines 2 and 3 of the base)
 === both add the same key in other words at the same place
 a: 1
 -> ours
@@ -719,7 +719,7 @@ n: 1
 -> theirs
 a: 1
 "n": 2
--> like git: the key n is there twice (lines 2 and 3)
+-> like git: both sides added the key n, so it would be there twice
 === two keys for one program and one key for another
 a: 1
 -> ours
@@ -728,21 +728,21 @@ on: 1
 -> theirs
 a: 1
 true: 2
--> like git: the key true is there twice (lines 2 and 3)
+-> like git: both sides added the key true, so it would be there twice
 === numbers in one line of braces
 limits: {cpu: 1, mem: 1}
 -> ours
 limits: {cpu: 2, mem: 1}
 -> theirs
 limits: {cpu: 1, mem: 2}
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed limits (line 1 of the base)
 === both add to the same list on one line
 branches: [main]
 -> ours
 branches: [main, dev]
 -> theirs
 branches: [main, test]
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed branches (line 1 of the base)
 === one conflict and one place that could be solved
 a: 1
 b: 1
@@ -767,7 +767,7 @@ m: 1
 n: 1
 
 z: 3
--> like git: both sides changed line 7 of the base
+-> like git: both sides changed z (line 7 of the base)
 === both give an entry another name
 image: nginx:1.25
 port: 80
@@ -777,7 +777,7 @@ port: 80
 -> theirs
 img: nginx:1.25
 port: 80
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed image (line 1 of the base)
 === one takes an entry out, the other one gives it a new name
 a: 1
 b: 1
@@ -789,7 +789,7 @@ z: 1
 a: 1
 c: 1
 z: 1
--> like git: both sides changed line 2 of the base
+-> like git: both sides changed b (line 2 of the base)
 === a new name and a new value on the same line
 a: 1
 port: 80
@@ -802,7 +802,7 @@ z: 1
 a: 1
 port: 81
 z: 1
--> like git: both sides changed line 2 of the base
+-> like git: both sides changed port (line 2 of the base)
 === a new name on one side, another place on the other one
 a: 1
 b: 1
@@ -825,7 +825,7 @@ z: 1
 -> theirs
 new: 3
 z: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed old (line 1 of the base)
 === the same new name, and one side adds a key
 - name: a
   v: 1
@@ -949,7 +949,7 @@ services:
   redis:
     restart: "no"
     image: redis:7
--> like git: both sides changed the same part, in lines 2 and 3 of the base
+-> like git: both sides changed services.redis (lines 2 and 3 of the base)
 === a block is replaced by another one, the other side adds a key to the old one
 hosts:
   hatchling: 1
@@ -985,7 +985,7 @@ with:
   keep: 1
   v10: d
   v11: e
--> like git: both sides changed the same part, in lines 3 and 4 of the base
+-> like git: both sides changed with (lines 3 and 4 of the base)
 === a new entry has the old value of a changed one
 theme: dark
 z: 1
@@ -996,7 +996,7 @@ z: 1
 theme: light
 spare: dark
 z: 1
--> like git: both sides changed line 1 of the base
+-> like git: both sides changed theme (line 1 of the base)
 === a new name that the other side uses for something new
 port: 80
 b: 1
@@ -1028,7 +1028,7 @@ http: 8080
 -> theirs
 - a
 - c
--> like git: it is no block of entries
+-> like git: the base is a list, and not every item has its own name
 === both add the same value, and one of them one more
 - a
 -> ours
@@ -1038,7 +1038,7 @@ http: 8080
 - a
 - x
 - y
--> like git: it is no block of entries
+-> like git: the base is a list, and not every item has its own name
 === two plain values beside each other, one changed by each side
 - nginx:1.25
 - redis:6
@@ -1048,7 +1048,7 @@ http: 8080
 -> theirs
 - nginx:1.25
 - redis:7
--> like git: it is no block of entries
+-> like git: the base is a list, and not every item has its own name
 === both add another step with a name
 steps:
   - name: build
@@ -1269,7 +1269,7 @@ a: 1
   depth: 0
   lfs: yes
 - run: make
--> like git: it is no block of entries
+-> like git: the base is a list, and not every item has its own name
 === two items that differ only in the second key
 ports:
   - containerPort: 53
@@ -1331,7 +1331,7 @@ ports:
 - a
 - c
 - b
--> like git: it is no block of entries
+-> like git: the base is a list, and not every item has its own name
 === a list that repeats itself moves by one round
 - on
 - off
@@ -1355,7 +1355,7 @@ ports:
 - off
 - on
 - end
--> like git: it is no block of entries
+-> like git: the base is a list, and not every item has its own name
 === the same variable twice in a list of words
 env:
   - A=1
@@ -1724,7 +1724,7 @@ c: *n
 a: 1
 d: &n 3
 e: *n
--> like git: the anchor n is there twice (lines 2 and 4)
+-> like git: both sides added the anchor n, so it would be there twice
 === a key that was only repeated goes, the original changes
 base: &b
   k: 1
@@ -1965,7 +1965,7 @@ script: |
   a: 1
   b: 2
 z: 1
--> like git: both sides changed the same part, in lines 2 and 3 of the base
+-> like git: both sides changed script (lines 2 and 3 of the base)
 === a script, changed far apart
 run: |
   one
@@ -2103,7 +2103,7 @@ l:
 -> theirs
 l:
   - k: "c"
--> like git: both sides changed line 2 of the base
+-> like git: both sides changed l (line 2 of the base)
 === one side sorts the keys, the other one changes a value
 c: 1
 a: 1
@@ -2155,7 +2155,7 @@ c: 1<U+000D>
 a: 1<U+000D>
 b: 2
 c: 1<U+000D>
--> like git: it has two kinds of line breaks
+-> like git: the base has two kinds of line breaks
 === the last line break goes, the other side adds an entry
 a: 1
 -> ours
@@ -2182,7 +2182,7 @@ metadata:
   name: a
   size: 2
   {{- end }}
--> like git: it is a template
+-> like git: the base is a template
 === a template of Jinja that hides entries
 {% if a %}
 port: 80
@@ -2207,7 +2207,7 @@ port: 82
 {% else %}
 port: 83
 {% endif %}
--> nobody can say: it is a template
+-> nobody can say: the base is a template
 === a file that is no valid YAML
 a: 1
 b: 1
@@ -2218,7 +2218,7 @@ b: 1
 a: 1
 b: 2
 <TAB>c: 1
--> like git: a tab is used for the indentation
+-> like git: theirs has a mistake in line 3: a tab is used for the indentation
 === a key that is there twice already
 a: 1
 a: 2
@@ -2231,7 +2231,7 @@ b: 1
 a: 1
 a: 4
 b: 1
--> like git: it is no block of entries
+-> like git: in the base, the key a is there twice (lines 1 and 2)
 === marks of a conflict in the base
 <<<<<<< Temporary merge branch 1
 a: 2
@@ -2245,7 +2245,7 @@ b: 1
 -> theirs
 a: 5
 b: 1
--> like git: this line is a mark of a merge conflict in git
+-> like git: the base has a mistake in line 1: this line is a mark of a merge conflict in git
 === no base, both sides made the file
 -> ours
 a: 1
@@ -2253,7 +2253,7 @@ b: 1
 -> theirs
 a: 1
 c: 1
--> like git: it has no data
+-> like git: the base has no data
 === one side empties the file, the other one changes it
 a: 1
 b: 1
@@ -2268,7 +2268,7 @@ k<U+0000>base
 k<U+0000>a
 -> theirs
 k<U+0000>b
--> like git: the character U+0000 is not allowed in YAML
+-> like git: the base has a mistake in line 1: the character U+0000 is not allowed in YAML
 === a document goes, the other side changes something in it
 a: 1
 ---
@@ -2327,7 +2327,7 @@ d: !e!x 1
 -> theirs
 %TAG !e! tag:three,2000:
 ---
--> like git: it is no block of entries
+-> like git: the base is a single value
 === a note below the last entry, and a new key at the same place
 web:
   image: a
@@ -2390,7 +2390,7 @@ codes:
 codes:
   1: a
   0x10: c
--> like git: the key 0x10 is there twice (lines 3 and 4)
+-> like git: both sides added the key 0x10, so it would be there twice
 === a merge key and a new key that it already has
 d: &d
   timeout: 30
@@ -2421,7 +2421,7 @@ b: 1
 -> theirs
 x: 1
 b: 1
--> like git: both sides changed the same part, in lines 2 and 3 of the base
+-> like git: both sides changed lines 2 and 3 of the base
 === an entry moves into a new block, its neighbour changes
 image: a
 port: 1
@@ -2601,7 +2601,7 @@ d: 1
 -> theirs
 a: 1
 d: 1
--> like git: both sides changed the same part, in lines 2 and 3 of the base
+-> like git: both sides changed lines 2 and 3 of the base
 === a comment on its own line between two changed entries
 a: 1
 b: 1
@@ -2971,7 +2971,7 @@ a:
 - - 1
   - 8
 - - 3
--> like git: both sides changed the same part, in lines 2 and 3 of the base
+-> like git: both sides changed a (lines 2 and 3 of the base)
 === the key gets quotes on one side
 a: 1
 b: 1
@@ -3706,7 +3706,7 @@ a:
   b: 1
   c: 1
   d: 1
--> like git: line 4 cannot be read
+-> like git: in the result, line 4 cannot be read
 === a question mark for a key
 ? a
 : 1
@@ -4206,7 +4206,7 @@ o: 1
 a: 2
 b: 1
 c: 2
--> nobody can say: the key o is there twice (lines 1 and 2)
+-> not all checked: in the base, the key o is there twice (lines 1 and 2)
 === an old double key behind an alias, in a block with a new name
 d: &d
   k: 1
@@ -4245,7 +4245,7 @@ new:
   o: 1
   p: 1
   x: *d
--> look: old is gone on one side, and what the other side changed in it is in new now, and ymlio could not check all lines: the key k is there twice (lines 2 and 3)
+-> look: old is gone on one side, and what the other side changed in it is in new now, and ymlio could not check all lines: in the base, the key k is there twice (lines 2 and 3)
 === a new double anchor beside an old one
 o: &o 1
 o2: &o 1
@@ -4695,7 +4695,7 @@ b: 2
 a: 1
 yes: y
 b: 2
--> like git: the key yes is there twice (lines 2 and 3)
+-> like git: both sides added the key yes, so it would be there twice
 === one time as a key in two ways
 a: 1
 b: 2
@@ -4707,7 +4707,7 @@ b: 2
 a: 1
 2024-01-01 00:00:00Z: y
 b: 2
--> like git: the key 2024-01-01 00:00:00Z is there twice (lines 2 and 3)
+-> like git: both sides added the key 2024-01-01 00:00:00Z, so it would be there twice
 === one time in two zones
 a: 1
 b: 2
@@ -4719,7 +4719,7 @@ b: 2
 a: 1
 2023-12-31 19:00:00 -5: y
 b: 2
--> like git: the key 2023-12-31 19:00:00 -5 is there twice (lines 2 and 3)
+-> like git: both sides added the key 2023-12-31 19:00:00 -5, so it would be there twice
 === two times as keys
 a: 1
 b: 2
@@ -4812,7 +4812,7 @@ l:
 - c
 - d2
 - e
--> like git: both sides changed the same part, in lines 5 and 6 of the base
+-> like git: both sides changed l (lines 5 and 6 of the base)
 === only comments before, and one side adds the first entry
 ---
 # a: 1
@@ -5934,7 +5934,7 @@ c: 2
 a: 2
 b: 1
 c: 2
--> nobody can say: the key in line 1 is no plain word
+-> nobody can say: in the base, the key in line 1 is no plain word
 === both sides gave two items the same new paths, and one changed more in one of them
 - type: add
   path: /web/-
@@ -6150,7 +6150,7 @@ c: 2
 : 2
 b: 1
 c: 2
--> nobody can say: the key in line 2 is no plain word
+-> nobody can say: in the base, the key in line 2 is no plain word
 === one side adds a document in front, the other takes the last one out
 a: {x: 1}
 ---
@@ -6265,7 +6265,7 @@ web:
   image: nginx
   replicas: 1
   cpu: 1
--> nobody can say: the key restart is there twice (lines 2 and 6)
+-> not all checked: in the base, the key restart is there twice (lines 2 and 6)
 === git made a base with marks, and both add the same key at other places
 web:
   image: nginx
@@ -6349,7 +6349,7 @@ volumes:
   - a
   - b
 end: 1
--> nobody can say: line 6 cannot be read
+-> nobody can say: in the base, line 6 cannot be read
 === an item gets its first name, the other side changes something in it
 steps:
 - uses: node
@@ -6457,7 +6457,7 @@ l:
 - p: 2
   q: 1
   r: 2
--> nobody can say: the key x is there twice (lines 2 and 3)
+-> not all checked: in the base, the key x is there twice (lines 2 and 3)
 === both change a document without a name, and a new one comes
 a: 1
 b: 1
@@ -7800,7 +7800,7 @@ l:
   - name: c
     x: 1
     x: 2
--> nobody can say: the key x is there twice (lines 3 and 4)
+-> not all checked: in the base, the key x is there twice (lines 3 and 4)
 === the only container gets a new image, and the other side changes its command
 c:
 - image: x:1
@@ -8067,7 +8067,7 @@ site:
   q: 1
   r: 1
   s: 2
--> look: web is gone on one side, and what the other side changed in it is in site now, and ymlio could not check all lines: the key k is there twice (lines 2 and 3)
+-> look: web is gone on one side, and what the other side changed in it is in site now, and ymlio could not check all lines: in the base, the key k is there twice (lines 2 and 3)
 === two equal blocks get new names
 services:
   web:
@@ -8141,4 +8141,4 @@ l:
 - name: c
   x: 1
   x: 1
--> nobody can say: the key x is there twice (lines 3 and 4)
+-> not all checked: in the base, the key x is there twice (lines 3 and 4)

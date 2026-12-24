@@ -175,7 +175,7 @@ fn a_new_block_above_a_changed_one_is_joined_as_git_does_it() {
 #[test]
 fn git_shows_what_was_not_checked_and_what_both_sides_changed() {
     let place = Place::with_branches("f.yml", WEB, &WEB.replace("s: 1\n  m", "s: 9\n  m"), API);
-    let told = "f.yml: git joined the lines, and ymlio could not check all of them: it is a template\n";
+    let told = "f.yml: git joined the lines, and ymlio could not check them: the base is a template\n";
     place.git(&["merge", "other"]).says(0, &[told]);
     let block = |name: &str, memory: usize| format!("{name}:\n  image: x\n  port: 1\n  memory: {memory}\n");
     let place = Place::with_branches("f.yml", &block("web", 1), &block("page", 1), &block("web", 2));
