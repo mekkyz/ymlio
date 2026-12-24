@@ -126,9 +126,13 @@ impl<'t> JsonWriter<'t> {
             }
             let mut own = HashMap::new();
             let mut merged = Vec::new();
+            let mut merge_key = None;
             for (key, value) in tree.entries(source) {
                 self.spend(1, map)?;
                 if tree.is_merge_key(key) {
+                    if let Some(first) = merge_key.replace(key) {
+                        return Err(tree.double_key_problem("the merge key <<", first, key));
+                    }
                     let maps = tree.merged_maps(value);
                     self.spend(maps.len() * COST_OF_MERGED, map)?;
                     let is_empty_list = |id| tree.node(id).kind == Kind::List && tree.node(id).first.is_none();
@@ -276,12 +280,12 @@ mod tests {
     #[test]
     fn aliases_and_merge_keys_are_followed() {
         let text = "x: &x {a: 1, b: 2}\ny: &y {b: 3, c: 4}\nall:\n  z: {<<: [*x, *y], a: 5}\n  v: *x\n  u: {<<: {<<: *y, d: 6}, '<<': no}\n  \
-                    w: &w {<<: *w, e: 7}\n  s: {<<: *x, <<: *y}\n  t: {<<: 8, ? [f, g] : 9, ~: 10, <<: []}\n";
+                    w: &w {<<: *w, e: 7}\n  s: {<<: [], a: 1}\n  t: {<<: 8, ? [f, g] : 9, ~: 10}\n";
         assert_eq!(
             write(text, "all"),
             "{\"z\": {\"a\": 5, \"b\": 2, \"c\": 4}, \"v\": {\"a\": 1, \"b\": 2}, \
              \"u\": {\"<<\": \"no\", \"d\": 6, \"b\": 3, \"c\": 4}, \"w\": {\"e\": 7}, \
-             \"s\": {\"a\": 1, \"b\": 2, \"c\": 4}, \"t\": {\"<<\": 8, \"[f, g]\": 9, \"~\": 10}}"
+             \"s\": {\"a\": 1}, \"t\": {\"<<\": 8, \"[f, g]\": 9, \"~\": 10}}"
         );
         let tree = parse(text);
         for (map, key) in ["z", "v", "u", "s"]
@@ -320,6 +324,10 @@ mod tests {
             (
                 "a: {a-key-with-more-than-30-letters: 1, a-key-with-more-than-30-letters: 2}\n",
                 "line 1, column 41: the key \"a-key-with-more-than-30-letter...\" appears twice, on line 1 and on line 1",
+            ),
+            (
+                "a:\n  <<: {b: secret}\n  <<: {b: 1}\n",
+                "line 3, column 3: the merge key << appears twice, on line 2 and on line 3",
             ),
             (
                 "a: &loop [secret, *loop]\n",

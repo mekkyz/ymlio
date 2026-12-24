@@ -128,9 +128,9 @@ map or a list has tags such as `!Ref` in it, `data` is without them, and a note 
 In a template of Helm or Jinja, `paths` lists what is written in the file, with an action such as `{{ .Values.image }}` as a text, and not
 what the template makes of it. `get` refuses the same values as without JSON.
 
-The exit code is 2 if JSON cannot hold the data: if a map has a key twice, if a value contains itself, or if all values from one file
-together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the other files then,
-as it does if one cannot be read.
+The exit code is 2 if JSON cannot hold the data: if a map has a key or a `<<` twice, if a value contains itself, or if all values from one
+file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the other files
+then, as it does if one cannot be read.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 
