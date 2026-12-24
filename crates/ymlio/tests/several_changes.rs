@@ -2204,7 +2204,7 @@ fn a_refused_delete_with_a_star_is_fast() {
     refused.expect(
         2,
         "",
-        &["l.s300.a cannot be deleted: line 5004 uses the anchor &x in it"],
+        &["l.s300.a cannot be deleted: line 7502 uses the anchor &x in it"],
     );
     assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
 }
@@ -2359,4 +2359,31 @@ fn a_note_names_the_aliases_of_a_map_that_takes_in_the_changed_one() {
         let lines: Vec<_> = ran.messages.lines().filter_map(line).collect();
         assert_eq!(lines, expected, "{change:?} in {text}: {}", ran.messages);
     }
+}
+
+/// Notes have the lines of the file before the call.
+#[test]
+fn several_changes_in_one_call_name_the_lines_of_the_file() {
+    let text = "a: &a {r: 1, s: 1, t: 1}\nb: 1\nc: {<<: *a}\nd: [*a]\n";
+    let place = Workplace::new(&[("w.yml", text)]);
+    let note = "note: w.yml: lines 3, 4: the alias *a gets the new value too\n";
+    for change in [
+        vec!["set", "w.yml", "b", "[1,\n2]", "a.r", "2", "--yaml", "-n"],
+        vec!["set", "w.yml", "a.r", "{x: 1,\ny: 2}", "a.s", "2", "--yaml", "-n"],
+        vec!["delete", "w.yml", "a.r", "b", "a.s", "-n"],
+    ] {
+        place.run(&change).says(0, &[note]);
+    }
+    let set = ["set", "w.yml", "b", "[1,\n2]", "c.r", "2", "--yaml"];
+    let from_alias = "c.r comes from the alias on line 3, change it at the anchor &a on line 1";
+    place.run(&set).says(2, &[from_alias]);
+    // the alias moves up to the line of the dash before the note is written
+    place.write("l.yml", "s:\n  - &x\n    k: 1\n  - k: 2\n    <<: *x\n");
+    let note = "note: l.yml: line 5: the alias *x gets the new value too\n";
+    place.run(&["delete", "l.yml", "s[*].k", "-n"]).says(0, &[note]);
+    let block = "x:\n  a: 1\n  b: 1\ny: &y 1\nz: *y\n";
+    place.write("w.yml", block);
+    let refused = "y cannot be deleted: line 5 uses the anchor &y in it";
+    place.run(&["delete", "w.yml", "x.a", "y"]).says(2, &[refused]);
+    assert_eq!(place.read("w.yml"), block);
 }
