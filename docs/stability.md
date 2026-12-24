@@ -28,6 +28,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - lint rules, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
+- conflicts that `ymlio merge` can join, and checks that make it stop with exit code 1
 
 It may also write a changed value in another form, such as `|`, `>` or quotes. What the value says stays the same.
 
