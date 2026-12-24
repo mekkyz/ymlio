@@ -1,0 +1,45 @@
+# The button for a release. Only somebody who can write to this repository can press it.
+name: release a version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, as it is in Cargo.toml
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: new-version
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # the tag
+      actions: write # a tag from here does not start release.yml by itself
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Only from the branch main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Cargo.toml and the changelog must have this version
+        run: |
+          grep -qxF "version = \"$VERSION\"" Cargo.toml
+          grep -qF "## $VERSION, 20" CHANGELOG.md
+      - name: The tests of this commit must be green
+        run: test "$(gh run list --workflow test.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)" -gt 0
+      - name: Set the tag and start the release
+        run: |
+          tag=$(gh api "repos/$GH_REPO/git/tags" --jq .sha \
+            -f tag="v$VERSION" -f message="ymlio $VERSION" -f object="$GITHUB_SHA" -f type=commit \
+            -f "tagger[name]=mekkyz" -f "tagger[email]=59936007+mekkyz@users.noreply.github.com" -f "tagger[date]=$(date -u +%FT%TZ)")
+          gh api "repos/$GH_REPO/git/refs" --silent -f ref="refs/tags/v$VERSION" -f sha="$tag"
+          gh workflow run release.yml --ref "v$VERSION"
