@@ -1,6 +1,6 @@
-# Update an image version from a script or GitHub Actions
+# Update an image tag in YAML from a script or GitHub Actions
 
-`ymlio set` writes the new version of an image into your manifests and leaves every other line alone, with its comments.
+`ymlio set` writes the new tag of an image into your manifests and leaves every other line alone, with its comments.
 
 In a Compose file it is one line:
 
@@ -167,8 +167,12 @@ note: kustomization.yaml: line 3: the old value is a text, so 1.10 is written as
 changed kustomization.yaml (1 line changed, 2 stay exactly as they are)
 ```
 
-Without quotes `1.10` would be the number 1.1, and Kubernetes would look for an image with the tag 1.1. Here the old value was a text, so
-the new one is written as a text too. If yours is still a number, add `--text`.
+Without quotes `1.10` would be the number 1.1. Then Helm writes an image with the tag 1.1, and Kustomize stops with
+[an error](surprising-values.md#cannot-unmarshal-number-into-go-struct-field). Here the old value was a text, so the new one is written as a
+text too. If yours is still a number, add `--text`.
+
+Kustomize has a command for this, `kustomize edit set image ghcr.io/shop/web:1.10`. It is shorter and adds the image if it is not in the
+list yet. But it writes the whole file anew, so comments can get lost or move to another place, also outside of the list.
 
 ## Only the tag
 
@@ -216,6 +220,13 @@ jobs:
 - `set` also ends with exit code 0 if the version was there already. So `git diff --quiet` decides whether there is something to commit.
 - GitHub does not start other workflows for a commit that a workflow pushed with its own token. If one has to follow, give
   `actions/checkout` another token.
+
+## Without a script
+
+If the new tag comes from a registry and not from your own build, other programs look there and change the file for you:
+[Renovate](https://docs.renovatebot.com/docker/) opens a pull request, and
+[Flux](https://fluxcd.io/flux/guides/image-update/) and [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/) can write to git
+from inside the cluster.
 
 ## What can go wrong
 
