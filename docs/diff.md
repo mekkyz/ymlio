@@ -101,7 +101,7 @@ on the exit code of `ymlio diff`, so in a script call `ymlio diff` directly.
 
 [dyff](https://github.com/homeport/dyff) compares by meaning as well. It can leave out changes of the order in lists
 (`--ignore-order-changes`), and `kubectl diff` can use it to compare your files with the cluster. If you want to see the changed lines but
-not the changed spaces, `git diff -w` is enough.
+not the changed spaces, `git diff -w --no-ext-diff` is enough. But it also hides a key that moved to another place only by its indentation.
 
 ---
 
