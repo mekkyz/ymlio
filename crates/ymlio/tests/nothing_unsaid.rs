@@ -120,3 +120,51 @@ fn a_comment_that_sounds_like_another_note_is_named_too() {
     let set = place.run(&["set", "f.yml", "[*].d", "1"]);
     assert!(set.code == 0 && !set.messages.contains("note:"), "{}", set.messages);
 }
+
+#[test]
+fn a_patch_names_the_quoted_merge_keys_that_are_left() {
+    let text = "l: &l {k: 1}\nc: {a: 1}\nd: {<<: *l}\no:\n  - {\"<<\": 1}\n  - 2\n";
+    let place = Workplace::new(&[("h.yml", text), ("j.json", "{\"c\": {\"a\": 1}}\n")]);
+    for (patch, expected) in [
+        ("[{op: add, path: /c/<<, value: 1}]", Some("line 2: ")),
+        ("[{op: add, path: /c/n, value: {<<: {q: 1}}}]", Some("line 2: ")),
+        ("[{op: replace, path: /c, value: {<<: {q: 1}}}]", Some("line 2: ")),
+        ("[{op: add, path: /o/-, value: {<<: 1}}]", Some("line ")),
+        (
+            "[{op: add, path: /o/0, value: 0}, {op: add, path: /c/<<, value: 1}]",
+            Some("line 2: "),
+        ),
+        ("[{op: add, path: /c/<<, value: 1}, {op: remove, path: /c/<<}]", None),
+        (
+            "[{op: add, path: /c/<<, value: 1}, {op: move, from: /c/<<, path: /c/z}]",
+            None,
+        ),
+        (
+            "[{op: replace, path: /c, value: {<<: 1}}, {op: replace, path: /c, value: 1}]",
+            None,
+        ),
+        // these were there before
+        ("[{op: add, path: /o/0, value: 0}, {op: remove, path: /l/k}]", None),
+        ("[{op: replace, path: /o/0/<<, value: 2}]", None),
+        ("[{op: move, from: /d, path: /c/z}]", None),
+    ] {
+        let ran = place.run_with(patch, &["patch", "h.yml", "-", "-n"]);
+        ran.says(0, &[]);
+        let found: Vec<&str> = ran
+            .messages
+            .lines()
+            .filter(|line| line.contains("the new key"))
+            .collect();
+        assert_eq!(found.len(), expected.iter().count(), "{patch}: {}", ran.messages);
+        if let Some(line) = expected {
+            assert!(
+                found.concat().starts_with(&format!("note: h.yml: {line}")),
+                "{patch}: {found:?}"
+            );
+        }
+    }
+    let note = "note: j.json: line 1: the new key \"<<\" takes in nothing, because JSON has no merge keys\n";
+    let patch = place.run_with("[{op: add, path: /c/<<, value: 1}]", &["patch", "j.json", "-", "-n"]);
+    patch.says(0, &[note]);
+    place.run(&["set", "j.json", "c.<<", "1", "-n"]).says(0, &[note]);
+}

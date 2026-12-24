@@ -20,6 +20,8 @@ What changed for users of ymlio, the newest version first.
   middle of a list has the document that `--where` chooses, and takes a value such as `"{{ name }}"` without its own quotes.
 - `set` and `patch` name the comments that go with an old map or list if another value takes its place.
 - With `[*]` or a folder, a note about a comment that ends with `is a new key` is shown too.
+- `patch` also says in a note that a key `<<` inside of a new value gets quotes, and not any more if a later operation takes it away. In a
+  JSON file, the note no longer advises a key without quotes.
 
 ## 1.1.1, 2026-12-24
 
