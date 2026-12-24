@@ -47,10 +47,10 @@ line breaks. The data is the same, so this only hurts if people read the file or
 <!-- not run: needs yq -->
 ```sh
 line=$(yq '.services.db.image | line' compose.yml) &&
-  sed -i "${line}s|postgres:17|postgres:18|" compose.yml
+  sed -i "${line:-0}s|postgres:17|postgres:18|" compose.yml
 ```
 
-- If the path is wrong, `line` is 0. Then `sed` stops with an error, and the file stays as it is.
+- If the path is wrong, yq gives 0 or nothing, and `:-0` turns nothing into 0. Then `sed` stops with an error, and the file stays as it is.
 - yq before version 4.54.2 gives a wrong number if the file starts with a comment or with `---`.
 - `sed` changes the first match in the line. If the key has the same text as the value, it changes the key.
 - On macOS, write `sed -i ''`.
@@ -76,12 +76,13 @@ Keep the `-u`. Without it, `patch` does not see the lines around the change and 
 can still happen if a file repeats a whole block, so look at `git diff` afterwards.
 
 [yq-keep](https://github.com/Jwrede/yq-keep), a small Python program, goes a similar way in one command: `yq-keep EXPRESSION FILE`. Its page
-says that it reads the result again, and writes nothing if the data is not that of yq. We have not measured it.
+says that it reads the result again, and writes nothing if the data is not that of yq. In [our comparison](comparison.md#change-one-value),
+it changed the value and nothing else in 247 of 249 files.
 
 People often use a short form, `yq … compose.yml | diff -Bw compose.yml - | patch compose.yml`. Be careful with it:
 
-- `-w` ignores the spaces at the start of a line. A changed item of the list above gets the indentation of yq, the other items keep theirs,
-  and the file can no longer be read.
+- `-w` ignores the spaces at the start of a line. If a list such as the one above has several items, a changed one gets the indentation of
+  yq, and the others keep theirs. Then the file can no longer be read, or two items become one without an error.
 - If yq stops because of a typo, `patch` gets the difference to nothing and empties the file.
 
 ## Accept the layout of yq once
@@ -115,10 +116,10 @@ that. [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/h
 [yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr) also leave the other lines alone, and edikt and yqr take
 expressions like those of yq: `edikt -i '.services.db.image = "postgres:18"' compose.yml`.
 
-<!-- the link to comparison.md comes here -->
+[The comparison](comparison.md) shows what these tools do with 278 real files.
 
-In Python, [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps comments and blank lines. Set `preserve_quotes` and the indentation of
-your file, or it changes both.
+In Python, [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps comments and blank lines. Set `preserve_quotes`, the indentation of
+your file and a large `width`, or it changes quotes, indentation and long lines.
 
 ---
 
