@@ -141,7 +141,7 @@ If you do not want to put the files back, one of these can be enough:
 - `helm template . --output-dir k8s` writes one file for each template of a chart, without any other program. A template with three objects
   stays one file.
 - `csplit -z k8s.yml '/^---/' '{*}'` is there on nearly every Linux. The files are called `xx00`, `xx01` and so on, and `cat xx*` joins them
-  again.
+  again. For more than 100 objects add `-n 3`, or the order is wrong.
 
 ## Change one document
 
