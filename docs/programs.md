@@ -19,7 +19,8 @@ so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--w
 `ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
-Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
+Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `ymlio edit` can ask
+something: whether you want to edit again, if the text is not valid YAML. With `< /dev/null` it does not wait for an answer.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -104,7 +105,8 @@ $ ymlio get compose.yml 'services[*].image' --format json
 ```
 
 `get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
-a text over several lines is no error. `ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value behind an alias too.
+a text over several lines is no error. `ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same
+entry, so `paths` shows the value behind an alias too.
 
 With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
 
