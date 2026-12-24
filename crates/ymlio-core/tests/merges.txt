@@ -5097,6 +5097,132 @@ b:
   # open
   port: 1
 -> stop: a change at a.port is at another place: "# open"
+=== a comment at an entry that the other side left out of the old block, and a copy of the block
+web:
+  a: 1
+  b: 2
+  d: 3
+-> ours
+web:
+  a: 1
+  b: 2
+  # mine
+  d: 3
+-> theirs
+api:
+  a: 1
+  b: 2
+  d: 3
+web:
+  a: 1
+  b: 2
+-> git joins them
+api:
+  a: 1
+  b: 2
+  # mine
+  d: 3
+web:
+  a: 1
+  b: 2
+-> stop: a change at web.d is at another place: "# mine"
+=== a comment that both sides took out of the old block, and one side has it in a copy
+web:
+  a: 1
+  # keep
+  d: 2
+-> ours
+web:
+  a: 1
+  d: 2
+-> theirs
+api:
+  a: 1
+  # keep
+  d: 2
+web:
+  a: 1
+  d: 2
+-> git joins them
+api:
+  a: 1
+  d: 2
+web:
+  a: 1
+  d: 2
+-> stop: a change at web.d is at another place: "# keep"
+=== a comment above a document with a kind and a name, and a new document above it
+kind: pipeline
+type: docker
+name: test
+-> ours
+# mine
+kind: pipeline
+type: docker
+name: test
+-> theirs
+kind: pipeline
+type: docker
+name: lint
+---
+kind: pipeline
+type: docker
+name: test
+-> git joins them
+# mine
+kind: pipeline
+type: docker
+name: lint
+---
+kind: pipeline
+type: docker
+name: test
+-> stop: a change at pipeline test: kind is at another place: "# mine"
+=== a job gets a new name and the other side changes a step in it and in another job
+one:
+  a: 1
+  uses: x@1 # v1
+  b: 1
+  c: 1
+two:
+  a: 1
+  uses: x@1 # v1
+  b: 1
+  c: 1
+-> ours
+one:
+  a: 1
+  uses: x@2 # v2
+  b: 1
+  c: 1
+two:
+  a: 1
+  uses: x@2 # v2
+  b: 1
+  c: 1
+-> theirs
+one:
+  a: 1
+  uses: x@1 # v1
+  b: 1
+  c: 1
+three:
+  a: 1
+  uses: x@1 # v1
+  b: 1
+  c: 1
+-> git joins them
+one:
+  a: 1
+  uses: x@2 # v2
+  b: 1
+  c: 1
+three:
+  a: 1
+  uses: x@2 # v2
+  b: 1
+  c: 1
+-> look: two is gone on one side, and what the other side changed in it is in three now
 === a comment of each side at an item with an id, and a copy of the item
 - id: a
   x: 1

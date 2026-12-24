@@ -234,7 +234,7 @@ impl Data {
     }
 
     pub(super) fn title(&self) -> Option<Title> {
-        let about = self.below("metadata")?;
+        let about = self.below("metadata").unwrap_or(self);
         Some(Title {
             kind: self.field("kind")?.into(),
             name: about.field("name")?.into(),
