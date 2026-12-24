@@ -66,7 +66,6 @@
   --sl-text-h4: 1rem;
 }
 
-.site-title,
 nav.sidebar a.command {
   font-family: var(--__sl-font-mono);
 }
@@ -114,7 +113,7 @@ nav.sidebar .large {
   padding: 0.1em 0.3em;
   font-size: 0.79em;
 }
-.sl-markdown-content :is(p, li) > .short {
+.sl-markdown-content :is(p, li) .short {
   white-space: nowrap;
 }
 .sl-markdown-content :is(h2, h3) code {
@@ -159,16 +158,25 @@ nav.sidebar .large {
     width: 100%;
   }
 }
+/* one with many columns still has to scroll beside the menus */
+@media (max-width: 75rem) {
+  .sl-markdown-content table[tabindex] {
+    display: block;
+  }
+}
 .sl-markdown-content th {
   color: var(--sl-color-gray-3);
   font-size: var(--sl-text-label);
 }
-/* a table of commands breaks between the words */
-.sl-markdown-content td code {
-  overflow-wrap: anywhere;
-}
-.sl-markdown-content td .short {
+.sl-markdown-content td .short,
+.whole {
   white-space: nowrap;
+}
+/* a phone with a large zoom */
+@media (max-width: 18rem) {
+  .whole {
+    white-space: inherit;
+  }
 }
 
 footer .meta {
@@ -217,6 +225,30 @@ nav.sidebar a[aria-current="page"]::before {
 nav.sidebar .caret {
   width: 1rem;
   opacity: 0.6;
+}
+
+/* on phones the menu starts with the links and the colours */
+.sl-menu-button {
+  background: none;
+  color: var(--sl-color-gray-1);
+}
+.mobile-preferences {
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 0.5rem;
+}
+/* Safari before 17 cannot open and close it */
+@supports not selector(:popover-open) {
+  .sl-menu-button,
+  .sidebar-pane {
+    display: none;
+  }
+  @media (min-width: 50rem) {
+    .sidebar-pane {
+      display: block;
+    }
+  }
 }
 
 .right-sidebar {
@@ -278,6 +310,16 @@ site-search dialog::backdrop {
 }
 .expressive-code .has-title .copy {
   inset-block-start: 0.125rem;
+}
+/* where the button is always there, it is as high as one line */
+@media (hover: none) {
+  .expressive-code .frame:not(.has-title) .copy button {
+    width: 2.25rem;
+    height: 1.5rem;
+  }
+  .expressive-code .frame:not(.has-title) .copy button::after {
+    margin: 0.25rem 0.625rem;
+  }
 }
 
 /* on phones a block of code takes the whole width */

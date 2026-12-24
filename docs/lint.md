@@ -2,7 +2,7 @@
 
 `ymlio lint` ends each finding with the name of a rule. Here you can look up what the rule means and how to correct the line.
 
-If the value is meant like that, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
+If the value is right as it is, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
 differently too, but they are nearly always written that way on purpose.
 
 ## boolean-word
@@ -91,7 +91,7 @@ start: 12:30:00
 
 ```console
 $ ymlio lint base-60.yml
-base-60.yml:2:5: Programs with YAML 1.1 read 22:22 as the number 1342. Write "22:22" in quotes. (base-60)
+base-60.yml:2:5: Programs with YAML 1.1 read 22:22 as a number, such as 1342. Write "22:22" in quotes. (base-60)
 base-60.yml:3:8: Programs with YAML 1.1 read 12:30:00 as the number 45000. Write "12:30:00" in quotes. (base-60)
 2 findings in 1 file
 ```
@@ -226,7 +226,7 @@ host: "*.example.com"
 
 ## template-braces
 
-YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files.
+YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files. `ymlio set` writes the quotes itself.
 
 <!-- file: template-braces.yml -->
 ```yaml
@@ -360,7 +360,7 @@ for both. If a file cannot be opened, `lint` names it, checks the others and end
 ## Templates
 
 A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
-check it:
+check it, and a note says so:
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -375,5 +375,6 @@ note: deployment.yaml: template, not checked (line 1 only becomes YAML when the 
 no findings in 0 files
 ```
 
-Check what it produces instead, with `helm template . | ymlio lint -`. If you see this note for a normal file, such as an Ansible playbook,
-a value that starts with `{{` needs quotes.
+In a template of Helm or Jinja, it only reports a merge conflict that git left, and a missing quote above the first line such as
+`{{- if }}`. Check what the template produces instead, with `helm template . | ymlio lint -`. If you see this note for a normal file, such as an
+Ansible playbook, a value that starts with `{{` needs quotes.

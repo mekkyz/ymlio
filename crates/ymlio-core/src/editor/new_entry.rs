@@ -274,7 +274,7 @@ pub(crate) fn end_with_comments(places: &Places, entries: &[Entry], index: usize
     let Some(entry) = entries.get(index) else {
         return (0, false);
     };
-    let to = places.comment_range(entries, index).end as usize;
+    let to = places.range_in_document(entries, index).end as usize;
     let mut end = places.end(entry.value).max(entry.mark.unwrap_or(0));
     let mut is_comment = false;
     let column = places.column(entry.start);

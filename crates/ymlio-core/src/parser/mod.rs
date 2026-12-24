@@ -81,6 +81,12 @@ fn parse_template(text: &str, options: Options) -> Tree<'_> {
     if other.problems.is_empty() { other } else { tree }
 }
 
+/// Why a definition is not read, although the template around it is.
+pub(crate) fn problem_in_definition(text: &str) -> Option<Problem> {
+    let tree = Parser::new(text, Options::default(), Reading::Template).parse();
+    tree.problems.into_iter().next()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reading {
     Plain,
@@ -383,6 +389,7 @@ impl<'text> Parser<'text> {
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
+            large_maps: OnceLock::new(),
         }
     }
 

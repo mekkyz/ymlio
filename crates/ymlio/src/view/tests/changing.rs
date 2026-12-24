@@ -119,6 +119,21 @@ fn the_comment_at_the_top_stays_when_the_first_entry_goes() {
 }
 
 #[test]
+fn the_entry_above_is_chosen_when_the_last_one_goes() {
+    let mut player = Player::new("a: 1\nb: 2\nc: 3\n");
+    player.press("Gd").has("c is gone").has("▌  b  2");
+    assert_eq!(player.here(), "b");
+    player.press("dd").has("a is gone");
+    assert_eq!(player.text(), "{}\n");
+    player.press("uuu");
+    assert_eq!(player.text(), "a: 1\nb: 2\nc: 3\n");
+    // inside of a map it is the map
+    let mut player = Player::new("a:\n  b: 1\n  c: 2\nd: 3\n");
+    player.press("/c<enter>d").has("a.c is gone");
+    assert_eq!(player.here(), "a");
+}
+
+#[test]
 fn quotes_are_put_around_a_trap() {
     let mut player = Player::new(SHOP);
     player
@@ -290,6 +305,18 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
         .has_not("the same as a command");
     player.press("<enter>").has("is written");
     assert_eq!(player.file(), player.text());
+}
+
+#[test]
+fn a_possible_repair_at_the_bottom_is_seen_as_a_whole() {
+    let text = format!("a:\n{}  - b: \"80\n  - c: 1\n", "  - x\n".repeat(40));
+    for height in 8..30 {
+        let mut player = Player::with(&text, (110, height), Options::default());
+        player
+            .has("× 42 ┃   - b: \"80")
+            .has("possible repair, r makes it: write \" at the end of the")
+            .has("│         value");
+    }
 }
 
 #[test]

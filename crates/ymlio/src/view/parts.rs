@@ -1,7 +1,6 @@
 //! The page that takes a map, a list or the documents apart: it shows every file first, and enter writes them.
 
 use super::app::{Mode, SENT, View};
-use super::commands::quoted;
 use super::engine::{Answer, Question, SplitWish};
 use super::field::Field;
 use super::look::Layout;
@@ -12,6 +11,7 @@ use super::session::{Session, Tone, one_problem, with_hint};
 use super::terminal::{Surface, undisturbed};
 use super::theme::Theme;
 use super::widgets::{FileLine, Key, cover, first_row, foot, row_background, tone_style};
+use crate::command_line::shell_word;
 use crate::files::{self, Action, Planned};
 use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -73,22 +73,22 @@ impl Parts {
     }
 
     fn command(&self, session: &Session) -> String {
-        let (file, folder) = (quoted(&session.name), quoted(self.folder_name()));
+        let (file, folder) = (shell_word(&session.name), shell_word(self.folder_name()));
         format!("ymlio split {file}{} -o {folder}", self.flags())
     }
 
     fn command_back(&self, session: &Session) -> String {
-        let (file, folder) = (quoted(&session.name), quoted(self.folder_name()));
+        let (file, folder) = (shell_word(&session.name), shell_word(self.folder_name()));
         format!("ymlio combine {folder} --into {file}{}", self.flags())
     }
 
     fn flags(&self) -> String {
         let mut flags = String::new();
         if let Some(at) = &self.wish.at {
-            flags.push_str(&format!(" --at {}", quoted(&at.to_string())));
+            flags.push_str(&format!(" --at {}", shell_word(&at.to_string())));
         }
         if let Some(names) = &self.wish.names {
-            flags.push_str(&format!(" --name {}", quoted(names)));
+            flags.push_str(&format!(" --name {}", shell_word(names)));
         }
         flags
     }

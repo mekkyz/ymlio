@@ -104,16 +104,9 @@ impl<'a> Expected<'a> {
     pub(crate) fn like(places: &Places<'a>) -> Expected<'a> {
         let tree = places.tree;
         let value = |node| Item::Value(Source { tree, node });
-        let (roots, comments) = match places.only {
-            None => (tree.roots().map(value).collect(), tree.comment_texts().collect()),
-            Some(document) => (
-                places.root(document).map(value).into_iter().collect(),
-                places.comments_in(document).collect(),
-            ),
-        };
-        let mut expected = Expected::documents(roots);
+        let mut expected = Expected::documents(tree.roots().map(value).collect());
         expected.base = Some(tree);
-        expected.comments = comments;
+        expected.comments = tree.comment_texts().collect();
         expected
     }
 
@@ -144,6 +137,12 @@ impl<'a> Expected<'a> {
             self.dropped.push(text);
             self.gone.push(span);
         }
+    }
+
+    /// The comments change like those of a piece of the text.
+    pub(crate) fn comments_change(&mut self, before: &'a Tree<'a>, after: &'a Tree<'a>) {
+        self.dropped.extend(before.comment_texts());
+        self.comments.extend(after.comment_texts());
     }
 
     fn is_base(&self, tree: &Tree) -> bool {
@@ -726,8 +725,8 @@ impl<'a> Comparison<'a, '_, '_> {
         let found = self.after.anchors().target(new);
         let given = self.expected.targets.get(&(key, node)).copied();
         let (target, target_tree) = match (tree.anchors().target(node), given, self.expected.base) {
+            (_, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
             (Some(target), _, _) => (target, key),
-            (None, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
             // a new anchor may be what an unknown alias waits for
             (None, _, _) => return true,
         };
@@ -814,7 +813,7 @@ mod tests {
     #[test]
     fn a_wrong_value_is_found() {
         for (path, value, edits, expected) in [
-            ("a", "2", ("1", "3"), "the value changes from \"2\" to \"3\""),
+            ("a", "2", ("1", "3"), "the value of a changes"),
             ("a", "2", ("1", "'2'"), "the type changes"),
             ("a", "no", ("1", "\"no\""), "means something else with quotes"),
             ("a", "\"no\"", ("1", "no"), "means something else with quotes"),

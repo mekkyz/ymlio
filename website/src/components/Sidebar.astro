@@ -1,0 +1,32 @@
+---
+import MobileMenuFooter from "@astrojs/starlight/components/MobileMenuFooter.astro";
+import SidebarPersister from "@astrojs/starlight/components/SidebarPersister.astro";
+import SidebarSublist from "@astrojs/starlight/components/SidebarSublist.astro";
+
+const { sidebar } = Astro.locals.starlightRoute;
+---
+
+<div class="md:sl-hidden"><MobileMenuFooter /></div>
+
+<SidebarPersister><SidebarSublist sublist={sidebar} /></SidebarPersister>
+
+<script>
+  const menu = document.querySelector("#starlight__sidebar") as HTMLElement & { trapFocus?: (isOpen: boolean) => void };
+
+  try {
+    // opened before the scripts were there
+    if (menu.matches(":popover-open")) menu.trapFocus?.(true);
+  } catch {
+    // Safari before 17 does not know this selector
+  }
+
+  // a page from the memory of the browser still has the menu open
+  addEventListener("pageshow", ({ persisted }) => {
+    if (persisted && menu.popover) menu.hidePopover?.();
+  });
+
+  // Firefox and Safari do not always say that this closed the menu, and the page would stay locked
+  const unlock = () => document.querySelectorAll<HTMLElement>(".main-frame, .sl-skip-link").forEach((part) => (part.inert = false));
+  matchMedia("(min-width: 50em)").addEventListener("change", unlock);
+  document.querySelector("site-search dialog")!.addEventListener("close", unlock);
+</script>

@@ -4,6 +4,7 @@ mod exceptions;
 mod format;
 mod hidden;
 mod line_hash;
+mod notes;
 mod plain;
 
 pub use format::{Checked, Format};
@@ -12,9 +13,9 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 use crate::double_keys::DoubleKey;
 use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
-use crate::problem::{Problem, Result};
+use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
-use crate::template::{first_ruby_action, is_go_action};
+use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use exceptions::Exceptions;
@@ -205,6 +206,8 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
     pub template: Option<Place>,
+    /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
+    pub notes: Vec<Note>,
 }
 
 /// Checks a file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
@@ -217,7 +220,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             findings.retain(|finding| !is_ignored(finding));
             return Ok(Report {
                 findings,
-                template: None,
+                ..Report::default()
             });
         }
     };
@@ -233,36 +236,65 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         && has_marks(text)
     {
         let template = read(Templates::Always);
-        if template.problems().first() != Some(problem) {
+        let other = template.problems().first();
+        if !other.is_some_and(|other| is_wrong_in_any_case(text, problem, other)) {
+            // git leaves this mark, and no template needs it
+            let mark = template
+                .problems()
+                .iter()
+                .find(|problem| problem.code == "merge-conflict");
+            let place = mark.and_then(|mark| mark.place);
+            let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
+            findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
+            add_line_hashes(text, &mut findings);
             return Ok(Report {
-                findings: Vec::new(),
-                template: problem.place,
+                template: problem.place.filter(|_| findings.is_empty()),
+                findings,
+                ..Report::default()
             });
         }
     }
     if let Some(place) = only_for_a_template(&tree) {
         return Ok(Report {
-            findings: Vec::new(),
             template: Some(place),
+            ..Report::default()
         });
     }
     let exceptions = Exceptions::read(&tree)?;
-    let mut findings = match tree.looks_like() {
-        Some(words) => vec![foreign(words)],
-        None => check(&tree),
+    let (mut findings, notes) = match tree.looks_like() {
+        Some(words) => (vec![foreign(words)], Vec::new()),
+        None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
-    if !findings.is_empty() {
-        let hashes = line_hash::line_hashes(text);
-        for finding in &mut findings {
-            let hash = hashes.get(finding.place.line - 1);
-            finding.line_hash = hash.cloned().unwrap_or_default();
-        }
-    }
+    add_line_hashes(text, &mut findings);
     Ok(Report {
         findings,
         template: None,
+        notes,
     })
+}
+
+fn add_line_hashes(text: &str, findings: &mut [Finding]) {
+    if findings.is_empty() {
+        return;
+    }
+    let hashes = line_hash::line_hashes(text);
+    for finding in findings {
+        let hash = hashes.get(finding.place.line - 1);
+        finding.line_hash = hash.cloned().unwrap_or_default();
+    }
+}
+
+/// True if the line is wrong in both readings, no action is in it, and none above joins it to its line with `-}}`.
+fn is_wrong_in_any_case(text: &str, problem: &Problem, in_template: &Problem) -> bool {
+    let (Some(place), Some(other)) = (problem.place, in_template.place) else {
+        return problem == in_template;
+    };
+    let start = line_start(text, place.offset);
+    let (before, rest) = text.split_at_checked(start).unwrap_or_default();
+    let has_action = rest.lines().next().is_some_and(has_marks);
+    let is_joined = ["-}}", "-%}"].iter().any(|end| before.trim_end().ends_with(end));
+    (problem == in_template || place.line == other.line && !has_action) && !is_joined
 }
 
 /// The first Helm action in place of a value, or the first mistake in a file with `<% %>`.
@@ -442,13 +474,15 @@ impl<'tree> Linter<'tree, '_> {
             let node = tree.node(id);
             let is_sure = node.span.end as usize <= self.sure_end;
             if let Some(action) = tree.bare_action(id).filter(|_| is_sure) {
-                let shown = shorten(action);
+                let shown = shown_action(action);
+                let shown = shorten(&shown);
+                let quote = if shown.contains('"') { '\'' } else { '"' };
                 let message = format!("{shown} without quotes is a map in a map, and many programs refuse the file.");
                 self.add(
                     Rule::TemplateBraces,
                     node.span,
                     message,
-                    format!("Write \"{shown}\" in quotes."),
+                    format!("Write {quote}{shown}{quote} in quotes."),
                 );
                 walk.leave_out(id);
                 continue;

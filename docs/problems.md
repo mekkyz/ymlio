@@ -47,8 +47,8 @@ first: `helm template . | kubectl apply -f -`.
 
 ### mapping values are not allowed in this context
 
-PyYAML and Ansible say "mapping values are not allowed here". There is a colon where no key can start. Often it belongs to a text, which
-then needs quotes:
+PyYAML says "mapping values are not allowed here", and Ansible "Colons in unquoted values must be followed by a non-space character".
+There is a colon where no key can start. Often it belongs to a text, which then needs quotes:
 
 <!-- file: colon.yml -->
 ```yaml
@@ -81,7 +81,7 @@ web:
 
 ```console
 $ ymlio lint too-far.yml
-too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value "nginx" above. Use 2 spaces, like the keys before it. (syntax)
+too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value on line 2. Use 2 spaces, like the keys before it. (syntax)
 too-far.yml:3: possible repair: write 2 spaces before it
   - 3 |    ports: ["80:80"]
   + 3 |   ports: ["80:80"]
@@ -145,6 +145,7 @@ too-short.yml:4: possible repair: write 4 spaces before it
 
 The other cause is a quote. If it is never closed and another quote follows later, as in the first example on this page, the mistake is
 above the line that is named. If something follows after the closing quote, as in `command: "nginx" -g`, the whole value needs quotes.
+Ansible says "Values starting with a quote must end with the same quote" then.
 
 ### found unexpected end of stream
 
@@ -198,7 +199,8 @@ no-dash.yml:3: possible repair: start it below the first letter after the dash
 
 ### found character that cannot start any token
 
-The line starts with a tab. YAML only allows spaces there, and an editor may show both in the same way:
+Ansible says "Tabs are usually invalid in YAML". The line starts with a tab. YAML only allows spaces there, and an editor may show both
+in the same way:
 
 <!-- file: tab.yml -->
 ```yaml
@@ -247,7 +249,8 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
 1 finding in 1 file
 ```
 
-A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`.
+A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`. If no item of a list has the
+space, the whole list is one text, and Docker Compose says `must be a array`. `lint` says so in a note.
 
 ### did not find expected ',' or ']'
 
@@ -294,7 +297,7 @@ backslash.yml:1: possible repair: write two backslashes
 1 finding in 1 file
 ```
 
-Take single quotes here, as in `'C:\Users\anna:/data'`, because a backslash is only a backslash in them. With the possible repair the file
+Use single quotes here, as in `'C:\Users\anna:/data'`, because a backslash is only a backslash in them. With the possible repair the file
 loads, but `\a` has a special meaning too, so the path would be wrong. For `"C:\data"` the message is `found unknown escape character`, and
 single quotes help there too.
 
@@ -414,9 +417,10 @@ error: compose.yml: there is nothing at services.wbe: the keys are web (line 2)
   tip: did you mean ymlio get compose.yml services.web.image
 ```
 
-A key with a dot in it, such as `database.yml`, needs [double quotes in the path](path-syntax.md#keys-with-dots-and-slashes). If you are
-used to yq, leave out the dot at the start. `ymlio set` says "it looks like a typo of image" for the same reason. If you do want a new key
-with that name, add `--create`.
+`ymlio set` says "it looks like a typo of image" for the same reason. If you do want a new key with that name, add `--create`.
+
+A key with a dot in it, such as `database.yml`, needs [double quotes in the path](path-syntax.md#keys-with-dots-and-slashes). If you type a
+path as for yq, such as `.services.web`, the tip has the [form for ymlio](path-syntax.md#if-you-know-yq).
 
 ### 2 documents have this path
 
@@ -426,7 +430,7 @@ The file holds several objects with `---` between them. Say which one you mean w
 ### exists and is not from ymlio
 
 `combine -o compose.yml` wants to write a new file over one that ymlio did not make. If you want to put parts back, you need `--into` in
-place of `-o`.
+place of `-o`. If the parts look like they are from this file, a tip has the whole command. `--force` would remove everything else in it.
 
 ### services.yml: the file is missing
 
@@ -436,7 +440,7 @@ a file with its parts.
 ### a run of ymlio was stopped in the middle of writing
 
 ymlio was killed, or the computer went off, while it wrote several files. The next change with ymlio in this folder
-[puts everything back first](how-it-works.md#what-happens-before-a-file-is-written).
+[puts everything back first](files.md#if-a-run-is-stopped).
 
 ---
 

@@ -22,7 +22,7 @@ use crate::template;
 use crate::text::{MOST_SHOWN, Place, listed};
 use crate::tree::{NodeId, Tree};
 use crate::write::parse_plain;
-use document::{add_document, remove_document};
+use document::{add_document, end_of_removal, remove_document};
 use part::{AllPut, changed_part, check_aliases_around, check_lost_anchors, normal_part, put_all};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -102,7 +102,7 @@ impl Tree<'_> {
             notes: Vec::new(),
         };
         work.replace_parts(&places, &planned)?;
-        work.remove_parts()?;
+        work.remove_parts(&places)?;
         work.add_parts()?;
         work.check_names()?;
         if work.parts.is_empty() {
@@ -213,11 +213,10 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn remove_parts(&mut self) -> Result<()> {
+    fn remove_parts(&mut self, before: &Places) -> Result<()> {
         let gone = |file: &&PlannedFile| !self.given.contains_key(&file.name);
         let mut missing: Vec<_> = self.plan.files().iter().filter(gone).map(removed_file).collect();
-        let tree = parse_plain(&self.text);
-        missing.extend(self.missing_folders(self.plan, &Places::new(&tree)));
+        missing.extend(self.missing_folders(self.plan, before));
         if missing.is_empty() {
             return Ok(());
         }
@@ -225,6 +224,7 @@ impl Work<'_> {
         if has_none || !self.options.deletes_missing {
             return Err(missing_parts(&missing, has_none));
         }
+        self.note_lost_comments(before, &missing);
         self.remove_entries(missing)?;
         // a folder whose last file is gone
         while !self.plan.origins().is_by_document {
@@ -233,16 +233,17 @@ impl Work<'_> {
             let Ok(planned) = plan(&places, &self.options.split) else {
                 return Ok(());
             };
-            let empty = self.missing_folders(&planned.plan, &places);
+            let empty = self.missing_folders(&planned.plan, before);
             if empty.is_empty() {
                 return Ok(());
             }
+            self.note_lost_comments(before, &empty);
             self.remove_entries(empty)?;
         }
         Ok(())
     }
 
-    fn missing_folders(&self, plan: &Plan, places: &Places) -> Vec<PartChange> {
+    fn missing_folders(&self, plan: &Plan, before: &Places) -> Vec<PartChange> {
         let is_there = |folder: &String| {
             let start = format!("{folder}/");
             let has_folder = || {
@@ -260,17 +261,35 @@ impl Work<'_> {
         missing
             .filter_map(|folder| origins.get(folder).map(|origin| (folder, origin)))
             .map(|(folder, origin)| {
-                let found = places.tree.find(origin.document, &origin.path).ok();
+                let found = before.tree.find(origin.document, &origin.path).ok();
                 let key = found.and_then(|found| found.key);
                 PartChange {
                     name: format!("{folder}/"),
                     action: PartAction::Removed,
                     document: origin.document,
                     path: origin.path.clone(),
-                    place: key.map(|key| places.tree.place_of(key)),
+                    place: key.map(|key| before.tree.place_of(key)),
                 }
             })
             .collect()
+    }
+
+    /// Names the comments that go too, with their lines in the old text.
+    fn note_lost_comments(&mut self, before: &Places, missing: &[PartChange]) {
+        for change in missing {
+            if change.path.is_empty() {
+                let end = end_of_removal(before, change.document);
+                let note = delete::note_around(before, change.document, end, &change.name);
+                self.notes.extend(note);
+                continue;
+            }
+            let found = before.tree.find(change.document, &change.path).ok();
+            let Some(entry) = found.and_then(|found| before.entry_of(found.value)) else {
+                continue;
+            };
+            self.notes.extend(delete::note_between(before, &entry, &change.name));
+            self.notes.extend(delete::note_below(before, &entry, &change.path));
+        }
     }
 
     /// Works backwards, so that indexes of items and documents stay valid.

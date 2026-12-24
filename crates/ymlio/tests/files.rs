@@ -58,6 +58,32 @@ fn the_circle_of_split_change_and_combine() {
 }
 
 #[test]
+fn combine_says_how_parts_get_back_into_their_file() {
+    let whole = "info: {title: x}\npaths:\n  /a: {get: 1}\n  /b: {get: 2}\ntags: [t]\n";
+    let place = Workplace::new(&[("api.yml", whole), ("other.yml", "# mine\nx: 1\ny: {z: 1}\n")]);
+    for (folder, at) in [("parts", &["--at", "paths"][..]), ("all", &[])] {
+        place
+            .run(&[&["split", "api.yml", "-o", folder][..], at].concat())
+            .expect(0, "", &[]);
+        let back = [&["combine", folder, "--into", "api.yml"][..], at].concat();
+        let ran = place.run(&["combine", folder, "-o", "api.yml"]);
+        ran.expect(
+            2,
+            "",
+            &[
+                &format!("tip: ymlio {} puts the parts back into it\n", back.join(" ")),
+                "--force overwrites it",
+            ],
+        );
+        place.run(&back).says(0, &[]);
+        let ran = place.run(&["combine", folder, "-o", "other.yml"]);
+        ran.says(2, &["--force overwrites it"]);
+        assert!(!ran.messages.contains("--into"), "{}", ran.messages);
+    }
+    assert_eq!(place.read("api.yml"), whole);
+}
+
+#[test]
 fn check_says_how_to_go_on() {
     let compose = "services:\n  web: {a: 1}\n  db: {a: 1}\n";
     let place = Workplace::new(&[("compose.yml", compose)]);
@@ -66,7 +92,7 @@ fn check_says_how_to_go_on() {
         .expect(0, "", &[]);
     place
         .run(&["check", "compose.yml", "parts"])
-        .expect(1, "parts/services.yml: the file is missing\nparts/db.yml: the file has no entry in compose.yml\nparts/web.yml: the file has no entry in compose.yml\n", &["tip: use the same --at, --by and --name as for the split"]);
+        .expect(1, "parts/services.yml: the file is missing\nparts/db.yml: the file has no entry in compose.yml\nparts/web.yml: the file has no entry in compose.yml\n", &["tip: use the same --at, --by and --name as for the split, here probably ymlio check compose.yml parts --at services\n"]);
     place.write("parts/web.yml", "{a: 2}\n");
     let said = [
         "tip: ymlio combine parts --into compose.yml --at services puts the parts into compose.yml",
@@ -225,19 +251,28 @@ fn combine_names_what_would_be_lost() {
         ("other.yml", &old.replace("app.yml", "port").replace("db.yml", "user")),
     ]);
     let before = place.all();
-    let ways = "tip: --extend only adds new files and keeps the rest";
     let comment = "tip: write the comment into one of the files, then it stays";
-    for (output, more, lost, ways) in [
-        ("all.yml", None, "mail.yml, notes.txt, the comment \"# by hand\"", ways),
+    for (output, more, lost, tip) in [
+        (
+            "all.yml",
+            None,
+            "mail.yml, notes.txt, the comment \"# by hand\"",
+            comment,
+        ),
         (
             "short.yml",
             Some("--short-keys"),
             "the comment \"# mine\", the comment \"# yours\"",
             comment,
         ),
-        ("equal.yml", Some("--short-keys"), "web", ways),
-        ("older.yml", None, "mail.yml", ways),
-        ("other.yml", None, "port, user", ways),
+        ("equal.yml", Some("--short-keys"), "web", ""),
+        ("older.yml", None, "mail.yml", ""),
+        (
+            "other.yml",
+            None,
+            "port, user",
+            "tip: ymlio combine app.yml db.yml -o other.yml --extend adds the files at the end and keeps the rest",
+        ),
         ("stream.yml", Some("--documents"), "document 2, document 3", ""),
     ] {
         let combine: Vec<_> = ["combine", "app.yml", "db.yml", "-o", output]
@@ -249,7 +284,9 @@ fn combine_names_what_would_be_lost() {
             "tip: {} --force overwrites it",
             ["ymlio"].iter().chain(&combine).copied().collect::<Vec<_>>().join(" ")
         );
-        place.run(&combine).expect(2, "", &[&said, ways, &force]);
+        let ran = place.run(&combine);
+        ran.expect(2, "", &[&said, tip, &force]);
+        assert_eq!(ran.messages.contains("--extend"), tip.contains("--extend"), "{output}");
         place
             .run(&[&combine[..], &["--dry-run"]].concat())
             .expect(2, "", &[&said]);
@@ -263,6 +300,21 @@ fn combine_names_what_would_be_lost() {
         ],
     );
     assert_eq!(place.all(), before);
+    // the advice works
+    place
+        .run(&["combine", "app.yml", "db.yml", "-o", "other.yml", "--extend"])
+        .expect(0, "", &["changed other.yml"]);
+    assert!(place.read("other.yml").contains("user:\n    user: a\n"));
+    place
+        .run(&["combine", "app.yml", "-o", "older.yml", "--extend"])
+        .expect(
+            2,
+            "",
+            &[
+                "nothing was added to older.yml: app.yml: the key \"app.yml\" is already there",
+                "tip: only new files can be added, leave this one out",
+            ],
+        );
     let combine = ["combine", "app.yml", "db.yml", "-o", "short.yml", "--short-keys"];
     place.write("db.yml", "# mine\n# yours\nuser: shop\n");
     place.run(&combine).expect(0, "", &["changed short.yml"]);
@@ -734,6 +786,18 @@ fn lint_says_each_cause_once() {
     }
 }
 
+#[test]
+fn lint_says_in_a_note_that_a_list_is_one_text() {
+    let place = Workplace::new(&[("a.yml", "ports:\n  -\"443:443\"\n  -\"80:80\"\n"), ("b.yml", "b: 1\n")]);
+    let ran = place.run(&["lint", "a.yml", "b.yml"]);
+    ran.expect(0, "", &[]);
+    let note = "note: a.yml: line 2: a space is missing after the dash of \"-\"443:443\"\", so this is a text and not a list\n";
+    assert_eq!(ran.messages, format!("{note}no findings in 2 files\n"));
+    place
+        .run(&["lint", "a.yml", "--format", "json"])
+        .expect(0, "[]\n", &[note]);
+}
+
 /// Git calls the program with seven words, and stops if the exit code is not 0.
 #[cfg(unix)]
 #[test]
@@ -877,6 +941,24 @@ fn combine_names_an_alias_that_changes_with_a_part() {
 }
 
 #[test]
+fn a_place_in_several_documents_is_not_split() {
+    let place = Workplace::new(&[("two.yml", "a: 1\n---\na: 2\n"), ("parts/a.yml", "1\n")]);
+    let expected = [
+        "error: two.yml: the text has several documents\n",
+        "tip: split it by document first",
+    ];
+    for arguments in [
+        &["split", "two.yml", "--at", "a", "-o", "new"][..],
+        &["check", "two.yml", "parts", "--at", "a"],
+        &["combine", "parts", "--into", "two.yml", "--at", "a"],
+    ] {
+        let ran = place.run(arguments);
+        ran.says(2, &expected);
+        assert!(!ran.messages.contains("--document"), "{}", ran.messages);
+    }
+}
+
+#[test]
 fn an_empty_document_is_left_out_with_a_note() {
     let place = Workplace::new(&[("empty.yml", "a: 1\n---\n"), ("b.yml", "1\n")]);
     place.run(&["combine", "empty.yml", "b.yml", "--stdout"]).expect(
@@ -960,4 +1042,26 @@ fn marks_with_a_comment_and_lists_of_objects_are_split() {
         .run(&[&["combine", "list", "--into", "list.yml"], &names[..]].concat())
         .expect(0, "", &["stays as it is"]);
     assert_eq!(place.read("list.yml"), list);
+}
+
+#[test]
+fn a_removed_folder_has_its_line_in_the_file() {
+    let place = Workplace::new(&[("a.yml", "z: 1\npaths/:\n  a: 1\n  b: 2\n")]);
+    place.run(&["split", "a.yml", "-o", "parts"]).expect(0, "", &[]);
+    // the text before it gets longer
+    place.write("parts/z.yml", "x: 1\ny: 2\nw: 3\n");
+    std::fs::remove_dir_all(place.path("parts/paths")).unwrap();
+    let combine = ["combine", "parts", "--into", "a.yml", "--dry-run"];
+    place.run(&combine).expect(
+        2,
+        "",
+        &["tip: ymlio combine parts --into a.yml --dry-run --delete shows what would go\n"],
+    );
+    place.run(&[&combine[..], &["--delete"]].concat()).says(
+        0,
+        &[
+            "removed: paths/.b (line 4), because parts/paths/b.yml is gone\n",
+            "removed: paths/ (line 2), because parts/paths/ is gone\n",
+        ],
+    );
 }

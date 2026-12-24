@@ -92,7 +92,7 @@ kind: Service
 ## One object, or a list from kubectl
 
 A file with a single object has no `---`, so ymlio takes it for a normal YAML file and makes a file of each key. A chart that renders only
-one object is such a case. `--by document` tells it what you want:
+one object is such a case. Here `service.yml` has only the Service from above. `--by document` tells ymlio what you want:
 
 <!-- run
 ymlio get k8s.yml '' --document 3 > service.yml
@@ -108,11 +108,21 @@ created parts/service-web.yml
 the way back: ymlio combine parts --into service.yml --by document
 ```
 
-`kubectl get deployments -o yaml` prints one object too, with all the others in a list called `items`. Take the list apart:
+`kubectl get deployments -o yaml` prints one object too, with all the others in a list called `items`. In short:
 
-<!-- run
-printf 'apiVersion: v1\nkind: List\nitems:\n  - kind: Deployment\n    metadata: {name: web}\n  - kind: Deployment\n    metadata: {name: worker}\n' > list.yml
--->
+<!-- file: list.yml -->
+```yaml
+apiVersion: v1
+kind: List
+items:
+  - kind: Deployment
+    metadata: {name: web}
+  - kind: Deployment
+    metadata: {name: worker}
+```
+
+Take the list apart:
+
 ```console
 $ ymlio split list.yml -o deployments --at items --name '{metadata.name}.yml'
 created deployments/web.yml
@@ -142,13 +152,14 @@ $ ymlio get k8s.yml spec.type
 NodePort
 $ ymlio set k8s.yml spec.replicas 3
 error: k8s.yml: 2 documents have this path, choose one with --document:
-  1   Deployment/web     line 1
-  2   Deployment/worker  line 8
+  1   Deployment/web     line 6
+  2   Deployment/worker  line 13
 
   tip: ymlio set k8s.yml spec.replicas 3 --document Deployment/web
 ```
 
-`--document` picks one by kind and name, or by its number. `--all-documents` changes every document that has the path:
+`--document` picks one by kind and name, or by its number. `--all-documents` changes every document that has the path. A path with `[*]`
+or `[**]` does not need this flag, because it is always about all documents:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 3 --document Deployment/web
@@ -156,6 +167,8 @@ changed k8s.yml (1 line changed, 19 stay exactly as they are)
 $ ymlio get k8s.yml spec.replicas --document 1
 3
 $ ymlio set k8s.yml spec.replicas 0 --all-documents
+k8s.yml:6   spec.replicas  changed
+k8s.yml:13  spec.replicas  changed
 changed k8s.yml (2 lines changed, 18 stay exactly as they are)
 ```
 
@@ -177,7 +190,24 @@ $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.nam
 dry run, nothing was written (1 line changed, 19 stay exactly as they are)
 ```
 
-`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes.
+`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes. `--where spec.replicas` picks the
+documents that have this key, `--without spec.replicas` those that do not, and `--without kind=Deployment` those of another kind.
+
+## Delete an object
+
+`ymlio delete` removes keys and items, but no whole document. Take the file apart, remove the part, and put the rest back:
+
+```console
+$ ymlio split k8s.yml -o apart
+created apart/deployment-web.yml
+created apart/deployment-worker.yml
+created apart/service-web.yml
+the way back: ymlio combine apart --into k8s.yml
+$ rm apart/service-web.yml
+$ ymlio combine apart --into k8s.yml --delete
+removed: document 3 (line 15), because apart/service-web.yml is gone
+changed k8s.yml (7 lines removed, 13 stay exactly as they are)
+```
 
 ---
 

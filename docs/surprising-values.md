@@ -62,7 +62,7 @@ $ ymlio lint settings.yml
 settings.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
 settings.yml:2:17: This is read as a number, so 3.10 becomes 3.1. Write "3.10" in quotes if it is a version or a name. (lost-zero)
 settings.yml:3:6: Programs with YAML 1.1 read 01234 as the octal number 668, others as 1234. Write "01234" in quotes if it is a text, or without the zero if it is a number. (leading-zero)
-settings.yml:4:18: Programs with YAML 1.1 read 22:22 as the number 1342. Write "22:22" in quotes. (base-60)
+settings.yml:4:18: Programs with YAML 1.1 read 22:22 as a number, such as 1342. Write "22:22" in quotes. (base-60)
 4 findings in 1 file
 ```
 

@@ -59,8 +59,7 @@ services:
 
 ```console
 $ ymlio split compose.yml --at services -o services
-note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
-note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
+note: compose.yml: lines 10, 14: the alias *defaults leads to another part, its value is written out in full
 created services/web.yml
 created services/cart.yml
 created services/db.yml
@@ -140,8 +139,7 @@ Here only `compose.yml` was changed:
 
 ```console
 $ ymlio split compose.yml --at services -o services --force
-note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
-note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
+note: compose.yml: lines 10, 14: the alias *defaults leads to another part, its value is written out in full
 changed services/web.yml
 2 files stayed as before
 the way back: ymlio combine services --into compose.yml --at services
@@ -169,8 +167,7 @@ shared block after the split:
 
 ```console
 $ ymlio set compose.yml x-defaults.environment.DB_PORT 5433
-note: compose.yml: line 10: the alias *defaults gets the new value too
-note: compose.yml: line 14: the alias *defaults gets the new value too
+note: compose.yml: lines 10, 14: the alias *defaults gets the new value too
 changed compose.yml (1 line changed, 18 stay exactly as they are)
 $ ymlio combine services --into compose.yml --at services --dry-run
 replaced: services.web (line 10) with services/web.yml
@@ -229,7 +226,7 @@ changed compose.yml (4 lines removed, 15 stay exactly as they are)
 If you rename a file, that is a deleted part and a new one, so it needs `--delete` too.
 
 Without `--at`, a comment at the top of the file, such as a copyright line, goes into the first part, and `--delete` removes it with that
-part. If you want to keep the comment, write it back to the top of the file afterwards.
+part. A note names the comment. If you want to keep it, write it back to the top of the file afterwards.
 
 In the other direction, `split` never deletes a file. If a service is gone from `compose.yml`, a new split names the old part. Remove that
 part, or the next `combine` brings the service back.
@@ -238,7 +235,7 @@ If you split with `--by` or `--name`, give `check` and `combine` the same flags.
 
 ## Check it yourself
 
-You do not have to believe that the file still means the same. Ask Compose before and after:
+Docker Compose can tell you whether the file still means the same. Ask it before and after:
 
 <!-- not run: needs Docker -->
 ```sh
@@ -253,7 +250,7 @@ you back.
 
 ## A new file from many parts
 
-Without `--into`, `combine` makes a new file from a folder, with one key for each file:
+Without `--into`, `combine` makes a new file from a folder, with one key for each file. Here `conf` has `app.yml` and `motd.txt`:
 
 <!-- run
 mkdir conf
@@ -274,6 +271,9 @@ motd.txt:
 A file that is not YAML becomes a text below `__RAW`, and `split` writes it back as it was. `--short-keys` turns the key `app.yml` into
 `app`. You can run the command again after a change, and `all.yml` is written anew. If you deleted a file in `conf`, `combine` stops, and
 `--force` takes the old entry out.
+
+If you split this new file, every part has the same values and comments as before. A `---`, blank lines at both ends, the indentation of
+the whole part and the kind of line break can be different.
 
 ---
 

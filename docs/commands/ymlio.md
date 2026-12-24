@@ -20,11 +20,11 @@ every path with its value.
 
 - [split](ymlio-split.md): one file for each key or document
 - [combine](ymlio-combine.md): the parts back into one file
-- [check](ymlio-check.md): do a file and its parts still say the same?
+- [check](ymlio-check.md): do a file and its parts still match?
 
 ### Look and change
 
-- [get](ymlio-get.md): print one value
+- [get](ymlio-get.md): print values
 - [set](ymlio-set.md): change or add values
 - [delete](ymlio-delete.md): remove entries
 - [edit](ymlio-edit.md): open one part in your editor

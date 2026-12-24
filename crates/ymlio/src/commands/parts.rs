@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
-use ymlio_core::{File, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
+use ymlio_core::{File, Kind, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
 
 /// How a file is taken apart.
 pub(super) struct PartOptions {
@@ -126,9 +126,40 @@ impl PartOptions {
         let place = self.place(call, source, tree)?;
         self.with(&source.name, place.as_ref(), only, |options| tree.plan_split(options))
             .map_err(|problem| match &self.at {
-                Some(at) => Choice::default().explain(call, source, tree, at, problem),
-                None => Failure::from(problem).in_file(source.shown_name()),
+                Some(at) if problem.code != "several-documents" => {
+                    Choice::default().explain(call, source, tree, at, problem)
+                }
+                _ => Failure::from(problem).in_file(source.shown_name()),
             })
+    }
+
+    /// The `--at` that the files in this folder are probably from, if none was given. `None` in it is the whole file.
+    pub(super) fn probable_place(&self, source: &Source, tree: &Tree, folder: &str) -> Option<Option<Path>> {
+        const MOST_TRIED: usize = 20;
+        const LARGEST: usize = 1 << 18;
+        if self.at.is_some() || source.text.len() > LARGEST {
+            return None;
+        }
+        let keys = tree
+            .documents()
+            .first()
+            .and_then(|document| document.root)
+            .into_iter()
+            .flat_map(|root| tree.entries(root));
+        let keys = keys.filter(|(_, value)| tree.node(*value).kind != Kind::Scalar);
+        let places = keys.map(|(_, value)| Some(tree.locate_value(value).1));
+        let count = |place: &Option<Path>| {
+            let plan = self.with(&source.name, place.as_ref(), &[], |options| tree.plan_split(options));
+            let plan = plan.ok()?;
+            let is_there = |name: &str| Folder::new(folder).join(name).is_file();
+            let there = plan.files().iter().filter(|file| is_there(&file.name)).count();
+            (there > 0 && there * 2 >= plan.files().len()).then_some(there)
+        };
+        let found = [None].into_iter().chain(places.take(MOST_TRIED));
+        let found = found.filter_map(|place| Some((count(&place)?, place)));
+        found
+            .reduce(|best, next| if next.0 > best.0 { next } else { best })
+            .map(|(_, place)| place)
     }
 
     /// The command that puts the parts of a split back.

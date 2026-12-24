@@ -9,9 +9,11 @@ ymlio delete FILE:LINE [OPTIONS]
 
 All entries are removed or none. If nothing is left in a map or a list, it becomes `{}` or `[]`.
 
-Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column belong to it and stay. Comments after a blank line always stay.
+Comments above, beside and directly below an entry go with it, and a note names the ones below. If the next entry follows them without a blank line, the ones in its column belong to it and stay. Comments after a blank line always stay, but a blank line at the end of a text behind `|+` or `>+` is a part of the text.
 
-All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none. `--where` chooses documents.
+All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items, and `a[*]` is every item. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none.
+
+`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
 With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
 
@@ -24,11 +26,17 @@ services:
     image: nginx:1.27   # the page
     ports: ["80:80"]
     environment: {DEBUG: no}
+    privileged: true
   db:
     image: postgres:17
+    privileged: true
 ```
 
 ```console
+$ ymlio delete compose.yml 'services[*].privileged'
+compose.yml:6  services.web.privileged  removed
+compose.yml:9  services.db.privileged   removed
+changed compose.yml (2 lines removed, 7 stay exactly as they are)
 $ ymlio delete compose.yml services.db --dry-run
 --- compose.yml
 +++ compose.yml (changed)
@@ -59,8 +67,8 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 1\n  paused
 -->
 ```console
 $ ymlio delete k8s spec.replicas --where kind=Deployment
-k8s/cart.yml:4  spec.replicas  removed: 1
-k8s/web.yml:4   spec.replicas  removed: 1
+k8s/cart.yml:4  spec.replicas  removed
+k8s/web.yml:4   spec.replicas  removed
 2 values in 2 files changed
 ```
 
@@ -89,9 +97,15 @@ One of several documents: a number, or a name such as `Deployment/web`.
 
 ### `--where`
 
-`--where <PATH=VALUE>`
+`--where <PATH[=VALUE]>`
 
-All documents with this value, such as `kind=Deployment`. It can be given again.
+Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+
+### `--without`
+
+`--without <PATH[=VALUE]>`
+
+Only where it is not. A key with null is there.
 
 ### `--all-documents`
 

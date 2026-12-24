@@ -2,6 +2,7 @@
 
 use super::{Around, Expected, Finding, Frame, Next, Parsed, Parser, Slot, State, is_break};
 use crate::find::plural;
+use crate::lines::{count_breaks, slice};
 use crate::text::{Span, excerpt, line_start, offset};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
@@ -355,11 +356,12 @@ impl Parser<'_> {
         }
         let message = match plain.filter(|_| spaces > frame.column) {
             Some(plain) => {
-                let value = excerpt(self.rest_of_line(plain.span.start as usize));
+                // the value could be a password
                 if is_list && self.starts_with_key(at) {
-                    hint = format!("write a colon after {value} if this line belongs to it");
+                    hint = "write a colon after that value if this line belongs to it".into();
                 }
-                format!("this line has {own}, so it is read as a part of the value {value} above")
+                let line = 1 + count_breaks(slice(self.text, 0, plain.span.start as usize));
+                format!("this line has {own}, so it is read as a part of the value on line {line}")
             }
             None => format!("this line has {own}, but the {what} before it have {}", frame.column),
         };

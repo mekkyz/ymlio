@@ -15,7 +15,7 @@ const good = {
   "docs/installation.md": "# Install\n\nOne line.\n",
   "docs/guide.md": "# A `good` guide\n\nThe [first](installation.md#top) sentence.\n",
   "docs/commands/ymlio.md": "# ymlio\n\nWhat it is.\n\n```text\nymlio FILE\n```\n\nMore.\n\n## Commands\n\n### Take apart\n\n- [split](ymlio-split.md): take apart\n",
-  "docs/commands/ymlio-split.md": "# ymlio split\n\nTake apart.\n\n```text\nymlio split FILE\n```\n\nWith `--at` in detail.\n\nMore.\n\n## Examples\n",
+  "docs/commands/ymlio-split.md": "# ymlio split\n\nTake apart.\n\n```text\nymlio split FILE\n```\n\nWith `--at` in detail.\n\nMore.\n\n## Examples\n\nOne.\n\n## Flags\n\nAll.\n",
 };
 
 const inFolder = async (files, work) => {
@@ -49,6 +49,13 @@ test("title and description come from the heading and the first paragraph", asyn
     assert.equal(descriptions["docs/commands/split"], "Take apart. With --at in detail.");
   });
 });
+
+test("the page of a command has the examples before the details", () =>
+  inFolder(good, (root) => {
+    const found = Object.fromEntries(pages(root, site).map((page) => [page.id, page]));
+    assert.match(found["docs/commands/split"].body, /in detail\.\n\n## Examples\n\nOne\.\n\n## Details\n\nMore\.\n\n## Flags\n\nAll\.$/);
+    assert.equal(found["docs/commands"].title, "All commands");
+  }));
 
 test("comments are left out, and the name of a file becomes a title", async () => {
   const { body } = await guide("# A\n\nText.\n\n<!-- run\nsecret\n-->\n<!-- file: a.yml -->\n```yaml\na: 1 # <!-- stays -->\n```\n\n<!-- not run: a reason -->\n```sh\nls\n```\n");

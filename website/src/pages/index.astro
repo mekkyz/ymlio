@@ -1,5 +1,4 @@
 ---
-import { Code } from "@astrojs/starlight/components";
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { getEntry, render } from "astro:content";
 import cargo from "../../../Cargo.toml?raw";
@@ -15,14 +14,14 @@ const found = (text, pattern) => {
 };
 const part = async (heading) => (await render(await getEntry("readme", heading))).Content;
 
-const { body: installation } = await getEntry("docs", "docs/installation");
-const line = (start) => found(installation, new RegExp(`^(${start} .*)$`, "m"));
 const version = found(cargo, /^version = "(.*)"$/m);
-const Example = await part("Split, edit, combine, check");
+const Apart = await part("Take a file apart and put it back");
+const Change = await part("Change a value");
+const Mistakes = await part("Find and repair mistakes");
 const Safety = await part("Is it safe?");
 
-const sentence = "ymlio takes big YAML files apart and puts them together again without changing anything you did not touch";
-const description = "Split a big YAML file into small ones, change a part and put it back. Comments, order and blank lines stay. Free command line tool for Linux, macOS and Windows.";
+const sentence = "Take big YAML files apart. Put them back. Nothing else changes.";
+const description = "Take a big YAML file apart and put it back, change a value, find and repair mistakes. Everything you did not touch stays as it is. For Linux, macOS and Windows.";
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -48,72 +47,96 @@ const facts = {
     title: sentence,
     description,
     template: "splash",
+    hero: {},
     editUrl: false,
     pagefind: false,
     head: [
-      { tag: "title", content: "ymlio: split big YAML files and put them back together" },
+      { tag: "title", content: "ymlio: split, change and repair big YAML files" },
       { tag: "meta", attrs: { property: "og:type", content: "website" } },
       { tag: "script", attrs: { type: "application/ld+json" }, content: JSON.stringify(facts) },
     ],
   }}
 >
-  <p>A command line tool for Linux, macOS and Windows, free and <a href="https://github.com/mekkyz/ymlio">open source</a>.</p>
+  <section class="live">
+    <h2 id="try">Try it right here</h2>
+    <p>
+      This is ymlio itself, in your browser. <span class="wide">Change the part on the right and look at the file on the left. </span>Nothing is sent.{" "}
+      <a href={`${base}playground/`}>Open it with your own file</a>
+    </p>
+    <div class="frame not-content"><iframe data-address={`${base}playground/`} title="ymlio in your browser"></iframe></div>
+  </section>
 
-  <div class="install"><Code code={line("curl")} lang="sh" /></div>
-  <p class="row">
-    <span>With Homebrew: <code>{line("brew install")}</code></span>
-    <span>With npm: <code>{line("npm install")}</code></span>
-    <span>With Cargo: <code>{line("cargo install")}</code></span>
-  </p>
-  <p class="row">
-    <a href={`${base}docs/installation/`}>Windows and other ways to install</a>
-    <a href={`${base}playground/`}>Try it in your browser</a>
-    <a href={`${base}docs/`}>Documentation</a>
-  </p>
+  <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /></section>
+  <section class="job"><h2 id="change">Change a value</h2><Change /></section>
+  <section class="job"><h2 id="mistakes">Find and repair mistakes</h2><Mistakes /></section>
 
-  <figure class="recording not-content">
-    <video
-      controls
-      muted
-      loop
-      playsinline
-      preload="none"
-      width="1382"
-      height="824"
-      poster={`${base}recording.webp`}
-      aria-describedby="recording-text"
-    >
-      <source src={`${base}recording.mp4`} type="video/mp4" />
-    </video>
-    <figcaption>
-      <button type="button" hidden>Play</button>
-      <span id="recording-text">
-        <code>ymlio compose.yml</code>: look around, change a value, look at the changed line, save. 17 seconds, no sound.
-      </span>
-    </figcaption>
-  </figure>
+  <section class="proof">
+    <p class="number"><b>25,675</b> YAML files from public projects. One value changed in each. Every other line stayed as it was.</p>
+    <div>
+      <h2 id="safe">Is it safe?</h2>
+      <Safety />
+      <p><a href="https://github.com/mekkyz/ymlio/tree/real-files/real-files">How these files were tested</a></p>
+    </div>
+  </section>
 
-  <h2 id="example">Split, edit, combine, check</h2>
-  <Example />
-  <p>In the <a href={`${base}playground/`}>playground</a> you can do the same with your own file. Nothing is sent.</p>
+  <section class="terminal">
+    <h2 id="terminal">Look around in the terminal</h2>
+    <figure class="recording not-content">
+      <video
+        controls
+        muted
+        loop
+        playsinline
+        preload="none"
+        width="1382"
+        height="824"
+        poster={`${base}recording.webp`}
+        aria-describedby="recording-text"
+      >
+        <source src={`${base}recording.mp4`} type="video/mp4" />
+      </video>
+      <figcaption>
+        <button type="button" hidden>Play</button>
+        <span id="recording-text">
+          <code>ymlio compose.yml</code>: look around, change a value, look at the changed line, save. No sound.
+        </span>
+      </figcaption>
+    </figure>
+  </section>
 
-  <h2 id="more">What else it does</h2>
-  <ul>
-    <li><a href={`${base}docs/changing-values/`}>Change a value</a>, also in many files at once, and keep the comments and blank lines.</li>
-    <li><a href={`${base}docs/image-versions/`}>Update an image version</a> from a script or in GitHub Actions.</li>
-    <li><a href={`${base}docs/log/`}>Find out who changed a value</a>, when and why, even after somebody sorted, formatted or split the file.</li>
-    <li><a href={`${base}docs/surprising-values/`}>Find values that programs read differently</a>, such as <code>no</code> and <code>3.10</code>.</li>
-    <li><a href={`${base}docs/documents/`}>Split a Kubernetes manifest</a> into one file for each object.</li>
-    <li><a href={`${base}docs/templates/`}>Change values in Helm and Jinja templates</a>, which are not valid YAML.</li>
-    <li>Say why a file cannot be read, and show a possible repair: <a href={`${base}docs/problems/`}>error messages and what to do</a>.</li>
-  </ul>
-  <p>For queries, and for JSON, XML or TOML, <a href="https://github.com/mikefarah/yq">yq</a> is the better tool.</p>
+  <section class="guides">
+    <h2 id="guides">What do you have in front of you?</h2>
+    <ul>
+      <li><a href={`${base}docs/way-back/`}>A Docker Compose file that has become too long</a></li>
+      <li><a href={`${base}docs/documents/`}>A Kubernetes manifest with many objects</a></li>
+      <li><a href={`${base}docs/templates/`}>A Helm or Jinja template</a></li>
+      <li><a href={`${base}docs/image-versions/`}>A script that has to update an image version</a></li>
+      <li><a href={`${base}docs/github-actions/`}>A repository that should not take broken YAML</a></li>
+      <li><a href={`${base}docs/problems/`}>A message such as "mapping values are not allowed here"</a></li>
+    </ul>
+  </section>
 
-  <h2 id="safe">Is it safe?</h2>
-  <Safety />
+  <footer class="end">
+    <span>ymlio {version}, free and open source</span>
+    <a href={`${base}docs/`}>Docs</a>
+    <a href={`${base}docs/changelog/`}>Changelog</a>
+    <a href="https://github.com/mekkyz/ymlio">GitHub</a>
+    <a href="https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/sponsors/mekkyz">Sponsor</a>
+  </footer>
 </StarlightPage>
 
 <script>
+  // the playground weighs 420 KB, so it comes when somebody can see it
+  const live = document.querySelector(".live iframe") as HTMLIFrameElement;
+  new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    // no step of its own for the way back
+    live.contentWindow!.location.replace(live.dataset.address!);
+    live.dataset.isLoaded = "yes";
+  }).observe(live);
+
   const video = document.querySelector(".recording video") as HTMLVideoElement;
   const button = document.querySelector(".recording button") as HTMLButtonElement;
   const source = video.querySelector("source") as HTMLSourceElement;
@@ -144,25 +167,174 @@ const facts = {
 </script>
 
 <style is:global>
-  /* the button to copy the line does not wait for the mouse */
-  .install .copy button {
-    opacity: 1 !important;
+  /* the header has the colour of the top, but its menu and its search do not */
+  .page > header.header {
+    border-color: transparent;
+    background: #0f4c6e;
   }
-  .content-panel:has(#_top) {
-    padding-bottom: 0;
+  [data-theme="dark"] .page > header.header {
+    background: #0d4260;
   }
-  .content-panel:has(#_top) + .content-panel {
-    border-top: 0;
-    padding-top: 0.75rem;
+  .page .sl-menu-button,
+  .page > header.header :is(.site-title, .right-group, .right-group a),
+  .page > header.header :is(site-search > button, starlight-theme-select label) {
+    --sl-color-gray-5: #5f8da6;
+    color: #fff !important;
+  }
+  .page > header.header site-search > button {
+    border-color: #5f8da6;
+    background: #0a3751;
+  }
+  .page > header.header :focus-visible,
+  .page .sl-menu-button:focus-visible,
+  .top :focus-visible {
+    outline: 2px solid #fff;
+  }
+  .page .main-frame {
+    overflow-x: clip;
+  }
+  .main-pane > main .content-panel {
+    padding-block: 0;
+  }
+  .main-pane > main .sl-container {
+    max-width: 72.5rem;
   }
 </style>
 
 <style>
-  .row {
+  section {
+    margin-top: 4.5rem;
+  }
+  .live {
+    margin-top: 3.5rem;
+  }
+  .live p {
+    max-width: none;
+  }
+  .frame {
+    margin-top: 1.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+  }
+  iframe {
+    display: block;
+    width: 100%;
+    height: 29rem;
+    border: 0;
+  }
+
+  .job {
+    display: grid;
+    grid-template-columns: 24rem minmax(0, 1fr);
+    align-content: start;
+    gap: 0 3.5rem;
+    margin-top: 0;
+    border-top: 1px solid var(--line);
+    padding-block: 2.25rem;
+  }
+  .live + .job {
+    margin-top: 4rem;
+    border-top: 0.5625rem solid #0f4c6e;
+  }
+  :global([data-theme="dark"]) .live + .job {
+    border-color: #7fb6d1;
+  }
+  .job > :global(*) {
+    grid-column: 1;
+    margin: 0.75rem 0 0 !important;
+  }
+  .job > h2 {
+    margin-top: 0 !important;
+  }
+  .job > :global(.expressive-code) {
+    grid-row: 1 / span 4;
+    grid-column: 2;
+    margin-top: 0 !important;
+  }
+
+  .proof {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 27rem;
+    align-items: start;
+    gap: 2rem 4rem;
+    margin-top: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 2.5rem;
+  }
+  .number {
+    max-width: none;
+    font-size: 1.75rem;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+  .number b {
+    display: block;
+    color: #0f4c6e;
+    font-size: clamp(4rem, 12vw, 9rem);
+    line-height: 0.95;
+    letter-spacing: -0.045em;
+  }
+  :global([data-theme="dark"]) .number b {
+    color: #7fb6d1;
+  }
+
+  .guides ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+    gap: 0 3.5rem;
+    max-width: none;
+    margin-top: 1rem;
+    padding: 0;
+    list-style: none;
+  }
+  .guides li {
+    margin: 0;
+    border-top: 1px solid var(--line);
+    padding: 0.75rem 0;
+  }
+
+  .end {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 1.5rem;
+    gap: 0.5rem 1.75rem;
+    margin-top: 5rem;
+    border-top: 1px solid var(--line);
+    padding-block: 1.5rem 3rem;
+    color: var(--sl-color-gray-3);
+    font-size: 1rem;
   }
+  .end span {
+    margin-right: auto;
+  }
+  .end a {
+    color: inherit;
+  }
+
+  @media (scripting: none) {
+    .live {
+      display: none;
+    }
+  }
+  /* on a phone the page itself is better than a small copy of it */
+  @media (max-width: 54rem) {
+    .live :is(.frame, .wide) {
+      display: none;
+    }
+  }
+  @media (max-width: 50rem) {
+    section {
+      margin-top: 3rem;
+    }
+    .job,
+    .proof {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .job > :global(.expressive-code) {
+      grid-row: auto;
+      grid-column: 1;
+      margin-top: 1rem !important;
+    }
+  }
+
   .recording {
     margin: 1.5rem 0 0;
   }
@@ -183,6 +355,7 @@ const facts = {
     font-size: var(--sl-text-sm);
   }
   figcaption code {
+    padding: 0 !important;
     font-family: var(--__sl-font-mono);
     color: var(--sl-color-text);
   }

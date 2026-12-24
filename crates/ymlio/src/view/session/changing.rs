@@ -293,6 +293,11 @@ impl Session {
                 let item = self.outline.children(parent).nth(index);
                 self.choose(item.unwrap_or(parent));
             }
+            // the tree does not show the document around the last entry
+            (_, Some(parent)) if next.is_none() && self.outline.is_hidden(parent) => {
+                let above = self.outline.children(parent).last();
+                self.choose(above.unwrap_or(parent));
+            }
             (Some(stay), _) => {
                 self.choose_identity(stay);
             }

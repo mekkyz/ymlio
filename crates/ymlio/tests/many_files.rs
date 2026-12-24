@@ -33,6 +33,7 @@ fn many_files_are_changed_at_once() {
         );
     }
     assert_eq!(place.all(), before);
+    let list = "k8s/deep/mail.yaml:4  spec.replicas  changed\nk8s/shop.yml:4        spec.replicas  changed\n";
     place
         .run(&change("k8s"))
         .expect(0, "", &[list, "2 values in 2 files changed"]);
@@ -63,19 +64,28 @@ fn a_value_is_only_so_already_if_all_of_it_is_the_same() {
         list,
         &["2 values in 2 files would change. Nothing was written."],
     );
-    place
-        .run(&["set", "k/*.yml", "image", &new])
-        .expect(0, "", &[list, "2 values in 2 files changed\n"]);
+    for (path, value, shown) in [
+        ("script", "a\nb\n", "k/a.yml:2  script  | a b, with other blanks\n"),
+        ("m", "1", "k/a.yml:6  m  1, written in another way\n"),
+    ] {
+        let ran = place.run(&["set", "k", path, value, "-n"]);
+        assert!(ran.output.starts_with(shown), "{}", ran.output);
+    }
+    place.run(&["set", "k/*.yml", "image", &new]).expect(
+        0,
+        "",
+        &["k/a.yml:1  image  changed\nk/b.yml:1  image  changed\n2 values in 2 files changed\n"],
+    );
     let text = text.replace(&old, &new);
     assert_eq!(place.read("k/a.yml"), text);
     place
         .run(&["set", "k", "script", "a\nb\n"])
-        .expect(0, "", &["k/a.yml:2  script  | a b, with other blanks\n"]);
+        .expect(0, "", &["k/a.yml:2  script  changed\n"]);
     let text = text.replace("    b", "  b");
     assert_eq!(place.read("k/b.yml"), text);
     place
         .run(&["set", "k", "m", "1"])
-        .expect(0, "", &["k/a.yml:6  m  1, written in another way\n"]);
+        .expect(0, "", &["k/a.yml:6  m  changed\n"]);
     assert_eq!(place.read("k/b.yml"), text.replace("*n", "1"));
 }
 
@@ -134,14 +144,14 @@ fn items_are_found_by_their_name_in_many_files() {
         0,
         "",
         &[
-            "k8s/shop.yml:6  spec.containers[0].image  \"nginx:1.27\" -> \"nginx:1.29\"",
+            "k8s/shop.yml:6  spec.containers[0].image  changed\n",
             "1 file has no such value",
         ],
     );
     assert_eq!(place.read("k8s/shop.yml"), SHOP.replace("1.27", "1.29"));
     place
         .run(&["set", "k8s/*.yml", "spec.containers[+]", "{name: new}"])
-        .expect(0, "", &["spec.containers[2]  new: {name: new}"]);
+        .expect(0, "", &["spec.containers[2]  new\n"]);
     assert!(
         place
             .read("k8s/shop.yml")
@@ -149,7 +159,7 @@ fn items_are_found_by_their_name_in_many_files() {
     );
     place
         .run(&["delete", "k8s", "spec.containers[name=log]"])
-        .expect(0, "", &["removed: {name: log, image: fluent}"]);
+        .expect(0, "", &["spec.containers[1]  removed\n"]);
     assert!(!place.read("k8s/shop.yml").contains("log"));
 }
 
@@ -231,11 +241,11 @@ fn a_change_of_many_files_is_never_a_guess() {
         ),
         (
             vec!["set", "k8s", "nothing.here", "1"],
-            vec!["none of the 4 files has nothing.here"],
+            vec!["none of the 3 files has nothing.here"],
         ),
         (
             vec!["set", "k8s", "spec.replicas", "1", "--where", "kind=Pod"],
-            vec!["none of the 4 files has a document with kind=Pod"],
+            vec!["none of the 3 files has a document with kind=Pod"],
         ),
         (
             vec!["set", "k8s", "spec.replica", "1", "--where", "kind=Deployment"],
@@ -285,6 +295,35 @@ fn a_change_of_many_files_is_never_a_guess() {
             "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
             &["k8s/chart.yaml is a template and is left out"],
         );
+    // this one is not even readable as a template
+    place.write(
+        "k8s/chart.yaml",
+        "apiVersion: autoscaling/{{ if .x -}}\nv2\n{{- else -}}\nv1\n{{- end }}\nkind: Deployment\n",
+    );
+    place
+        .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])
+        .expect(
+            0,
+            "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
+            &["k8s/chart.yaml is a template and is left out"],
+        );
+    place.write("tasks/a.yml", "- become: true\n- become: true\n");
+    place.write("tasks/b.yml", "- become: true\n- image: {{ .Values.image }}\n");
+    place
+        .run(&["set", "tasks", "[*].become", "{{ use_root }}"])
+        .expect(0, "", &["tasks/a.yml: lines 1, 2: {{ use_root }} gets quotes, because many programs refuse the file without them, use --yaml to leave them out\n"]);
+    assert_eq!(
+        place.read("tasks/a.yml"),
+        "- become: \"{{ use_root }}\"\n- become: \"{{ use_root }}\"\n"
+    );
+    assert_eq!(
+        place.read("tasks/b.yml"),
+        "- become: {{ use_root }}\n- image: {{ .Values.image }}\n"
+    );
+    place.write("k8s/chart.yaml", "a: \"{{ .x }}\"\nb: \"c\nd: 1\n");
+    place
+        .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])
+        .expect(2, "", &["nothing was written, because of 1 file"]);
     place
         .run(&[
             "set",
@@ -295,7 +334,7 @@ fn a_change_of_many_files_is_never_a_guess() {
             "kind=Deployment",
             "--create",
         ])
-        .expect(0, "", &["other/none.yml:3  spec.replicas  new: 5"]);
+        .expect(0, "", &["other/none.yml:3  spec.replicas  new\n"]);
     assert_eq!(place.read("other/none.yml"), "kind: Deployment\nspec:\n  replicas: 5\n");
 }
 
@@ -448,7 +487,7 @@ fn create_for_several_files_needs_a_condition() {
     let place = Workplace::new(&[("k/a.yml", "kind: A\n"), ("k/b.yml", "kind: B\nx: 1\n")]);
     let before = place.all();
     let said = [
-        "--create needs --where for several files",
+        "--create needs --where or a [*] for several files",
         "such as ymlio set k x 1 --create --where kind=Deployment",
     ];
     place.run(&["set", "k", "x", "1", "--create"]).expect(2, "", &said);

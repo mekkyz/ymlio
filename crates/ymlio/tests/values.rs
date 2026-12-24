@@ -51,7 +51,7 @@ fn get_takes_paths_lines_and_names_of_items() {
         (
             vec!["k8s.yml", "spec.replicas"],
             vec![
-                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 1\n  2   Deployment/worker  line 6",
+                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 4\n  2   Deployment/worker  line 9",
                 "tip: ymlio get k8s.yml spec.replicas --document Deployment/web",
             ],
         ),
@@ -116,6 +116,41 @@ fn set_keeps_texts_and_all_other_lines() {
         "a: \"3.10\"\n",
         &["use --yaml if it is something else"],
     );
+    let note = "line 1: the quotes of \"hi\" are read as YAML and are not part of the text, use --text to keep them";
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\""])
+        .expect(0, "say: \"hi\"\n", &[note]);
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\"", "--text"])
+        .expect(0, "say: \"\\\"hi\\\"\"\n", &[]);
+    let action = "uses: x@1f # v7\n";
+    place.run_with(action, &["set", "-", "uses", "x@2e # v8"]).expect(
+        0,
+        "uses: \"x@2e # v8\" # v7\n",
+        &["# v8 is a part of the text and not a comment, use --yaml to write a comment"],
+    );
+    place.run_with(action, &["set", "-", "uses", "x@2e"]).expect(
+        0,
+        "uses: x@2e # v7\n",
+        &["'VALUE # COMMENT' with --yaml changes both"],
+    );
+    // the same note comes once for all lines
+    let actions = "- uses: x@1f # v7\n- uses: x@1f # v7\n- uses: x@1f # v7\n- uses: y@1f # v3\n";
+    let ran = place.run_with(actions, &["set", "-", "[*].uses", "x@2e", "--all-documents"]);
+    ran.expect(
+        0,
+        &actions.replace("x@1f", "x@2e").replace("y@1f", "x@2e"),
+        &["lines 1, 2, 3, 4: the comment behind the value stays"],
+    );
+    assert_eq!(
+        ran.messages.matches("behind the value stays").count(),
+        1,
+        "{}",
+        ran.messages
+    );
+    place
+        .run_with(action, &["set", "-", "uses", "x@2e # v8", "--yaml"])
+        .expect(0, "uses: x@2e # v8\n", &["# v8 is read as a comment"]);
     place
         .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
         .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);
@@ -196,6 +231,69 @@ fn set_refuses_what_is_probably_a_mistake() {
 }
 
 #[test]
+fn a_tip_for_several_documents_leads_to_the_first_one_that_has_the_path() {
+    for title in [
+        "",
+        "kind: Pod\n",
+        "kind: Pod\nmetadata: {name: web}\n",
+        "kind: Pod\nmetadata: {name: my web}\n",
+        "kind: Pod\nmetadata: {name: \"{{ x }}\"}\n",
+    ] {
+        let text = format!("a: 1\n---\n{title}b: 1\n---\n{title}b: 2\n");
+        let place = Workplace::new(&[("d.yml", &text)]);
+        let ran = place.run(&["set", "d.yml", "b", "3"]);
+        ran.expect(2, "", &["2 documents have this path"]);
+        let (_, document) = ran.messages.rsplit_once(" --document ").unwrap();
+        place
+            .run(&["set", "d.yml", "b", "3", "--document", document.trim()])
+            .expect(0, "", &["1 line changed"]);
+        assert_eq!(place.read("d.yml"), text.replace("b: 1", "b: 3"));
+    }
+}
+
+#[test]
+fn a_new_key_called_star_is_never_advised() {
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("cors.yml", "cors:\n  '*':\n    allow: no\n")]);
+    let before = place.all();
+    for arguments in [
+        vec!["compose.yml", "services.*.restart", "always"],
+        vec!["compose.yml", "/services/*/restart", "always"],
+        vec!["compose.yml", "services.*.deploy.replicas", "2"],
+        vec![
+            "compose.yml",
+            "services.*.restart",
+            "always",
+            "--where",
+            "services.db.image=postgres",
+        ],
+        vec![
+            ".",
+            "services.*.restart",
+            "always",
+            "--where",
+            "services.db.image=postgres",
+        ],
+    ] {
+        let ran = place.run(&[vec!["set"], arguments].concat());
+        ran.expect(2, "", &["error: "]);
+        assert!(!ran.messages.contains("--create"), "{}", ran.messages);
+    }
+    assert_eq!(place.all(), before);
+    // a key that is really called * is one of many
+    place
+        .run(&["set", "cors.yml", "cors.*.allow", "yes", "/cors/*/deny", "no"])
+        .expect(0, "", &["/cors/*/deny is a new key"]);
+    assert_eq!(place.read("cors.yml"), "cors:\n  '*':\n    allow: yes\n    deny: no\n");
+    place
+        .run(&["set", "cors.yml", "cors.*.max.age", "5"])
+        .expect(2, "", &["--create adds all of it"]);
+    place
+        .run(&["set", "compose.yml", "services.*.restart", "always", "--create"])
+        .expect(0, "", &["changed compose.yml"]);
+    assert!(place.read("compose.yml").ends_with("  \"*\":\n    restart: always\n"));
+}
+
+#[test]
 fn a_trial_shows_the_lines_and_writes_nothing() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let before = place.all();
@@ -227,8 +325,8 @@ fn several_documents_are_changed_only_if_somebody_asks() {
         .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "kind=Pod"])
         .expect(2, "", &["no document has kind=Pod"]);
     place
-        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "kind"])
-        .expect(2, "", &["--where needs a path and a value"]);
+        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "=Pod"])
+        .expect(2, "", &["--where needs a path, such as kind=Deployment"]);
     place
         .run(&["set", "k8s.yml", "port", "9", "--where", "kind=Deployment"])
         .expect(
@@ -236,6 +334,27 @@ fn several_documents_are_changed_only_if_somebody_asks() {
             "",
             &["no document with kind=Deployment has port", "--create adds it"],
         );
+    let below = place.run_with("web: 1\n# cache:\n#   image: redis\n\ndb: 1\n", &["delete", "-", "web"]);
+    below.expect(
+        0,
+        "db: 1\n",
+        &["note: standard input: line 2: the comment below web goes with it: # cache: and 1 more line\n"],
+    );
+    let line = "k8s.yml:4";
+    for (choice, reason) in [
+        (["--where", "kind=Service"], "is in a document without kind=Service"),
+        (["--document", "2"], "is not in document 2"),
+    ] {
+        for call in [&["set", line, "9"][..], &["delete", line]] {
+            let ran = place.run(&[call, &choice].concat());
+            ran.expect(2, "", &[&format!("error: {line} {reason}")]);
+        }
+    }
+    for command in ["get", "why", "edit", "log"] {
+        place
+            .run(&[command, line, "--document", "2"])
+            .expect(2, "", &[&format!("error: {line} is not in document 2")]);
+    }
     let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
     deleted.expect(2, "", &["no document with kind=Deployment has port"]);
     assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);
@@ -291,6 +410,58 @@ fn delete_means_the_paths_of_the_file_as_it_is() {
     place
         .run(&["delete", "anchor.yml", ""])
         .expect(2, "", &["a whole document cannot be deleted"]);
+}
+
+#[test]
+fn several_paths_are_deleted_in_the_order_of_version_1_0() {
+    let place = Workplace::new(&[]);
+    for (text, paths, left) in [
+        (
+            "version: 3\n# the shop\nname: shop\nservices: {}\n",
+            "version name",
+            "# the shop\nservices: {}\n",
+        ),
+        ("cmd: |\n  run\nargs: 1\n\n  # old\n", "cmd args", "{}\n\n  # old\n"),
+        (
+            "a: 1\nb:\n\n  - 0\n  - 1\n  - 2\n  - 3\n  - 4\n  - 5\n  - 6\n  - 7\n\nc: 1\n",
+            "b[0] b[1] b[2] b[3] b[4] b[5] b[6] b[7] a c",
+            "b: []\n\n",
+        ),
+        // only the other order works
+        ("b: &x 1\na: *x\nc: 1\n", "a b", "c: 1\n"),
+        (
+            "jobs:\n  a:\n    cmd: |\n      run\n    args: 1\n\n      # old\n",
+            "jobs[*].cmd jobs[*].args",
+            "jobs:\n  a: {}\n\n      # old\n",
+        ),
+    ] {
+        place
+            .run_with(
+                text,
+                &[&["delete", "-"], &*paths.split(' ').collect::<Vec<_>>()].concat(),
+            )
+            .expect(0, left, &[]);
+    }
+}
+
+#[test]
+fn a_folder_with_the_name_of_standard_input_is_no_input() {
+    let place = Workplace::new(&[("-/a.yml", "a: folder\n")]);
+    let input = "a: input\n";
+    place.run_with(input, &["get", "-", "a"]).expect(0, "input\n", &[]);
+    place.run_with(input, &["paths", "-"]).expect(0, "a\tinput\n", &[]);
+    place.run_with(input, &["set", "-", "a", "b"]).expect(0, "a: b\n", &[]);
+    assert_eq!(place.read("-/a.yml"), "a: folder\n");
+}
+
+#[test]
+fn a_document_that_one_condition_leaves_out_is_not_asked_for_the_next() {
+    let place = Workplace::new(&[]);
+    for other in ["x: 1\nx: 2\n", "x: *no\n"] {
+        let text = |spec| format!("kind: A\nx: {{y: 1}}\nspec: {spec}\n---\nkind: B\n{other}spec: 2\n");
+        let words = ["set", "-", "spec", "9", "--where", "kind=A", "--where", "x.y=1"];
+        place.run_with(&text(1), &words).expect(0, &text(9), &[]);
+    }
 }
 
 #[test]
@@ -419,7 +590,12 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
             "'' --text writes an empty text, null with",
             "port: \"\"",
         ),
-        ("web.new", "@ops", "@ops --text writes it as a text\n", "new: \"@ops\""),
+        (
+            "web.new",
+            "@ops",
+            "'@ops' --text writes it as a text\n",
+            "new: \"@ops\"",
+        ),
         (
             "web.new",
             "%d.%m",
@@ -468,7 +644,7 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
     place.write("k8s/a.yml", text);
     for (path, value, shown) in [
         ("web.image", "", "'' --text writes an empty text"),
-        ("web.port", "@ops", "@ops --text writes it as a text"),
+        ("web.port", "@ops", "'@ops' --text writes it as a text"),
         ("web.port", "*x", "'*x' --text writes it as a text"),
     ] {
         let tip = format!("  tip: ymlio set k8s {path} {shown}");
@@ -764,6 +940,30 @@ fn braces_without_quotes_are_a_template_action() {
             "ymlio set play.yml vars.port 80 --yaml replaces it",
         ],
     );
+    // quotes would make a text of what Helm writes there
+    let helm = "a: {{ toYaml .Values.a }}\n";
+    let ran = place.run_with(helm, &["set", "-", "a", "1"]);
+    ran.expect(
+        2,
+        "",
+        &["tip: change the template itself", "set - a 1 --yaml replaces it"],
+    );
+    assert!(!ran.messages.contains("in quotes"), "{}", ran.messages);
+    place
+        .run_with(helm, &["set", "-", "a", "1", "--yaml"])
+        .expect(0, "a: 1\n", &[]);
+    place
+        .run_with("a: {}\n", &["set", "-", "a", "{{ toYaml .Values.a }}"])
+        .expect(0, helm, &[]);
+    // a text in an action could be a password
+    let default = "vars:\n  password: {{ pw | default('hunter2') }}\n";
+    let ran = place.run_with(default, &["set", "-", "vars.password", "x"]);
+    ran.expect(
+        2,
+        "",
+        &["the template action {{ pw | default('...') }} on line 2 belongs to this value"],
+    );
+    assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     place
         .run(&["lint", "t.yaml"])
         .expect(0, "", &["t.yaml: template, not checked (line 2"]);
@@ -982,4 +1182,356 @@ mod editing {
             .expect(2, "", &["compose.yml is read-only"]);
         assert!(!place.path("../started").exists(), "the editor was started");
     }
+}
+
+#[test]
+fn delete_removes_exactly_the_named_items() {
+    let list = |items: &str| -> String {
+        let lines = items.chars().map(|item| format!("  - {item}\n"));
+        format!("l:\n{}", lines.collect::<String>())
+    };
+    for (paths, left) in [
+        (["l[2]", "/l/2"], "abdefghijkl"),
+        (["/l/2", "l[2]"], "abdefghijkl"),
+        (["/l/1", "l[2]"], "adefghijkl"),
+        (["l[1]", "/l/2"], "adefghijkl"),
+        (["/l/1", "l.2"], "adefghijkl"),
+        (["l[2]", "l[10]"], "abdefghijl"),
+        (["/l/2", "/l/10"], "abdefghijl"),
+        (["/l/10", "l[9]"], "abcdefghil"),
+    ] {
+        let all = list("abcdefghijkl");
+        let place = Workplace::new(&[("a.yml", &all), ("b/a.yml", &all)]);
+        for (name, file) in [("a.yml", "a.yml"), ("b", "b/a.yml")] {
+            let shown = place.run(&["delete", name, paths[0], paths[1]]);
+            assert_eq!(shown.code, 0, "{}", shown.messages);
+            assert_eq!(place.read(file), list(left), "{file} without {paths:?}");
+        }
+    }
+}
+
+#[test]
+fn the_list_of_documents_has_the_lines_of_the_value() {
+    let place = Workplace::new(&[("k8s.yml", STREAM)]);
+    for (path, lines) in [
+        ("spec.replicas", ["4", "9"]),
+        ("spec", ["3", "8"]),
+        ("metadata", ["2:1", "7:1"]),
+    ] {
+        let ran = place.run(&["get", "k8s.yml", path]);
+        for (name, line) in [("Deployment/web", lines[0]), ("Deployment/worker", lines[1])] {
+            let shown = ran.messages.lines().find(|shown| shown.contains(name)).unwrap();
+            assert!(shown.ends_with(&format!(" line {line}")), "{shown}");
+            // the line leads to the value
+            let named = place.run(&["get", "--path", &format!("k8s.yml:{line}")]);
+            assert_eq!(named.output, format!("{path}\n"));
+        }
+    }
+}
+
+#[test]
+fn a_new_comment_is_a_change_too() {
+    let place = Workplace::new(&[]);
+    for (text, arguments, expected, message) in [
+        (
+            "steps:\n  - uses: a@1f # v6\n",
+            vec!["a.yml:2", "a@1f # v7"],
+            "steps:\n  - uses: a@1f # v7\n",
+            "a.yml:2  steps[0].uses  changed\n",
+        ),
+        (
+            "a: 1 # old\n",
+            vec!["a.yml:1", "1 # new"],
+            "a: 1 # new\n",
+            "1 line changed",
+        ),
+        ("a: 1\n", vec!["a.yml:1", "1 # new"], "a: 1 # new\n", "1 line changed"),
+        (
+            "a: 1 # old\n---\na: 1\n---\na: 1 # new\n",
+            vec!["a.yml", "a", "1 # new", "--all-documents"],
+            "a: 1 # new\n---\na: 1 # new\n---\na: 1 # new\n",
+            "2 lines changed",
+        ),
+        (
+            "a: 1 # old\nb: 1 # new\nc: 2\n",
+            vec!["a.yml", "[*]", "1 # new"],
+            "a: 1 # new\nb: 1 # new\nc: 1 # new\n",
+            "2 lines changed",
+        ),
+        (
+            "kind: x\na: 1 # old\n",
+            vec![".", "a", "1 # new", "--where", "kind=x"],
+            "kind: x\na: 1 # new\n",
+            "1 value in 1 file changed",
+        ),
+        (
+            "a:\n  b: 1 # old\n",
+            vec!["a.yml:1", "{b: 1} # new"],
+            "a: # old\n  {b: 1} # new\n",
+            "changed a.yml",
+        ),
+        (
+            "a:\n  b: 1 # old\n",
+            vec![".", "a", "b: 1 # new"],
+            "a:\n  b: 1 # new\n",
+            "1 value in 1 file changed",
+        ),
+        (
+            "a: 1 # new\n",
+            vec!["a.yml:1", "1 # new"],
+            "a: 1 # new\n",
+            "nothing is different",
+        ),
+        ("a: 1 # old\n", vec![".", "a", "1"], "a: 1 # old\n", "1 is so already"),
+    ] {
+        place.write("a.yml", text);
+        let ran = place.run(&[&["set"], arguments.as_slice(), &["--yaml"]].concat());
+        assert_eq!(ran.code, 0, "{arguments:?}: {}", ran.messages);
+        assert_eq!(place.read("a.yml"), expected, "{arguments:?}: {}", ran.messages);
+        assert!(ran.messages.contains(message), "{arguments:?}: {}", ran.messages);
+    }
+}
+
+#[test]
+fn a_place_in_a_folder_leads_back_to_its_value() {
+    let text = "a: {x: 1, y: 2}\nl: [1, {z: 3}]\nb:\n  - name: q\n    ports: [80,\n      443]\n";
+    let place = Workplace::new(&[("k/a.yml", text)]);
+    for path in ["a[*]", "l[*]", "[**].z", "b[*]", "b[*].ports[*]", "[*]"] {
+        let ran = place.run(&["get", "--path", "k", path]);
+        assert!(ran.code == 0 && !ran.output.is_empty(), "{path}: {}", ran.messages);
+        for line in ran.output.lines() {
+            let (at, path) = line.split_once('\t').unwrap();
+            place.run(&["get", "--path", at]).expect(0, &format!("{path}\n"), &[]);
+        }
+    }
+}
+
+/// As in 1.0, where a script could read it.
+#[test]
+fn only_an_item_of_a_list_has_its_column_in_a_list_of_changes() {
+    let text = "a: 5\nb: {c: 1}\nl: [1, 2]\nm:\n  x: 1\nn:\n  - y: 1\n  - [1]\n  - 5\n";
+    let place = Workplace::new(&[("k/a.yml", text)]);
+    let ran = place.run(&["delete", "k", "a", "b", "l", "m", "n[0]", "n[1]", "n[2]", "-n"]);
+    let places = ran.output.lines().filter_map(|line| line.split("  ").next());
+    let expected = ["1", "2", "3", "4", "7:3", "8:3", "9"].map(|line| format!("k/a.yml:{line}"));
+    assert_eq!(places.collect::<Vec<_>>(), expected);
+    let ran = place.run(&["set", "k", "b", "{c: 2}", "n[1]", "[3]", "--yaml", "-n"]);
+    let expected = "k/a.yml:2    b     {c: 1} -> {c: 2}\nk/a.yml:8:3  n[1]  [1] -> [3]\n";
+    assert_eq!(ran.output, expected);
+}
+
+#[test]
+fn a_changed_line_says_which_value_it_was() {
+    let text = "- alias: one\n  mode: single\n- alias: two\n";
+    for (arguments, message) in [
+        (vec!["delete", "a.yml:1"], "a.yml:1  [0].alias  removed\n"),
+        (vec!["delete", "a.yml:3:1"], "a.yml:3:1  [1]  removed\n"),
+        (
+            vec!["set", "a.yml:2", "queued"],
+            "a.yml:2  [0].mode  changed\nchanged a.yml (1 line changed",
+        ),
+        (
+            vec!["set", "a.yml:2", "single"],
+            "a.yml stays as it is, nothing is different",
+        ),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let ran = place.run(&arguments);
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert!(
+            ran.output.is_empty() && ran.messages.contains(message),
+            "{}",
+            ran.messages
+        );
+    }
+}
+
+#[test]
+fn a_new_key_at_the_top_names_the_same_one_further_down() {
+    let text = "alias: x\nactions:\n  - entity_id: a\n    target: {area: b}\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    for (arguments, other) in [
+        (vec!["entity_id", "light.b"], Some("actions[0].entity_id")),
+        (vec!["target.area", "c", "--create"], Some("actions[0].target")),
+        (vec!["mode", "single"], None),
+        (vec!["actions[0].alias", "y"], None),
+    ] {
+        let ran = place.run(&[&["set", "a.yml"][..], &arguments, &["--dry-run"]].concat());
+        ran.says(0, &[" is a new key\n"]);
+        if let Some(other) = other {
+            ran.says(0, &[&format!("note: a.yml: there is {other} already\n")]);
+        } else {
+            assert!(!ran.messages.contains("already"), "{}", ran.messages);
+        }
+    }
+}
+
+#[test]
+fn a_new_item_where_there_is_no_list_gets_a_way_on() {
+    let text = "- triggers:\n    trigger: sun\n  mode: single\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let dash = "tip: every item of a list has a dash in front of it";
+    for path in ["[0].triggers", "[0].mode"] {
+        let ran = place.run(&["set", "a.yml", &format!("{path}[+]"), "x"]);
+        let tip = format!("{dash}, ymlio edit a.yml '{path}' opens this part\n");
+        ran.expect(2, "", &["not a list", &tip]);
+    }
+    let ran = place.run_with(text, &["set", "-", "[0].mode[+]", "x"]);
+    ran.expect(2, "", &[&format!("{dash}\n")]);
+    assert_eq!(place.read("a.yml"), text);
+}
+
+#[test]
+fn a_new_key_with_another_last_letter_is_added_and_the_known_one_is_named() {
+    let text = "spec:\n  replicas: 1\n  port: 80\n  env: a\n  on: b\n  v1: c\n";
+    for (key, known) in [
+        ("replica", Some("replicas")),
+        ("ports", Some("port")),
+        ("envs", Some("env")),
+        // two letters, another letter, a short word and a number are other keys
+        ("portal", None),
+        ("pord", None),
+        ("one", None),
+        ("v11", None),
+        ("image", None),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let path = format!("spec.{key}");
+        let ran = place.run(&["set", "a.yml", &path, "3"]);
+        ran.says(
+            0,
+            &[
+                &format!("note: a.yml: {path} is a new key\n"),
+                "changed a.yml (1 line added",
+            ],
+        );
+        match known {
+            Some(known) => assert!(
+                ran.messages
+                    .contains(&format!("note: a.yml: there is spec.{known} already\n"))
+            ),
+            None => assert!(!ran.messages.contains("already"), "{}", ran.messages),
+        }
+        assert_eq!(place.read("a.yml"), format!("{text}  {key}: 3\n"));
+        // whoever says that it is new knows it
+        place.write("a.yml", text);
+        let ran = place.run(&["set", "a.yml", &path, "3", "--create"]);
+        assert!(ran.code == 0 && !ran.messages.contains("already"), "{}", ran.messages);
+    }
+}
+
+#[test]
+fn a_failed_test_of_a_patch_does_not_show_the_value() {
+    let place = Workplace::new(&[
+        ("one.yml", "db: {password: hunter2}\n"),
+        ("two.yml", "a: 1\n---\ndb: {password: hunter2}\n"),
+        ("first.yml", "[{op: test, path: /db/password, value: secret}]\n"),
+        (
+            "second.yml",
+            "[{op: add, path: /db/user, value: ada}, {op: test, path: /db/user, value: bob}]\n",
+        ),
+        ("whole.yml", "[{op: test, path: \"\", value: secret}]\n"),
+    ]);
+    let before = place.all();
+    for (arguments, tip) in [
+        (
+            vec!["one.yml", "first.yml"],
+            "tip: ymlio get one.yml /db/password shows the value\n",
+        ),
+        (
+            vec!["two.yml", "first.yml", "--document", "2"],
+            "tip: ymlio get two.yml /db/password --document 2 shows the value\n",
+        ),
+        (
+            vec!["one.yml", "whole.yml"],
+            "tip: ymlio get one.yml '' shows the value\n",
+        ),
+        // the value is not the one in the file
+        (vec!["one.yml", "second.yml"], "wants, after the operations before it"),
+    ] {
+        let ran = place.run(&[&["patch"], &arguments[..]].concat());
+        ran.expect(1, "", &["has another value than the test wants", tip]);
+        for value in ["hunter2", "secret", "ada", "bob"] {
+            assert!(!ran.messages.contains(value), "{}", ran.messages);
+        }
+        assert_eq!(ran.messages.contains("ymlio get"), tip.contains("ymlio get"));
+    }
+    let ran = place.run_with("db: {password: hunter2}\n", &["patch", "-", "first.yml"]);
+    ran.expect(1, "", &["has another value"]);
+    assert!(!ran.messages.contains("ymlio get") && !ran.messages.contains("hunter2"));
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn patch_names_add_only_where_it_works() {
+    let text = "services:\n  web: {image: x}\n";
+    for (path, is_right) in [
+        ("/services/web/port", true),
+        ("/services/nn", true),
+        ("/services/nn/zz", false),
+        ("/nn/zz/y", false),
+    ] {
+        let place = Workplace::new(&[("p.yml", text)]);
+        let patch = |name: &str| format!("[{{op: {name}, path: {path}, value: 1}}]");
+        let ran = place.run_with(&patch("replace"), &["patch", "p.yml", "-"]);
+        assert_eq!(ran.code, 2, "{}", ran.messages);
+        assert_eq!(
+            ran.messages.contains("the operation add makes a new key"),
+            is_right,
+            "{}",
+            ran.messages
+        );
+        let added = place.run_with(&patch("add"), &["patch", "p.yml", "-"]);
+        assert_eq!(added.code == 0, is_right, "{}", added.messages);
+    }
+}
+
+#[test]
+fn a_line_with_an_action_shows_no_text_of_it() {
+    let place = Workplace::new(&[(
+        "a.yml",
+        "pw: {{ x | default(\"hunter2\") }}\nb: [{{ y | default('s3cret') }}, 1]\n",
+    )]);
+    for (command, code) in [("set", 2), ("delete", 0), ("why", 0), ("get", 0)] {
+        let value: &[&str] = if command == "set" { &["new"] } else { &[] };
+        let ran = place.run(&[&[command, "a.yml:1"], value].concat());
+        assert_eq!(ran.code, code, "{command}: {}", ran.messages);
+        assert!(!ran.messages.contains("hunter2"), "{command}: {}", ran.messages);
+        place.write(
+            "a.yml",
+            "pw: {{ x | default(\"hunter2\") }}\nb: [{{ y | default('s3cret') }}, 1]\n",
+        );
+        let several = place.run(&[&[command, "a.yml:2"], value].concat());
+        several.expect(2, "", &["line 2 has 2 values: b[0] (column 5), b[1] (column 34)\n"]);
+    }
+    let set = place.run(&["set", "a.yml:1", "new"]);
+    set.says(
+        2,
+        &["pw: the template action {{ x | default(\"...\") }} on line 1 belongs to this value"],
+    );
+}
+
+#[test]
+fn lint_shows_no_text_of_an_action() {
+    let place = Workplace::new(&[("a.yml", "pw: {{ x | default(\"hunter2\") }}\nimage: {{ image }}\n")]);
+    for format in ["text", "json", "sarif", "github"] {
+        let ran = place.run(&["lint", "a.yml", "--format", format]);
+        assert!(!ran.output.contains("hunter2"), "{format}: {}", ran.output);
+        assert!(
+            ran.output.contains("{{ image }} without quotes"),
+            "{format}: {}",
+            ran.output
+        );
+    }
+    let ran = place.run(&["lint", "a.yml"]);
+    assert!(
+        ran.output.contains("Write '{{ x | default(\"...\") }}' in quotes."),
+        "{}",
+        ran.output
+    );
+    assert!(
+        ran.output.contains("Write \"{{ image }}\" in quotes."),
+        "{}",
+        ran.output
+    );
 }

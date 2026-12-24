@@ -6,10 +6,10 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, read_content};
 use crate::input::{
-    STANDARD_INPUT, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
+    STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
 };
 use crate::output::{print_text, say, say_note, say_notes, some_of};
-use crate::places::document_name;
+use crate::places::{Named, document_name};
 use crate::preview::Changes;
 use crate::search::{FoundFile, find_files, stored_name};
 use crate::writing::{private_mode, say_saved, write_named};
@@ -136,19 +136,17 @@ fn run(call: &Call) -> Result<Answer> {
     if is_also_input && (call.has("extend") || call.has("documents") || found.is_empty()) {
         return Err(also_input(&target.output));
     }
-    let changed = combined(call, &found, &target.output, before.as_deref())?;
+    let files = read_files(call, &found)?;
+    let changed = combined(call, &found, &files, &target.output, before.as_deref())?;
     if let Some(before) = before.as_deref().filter(|_| !call.has("extend")) {
         let has_force = call.has("force");
-        match lost_with(
-            &String::from_utf8_lossy(before),
-            &changed.text,
-            &found,
-            call.has("documents"),
-        ) {
+        let before = String::from_utf8_lossy(before);
+        match lost_with(&before, &changed.text, &found, call.has("documents")) {
             None if is_also_input => return Err(also_input(&target.output)),
             None if !has_force => return Err(not_from_ymlio(call, &target)),
             Some(lost) if lost != Lost::default() && !has_force => {
-                return Err(would_lose(call, &target, &lost));
+                let can_extend = !call.has("documents") && extend(&before, &files).is_ok();
+                return Err(would_lose(call, &target, &lost, can_extend));
             }
             _ => {}
         }
@@ -260,6 +258,20 @@ fn also_input(output: &str) -> Failure {
     Failure::new(message).tip("leave it out or choose another output")
 }
 
+/// The command that puts the parts back into the file, if they are probably from it.
+fn put_back_tip(call: &Call, target: &Target) -> String {
+    let [folder] = target.inputs.as_slice() else {
+        return String::new();
+    };
+    let source = Source::read(call, &target.output).ok();
+    let command = source.filter(|_| Path::new(folder).is_dir()).and_then(|source| {
+        let options = PartOptions::of(call, "", &Named::read("")).ok()?;
+        let place = options.probable_place(&source, &source.tree().ok()?, folder)?;
+        Some(options.way_back(&target.output, folder, place.as_ref()))
+    });
+    command.map_or_else(String::new, |command| format!("{command} puts the parts back into it"))
+}
+
 fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
     let output = &target.output;
     if target.is_last_name {
@@ -269,6 +281,7 @@ fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
         ));
     }
     Failure::new(format!("{output} exists and is not from ymlio, so it stays as it is"))
+        .tip(put_back_tip(call, target))
         .tip(format!("{} overwrites it", call.with("--force")))
 }
 
@@ -280,13 +293,13 @@ struct Lost {
     comments: Vec<String>,
 }
 
-fn would_lose(call: &Call, target: &Target, lost: &Lost) -> Failure {
+fn would_lose(call: &Call, target: &Target, lost: &Lost, can_extend: bool) -> Failure {
     const MOST_SHOWN: usize = 5;
     let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
-    let for_entries = if lost.entries.is_empty() || call.has("documents") {
-        ""
+    let for_entries = if can_extend {
+        format!("{} adds the files at the end and keeps the rest", call.with("--extend"))
     } else {
-        "--extend only adds new files and keeps the rest"
+        String::new()
     };
     let for_comments = if lost.comments.is_empty() {
         ""
@@ -301,6 +314,7 @@ fn would_lose(call: &Call, target: &Target, lost: &Lost) -> Failure {
     };
     Failure::new(format!("{output} stays as it is, because this would be lost: {names}"))
         .tip(for_input)
+        .tip(put_back_tip(call, target))
         .tip(for_entries)
         .tip(for_comments)
         .tip(format!("{} overwrites it", call.with("--force")))
@@ -426,7 +440,7 @@ fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
         .collect()
 }
 
-fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]>) -> Result<Changed> {
+fn read_files(call: &Call, found: &[FoundFile]) -> Result<Vec<File>> {
     let has_documents = call.has("documents");
     let mut files = Vec::new();
     for file in found {
@@ -460,16 +474,20 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             file.key = None;
         }
     }
+    Ok(files)
+}
+
+fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, before: Option<&[u8]>) -> Result<Changed> {
     let explain_part = |problem: Problem| {
-        let parts = found.iter().zip(&files).filter(|(_, file)| !file.is_text);
+        let parts = found.iter().zip(files).filter(|(_, file)| !file.is_text);
         let broken = broken_one(parts.map(|(found, file)| (found.place.as_str(), file.text.as_str())));
         broken.unwrap_or_else(|| Failure::from(problem))
     };
-    if has_documents {
-        return combine_documents(&files).map_err(explain_part);
+    if call.has("documents") {
+        return combine_documents(files).map_err(explain_part);
     }
     if !call.has("extend") {
-        return ymlio_core::combine(&files).map_err(explain_part);
+        return ymlio_core::combine(files).map_err(explain_part);
     }
     let existing = match before {
         Some(before) => decode(output, before)?,
@@ -478,7 +496,7 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             _ => "",
         },
     };
-    extend(existing, &files).map_err(|problem| {
+    extend(existing, files).map_err(|problem| {
         let mut failure = explain_part(problem);
         for message in &mut failure.messages {
             message.text = format!("nothing was added to {output}: {}", message.text);

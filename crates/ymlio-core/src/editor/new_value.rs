@@ -1,13 +1,17 @@
 //! Reads new values and decides how they are written.
 
 use super::ReadAs;
+use super::same_form::cannot_be_block;
+use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
 use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
+use crate::put::edit;
 use crate::reader::{Form, Meaning, Reading};
+use crate::template::is_helm_action;
 use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{
@@ -20,21 +24,65 @@ pub(super) fn empty_value() -> Problem {
     Problem::new("empty-value", "the new value is empty", hint)
 }
 
+/// A new value as it was typed.
+pub(crate) struct Given<'v> {
+    pub(crate) text: &'v str,
+    /// The same with quotes around each `{{ name }}`, if there is one and the file needs them.
+    pub(super) quoted: Option<Quoted>,
+}
+
+pub(super) struct Quoted {
+    text: String,
+    first: String,
+}
+
+impl<'v> From<&'v str> for Given<'v> {
+    fn from(text: &'v str) -> Given<'v> {
+        Given { text, quoted: None }
+    }
+}
+
+/// `None` without a `{{ name }}`, and for an action of Helm, which can write more than a text.
+pub(super) fn quoted_braces(value: &str) -> Option<Quoted> {
+    if !value.contains("{{") {
+        return None;
+    }
+    let tree = parse_plain(value);
+    let all = tree.first_root().into_iter().flat_map(|root| tree.below(root));
+    let actions: Vec<_> = all
+        .filter_map(|id| Some((tree.node(id).span, tree.bare_action(id)?)))
+        .collect();
+    let (_, first) = *actions.first()?;
+    if !tree.problems().is_empty() || actions.iter().any(|(_, action)| is_helm_action(action)) {
+        return None;
+    }
+    let edits: Vec<_> = actions
+        .iter()
+        .map(|(span, action)| edit(span.start as usize, span.end as usize, double_quoted(action)))
+        .collect();
+    Some(Quoted {
+        text: apply(value, &edits).ok()?,
+        first: shortened(first),
+    })
+}
+
 /// `old` is `None` for a new entry.
 pub(super) fn new_value(
     places: &Places,
     old: Option<NodeId>,
-    text: &str,
+    given: &Given,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
-    let stays_text = |old| is_text(places, old) && !(keeps_tag(places.tree, old) && has_tag(text));
-    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(stays_text);
+    let text = given.text;
+    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| stays_text(places, old, text));
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
             return Err(empty_value());
         }
         return text_value(places, old, text, read_as);
     }
+    let quoted = given.quoted.as_ref().filter(|_| read_as == ReadAs::LikeBefore);
+    let text = quoted.map_or(text, |quoted| &quoted.text);
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
     let value = match check_value(&tree, "the new value: ")? {
@@ -49,13 +97,33 @@ pub(super) fn new_value(
     let Some(root) = tree.first_root() else {
         return Err(empty_value());
     };
-    let mut notes: Vec<_> = misread_note(&tree, root).into_iter().collect();
+    let quotes = quoted.map(|quoted| {
+        let message = format!(
+            "{} gets quotes, because many programs refuse the file without them",
+            quoted.first
+        );
+        Note::new(message).advise(Advice::LeaveQuotesOut)
+    });
+    let mut notes: Vec<_> = quotes.or_else(|| misread_note(&tree, root)).into_iter().collect();
     let Some(old) = old else { return Ok((value, notes)) };
     if notes.is_empty() {
         notes.extend(type_note(places.tree, old, &tree, root));
     }
     let kept = with_old_style(places, old, &Places::new(&tree), root);
     Ok((kept, notes))
+}
+
+fn stays_text(places: &Places, old: NodeId, text: &str) -> bool {
+    is_text(places, old) && !(keeps_tag(places.tree, old) && has_tag(text))
+}
+
+/// False for YAML and for a text that brings its own quotes.
+pub(super) fn is_given_as_text(places: &Places, old: NodeId, text: &str, read_as: ReadAs) -> bool {
+    match read_as {
+        ReadAs::Text => true,
+        ReadAs::LikeBefore => stays_text(places, old, text) && !is_quoted_alone(text),
+        ReadAs::Yaml => false,
+    }
 }
 
 /// Returns the root, `None` for an empty text.
@@ -106,7 +174,7 @@ pub(crate) fn adapted_breaks(text: &str, newline: &str) -> String {
 }
 
 /// Also true for a custom tag such as `!Sub`. Not for `yes`, which some programs read as a switch.
-fn is_text(places: &Places, id: NodeId) -> bool {
+pub(super) fn is_text(places: &Places, id: NodeId) -> bool {
     let tree = places.tree;
     let id = tree.resolve(id).unwrap_or(id);
     let reading = tree.reading(id);
@@ -131,8 +199,14 @@ fn has_tag(text: &str) -> bool {
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
+        let word = Some(text.trim()).filter(|word| count_breaks(word) == 0);
+        let note = word.map(|word| {
+            let shown = shortened(word);
+            let message = format!("the quotes of {shown} are read as YAML and are not part of the text");
+            Note::new(message).advise(Advice::KeepQuotes)
+        });
         let text = adapted_breaks(text, places.newline);
-        return Ok((with_properties(places, old, &text), Vec::new()));
+        return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
     for candidate in text_styles(places, old, text) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
@@ -147,13 +221,25 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
             );
             Note::new(message).advise(Advice::ReadAsYaml)
         });
-        return Ok((value, note.into_iter().collect()));
+        let had_hash = old.is_some_and(|old| comment_in(&places.tree.value(old)).is_some());
+        let hash = comment_in(text).filter(|_| read_as == ReadAs::LikeBefore && !had_hash);
+        let hash = hash.map(|comment| {
+            let message = format!("{} is a part of the text and not a comment", shortened(comment));
+            Note::new(message).advise(Advice::WriteComment)
+        });
+        return Ok((value, note.or(hash).into_iter().collect()));
     }
     Err(Problem::new(
         "wrong-character",
         "the new value has characters that YAML cannot hold",
         "leave them out",
     ))
+}
+
+/// The end of a one-line text that looks like a comment, such as `# v4` in `actions/checkout@v4 # v4`.
+fn comment_in(text: &str) -> Option<&str> {
+    let at = text.find(" # ").filter(|_| count_breaks(text) == 0)?;
+    text.get(at + 1..)
 }
 
 /// The style of the old value comes first.
@@ -172,7 +258,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     }
     match style {
         Some(Style::Double) => {}
-        _ if !is_one_line && !is_in_brackets => styles.push(literal(text)),
+        _ if !is_one_line && !is_in_brackets && !cannot_be_block(text) => styles.push(literal(text)),
         Some(Style::Single) => styles.push(single_quoted(text)),
         _ if can_be_plain(text, spot) || is_one_line && has_own_tag && !text.contains('\t') => {
             styles.push(text.to_string());
@@ -189,15 +275,12 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
         return text.to_string();
     };
     let node = places.node(old);
-    let mut properties = String::new();
-    if let Some(anchor) = node.anchor {
-        properties = format!("{} ", places.tree.raw(anchor));
-    }
-    if let Some(tag) = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old)) {
-        properties.push_str(&tag);
-        properties.push(' ');
-    }
-    properties + text
+    let anchor = node.anchor.map(|span| (span.start, places.tree.raw(span).to_string()));
+    let tag = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old));
+    let tag = node.tag.zip(tag).map(|(span, tag)| (span.start, tag.to_string()));
+    let mut properties: Vec<_> = anchor.into_iter().chain(tag).collect();
+    properties.sort_unstable();
+    properties.into_iter().map(|(_, word)| word + " ").collect::<String>() + text
 }
 
 fn is_quoted_alone(text: &str) -> bool {
