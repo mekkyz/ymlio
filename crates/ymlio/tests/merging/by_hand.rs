@@ -61,22 +61,28 @@ fn a_conflict_has_the_marks_of_git_and_a_reason() {
     assert_eq!(place.0.read("ours.yml"), marked);
 }
 
+/// On macOS, `/dev/stdin` is the standard input of git for git.
 #[cfg(unix)]
 #[test]
 fn the_name_of_standard_input_works_too() {
     let list = "l:\n- a\n- b\n- c\n- d\n";
     let (ours, theirs) = (list.replace("- a", "- x"), list.replace("- d", "- y"));
-    let place = Place::new(&[("base.yml", list), ("ours.yml", &ours), ("theirs.yml", &theirs)]);
-    for number in 0..3 {
-        let mut names = ["base.yml", "ours.yml", "theirs.yml"];
-        let input = fs::File::open(place.0.path(names[number])).unwrap();
-        names[number] = "/dev/stdin";
+    let search = std::env::var("PATH").unwrap();
+    for name in ["base.yml", "ours.yml", "theirs.yml"] {
+        let mut place = Place::new(&[("base.yml", list), ("ours.yml", &ours), ("theirs.yml", &theirs)]);
+        // git may not get the file behind it, because only Linux knows its name
+        let script = format!("case \"$*\" in *merge-file*/{name}*) exit 255;; esac\nPATH='{search}' exec git \"$@\"");
+        place.with_program("git", &script);
+        let input = fs::File::open(place.0.path(name)).unwrap();
+        let names = ["base.yml", "ours.yml", "theirs.yml"].map(|one| if one == name { "/dev/stdin" } else { one });
         let arguments = [&["merge"], &names[..]].concat();
         let output = place.0.command(&arguments).stdin(input).output().unwrap();
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
             "l:\n- x\n- b\n- c\n- y\n",
-            "{number}"
+            "{name}: {} {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }
