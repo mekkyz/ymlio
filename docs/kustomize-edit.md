@@ -80,15 +80,22 @@ changed overlays/dev/kustomization.yaml (1 line added, 2 stay exactly as they ar
 
 ## Other changes
 
-| In the folder | From anywhere, with `FILE` for the path of `kustomization.yaml` |
-|---|---|
-| `kustomize edit set image 'web=shop/web:*'` | `ymlio set FILE 'images[name=web].newName' shop/web` |
-| `kustomize edit set image web@sha256:24a0...` | `ymlio set FILE 'images[name=web].digest' sha256:24a0...` |
-| `kustomize edit set replicas web=3` | `ymlio set FILE 'replicas[name=web].count' 3` |
-| `kustomize edit set namespace shop` | `ymlio set FILE namespace shop` |
+Below each command of Kustomize is the one of ymlio. It works from anywhere, with `FILE` for the path of `kustomization.yaml`.
+
+<!-- not run: FILE stands for any file -->
+```sh
+# kustomize edit set image 'web=shop/web:*'
+ymlio set FILE 'images[name=web].newName' shop/web
+# kustomize edit set image web@sha256:24a0...
+ymlio set FILE 'images[name=web].digest' sha256:24a0...
+# kustomize edit set replicas web=3
+ymlio set FILE 'replicas[name=web].count' 3
+# kustomize edit set namespace shop
+ymlio set FILE namespace shop
+```
 
 A path with a name in brackets needs an item with this name. If it is missing, ymlio stops with exit code 2, and Kustomize adds it. When
-you set a digest, Kustomize also removes the tag: `ymlio delete FILE 'images[name=web].newTag'`. With `:*`, as in the first line, it keeps
+you set a digest, Kustomize also removes the tag: `ymlio delete FILE 'images[name=web].newTag'`. With `:*`, as in the first one, it keeps
 the tag and removes a digest: `ymlio delete FILE 'images[name=web].digest'`.
 
 If the image has a `newName`, Kustomize also removes that when you set a tag or a digest. It stays with `'web=*:1.10'` or
