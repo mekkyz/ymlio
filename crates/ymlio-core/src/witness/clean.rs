@@ -751,6 +751,12 @@ impl<'data> Search<'data> {
                 {
                     let versions = places.map(|place| counted.get(place).map_or(One::NOTHING, |item| item.one));
                     let [old, our, their, _] = places;
+                    let names = |place: usize| counted.get(place).map(|item| &item.names);
+                    let is_known = |side: usize| names(old).zip(names(side)).is_some_and(|(old, new)| old.fit(new));
+                    // a new name is fine if both sides gave it
+                    if is_known(our) != is_known(their) {
+                        continue;
+                    }
                     let is_sure = [(1, our), (2, their)]
                         .iter()
                         .all(|(side, new)| self.is_changed_into(counted, *side, [old, *new], false));
@@ -817,7 +823,8 @@ impl<'data> Search<'data> {
             let value = side_data.entry(key);
             value == old_data.entry(key) || value == new_data.entry(key) || value.is_some_and(is_open)
         };
-        old.names.fit(&side.names) && is_open(side_data) && old_data.keys().chain(side_data.keys()).all(is_kept)
+        let is_named = old.names.fit(&side.names) || side.names == new.names;
+        is_named && is_open(side_data) && old_data.keys().chain(side_data.keys()).all(is_kept)
     }
 }
 
@@ -957,7 +964,7 @@ fn name_of<'data>(data: &'data Data, field: &str) -> Option<&'data str> {
 }
 
 /// All names of an item, and those one level deeper if it has only one entry.
-#[derive(Debug)]
+#[derive(PartialEq, Debug)]
 struct NamesOf<'data> {
     own: Vec<Option<&'data str>>,
     deeper: Option<Vec<Option<&'data str>>>,
