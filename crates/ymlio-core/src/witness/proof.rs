@@ -2,7 +2,7 @@
 
 use super::data::{Data, twice};
 use super::read::Shape;
-use super::tables::{Names, Place, Tables, Text, Value, is_comment};
+use super::tables::{Name, Names, Place, Tables, Text, Value, is_comment};
 use super::{Change, Doubt, Side, allowed, count_each, each, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -276,33 +276,75 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
     Ok(())
 }
 
-/// What both sides took out can be a new entry with the same name now, also if something in it is another one. Only the same
-/// new places on both sides are for sure.
+/// What a new entry can have from an old one, also if something else in it is changed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Trace<'a> {
+    Name(Option<&'a Name>),
+    Item(&'a Data),
+    Line(&'a str),
+}
+
+fn traces<'a>(tables: &Tables<'a>, place: Place, names: &'a Names) -> Vec<Trace<'a>> {
+    let data = match tables.values.get(&place) {
+        Some(Value::Whole(data)) => Some(*data),
+        _ => None,
+    };
+    let items = data.map(Data::items).unwrap_or_default().iter().map(Trace::Item);
+    let text = data.and_then(Data::text).filter(|text| text.trim().contains('\n'));
+    let lines = text.unwrap_or_default().lines().map(str::trim);
+    let lines = lines
+        .filter(|line| line.contains(char::is_alphanumeric))
+        .map(Trace::Line);
+    let name = Trace::Name(names.name(place));
+    [name].into_iter().chain(items).chain(lines).collect()
+}
+
+/// What both sides took out can be a new entry now, also if something in it is another one. Only the same new places on both
+/// sides are for sure.
 fn check_moves([b, o, t]: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     let is_gone = |place: &Place| [o, t].iter().all(|side| !side.values.contains_key(place));
     let gone: Vec<Place> = b.values.keys().copied().filter(is_gone).collect();
     if gone.is_empty() {
         return Ok(());
     }
-    let [ours, theirs] = [o, t].map(|side| {
+    // a single value with a usual name such as `image` says nothing in a new entry, except if its whole block is gone
+    let is_single = |side: &Tables, place: Place| {
+        let around = names.parent(place);
+        let is_in_new = around.is_some_and(|around| !b.values.contains_key(&around));
+        is_in_new && matches!(side.values.get(&place), Some(Value::Whole(_)))
+    };
+    let new = [o, t].map(|side| {
         let mut new: HashMap<_, BTreeSet<Place>> = HashMap::new();
-        for (place, value) in side.values.iter().filter(|(place, _)| !b.values.contains_key(place)) {
-            // in a new entry, a single value with a usual name such as `image` says nothing
-            let around = names.parent(*place).filter(|_| matches!(value, Value::Whole(_)));
-            if around.is_none_or(|around| b.values.contains_key(&around)) {
-                new.entry(names.name(*place)).or_default().insert(*place);
+        for place in side.values.keys().filter(|place| !b.values.contains_key(place)) {
+            for trace in traces(side, *place, names) {
+                new.entry((trace, false)).or_default().insert(*place);
+                if !is_single(side, *place) {
+                    new.entry((trace, true)).or_default().insert(*place);
+                }
             }
         }
         new
     });
-    let is_moved = |place: &Place| ours.get(&names.name(*place)) != theirs.get(&names.name(*place));
-    match gone.into_iter().find(is_moved) {
-        Some(place) => Err(Doubt::new(format!(
-            "both sides took {} out, and it would be at another place again",
-            names.show(place)
-        ))),
-        None => Ok(()),
+    let has_block = |side: &Tables, place: Place| {
+        let around = names.parent(place);
+        around.is_none_or(|around| side.values.contains_key(&around))
+    };
+    let mut known = HashSet::new();
+    for mut place in gone {
+        let is_alone = has_block(o, place) && has_block(t, place);
+        let mut traces = traces(b, place, names).into_iter().map(|trace| (trace, is_alone));
+        let [ours, theirs] = &new;
+        if traces.any(|trace| known.insert(trace) && ours.get(&trace) != theirs.get(&trace)) {
+            while let Some(around) = names.parent(place).filter(is_gone) {
+                place = around;
+            }
+            return Err(Doubt::new(format!(
+                "both sides took {} out, and it would be at another place again",
+                names.show(place)
+            )));
+        }
     }
+    Ok(())
 }
 
 /// A heading that both sides wrote above different new entries at one place was meant once.
