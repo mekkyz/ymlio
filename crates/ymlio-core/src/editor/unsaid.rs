@@ -70,8 +70,14 @@ impl QuotedKeys {
         let old = quoted_keys(before).zip(self.0.drain(..));
         let (moved, stay): (Vec<_>, Vec<_>) = old.partition(|((_, key), _)| is_in(before, &gone, *key));
         let [mut moved, mut stay] = [moved, stay].map(|keys| keys.into_iter().map(|(_, is_new)| is_new));
+        // a merge key gets quotes there
+        let is_named = |change: &Change| {
+            let last = change.path.split_last();
+            matches!(change.action, Action::Add(_)) && last.is_some_and(|(_, step)| step.as_key() == Some("<<"))
+        };
+        let makes_key = changes.iter().any(is_named);
         let is_new = |(_, key)| match is_in(after, &here, key) {
-            true => brings_new || moved.next().unwrap_or(false),
+            true => brings_new || moved.next().unwrap_or(makes_key),
             false => stay.next().unwrap_or(false),
         };
         self.0 = quoted_keys(after).map(is_new).collect();

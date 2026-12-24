@@ -84,6 +84,15 @@ fn a_note_says_that_a_new_merge_key_would_be_a_normal_key() {
     place.write("h.yml", text);
     let patch = place.run_with("[{op: add, path: /c/<<, value: {q: 1}}]", &["patch", "h.yml", "-"]);
     patch.expect(0, "", &[&format!("note: h.yml: line 2: {note}")]);
+    // a merge key gets quotes at its new place
+    for name in ["copy", "move"] {
+        place.write("h.yml", text);
+        let operation = format!("[{{op: {name}, from: /d/<<, path: /c/<<}}]");
+        let patch = place.run_with(&operation, &["patch", "h.yml", "-"]);
+        patch.expect(0, "", &[&format!("note: h.yml: line 2: {note}")]);
+        assert!(place.read("h.yml").contains("\"<<\": "), "{}", place.read("h.yml"));
+    }
+    place.write("h.yml", text);
     // this one is a merge key and stays one
     let set = place.run(&["set", "h.yml", "d.<<", "[*l]", "--yaml"]);
     assert!(set.code == 0 && !set.messages.contains("quotes"), "{}", set.messages);
