@@ -78,6 +78,9 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             outcome: Outcome::Binary,
         });
     };
+    if joined.content.is_empty() && !ours.content.is_empty() && !theirs.content.is_empty() {
+        return Err(Problem::new("git-failed", "git gave back an empty file", ""));
+    }
     let unchecked = |outcome: fn(String) -> Outcome, reason: String| {
         if joined.is_unsure {
             Outcome::Mistake(format!(
