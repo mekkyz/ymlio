@@ -88,6 +88,37 @@ them, and says what is not reported. If a value such as `become: yes` is what yo
 [yamllint](https://yamllint.readthedocs.io) finds `no` too, and `01234` if you turn on its rule `octal-values`. It also checks the style of
 your files.
 
+## When a text needs quotes
+
+Most texts need none, not even `nginx:1.27`, `https://example.org` or `a-b`. Write quotes if the text
+
+- looks like something else, such as `no`, `3.10`, `01234`, `null`, `~` or a date
+- has a colon with a space after it, or a colon at its end
+- has a `#` with a space in front of it, because a comment would start there
+- starts with one of ``[ ] { } , & * ! | > % @ ` # ' "``, or with `-`, `?` or `:` and a space
+- is empty, or has a space at its start or end
+- stands between `[ ]` or `{ }` and has a comma or a bracket in it
+
+In single quotes every character stands for itself, and only `'` is written twice, as in `'it''s'`. In double quotes a backslash has a
+meaning: `"\n"` is a line break. So a Windows path belongs in single quotes.
+
+## cannot unmarshal number into Go struct field
+
+kubectl, Helm and Kustomize say this, or the same with `bool`, if they want a text and find a number or `true`. The end of the message names
+the place: `Kustomization.images.0.newTag of type string`, or `Image.images.newTag` in older versions, is the `newTag` in a
+`kustomization.yaml`. It often happens with labels, with the values of a ConfigMap, with `value` below `env`, and with an image tag such as
+`1.10`.
+
+Write the value in quotes. In a Helm template, `quote` does it:
+
+```yaml
+data:
+  DEBUG: {{ .Values.debug | quote }}
+```
+
+`true` and `8080` are correct YAML, and only Kubernetes wants a text there, so `ymlio lint` does not report them.
+[kubeconform](https://github.com/yannh/kubeconform) finds them before the cluster does.
+
 ---
 
 Next: [let GitHub find such values in each pull request](github-actions.md)
