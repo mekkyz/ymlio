@@ -5,7 +5,7 @@ use crate::find::Found;
 use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
-use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
+use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, break_length, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
@@ -252,8 +252,10 @@ impl Tree<'_> {
         let entry = match column {
             Some(column) => {
                 let content = self.text().get(range.clone()).unwrap_or_default();
+                // it is no column, see Lines::place
+                let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
                 let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
-                at_place(&on_line, range.start + before)
+                at_place(&on_line, range.end - content.len() + before)
             }
             None => {
                 let mut values = on_line.iter().filter(|entry| entry.is_single);
@@ -359,7 +361,8 @@ impl Tree<'_> {
                     continue;
                 }
                 let span = node.outer().range();
-                if span.start >= range.end || span.end < range.start {
+                // {{ name }} is one value, although YAML reads a map in a map
+                if span.start >= range.end || span.end < range.start || self.bare_action(id).is_some() {
                     walk.leave_out(id);
                     continue;
                 }
@@ -389,7 +392,8 @@ impl Tree<'_> {
         } else {
             range.contains(&span.start)
         };
-        let is_single = !node.is_collection() || self.children(value).next().is_none();
+        let is_empty = || self.children(value).next().is_none();
+        let is_single = !node.is_collection() || is_empty() || self.bare_action(value).is_some();
         // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
             && (if span.is_empty() {
@@ -648,6 +652,32 @@ mod tests {
                 .starts_with("none of the 2 documents has this path, document 1: "),
             "{problem}"
         );
+    }
+
+    #[test]
+    fn an_action_without_quotes_is_one_value() {
+        let text = "pw: {{ x | default(\"hunter2\") }}\nl: [{{ a }}, {{ b }}]\n";
+        let tree = parse(text).valid().unwrap();
+        for (line, column, expected) in [
+            (1, None, "pw"),
+            (1, Some(9), "pw"),
+            (2, Some(8), "l[0]"),
+            (2, Some(16), "l[1]"),
+        ] {
+            let (_, path) = tree.locate_line(line, column).unwrap();
+            assert_eq!(path.to_string(), expected, "{line} {column:?}");
+        }
+        let several = tree.locate_line(2, None).unwrap_err().message;
+        assert_eq!(several, "line 2 has 2 values: l[0] (column 5), l[1] (column 14)");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let tree = parse("\u{FEFF}a: [{b: 1, web: {c: 2}}]\n").valid().unwrap();
+        let path: Path = "a[0].web".parse().unwrap();
+        let (line, column) = tree.line_of(&tree.find(0, &path).unwrap());
+        assert_eq!((line, column), (1, Some(12)));
+        assert_eq!(tree.locate_line(line, column).unwrap(), (0, path));
     }
 
     #[test]

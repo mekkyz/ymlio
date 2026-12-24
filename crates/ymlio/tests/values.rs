@@ -1485,3 +1485,53 @@ fn patch_names_add_only_where_it_works() {
         assert_eq!(added.code == 0, is_right, "{}", added.messages);
     }
 }
+
+#[test]
+fn a_line_with_an_action_shows_no_text_of_it() {
+    let place = Workplace::new(&[(
+        "a.yml",
+        "pw: {{ x | default(\"hunter2\") }}\nb: [{{ y | default('s3cret') }}, 1]\n",
+    )]);
+    for (command, code) in [("set", 2), ("delete", 0), ("why", 0), ("get", 0)] {
+        let value: &[&str] = if command == "set" { &["new"] } else { &[] };
+        let ran = place.run(&[&[command, "a.yml:1"], value].concat());
+        assert_eq!(ran.code, code, "{command}: {}", ran.messages);
+        assert!(!ran.messages.contains("hunter2"), "{command}: {}", ran.messages);
+        place.write(
+            "a.yml",
+            "pw: {{ x | default(\"hunter2\") }}\nb: [{{ y | default('s3cret') }}, 1]\n",
+        );
+        let several = place.run(&[&[command, "a.yml:2"], value].concat());
+        several.expect(2, "", &["line 2 has 2 values: b[0] (column 5), b[1] (column 34)\n"]);
+    }
+    let set = place.run(&["set", "a.yml:1", "new"]);
+    set.says(
+        2,
+        &["pw: the template action {{ x | default(\"...\") }} on line 1 belongs to this value"],
+    );
+}
+
+#[test]
+fn lint_shows_no_text_of_an_action() {
+    let place = Workplace::new(&[("a.yml", "pw: {{ x | default(\"hunter2\") }}\nimage: {{ image }}\n")]);
+    for format in ["text", "json", "sarif", "github"] {
+        let ran = place.run(&["lint", "a.yml", "--format", format]);
+        assert!(!ran.output.contains("hunter2"), "{format}: {}", ran.output);
+        assert!(
+            ran.output.contains("{{ image }} without quotes"),
+            "{format}: {}",
+            ran.output
+        );
+    }
+    let ran = place.run(&["lint", "a.yml"]);
+    assert!(
+        ran.output.contains("Write '{{ x | default(\"...\") }}' in quotes."),
+        "{}",
+        ran.output
+    );
+    assert!(
+        ran.output.contains("Write \"{{ image }}\" in quotes."),
+        "{}",
+        ran.output
+    );
+}
