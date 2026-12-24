@@ -12,6 +12,8 @@ What changed for users of ymlio, the newest version first.
   the line with `*x`.
 - With several pairs or paths in one call, the lines in notes and errors of `set`, `delete` and `patch` are the ones of the file before the
   call. Before, they could be lines of a text between two changes. So a refused `delete` with `[*]` names the right line of the alias too.
+- After `set`, the list of the changed values has the lines of the new file. Before, a value that was there already had its old line and a
+  new one its new line. With `-n`, the list stays as it was.
 
 ## 1.1.1, 2026-12-24
 

@@ -95,7 +95,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     say_lacking(&count.lacking, request);
     if request.is_trial {
-        print_bytes(as_list(&changes, with_values).as_bytes())?;
+        print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
     } else if !changes.is_empty() {
         write(&folder, &changes)?;
         say_changes(&changes);
@@ -217,18 +217,24 @@ pub(super) fn say_changes(changes: &[FileChange]) {
         (None, _) => "new".into(),
         (Some(_), None) => "removed".into(),
     };
-    say_line(as_list(changes, word).trim_end_matches('\n'));
+    // the file is written, so whoever looks there finds the new lines
+    let line = |value: &ChangedValue| value.line_after.as_ref().unwrap_or(&value.line).clone();
+    say_line(as_list(changes, line, word).trim_end_matches('\n'));
 }
 
 /// One line for each value, such as `k8s/shop.yml:12  spec.replicas  1 -> 3`.
-fn as_list(changes: &[FileChange], what_changed: fn(&ChangedValue) -> String) -> String {
+fn as_list(
+    changes: &[FileChange],
+    line: fn(&ChangedValue) -> String,
+    what_changed: fn(&ChangedValue) -> String,
+) -> String {
     let in_file = |change: &'_ FileChange| {
         let place = change.place.clone();
         let rows = change.values.iter();
         rows.map(|value| {
             (
-                format!("{place}:{}", value.line),
-                value.path.clone(),
+                format!("{place}:{}", line(value)),
+                value.path.to_string(),
                 what_changed(value),
             )
         })
