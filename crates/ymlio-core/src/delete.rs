@@ -83,7 +83,7 @@ pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<
     note_about(
         places,
         comments.iter().filter(is_below),
-        &format!("the comment below {path} goes with it"),
+        &format!("the comment below {} goes with it", places.true_path.of(path)),
     )
 }
 
@@ -256,7 +256,7 @@ pub(crate) fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usiz
     while let Some(comment) = found.get(last) {
         let is_apart = places.has_blank_line(end, start(comment)) || is_flow;
         let is_lower = places.column(start(comment)) < places.column(entry.start);
-        if start(comment) > end && comment.has_own_line && (is_apart || is_lower) {
+        if start(comment) >= end && comment.has_own_line && (is_apart || is_lower) {
             break;
         }
         (last, end) = (last + 1, end.max(comment.span.end as usize));
@@ -638,6 +638,18 @@ mod tests {
                 "\u{FEFF}# a\na: 1\nb: 2\n",
                 "a",
                 "\u{FEFF}# a\nb: 2\n",
+            ),
+            (
+                "a comment further left behind a text below |",
+                "a:\n  b: 1\n  c: |\n    x\n# end\n",
+                "a.c",
+                "a:\n  b: 1\n# end\n",
+            ),
+            (
+                "a comment further left behind a text with its blank lines",
+                "a:\n  b: 1\n  c: >+\n    x\n\n# end\n",
+                "a.c",
+                "a:\n  b: 1\n# end\n",
             ),
             (
                 "comment at the top",

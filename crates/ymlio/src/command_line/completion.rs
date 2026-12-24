@@ -9,10 +9,11 @@ use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, complete};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Step, Tree, is_yaml_name, parse};
+use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name, parse};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -161,6 +162,9 @@ fn candidate(value: String, help: &str) -> CompletionCandidate {
 
 /// The paths that go on from a typed one. `ports.0` is easier to type in a shell than `ports[0]`.
 fn paths_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
+    if let Some(found) = behind_star(tree, word) {
+        return found;
+    }
     // a shell takes the quotes away, so a key with a dot looks like two
     let typed = typed_form(word).replace('"', "");
     let mut found = fitting(tree, &typed);
@@ -180,6 +184,41 @@ fn paths_for(tree: &Tree, word: &str) -> Vec<CompletionCandidate> {
         .into_iter()
         .map(|(path, value)| candidate(path, &short_value(tree, value)));
     shown.collect()
+}
+
+/// The keys that the entries of a `[*]` have, and any key below a `[**]`. `None` without a star.
+fn behind_star(tree: &Tree, word: &str) -> Option<Vec<CompletionCandidate>> {
+    let (start, rest) = word.split_at_checked(word.rfind("*]")? + 2)?;
+    let (steps, typed) = rest.rsplit_once('.').unwrap_or((rest, ""));
+    let above = format!("{start}{steps}");
+    let is_any_depth = above.ends_with("[**]");
+    let address: Address = above.strip_suffix("[**]").unwrap_or(&above).parse().ok()?;
+    let numbers = 0..tree.documents().len();
+    let places = numbers
+        .filter_map(|number| tree.matches(number, &address).ok())
+        .flatten();
+    let values = places.filter_map(|place| tree.resolve(place.found?.value).ok());
+    let maps: Vec<NodeId> = if is_any_depth {
+        values.flat_map(|value| tree.below(value)).collect()
+    } else {
+        values.collect()
+    };
+    let mut found = BTreeMap::new();
+    for (key, value) in maps.into_iter().flat_map(|map| tree.entries(map)) {
+        if tree.node(key).kind != Kind::Scalar || tree.is_merge_key(key) {
+            continue;
+        }
+        let key = tree.value(key);
+        if key.starts_with(typed.trim_start_matches('"')) {
+            found
+                .entry(Path::from_iter([Step::Key(key.into_owned())]).to_string())
+                .or_insert(value);
+        }
+    }
+    let shown = found
+        .into_iter()
+        .map(|(key, value)| candidate(format!("{above}.{key}"), &short_value(tree, value)));
+    Some(shown.collect())
 }
 
 /// All paths that start with the typed one, on the level where it ends.
@@ -293,6 +332,16 @@ mod tests {
             ("\"a.b\".c", vec!["\"a.b\".c"]),
             ("x", vec![]),
             ("services.x.y", vec![]),
+            ("services[*].", vec!["services[*].image", "services[*].ports"]),
+            ("services[*]", vec!["services[*].image", "services[*].ports"]),
+            ("services[*].i", vec!["services[*].image"]),
+            ("services[*].x", vec![]),
+            ("[*].web.p", vec!["[*].web.ports"]),
+            ("[**].w", vec!["[**].web", "[**].worker"]),
+            ("[**].web.i", vec!["[**].web.image"]),
+            ("services[**].p", vec!["services[**].ports"]),
+            ("[*]", vec!["[*].c", "[*].web", "[*].worker"]),
+            ("nothing[*].", vec![]),
         ] {
             assert_eq!(completed(word), expected, "{word}");
         }

@@ -42,6 +42,11 @@ impl Call {
             .map(|value| super::numbers::restore(value))
     }
 
+    /// The file that a path of this command is about.
+    pub(crate) fn file(&self) -> Option<String> {
+        self.value(if self.name == "combine" { "into" } else { "file" })
+    }
+
     pub(crate) fn values(&self, name: &str) -> Vec<String> {
         let values = self.matches.get_many::<String>(name).into_iter().flatten();
         values.map(|value| super::numbers::restore(value)).collect()
@@ -63,6 +68,12 @@ impl Call {
         corrected(&self.arguments, wrong, right)
     }
 
+    /// The same without one flag.
+    pub(crate) fn corrected_without(&self, flag: &str, wrong: &str, right: &str) -> String {
+        let others = self.arguments.iter().filter(|word| *word != flag).cloned();
+        corrected(&others.collect::<Vec<_>>(), wrong, right)
+    }
+
     pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
         let failure = Failure::wrong_use(message);
         match closest(typed, known.iter().copied()) {
@@ -78,6 +89,50 @@ impl Call {
             return format!("did you mean {}", shell_word(right));
         }
         format!("did you mean {command}")
+    }
+
+    /// The whole command with all words that are the wrong one corrected.
+    pub(crate) fn did_you_mean_everywhere(&self, wrong: &str, right: &str) -> String {
+        let count = self.arguments.iter().filter(|word| *word == wrong).count();
+        let correct = |word: &String| if word == wrong { right } else { word }.to_string();
+        let arguments: Vec<String> = self.arguments.iter().map(correct).collect();
+        if count > 1 {
+            format!("did you mean {}", corrected(&arguments, "", ""))
+        } else {
+            self.did_you_mean(wrong, right)
+        }
+    }
+
+    /// The whole command with several other words, each in place of the first one that is the wrong one.
+    pub(crate) fn corrected_words(&self, words: &[(&str, &str)]) -> String {
+        let mut arguments = self.arguments.clone();
+        for (wrong, right) in words {
+            // the word alone, or behind a flag such as --without=
+            let flag = |word: &String| {
+                let flag = word.strip_suffix(wrong)?;
+                let is_flag = flag.is_empty() || (flag.starts_with("--") && flag.ends_with('='));
+                is_flag.then(|| flag.to_string())
+            };
+            if let Some((word, flag)) = arguments
+                .iter_mut()
+                .find_map(|word| flag(word).map(|flag| (word, flag)))
+            {
+                *word = flag + right;
+            }
+        }
+        corrected(&arguments, "", "")
+    }
+
+    /// The whole command with another flag and word in place of a flag and its value.
+    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
+        let mut arguments = self.arguments.clone();
+        let joined = format!("{flag}={word}");
+        if let Some(at) = arguments.iter().position(|argument| *argument == joined) {
+            arguments.splice(at..=at, [other.to_string(), right.to_string()]);
+        } else if let Some(at) = arguments.windows(2).position(|pair| pair == [flag, word]) {
+            arguments.splice(at..at + 2, [other.to_string(), right.to_string()]);
+        }
+        format!("did you mean {}", corrected(&arguments, "", ""))
     }
 
     /// The whole command with a flag in front of one of its words.

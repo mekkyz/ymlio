@@ -6,10 +6,10 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, read_content};
 use crate::input::{
-    STANDARD_INPUT, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
+    STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
 };
 use crate::output::{print_text, say, say_note, say_notes, some_of};
-use crate::places::document_name;
+use crate::places::{Named, document_name};
 use crate::preview::Changes;
 use crate::search::{FoundFile, find_files, stored_name};
 use crate::writing::{private_mode, say_saved, write_named};
@@ -258,6 +258,20 @@ fn also_input(output: &str) -> Failure {
     Failure::new(message).tip("leave it out or choose another output")
 }
 
+/// The command that puts the parts back into the file, if they are probably from it.
+fn put_back_tip(call: &Call, target: &Target) -> String {
+    let [folder] = target.inputs.as_slice() else {
+        return String::new();
+    };
+    let source = Source::read(call, &target.output).ok();
+    let command = source.filter(|_| Path::new(folder).is_dir()).and_then(|source| {
+        let options = PartOptions::of(call, "", &Named::read("")).ok()?;
+        let place = options.probable_place(&source, &source.tree().ok()?, folder)?;
+        Some(options.way_back(&target.output, folder, place.as_ref()))
+    });
+    command.map_or_else(String::new, |command| format!("{command} puts the parts back into it"))
+}
+
 fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
     let output = &target.output;
     if target.is_last_name {
@@ -267,6 +281,7 @@ fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
         ));
     }
     Failure::new(format!("{output} exists and is not from ymlio, so it stays as it is"))
+        .tip(put_back_tip(call, target))
         .tip(format!("{} overwrites it", call.with("--force")))
 }
 
@@ -299,6 +314,7 @@ fn would_lose(call: &Call, target: &Target, lost: &Lost, can_extend: bool) -> Fa
     };
     Failure::new(format!("{output} stays as it is, because this would be lost: {names}"))
         .tip(for_input)
+        .tip(put_back_tip(call, target))
         .tip(for_entries)
         .tip(for_comments)
         .tip(format!("{} overwrites it", call.with("--force")))

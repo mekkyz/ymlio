@@ -35,7 +35,8 @@ $ grep revisionHistoryLimit deployment.yaml
 In most charts the version of an image is in `values.yaml`, and it is easier to [change it there](image-versions.md#helm-and-kustomize).
 
 If you name a folder, `set` leaves out templates with lines such as `{{- if }}`. It names them, but the exit code is still 0, so change
-each of them by its own name, as here.
+each of them by its own name, as here. There you need the path of one value. A path with `[*]` is refused, because only the running
+template knows all entries.
 
 ## What ymlio refuses
 
@@ -83,7 +84,8 @@ normal text for ymlio.
 
 ## Check what the template produces
 
-`ymlio lint` does not check templates. Let Helm fill them in and check the result. The `-` stands for standard input:
+In a template, `ymlio lint` only reports a merge conflict that git left, and a missing quote above the first line such as `{{- if }}`. Let
+Helm fill it in and check the result. The `-` stands for standard input:
 
 <!-- not run: needs Helm and a chart -->
 ```sh

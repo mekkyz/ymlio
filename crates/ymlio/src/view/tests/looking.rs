@@ -75,6 +75,45 @@ fn both_sides_follow_each_other() {
     player.has("▌    ▸ ports");
 }
 
+/// The arrows go through the text after esc, and there a line can be in a part that was closed.
+#[test]
+fn keys_work_only_at_an_entry_that_the_tree_shows() {
+    let page = |name: &str| format!("  {name}:\n    title: {name}\n    url: /{name}\n    pages:\n      - old {name}\n");
+    let text = format!(
+        "menu:\n{}footer: 1\n",
+        ["a", "b", "c", "d", "e", "f", "g"].map(page).concat()
+    );
+    let mut player = Player::new(&text);
+    player
+        .press("/menu a<enter>")
+        .has("▌  ▸ a")
+        .press("i<esc>")
+        .has("nothing changed");
+    player.press("<down><down>").has("▌      url  /a");
+    assert_eq!(player.here(), "menu.a.url");
+    player.press("d").has_not("url  /a").has("menu.a.url is gone");
+    assert_eq!(player.text(), text.replace("    url: /a\n", ""));
+    // the same with tab, a click and the wheel
+    let is_shown = |player: &Player| {
+        let session = &player.view.session;
+        session.rows.get(session.row).copied() == session.here
+    };
+    let mut player = Player::new(&text);
+    player.press("<tab>G<up><up>");
+    assert!(
+        player.here().starts_with("menu.g.") && is_shown(&player),
+        "{}",
+        player.screen()
+    );
+    player.click_on("title: f");
+    assert_eq!(player.here(), "menu.f.title");
+    player.has("▌      title  f");
+    for _ in 0..3 {
+        player.mouse(MouseEventKind::ScrollUp, 60, 5);
+    }
+    assert!(is_shown(&player), "{}", player.screen());
+}
+
 #[test]
 fn a_long_line_can_be_read_to_its_end() {
     let text = format!("short: 1\nlong: {}END\n", "x".repeat(300));
@@ -235,4 +274,11 @@ fn the_path_and_the_value_are_copied() {
         player.view.surface.copied,
         ["services.web.ports", "- \"8080:80\"\n- \"8443:443\"\n", "no"]
     );
+}
+
+#[test]
+fn a_trap_in_a_file_without_entries_chooses_none() {
+    let mut player = Player::new("# a\u{10}b\n");
+    player.press("w").has("trap 1 of 1");
+    assert_eq!(player.view.session.here, None);
 }

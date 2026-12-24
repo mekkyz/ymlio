@@ -8,11 +8,11 @@ ymlio split FILE [OPTIONS]
 
 One document gives one file for each key, and `--at services` gives one for each key below services. The file gets the name of the key, with `.yml` added if it is not there yet. A key with `/` at its end is a folder, with the keys below it as files.
 
-With `--at`, only what is below that path goes into the new files, and the rest stays only in `FILE`. A note names a comment that has no place in a part. So keep `FILE` in both cases.
+With `--at`, only what is below that path goes into the new files. A note names a comment that has no place in them. So keep `FILE` in both cases.
 
 Several documents (`---`) give one file for each of them, and Kubernetes objects are called `kind-name.yml`. A file with only one object needs `--by document` for this.
 
-`--name` chooses other names. It can use `{key}`, `{index}`, `{kind}`, `{name}`, `{namespace}` and the path of any value, such as `{metadata.labels.app}`.
+`--name` chooses other names, with `{key}`, `{index}`, `{kind}`, `{name}`, `{namespace}` or the path of any value, and with their ending: `{metadata.labels.app}.yml`.
 
 A value with `__RAW` or `__IMPORT` is written in another way:
 
@@ -24,7 +24,7 @@ key: {__IMPORT: name}  copies this file, which has to be below the folder
 
 Everything is checked before the first file is written. Files with other content are only overwritten with `--force`, and no file is ever deleted. With `-o`, a note names the old parts that have no entry any more. With one name after `--only`, the part is also printed.
 
-`ymlio combine DIR --into FILE` puts changed parts back, and `ymlio check FILE DIR` tells whether both still fit.
+`ymlio combine DIR --into FILE` puts changed parts back, `ymlio check FILE DIR` tells whether both still fit. Both need the same `--at`, `--by` and `--name`.
 
 ## Examples
 

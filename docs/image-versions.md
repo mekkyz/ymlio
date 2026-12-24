@@ -53,7 +53,8 @@ $ tail -n 5 k8s/web/deployment.yaml
 ## One image in all manifests
 
 A container that collects the logs often runs next to every program. Here a Deployment in `k8s/cart/all.yaml` and a CronJob in
-`k8s/report.yaml` have it too. Name the folder, and `set` changes the image in all `.yml` and `.yaml` files below it that have this path:
+`k8s/report.yaml` have it too. Name the folder, and `set` changes the image in all `.yml` and `.yaml` files below it. `[**]` is any depth,
+because the containers of a CronJob are deeper than those of a Deployment:
 
 <!-- run
 mkdir -p k8s/cart
@@ -93,25 +94,31 @@ spec:
 Y
 -->
 ```console
-$ ymlio set k8s 'spec.template.spec.containers[name=log].image' fluent/fluent-bit:3.1.9
-k8s/cart/all.yaml:12        spec.template.spec.containers[1].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-2 values in 2 files changed, 1 file has no such value
-$ grep -rn fluent-bit:3.1.0 k8s
-k8s/report.yaml:13:              image: fluent/fluent-bit:3.1.0
+$ ymlio set k8s '[**].containers[name=log].image' fluent/fluent-bit:3.1.9
+k8s/cart/all.yaml:12        spec.template.spec.containers[1].image                   changed
+k8s/report.yaml:13          spec.jobTemplate.spec.template.spec.containers[0].image  changed
+k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image                   changed
+3 values in 3 files changed
+$ ymlio get k8s '[**].image' | sort -u
+fluent/fluent-bit:3.1.9
+ghcr.io/shop/cart:2.0.3
+ghcr.io/shop/web:1.10.0
 ```
 
-`grep` still finds the old version in the CronJob, because its containers are one level deeper. The first path fits Deployments, StatefulSets
-and DaemonSets, a CronJob needs its own:
+The second command lists every image of the folder, also those of containers that run before the others. To change these too, run `set`
+again with `initContainers` in place of `containers`.
+
+To see where a version is used, ask with `--path`:
 
 ```console
-$ ymlio set k8s 'spec.jobTemplate.spec.template.spec.containers[name=log].image' fluent/fluent-bit:3.1.9
-k8s/report.yaml:13  spec.jobTemplate.spec.template.spec.containers[0].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-1 value in 1 file changed, 2 files have no such value
+$ ymlio get --path k8s '[**].image' --where '[**].image=fluent/fluent-bit:3.1.9'
+k8s/cart/all.yaml:12	spec.template.spec.containers[1].image
+k8s/report.yaml:13	spec.jobTemplate.spec.template.spec.containers[0].image
+k8s/web/deployment.yaml:12	spec.template.spec.containers[1].image
 ```
 
-Containers that run before the others are below `initContainers` in place of `containers`. Templates with lines such as `{{- if }}` are left
-out, and `set` names them. In all these cases the exit code is 0, so let the script run the `grep` too.
+Templates with lines such as `{{- if }}` are left out, and `set` names them. The exit code is still 0, so let the script look for the old
+version with `grep -r fluent-bit:3.1.0 k8s` too.
 
 ## Helm and Kustomize
 
@@ -195,7 +202,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.0.3
+      - uses: mekkyz/ymlio@v1.1.0
       - env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -227,15 +234,17 @@ image:
 imageTag: 1.10.0
 ```
 
-`set` stops if letters inside of a longer name are wrong, such as `imgae` for `image`. With a wrong end, such as `replica` for `replicas`,
-or in a short name, such as `tga` for `tag`, it adds a new key. So look at `--dry-run` once while you write the script, or let the script
-run `ymlio get` with the same path first. That fails if there is nothing:
+So give the script the same path once more with `--where`. Then `set` changes only what is there, and stops if somebody renames the key:
 
 ```console
-$ ymlio get chart/values.yaml image.version || echo "exit code $?"
-error: chart/values.yaml: there is nothing at image.version: the keys are repository, tag (line 2)
+$ ymlio set chart/values.yaml image.version 1.10.0 --where image.version || echo "exit code $?"
+error: chart/values.yaml: no document has image.version
 exit code 2
 ```
+
+Without `--where`, `set` stops only if letters inside of a longer name are wrong, such as `imgae` for `image`. With a wrong end, such as
+`replica` for `replicas`, or in a short name, such as `tga` for `tag`, it adds a new key. So look at `--dry-run` once while you write the
+script.
 
 ---
 

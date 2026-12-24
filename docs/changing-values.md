@@ -42,6 +42,10 @@ $ ymlio get compose.yml services.web.environment
 
 Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
 
+A value such as `{{ name }}` for Ansible gets quotes too, because [many programs refuse the file without them](lint.md#template-braces).
+A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and any value in a file
+that has one get quotes only in place of a text.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
@@ -87,13 +91,47 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`, the
-`#` becomes a part of the text, and a note says so. If you only change the value and the comment behind it is a version, as in
-`uses: actions/checkout@1af3b93 # v6`, a note reminds you of the comment.
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`,
+the `#` becomes a part of the text, and a note says so.
+
+If you give no new comment, the old one stays, and then it can be wrong. For a GitHub action such as `uses: actions/checkout@3d3c42e # v7`,
+give both at once: `'actions/checkout@9f69817 # v8' --yaml`. If you forget it, a note reminds you of a comment that is only a version.
 
 ## A text over several lines
 
-For a multiline text, use `--text` too. Here it is the content of `notice.txt`:
+A text after `|` or `>`, or in quotes over several lines, keeps this form. Lines in which nothing changed stay as they are:
+
+<!-- file: deploy.yml -->
+```yaml
+about: >
+  Builds the shop
+  and puts it online.
+run: |
+  npm ci
+  npm test
+```
+
+```console
+$ ymlio set deploy.yml about 'Builds the shop and puts it on the test server.' run 'npm test' --dry-run
+--- deploy.yml
++++ deploy.yml (changed)
+@@ -1,6 +1,5 @@
+-about: >
++about: >-
+   Builds the shop
+-  and puts it online.
+-run: |
+-  npm ci
++  and puts it on the test server.
++run: |-
+   npm test
+dry run, nothing was written (2 lines changed, 1 added, 2 removed, 2 stay exactly as they are)
+```
+
+An argument such as `'npm test'` has no line break at its end, and the `-` after `|` says so. In bash, `$'npm test\n'` has one, and the `|`
+stays. If less than half of the old words are left, the text is written like a new one.
+
+For a new text over several lines, use `--text`. Here it is the content of `notice.txt`:
 
 <!-- run
 printf 'We close at 6.\nClosed on Mondays.\n' > notice.txt
@@ -137,7 +175,27 @@ note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
-If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
+To put an item in the middle, give `ymlio patch` the operation `add`. The number at the end of its path is the place of the new item, and
+the first place is `0`:
+
+```console
+$ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | ymlio patch compose.yml - --dry-run
+--- compose.yml
++++ compose.yml (changed)
+@@ -4,6 +4,7 @@
+     image: 'python:3.12' # the slim one is too small
+     ports:
+       - 80
++      - 9090
+       # - 443
+       - 8080
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
+dry run, nothing was written (1 line added, 12 stay exactly as they are)
+```
+
+If there is a key beside it with one letter more or less at its end, such as `replicas` for a new `replica`, the new one is still added, and
+a note names the other one. `--where` with the same path [changes only what is there](image-versions.md#what-can-go-wrong). If more than the
+last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2
@@ -146,6 +204,39 @@ $ ymlio set compose.yml services.web.deploy.replicas 2 --create
 note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
+
+## At every service
+
+`[*]` in a path means every entry of a map or a list, here every service. `--without` leaves out the ones that have the key already:
+
+<!-- file: server.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    restart: unless-stopped
+  worker:
+    image: shop/worker:2.1
+  db:
+    image: postgres:17
+    restart: "no"
+```
+
+```console
+$ ymlio set server.yml 'services[*].restart' always --without 'services[*].restart'
+server.yml:7  services.worker.restart  new
+changed server.yml (1 line added, 9 stay exactly as they are)
+$ ymlio set server.yml 'services[*].restart' always
+server.yml:4   services.web.restart  changed
+server.yml:10  services.db.restart   changed
+changed server.yml (2 lines changed, 8 stay exactly as they are)
+$ ymlio delete server.yml 'services[*].restart' --where 'services[*].image=nginx:1.27'
+server.yml:4  services.web.restart  removed
+changed server.yml (1 line removed, 9 stay exactly as they are)
+```
+
+Either all of them are changed or none. `[**]` is any depth, and [how to write a path](path-syntax.md#several-values-at-once) says what a
+condition is about.
 
 ## In many files at once
 
@@ -159,18 +250,23 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 2\n---\nkin
 -->
 ```console
 $ ymlio set k8s spec.replicas 3 --where kind=Deployment
-k8s/cart/all.yaml:4  spec.replicas  2 -> 3
-k8s/web.yml:4        spec.replicas  1 -> 3
+k8s/cart/all.yaml:4  spec.replicas  changed
+k8s/web.yml:4        spec.replicas  changed
 2 values in 2 files changed
 ```
 
-A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed.
-But templates with lines such as `{{- if }}` are only left out and named, so [change those one by one](templates.md).
+The list has no values, because one could be a password in the public log of a build server. With `--dry-run`, it shows the old and the new
+one.
+
+A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed. Then
+repair this file, or name a folder below or a pattern that leaves it out, such as `'k8s/web/*.yml'`. But templates with lines such as
+`{{- if }}` are only left out and named, so [change those one by one](templates.md).
 
 A pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
 your shell leaves it alone.
 
-A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` that says which objects get it.
+A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` or a `[*]` that says which
+objects or entries get it.
 
 ## Edit one part in your editor
 
@@ -224,7 +320,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
-above it if you want to keep it, because everything after a blank line stays.
+above it if you want to keep it, because everything after a blank line stays. Only below a text behind `|+` or `>+` this does not help,
+because the blank lines there are a part of the text.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
 
@@ -235,8 +332,8 @@ also other places that name the service, such as `depends_on`. Change those your
 
 ## If another tool fits better
 
-[yq](https://github.com/mikefarah/yq) is the better choice for searching in files, for a value that has to be computed, and for JSON, XML
-or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
+[yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
+and for JSON, XML or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
 

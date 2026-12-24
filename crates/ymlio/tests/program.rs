@@ -49,6 +49,21 @@ fn every_command_has_a_help_with_examples() {
 }
 
 #[test]
+fn no_help_has_more_than_52_lines() {
+    let place = Workplace::new(&[]);
+    for name in COMMANDS {
+        // these two are longer since 1.0 and may not grow
+        let most = match *name {
+            "split" => 60,
+            "combine" => 57,
+            _ => 52,
+        };
+        let lines = place.run(&[name, "--help"]).output.lines().count();
+        assert!(lines <= most, "the help of {name} has {lines} lines");
+    }
+}
+
+#[test]
 fn only_the_name_is_wrong_use_in_a_script() {
     let place = Workplace::new(&[]);
     let front = place.run(&["help"]);
@@ -211,13 +226,13 @@ fn mistakes_come_with_the_whole_corrected_command() {
                 "--where",
                 "services.db.image=postgre",
             ],
-            vec!["did you mean ymlio set compose.yml name x --where services.db.image=postgres"],
+            vec!["tip: ymlio get compose.yml services.db.image shows the values\n"],
         ),
         (
             vec!["set", "*.yml", "name", "x", "--where", "services.db.image=postgre"],
             vec![
-                "none of the 1 file",
-                "did you mean ymlio set '*.yml' name x --where services.db.image=postgres",
+                "the only file in *.yml has no document with services.db.image=postgre\n",
+                "tip: ymlio get '*.yml' services.db.image shows the values\n",
             ],
         ),
         (
@@ -252,7 +267,9 @@ fn mistakes_come_with_the_whole_corrected_command() {
             ],
         ),
         (vec!["completion", "tcsh"], vec!["SHELL is one of bash"]),
-        (vec!["get", ".", "a"], vec![". is a folder", "name a file in it"]),
+        (vec!["why", ".", "a"], vec![". is a folder", "ymlio paths ."]),
+        (vec!["get", ".", "a"], vec!["the only file in . has no a"]),
+        (vec!["set", ".", "a.b", "1"], vec!["the only file in . has no a.b\n"]),
     ] {
         place.run(&arguments).expect(2, "", &messages);
     }
@@ -580,7 +597,7 @@ fn an_answer_that_cannot_be_written_is_an_error() {
 /// The file of the examples, the same as on the pages about the commands.
 #[cfg(unix)]
 const SHOP: &str = "services:\n  web:\n    image: nginx:1.27   # the page\n    ports: [\"80:80\"]\n    environment: {DEBUG: no}\n  \
-                    db:\n    image: postgres:17\n";
+                    db:\n    image: postgres:17\n    privileged: true\n";
 
 /// Runs every example of the help. Small scripts stand in for other programs.
 #[cfg(unix)]

@@ -171,7 +171,7 @@ impl Bytes<'_> {
     }
 }
 
-/// A text that can be read stays one, what is written is what is shown, and everything can be undone.
+/// The text can still be read, what is written is what is shown, and everything can be undone.
 pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
@@ -202,6 +202,14 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
                 "no program can read what was written: {on_disk:?}\n{text:?} {keys:?}"
             );
             written = on_disk;
+        }
+        let session = &view.session;
+        if let Some(here) = session.here.filter(|_| matches!(view.mode, Mode::Look)) {
+            assert!(
+                session.rows.binary_search(&here).is_ok(),
+                "keys work at {}, and the tree does not show it, {text:?} {keys:?}",
+                session.outline.path_for_people(here)
+            );
         }
         let buffer = view.surface.terminal.backend().buffer();
         let is_visible =

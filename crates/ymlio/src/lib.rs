@@ -5,6 +5,7 @@
 mod broken;
 mod command_line;
 mod commands;
+mod conditions;
 mod editor;
 mod failure;
 pub mod files;
@@ -14,6 +15,7 @@ mod output;
 mod places;
 mod preview;
 mod search;
+mod spelling;
 pub mod view;
 mod writing;
 
