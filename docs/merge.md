@@ -1,6 +1,40 @@
-# Merge two changed versions of a file
+# Solve a git conflict in a YAML file
 
-git merges lines. If two people change lines next to each other, it has a conflict. `ymlio merge` then looks at the entries.
+git merges lines. If two people change lines next to each other, it has a conflict, also if the changes are in different entries.
+`ymlio merge` looks at the entries and takes both changes.
+
+## In the middle of a conflict
+
+git has stopped, and `compose.yml` has lines with `<<<<<<<` in it. Type this:
+
+<!-- not run: changes the settings of git -->
+```sh
+ymlio merge --install
+git checkout -m compose.yml
+```
+
+The first line lets git use ymlio in this repository, now and later. The second one merges this file once more. If you have already
+repaired something in it by hand, that is gone then.
+
+- If you read `solved a conflict of git`, look at the file and go on as always: `git add compose.yml`, then `git commit`, or
+  `git rebase --continue` in a rebase. Until `git add`, git still calls the file a conflict.
+- If the marks are still there, both sides changed the same place, and you have to choose.
+
+To see the reason, or to leave the settings of git alone, take the three versions out of git:
+
+<!-- not run: needs a repository with a conflict -->
+```sh
+git show :1:./compose.yml > base.yml
+git show :2:./compose.yml > ours.yml
+git show :3:./compose.yml > theirs.yml
+ymlio merge base.yml ours.yml theirs.yml > compose.yml
+```
+
+In a merge, ours is your branch. In a rebase it is the other way round: git calls the branch below ours, and your own commit theirs.
+
+## Three versions of a file
+
+The first file is the version that the other two come from:
 
 <!-- file: base.yml -->
 ```yaml
@@ -28,8 +62,6 @@ services:
     image: redis:7
 ```
 
-The first file is the version that the other two come from:
-
 ```console
 $ ymlio merge base.yml ours.yml theirs.yml
 ours.yml: solved a conflict of git, all changes are in the file: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
@@ -41,7 +73,11 @@ services:
     image: redis:7
 ```
 
-The merged file goes to standard output and the line about it to standard error. `-o ours.yml` writes the result into your file.
+The merged file goes to standard output and the line about it to standard error. It says which change comes from where. `-o ours.yml`
+writes the result into your file.
+
+The base has to be the version before both changes, and not the newest one of a branch. With another file, a change can be lost, because
+ymlio takes it for one that somebody took back. For two branches, `git merge-base main cache` names the right commit.
 
 ymlio takes both changes only if it can prove that every line and every value of the result comes from one of the two files and stands
 at its own place. If one place in the file does not pass, you get what `git merge-file` gives, with its marks and the exit code 1:
@@ -69,7 +105,7 @@ services:
     image: redis:7
 ```
 
-## As the merge of git
+## In every merge
 
 <!-- not run: changes the settings of git -->
 ```sh
@@ -94,13 +130,21 @@ Merge made by the 'ort' strategy.
  1 file changed, 3 insertions(+), 1 deletion(-)
 ```
 
-- `--global` does it for all of your repositories, `--dry-run` only shows the lines that would change, and `--uninstall` takes them out.
-- It has to be set up on each computer. The merge button on a website such as GitHub does not use it.
-- The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` go into your own attributes file, mostly `~/.config/git/attributes`. A rule
-  about `merge` in the `.gitattributes` of a project counts more. In repositories without `--install`, the two lines do nothing.
-- If ymlio is missing later, git merges these files alone. A git before 2.44 then has a conflict in each file that both sides changed.
-- `-X ours`, `-X ignore-all-space` and `git checkout --conflict=diff3` do nothing for these files, because git does not tell ymlio about
-  them. The setting `merge.conflictStyle` works.
+If a conflict is left, only git says so, and the file has the usual marks.
+
+- `--global` does it for all of your repositories, and `--dry-run` only shows the lines that would change.
+- It has to be set up on each computer. Nothing changes for others who work in the same repository, and the merge button on a website such
+  as GitHub does not use it.
+- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` stay in your own
+  attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
+  except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
+- A rule about `merge` in the `.gitattributes` of a project counts more than these two lines.
+- If ymlio is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
+  sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
+- Options about the content, such as `-X ours`, `-X patience` or `git rebase --ignore-whitespace`, do nothing for these files, because git
+  does not tell ymlio about them. The settings `merge.conflictStyle` and `diff.algorithm` count. `git checkout --conflict=diff3` merges the
+  file again, but without the lines of the base.
+- With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
 
 ## Files that git joined
 
@@ -146,33 +190,49 @@ it. Repair the place and `git add` the file. It stops like this if
 If both sides changed the same place and the result can still be right, the exit code is 0, and one line says where to look:
 
 - One side gave an entry another name or made two out of it, and the other one changed something in it. The line says where this change
-  is now. A new first entry, such as `- image: nginx:1.29`, is only told if the list also grew.
+  is now. In a list without names, ymlio knows an item by its first entry. If this one changed, there is only a line if the list also has
+  more items now.
 - One side changed what stands behind an anchor, and the other one uses it at a new place, such as with `<<: *common`.
 
-This is a check and no proof. A change can still stand at the wrong place, as with git alone. ymlio cannot see it if
-
-- nothing tells two items or documents apart, neither a name nor their first entry, or only the order of single words is wrong,
-- it is a comment in brackets, at the end of a block, or at an item without a `name` that changed too,
-- it is inside of a text over several lines,
-- the two branches merged each other before. git then makes the common version itself, sometimes with marks of a conflict in it.
+These lines go into the log of a build server too, so they show places and no values. With `--autostash`, git hides them. Then
+`git checkout -m compose.yml` shows them once more, before you repair anything.
 
 Sometimes ymlio stops although the result can be right:
 
 - One side moved an entry below another key, made a map out of a list, or gave an entry a new name beside another one that looks just
   like it, and the other one changed something in it.
-- Both sides added the same item to a list, but at different places. It is then there twice.
+- Both sides added an item with the same name, or the same item at different places of a list. It is then there twice.
 - Both sides changed the same item, and nothing tells it apart from a new one that looks like it.
+- One side changed the comment above the first entry, and the other one wrote a new first entry below this comment.
 
-## What is left to git
+## When the marks stay
 
-- Entries or items that both sides changed, and entries that one side moved, renamed or sorted.
-- New entries, if the other side replaced the entry beside them, or the comment above their part of the block.
-- Lists that both sides changed, unless every item has its own `name`. Everything in brackets counts as one value.
-- Lists with names too, if both sides added or removed items and git has a conflict anywhere in the file.
-- Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that is there twice or
-  with other mistakes. In these files, ymlio does not check what git joined either, and says so in one line. If only a key was there
-  twice before, it leaves out the map with this key and checks the others.
-- Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask ymlio there.
+- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. Everything in brackets
+  counts as one value.
+- One side moved, renamed or sorted entries, and the other one changed something there.
+- One side replaced the entry beside a new one, or changed the comment above this part of the block.
+- Both sides wrote the same comment above different new entries.
+- Both sides added or took out items of one list, and git has a conflict anywhere in the file.
+- A file has several documents and gets one more, or ends with a `---` that has nothing below it.
+- One side changed all line ends, or took the last line break out.
+- The file is one of those that ymlio does not check.
+
+## What ymlio does not check
+
+- Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that was there twice or
+  with other mistakes. ymlio takes what git joined and says in one line that it did not check it. If only a key was there twice before, it
+  leaves out the map with this key and checks the others. The same goes for a list with hundreds of items that both sides changed.
+- Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask ymlio there. The same goes for patches
+  that fit, as in `git am` and `git rebase --apply`.
+
+For the others, this is a check and no proof. A change can still stand at the wrong place, as with git alone. ymlio cannot see it if
+
+- nothing tells two items or documents apart, neither a name nor their first entry, or only the order of single words is wrong,
+- it is a comment inside of brackets, or at an item without a `name` that changed as well,
+- it is inside of a text over several lines,
+- both sides moved the same entry to different places and changed it, or it is a single value,
+- a list has the same variable with two values, such as `- DEBUG=1` and `- DEBUG=0`,
+- the two branches merged each other before. git then makes the common version itself, sometimes with marks of a conflict in it.
 
 ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
 result. It does not know what a comment means either.

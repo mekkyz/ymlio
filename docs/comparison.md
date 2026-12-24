@@ -1,7 +1,7 @@
 # Why not yq?
 
-Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, merge or convert: it has a whole
-language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
+Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, put maps together or convert: it
+has a whole language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
 
 When yq writes a file, most blank lines are gone and the indentation can change. ymlio leaves every other line as it is. It is not the
 only one: [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),

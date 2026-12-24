@@ -613,7 +613,7 @@ fn every_example_of_the_help_works() {
         ("helm", "printf 'a: 1\\n'"),
         (
             "git",
-            "case $1 in show) cat compose.yml;; *) exec \"$(PATH=${PATH#*:}; command -v git)\" \"$@\";; esac",
+            "case $1 in merge-base) echo first;; show) case $2 in first:*) printf 'n: 1\\nm: 1\\n';; *) cat compose.yml;; esac;; *) exec \"$(PATH=${PATH#*:}; command -v git)\" \"$@\";; esac",
         ),
         ("code", "test \"$1\" = --wait && test -f \"$2\""),
         ("fzf", "head -n 1"),
