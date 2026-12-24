@@ -39,11 +39,14 @@ Without ymlio, `yamllint compose.yml` or `yq . compose.yml` also tell you if a f
 
 kubectl and Helm write this in front of the real message, such as `did not find expected key`. So look for the part after it on this page.
 
-With Helm, the line number is the one in the finished text and not in your template. `helm template . --debug` prints this text, although it
-is broken.
+With Helm, the line number belongs to the finished text and not to your template. `helm template . --debug` prints this text, although it is
+broken. Helm counts from the first line of the broken object, so line 1 is usually its `apiVersion`.
 
-If the part after it is `invalid map key`, there is a `{{ }}` without quotes in the file. Then kubectl got a template that Helm has to fill in
-first: `helm template . | kubectl apply -f -`.
+If the part after it is `invalid map key`, there is a `{{ }}` without quotes in the file:
+
+- If kubectl says it, the file is a template that Helm has to fill in first: `helm template . | kubectl apply -f -`.
+- If Helm says it about `values.yaml`, put the value there in quotes. Helm does not fill in `values.yaml` by itself, so for a key `url` also
+  write `{{ tpl .Values.url . }}` in the template.
 
 ### mapping values are not allowed in this context
 
@@ -362,12 +365,13 @@ mistakes:
 
 | Message | Look at |
 |---|---|
-| `bad indentation of a mapping entry` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) or [did not find expected key](#did-not-find-expected-key) |
+| `bad indentation of a mapping entry` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context), [did not find expected key](#did-not-find-expected-key) or [did not find expected '-' indicator](#did-not-find-expected---indicator) |
 | `Nested mappings are not allowed in compact mappings` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) |
-| `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) |
+| `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) or [did not find expected '-' indicator](#did-not-find-expected---indicator) |
 | `can not read a block mapping entry; a multiline key may not be an implicit key` | [could not find expected ':'](#could-not-find-expected-) |
 | `Implicit keys need to be on a single line` | [could not find expected ':'](#could-not-find-expected-) |
-| `deficient indentation` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `unexpected end of the stream within a double quoted scalar` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `deficient indentation` | [found unexpected end of stream](#found-unexpected-end-of-stream) or [did not find expected ','](#did-not-find-expected--or-) |
 | `Missing closing "quote` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
 | `tab characters must not be used in indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
 | `Tabs are not allowed as indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
