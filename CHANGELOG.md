@@ -2,7 +2,7 @@
 
 What changed for users of ymlio, the newest version first.
 
-## 1.2, not released yet
+## 1.2.0, 2026-12-25
 
 The most important changes:
 
@@ -13,7 +13,7 @@ The most important changes:
 - `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
   such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
 
-A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1.
+A script for 1.0 works with 1.2 too, with the [exceptions](docs/stability.md) of 1.1 and three small new ones.
 
 ### Added
 
