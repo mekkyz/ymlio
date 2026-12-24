@@ -8,6 +8,8 @@ mod read;
 mod tables;
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::RangeInclusive;
 
 pub use clean::Finding;
@@ -91,4 +93,16 @@ fn allowed([base, ours, theirs]: [usize; 3]) -> RangeInclusive<usize> {
         (Ordering::Less, Ordering::Less) => sum..=ours.min(theirs),
         _ => sum..=sum,
     }
+}
+
+/// How often each list has the same thing.
+fn count_each<T: Hash + Eq, const COUNT: usize>(lists: [impl Iterator<Item = T>; COUNT]) -> HashMap<T, [usize; COUNT]> {
+    let mut counts = HashMap::new();
+    for (number, list) in lists.into_iter().enumerate() {
+        for one in list {
+            let count = counts.entry(one).or_insert([0; COUNT]).get_mut(number);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    counts
 }

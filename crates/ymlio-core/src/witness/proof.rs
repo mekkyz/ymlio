@@ -2,7 +2,7 @@
 
 use super::data::{Data, twice};
 use super::tables::{Names, Place, Tables, Text, Value, is_comment};
-use super::{Change, Doubt, Side, allowed, each, rule};
+use super::{Change, Doubt, Side, allowed, count_each, each, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Proves that the result has exactly the changes of both sides, each one at its place. Returns these changes.
@@ -275,23 +275,18 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
 
 /// The fifth law knows nothing about YAML: each line is there as often as both sides together want it.
 fn count_lines(texts: [&Text<'_>; 4]) -> Result<(), Doubt> {
-    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
-    for (number, text) in texts.iter().enumerate() {
-        for line in &text.source.lines {
-            if let Some(count) = counts.entry(line).or_default().get_mut(number) {
-                *count += 1;
+    let counts = count_each(texts.map(|text| text.source.lines.iter().copied()));
+    for (text, name) in texts.into_iter().zip(["the base", "ours", "theirs", "the result"]) {
+        for (number, line) in (1..).zip(&text.source.lines) {
+            let [base, ours, theirs, result] = counts.get(line).copied().unwrap_or_default();
+            if !allowed([base, ours, theirs]).contains(&result) {
+                let times = match result {
+                    0 => "be lost".into(),
+                    1 => "be there once".into(),
+                    times => format!("be there {times} times"),
+                };
+                return Err(Doubt::new(format!("line {number} of {name} would {times}")));
             }
-        }
-    }
-    for (line, [base, ours, theirs, result]) in counts {
-        if !allowed([base, ours, theirs]).contains(&result) {
-            let line = crate::text::excerpt(line.trim());
-            let times = match result {
-                0 => "be lost".into(),
-                1 => "be there once".into(),
-                times => format!("be there {times} times"),
-            };
-            return Err(Doubt::new(format!("the line {line} would {times}")));
         }
     }
     Ok(())

@@ -442,7 +442,7 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "- name: n\n  v: 1\n- name: a\n  v: 1\n",
             "- name: a\n  v: 1\n- name: n\n  v: 2\n",
             "- name: n\n  v: 1\n- name: a\n  v: 1\n- name: n\n  v: 2\n",
-            "the file has two items with the same name",
+            "[0] and [2] have the same name, which neither side wrote",
         ),
         (
             "- job:\n    name: a\n    v: 1\n    w: 1\n- job:\n    name: b\n",
@@ -456,7 +456,7 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "- job:\n    name: n\n- job:\n    name: a\n",
             "- job:\n    name: a\n- job:\n    name: n\n",
             "- job:\n    name: n\n- job:\n    name: a\n- job:\n    name: n\n",
-            "the file has two items with the same name",
+            "[0] and [2] have the same name, which neither side wrote",
         ),
         (
             "a: 1\nb: 1\n",
@@ -611,7 +611,7 @@ fn rules(count: usize, hosts: usize) -> [String; 4] {
 
 #[test]
 fn a_long_list_does_not_hide_a_mistake_in_another_one() {
-    let mistake = Finding::Mistake("users has the item \"zoe\" twice, which neither side wrote".into());
+    let mistake = Finding::Mistake("users[0] and users[4] are the same, which neither side wrote".into());
     for (count, hosts) in [(3, 20), (20, 8), (2000, 3)] {
         let [base, ours, theirs, joined] = rules(count, hosts);
         let found = judge(&base, &ours, &theirs, &joined).unwrap();
@@ -653,6 +653,78 @@ fn a_large_file_is_checked_in_a_moment() {
         Some(Finding::Look(_))
     ));
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// The log of a build server is often public.
+#[test]
+fn no_message_shows_a_value() {
+    let list = |items: &[&str]| -> String { items.iter().map(|item| format!("- {item}\n")).collect() };
+    let same = "  a: 1\n  b: 1\n  c: 1\n";
+    let other = "  a: 1\n  b: 1\n  c: 2\n";
+    let block = "web:\n  a: 1\n  b: 1\nold:\n  a: 1\n  b: 1\n";
+    for (base, ours, theirs, joined, told) in [
+        // the name of an item is a secret
+        (
+            format!("- key: hunter1\n{same}"),
+            format!("- key: hunter2\n{same}"),
+            format!("- key: hunter1\n{other}"),
+            format!("- key: hunter2\n{other}"),
+            "[0] got another key on one side, and the other side changed something in it",
+        ),
+        (
+            format!("- run: |\n    login hunter1\n    make\n{same}"),
+            format!("- x: 1\n- run: |\n    login hunter2\n    make\n{same}"),
+            format!("- run: |\n    login hunter1\n    make\n{other}"),
+            format!("- x: 1\n- run: |\n    login hunter2\n    make\n{other}"),
+            "[1] got another first entry on one side, and the other side changed something in it",
+        ),
+        (
+            format!("- x: 1\n- key: hunter1\n{same}"),
+            "- x: 1\n".into(),
+            format!("- x: 1\n- key: hunter1\n{other}"),
+            "- x: 1\n".into(),
+            "one side took [1] of the base out, the other one changed it",
+        ),
+        // both sides added it
+        (
+            list(&["A=1", "B=1"]),
+            list(&["P=hunter2", "A=1", "B=1"]),
+            list(&["A=1", "B=1", "P=hunter2"]),
+            list(&["P=hunter2", "A=1", "B=1", "P=hunter2"]),
+            "[0] and [3] are the same, which neither side wrote",
+        ),
+        (
+            list(&["key: a", "key: b"]),
+            list(&["key: hunter2", "key: a", "key: b"]),
+            list(&["key: a", "key: b", "key: hunter2"]),
+            list(&["key: hunter2", "key: a", "key: b", "key: hunter2"]),
+            "[0] and [3] have the same key, which neither side wrote",
+        ),
+        // a comment or its line
+        (
+            block.into(),
+            block.replace("web:\n  a: 1", "web:\n  a: 1 # hunter2"),
+            block.into(),
+            block.replace("old:\n  a: 1", "old:\n  a: 1 # hunter2"),
+            "a change at web.a is at another place, see line 5",
+        ),
+        (
+            "a: 1\nb: 1\n".into(),
+            "a: 1\n# p: hunter2\nb: 1\n".into(),
+            "a: 1\nn: 1\n# p: hunter2\nb: 1\n".into(),
+            "a: 1\n# p: hunter2\nn: 1\n# p: hunter2\nb: 1\n".into(),
+            "a change at b is at another place, see lines 2 and 4",
+        ),
+    ] {
+        let found = match judge(&base, &ours, &theirs, &joined).unwrap() {
+            Some(Finding::Mistake(found) | Finding::Look(found) | Finding::NotAll(found)) => found,
+            None => String::new(),
+        };
+        assert!(!found.contains("hunter") && !found.contains('\n'), "{found}");
+        assert_eq!(found, told, "{joined:?}");
+    }
+    let refused = merge("a: 1\n", "a: hunter1\n", "a: hunter2\n").unwrap_err();
+    assert!(!refused.message.contains("hunter"));
 }
 
 #[test]

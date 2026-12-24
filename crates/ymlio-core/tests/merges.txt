@@ -904,7 +904,7 @@ features:
     enabled: false
   - name: login
     enabled: true
--> look: features[name=search] is gone on one side, and what the other side changed in it is in export now
+-> look: features[name=search] is gone on one side, and what the other side changed in it is in features[name=export] now
 === a block gets a new name, the other side changes something inside
 web:
   a: 1
@@ -1161,7 +1161,7 @@ steps:
 - d
 - e
 - a
--> stop: the file has the item "a" twice, which neither side wrote
+-> stop: [2] and [5] are the same, which neither side wrote
 === the same for a key of a map
 a: 1
 b: 1
@@ -1232,7 +1232,7 @@ a: 1
   v: 1
 - name: n
   v: 2
--> stop: the file has two items with the same name
+-> stop: [0] and [3] have the same name, which neither side wrote
 === an item without a name, changed by both
 - uses: checkout@v3
   with:
@@ -2093,7 +2093,7 @@ a: 1
 # one
 # two
 b: 1
--> stop: the comment "# one" is there twice
+-> stop: the same comment is in lines 2 and 5
 === one side changes the indentation, the other one a value
 l:
   - k: "b"
@@ -2690,7 +2690,7 @@ users:
     r: 6
   - id: d
     r: 1
--> stop: users has two items with the same id
+-> stop: users[1] and users[4] have the same id, which neither side wrote
 === git is right: two blocks of the same file, far apart
 a:
   x: 1
@@ -3814,7 +3814,7 @@ l:
 
 - n
 - b
--> stop: l has the item "n" twice, which neither side wrote
+-> stop: l[1] and l[2] are the same, which neither side wrote
 === the same with a comment and a step
 steps:
 - uses: checkout
@@ -3839,7 +3839,7 @@ steps:
 # last
 - run: deploy
 - run: test
--> stop: steps has the item "run: deploy" twice, which neither side wrote
+-> stop: steps[1] and steps[2] are the same, which neither side wrote
 === the same in an item with a name
 - name: x
   ports:
@@ -3868,7 +3868,7 @@ steps:
 
   - 90
   - 81
--> stop: [name=x].ports has the item "90" twice, which neither side wrote
+-> stop: [name=x].ports[1] and [name=x].ports[2] are the same, which neither side wrote
 === both add the same word at two places of a list
 packages:
   - bash
@@ -3893,7 +3893,7 @@ packages:
   - git
   - make
   - curl
--> stop: packages has the item "curl" twice, which neither side wrote
+-> stop: packages[1] and packages[4] are the same, which neither side wrote
 === both add the same step at two places
 steps:
 - run: a
@@ -3922,7 +3922,7 @@ steps:
 - uses: cache
   with: x
 - run: c
--> stop: steps has the same item twice, which neither side wrote
+-> stop: steps[0] and steps[3] are the same, which neither side wrote
 === both add the same document at two places
 a: 1
 ---
@@ -3947,7 +3947,7 @@ c: 1
 b: 1
 ---
 c: 1
--> stop: the file has the same document twice, which neither side wrote
+-> stop: document 2 and document 4 are the same, which neither side wrote
 === both sort a list with names in the same way, and git does not
 - name: a
   v: 1
@@ -4986,7 +4986,7 @@ b:
   image: x
   env: 1
   port: 1
--> stop: a change at a.port is at another place: "# open"
+-> stop: a change at a.port is at another place, see line 9
 === the same with a comment behind the value
 a:
   image: x
@@ -5037,7 +5037,7 @@ b:
   image: x
   env: 1
   port: 1
--> stop: a change at a.port is at another place: "port: 1 # open"
+-> stop: a change at a.port is at another place, see line 9
 === the same with a comment that goes
 a:
   image: x
@@ -5096,7 +5096,7 @@ b:
   env: 1
   # open
   port: 1
--> stop: a change at a.port is at another place: "# open"
+-> stop: a change at a.port is at another place, see lines 4 and 15
 === a comment at an entry that the other side left out of the old block, and a copy of the block
 web:
   a: 1
@@ -5125,7 +5125,7 @@ api:
 web:
   a: 1
   b: 2
--> stop: a change at web.d is at another place: "# mine"
+-> stop: a change at web.d is at another place, see line 4
 === a comment that both sides took out of the old block, and one side has it in a copy
 web:
   a: 1
@@ -5150,7 +5150,7 @@ api:
 web:
   a: 1
   d: 2
--> stop: a change at web.d is at another place: "# keep"
+-> stop: a change at web.d is lost
 === a comment above a document with a kind and a name, and a new document above it
 kind: pipeline
 type: docker
@@ -5177,7 +5177,7 @@ name: lint
 kind: pipeline
 type: docker
 name: test
--> stop: a change at pipeline test: kind is at another place: "# mine"
+-> stop: a change at pipeline test: kind is at another place, see line 1
 === a job gets a new name and the other side changes a step in it and in another job
 one:
   a: 1
@@ -5249,7 +5249,7 @@ three:
   x: 1
   # c2
   y: 2
--> stop: a change at the file is at another place: "# c1"
+-> stop: a change at the file is at another place, see line 3
 === a comment of each side at one entry, and a copy of its block above it
 web:
   a: 1
@@ -5276,7 +5276,7 @@ web:
   a: 1
   # c2
   d: 2
--> stop: a change at web.d is at another place: "# c1"
+-> stop: a change at web.d is at another place, see line 3
 === a comment that one side took out, and a copy of its block above it
 web:
   env:
@@ -5303,7 +5303,7 @@ web:
   env:
     # keep
     a: 2
--> stop: a change at web.env.a is at another place: "# keep"
+-> stop: a change at web.env.a is at another place, see line 6
 === a comment behind a value, and one above it in a copy
 web:
   a: 1
@@ -5334,7 +5334,7 @@ web:
   # inside
   port: 80
   z: 1
--> stop: a change at web.port is at another place: "port: 80 # open"
+-> stop: a change at web.port is at another place, see line 3
 === a comment of each side at an item with a name, and a copy of the item
 - name: a
   x: 1
@@ -5361,7 +5361,7 @@ web:
   x: 1
   # other
   y: 2
--> stop: a change at [name=a].y is at another place: "# note"
+-> stop: a change at [name=a].y is at another place, see line 3
 === a new document between two others, and a comment in the last one
 kind: A
 metadata:
@@ -5500,7 +5500,7 @@ tasks:
 - port: 5432
   protocol: TCP
   exposed: true
--> stop: [port=5432] is not as the two sides wrote it
+-> stop: [1] is not as the two sides wrote it
 === the same with another key that names the items
 - alert: Down
   for: 5m
@@ -5521,7 +5521,7 @@ tasks:
 - alert: Slow
   for: 5m
   severity: page
--> stop: [alert=Down].severity is not as the two sides wrote it
+-> stop: [0].severity is not as the two sides wrote it
 === the same with an item that goes
 - action: allow
   proto: tcp
@@ -5612,7 +5612,7 @@ port: 53
   for: 5m
   severity: critical
   team: db
--> stop: [alert=Down].after is lost
+-> stop: [1].after is lost
 === both change the same item, and a new one has another key first
 - run: test
   shell: sh
@@ -5708,7 +5708,7 @@ port: 53
   host: n
 - port: 80
   host: b
--> stop: a change at the file is at another place: "# b is old"
+-> stop: a change at the file is at another place, see line 1
 === a comment about an item that goes comes to the next one
 - proto: tcp
   port: 80
@@ -5727,7 +5727,7 @@ port: 53
 # plain http
 - proto: tcp
   port: 443
--> stop: a change at the file is at another place: "# plain http"
+-> stop: a change at the file is at another place, see line 1
 === a comment and a value in the same item
 l:
 - a: 1
@@ -5803,7 +5803,7 @@ a: 1
 b: 1
 # note
 c: 1
--> stop: the comment "# note" is there twice
+-> stop: the same comment is in lines 2 and 4
 === the same new comment in a list of words
 - a
 
@@ -5824,7 +5824,7 @@ c: 1
 
 # note
 - b
--> stop: the comment "# note" is there twice
+-> stop: the same comment is in lines 2 and 4
 === the same new comment, and one side has one more line
 a: 1
 
@@ -5847,7 +5847,7 @@ a: 1
 # note
 # more
 b: 1
--> stop: the comment "# note" is there twice
+-> stop: the same comment is in lines 2 and 4
 === two switched-off items with an equal line
 - a
 
@@ -5905,7 +5905,7 @@ a: 1
 
 # note
 b: 1
--> stop: the comment "# note" is there twice
+-> stop: the same comment is in lines 5 and 7
 === a key over two lines, and nothing wrong
 ? a
   b
@@ -6540,7 +6540,7 @@ c: 2
   image: x
   v: 1
   w: 1
--> look: [name=a] is gone on one side, and what the other side changed in it is in b now
+-> look: [name=a] is gone on one side, and what the other side changed in it is in [name=b] now
 === a block gets a new name and has an equal one beside it now
 web:
   image: x
@@ -6691,7 +6691,7 @@ page:
   image: x
   w: 3
   z: 1
--> look: [name=k-1-a] is gone on one side, and what the other side changed in it is in k-3-b now (and one more place)
+-> look: [name=k-1-a] is gone on one side, and what the other side changed in it is in [name=k-3-b] now (and one more place)
 === a key gets a new name on both sides, and one takes something out
 es-AR:
   a: 1
@@ -6853,7 +6853,7 @@ n:
 - hosts: [a]
   x: 1
   time: 6
--> stop: [hosts=a].z is lost
+-> stop: [1].z is lost
 === one item goes and a copy comes, so the list keeps its length
 - uses: c
 - run: a
@@ -6874,7 +6874,7 @@ n:
 - run: n
   x: 1
   z: 1
--> stop: [run=a].z is lost
+-> stop: [0].z is lost
 === an item without a name moves and changes, the other side takes it out
 - alert: a
 - alert: b
@@ -6888,7 +6888,7 @@ n:
 - alert: b
 - alert: a
   for: 1
--> stop: one side took [alert=a] out, the other one changed it
+-> stop: one side took [1] out, the other one changed it
 === both move and change an item without a name
 - alert: a
 - alert: b
@@ -6910,7 +6910,7 @@ n:
 - alert: c
 - alert: a
   for: 2
--> stop: the file has the item "alert: a" twice, which neither side wrote
+-> stop: [1] and [3] have the same alert, which neither side wrote
 === a change comes into a new document with a list first
 hosts: [a]
 x: 1
@@ -6970,7 +6970,7 @@ a: 1
 # note
 b: 1
 c: 1
--> stop: the comment "# note" is there twice
+-> stop: the same comment is in lines 1, 4 and 6
 === a comment with an empty line below it comes into a copy
 a:
   image: x
@@ -7033,7 +7033,7 @@ b:
   env: 1
 
   port: 1
--> stop: a change at a.port is at another place: "# end of env"
+-> stop: a change at a.port is at another place, see line 10
 === one side repairs a double key and writes a key that the other side adds too
 l:
 - n: a
@@ -7567,7 +7567,7 @@ ingress:
     port: 80
   - from: {app: db}
     port: 71
--> stop: one side took ingress[from=app: db] out, the other one changed it
+-> stop: one side took ingress[1] out, the other one changed it
 === one block becomes two, and the other side changes it
 services:
   web:
@@ -7606,7 +7606,7 @@ services:
     restart: always
     replicas: 5
     memory: 1g
--> look: services.web is gone on one side, and what the other side changed in it is in web-green now
+-> look: services.web is gone on one side, and what the other side changed in it is in services.web-green now
 === one rule becomes two, and the other side changes it
 rules:
   - alert: DiskFull
@@ -7639,7 +7639,7 @@ rules:
     expr: disk_free < 5
     for: 15m
     severity: page
--> look: rules[alert=DiskFull] is gone on one side, and what the other side changed in it is in alert: DiskFullCritical now
+-> look: rules[1] got another first entry on one side, and the other side changed something in it
 === a name in metadata changes, and the other side changes the size
 volumeClaimTemplates:
   - metadata:
@@ -7664,7 +7664,7 @@ volumeClaimTemplates:
       name: data-v2
     spec:
       storage: 9Gi
--> look: volumeClaimTemplates[name=data] is gone on one side, and what the other side changed in it is in name: data-v2 now
+-> look: volumeClaimTemplates[name=data] is gone on one side, and what the other side changed in it is in volumeClaimTemplates[name=data-v2] now
 === the defaults change with something else in the block that uses them now
 x-common: &common
   restart: always
@@ -8016,7 +8016,7 @@ steps:
     run: make test
     env:
       CI: 2
--> look: steps[name=Test] is gone on one side, and what the other side changed in it is in name: Test all now
+-> look: steps[name=Test] is gone on one side, and what the other side changed in it is in steps[name=Test all] now
 === a new name, and an old double key at another place
 a:
   k: 1
@@ -8108,7 +8108,7 @@ services:
     image: node
     mem_limit: 256M
     init: true
--> look: services.web is gone on one side, and what the other side changed in it is in web2 now
+-> look: services.web is gone on one side, and what the other side changed in it is in services.web2 now
 === every item has an old double key, and both sides add one
 l:
 - name: a
