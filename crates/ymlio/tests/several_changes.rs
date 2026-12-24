@@ -2377,6 +2377,7 @@ fn a_note_names_each_map_that_loses_a_key_to_a_new_one() {
     let many = format!("{start}{many}");
     let without = "services[*].logging";
     let path = "a.d.m";
+    let twice = format!("{start}c:\n  <<: *a\n  <<: *b\n");
     let hides = " from &b, because the new a.d hides it";
     for (text, change, expected) in [
         (
@@ -2402,6 +2403,11 @@ fn a_note_names_each_map_that_loses_a_key_to_a_new_one() {
                 format!("line 4: e no longer gets d{hides}"),
                 format!("line 6: f.g no longer gets d{hides}"),
             ],
+        ),
+        (
+            &twice,
+            vec![path, "3"],
+            vec!["line 3: c no longer gets d from &b in some programs, because the new a.d hides it".into()],
         ),
         (&own, vec![path, "3"], vec![]),
         (&two, vec!["a.n", "3"], vec![]),
