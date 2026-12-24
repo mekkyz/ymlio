@@ -1,6 +1,8 @@
 //! A folder with files, in which the tests run the built program. It needs `cfg(test)`, or clippy refuses `unwrap`.
 #![allow(dead_code, reason = "each test program uses only a part of it")]
 
+pub(crate) mod json;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -60,8 +62,17 @@ impl Workplace {
         self.environment.push((name.into(), value.into()));
     }
 
+    pub(crate) fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
     pub(crate) fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ymlio"));
+        self.command_of(env!("CARGO_BIN_EXE_ymlio"), arguments)
+    }
+
+    /// Another program in the same folder and with the same variables.
+    pub(crate) fn command_of(&self, program: &str, arguments: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command.args(arguments).current_dir(self.path("")).stdin(Stdio::null());
         for variable in ["CI", "NO_COLOR", "VISUAL", "YMLIO_COMPLETE"] {
             command.env_remove(variable);
@@ -71,7 +82,9 @@ impl Workplace {
             .env("EDITOR", "false")
             .env("HOME", self.root.join("home"))
             .env("LOCALAPPDATA", self.root.join("home"))
-            .env_remove("XDG_STATE_HOME");
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("GIT_CONFIG_GLOBAL");
         command.envs(self.environment.iter().cloned());
         command
     }
@@ -93,7 +106,7 @@ impl Workplace {
     }
 
     /// Also checks that no temporary file is left.
-    fn finish(&self, output: Output) -> Ran {
+    pub(crate) fn finish(&self, output: Output) -> Ran {
         let left: Vec<_> = fs::read_dir(self.root.join("temporary")).unwrap().collect();
         assert!(left.is_empty(), "{left:?} is left");
         Ran {

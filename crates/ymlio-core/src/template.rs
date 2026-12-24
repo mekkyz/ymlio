@@ -93,7 +93,7 @@ pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Fo
 
 pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
     let tree = places.tree;
-    let line = |id: NodeId| tree.place_of(id).line;
+    let line = |id: NodeId| places.true_line(tree.node(id).span.start);
     let name = if tree.node(alias).kind == Kind::Alias {
         tree.alias(alias)
     } else {
@@ -103,7 +103,7 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
         Some(anchor) => format!(
             "{path} comes from the alias on line {}, change it at the anchor &{name} on line {}",
             line(alias),
-            tree.place(tree.node(anchor).outer_start).line
+            places.true_line(tree.node(anchor).outer_start)
         ),
         None => format!(
             "{path} comes from the merge key on line {}, change it there",
@@ -153,6 +153,33 @@ pub(crate) fn check_collection(places: &Places, collection: NodeId, path: &Path)
     check(places, collection, path)
 }
 
+/// Refuses a map or a list that an action between its entries or below the last one can change.
+pub(crate) fn check_entries(tree: &Tree, collection: NodeId, path: &Path) -> Result<()> {
+    if !tree.is_template() {
+        return Ok(());
+    }
+    let (start, end) = (tree.node(collection).span.start, tree.node(collection).span.end);
+    let tokens = tree.tokens();
+    let first = tokens.partition_point(|token| token.span.start < start);
+    let near = tokens.get(first..).unwrap_or_default().iter();
+    let is_block = tree.node(collection).style == Style::Block;
+    let near = near.take_while(|token| token.span.start < end || is_block && is_gap(token.kind));
+    let mut actions = near.filter(|token| token.kind == TokenKind::Template);
+    let Some(token) = actions.find(|token| token.span.start < end || !is_silent(tree.raw(token.span))) else {
+        return Ok(());
+    };
+    // the token can have more than the action
+    let mut actions = find_actions(tree.text().as_bytes()).into_iter();
+    let action = actions.find(|action| action.end > token.span.start);
+    let effect = if token.span.start < end { BELONGS } else { CAN_ADD };
+    Err(belongs_to_template(
+        &Places::new(tree),
+        action.unwrap_or(token.span),
+        path,
+        effect,
+    ))
+}
+
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
     let tree = parse_plain(new);
@@ -195,7 +222,7 @@ fn belongs_to_template(places: &Places, action: Span, path: &Path, effect: &str)
     let name = path.name();
     let place = places.tree.place(action.start);
     let shown = shown_action(places.tree.raw(action));
-    let line = place.line;
+    let line = places.true_line(action.start);
     let message =
         format!("{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is");
     Problem::new("template-action", message, "change the template itself").at(place)

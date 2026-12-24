@@ -8,7 +8,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - In a folder, `set -n` and `delete -n` list a map or a list with the line of its key, and an item that is one with its column too, as in
   `k8s/web.yml:9:5`. In 1.0, it was the first line inside. If `delete -n` gets the same entry twice, it lists it once.
 - The last column of `paths` is a number if another document has the same kind and name. In 1.0, it was the name, but `--document` refused it.
-- A change is refused if a merge key such as `<<: *base` would have no map any more, because other programs cannot read such a file.
+- A change is refused if a merge key such as `<<: *base` would have no map any more, because many programs cannot read such a file.
 - `set` writes a value such as `{{ name }}` in quotes, also where no text was before, because many programs cannot read the file without
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
@@ -28,6 +28,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - lint rules, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
+- conflicts that `ymlio merge` can join, and checks that make it stop with exit code 1
 
 It may also write a changed value in another form, such as `|`, `>` or quotes. What the value says stays the same.
 

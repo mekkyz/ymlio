@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "split",
     "combine",
     "check",
+    "merge",
     "get",
     "set",
     "delete",
@@ -612,7 +613,7 @@ fn every_example_of_the_help_works() {
         ("helm", "printf 'a: 1\\n'"),
         (
             "git",
-            "case $1 in show) cat compose.yml;; *) PATH=${PATH#*:} exec git \"$@\";; esac",
+            "case $1 in merge-base) echo first;; show) case $2 in first:*) printf 'n: 1\\nm: 1\\n';; *) cat compose.yml;; esac;; *) exec \"$(PATH=${PATH#*:}; command -v git)\" \"$@\";; esac",
         ),
         ("code", "test \"$1\" = --wait && test -f \"$2\""),
         ("fzf", "head -n 1"),
@@ -625,6 +626,13 @@ fn every_example_of_the_help_works() {
         ("notes.txt", "x\n"),
         ("cache.yml", "port: 6379\n"),
         ("service.yml", "metadata: {name: web}\n"),
+        ("new.yml", "n: 1\n"),
+        ("base.yml", "a: 1\nb: 1\n"),
+        ("ours.yml", "a: 2\nb: 1\n"),
+        ("theirs.yml", "a: 1\nb: 2\n"),
+        ("old.yml", "n: 2\n"),
+        ("my.yml", "n: 2\nm: 1\n"),
+        ("other.yml", SHOP),
         (
             "k8s.yml",
             "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no}\n\
@@ -682,6 +690,8 @@ fn every_example_of_the_help_works() {
                 .env("HOME", place.path("home"))
                 .env("EDITOR", "true")
                 .env_remove("VISUAL")
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("GIT_CONFIG_GLOBAL")
                 .output()
                 .unwrap();
             let is_finding = example.contains("ymlio lint") && ran.status.code() == Some(1);

@@ -1,14 +1,15 @@
 //! `ymlio get`: print values.
 
+use super::json_values::{Entries, answer_as_json};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, path_word, switch, yaml_files};
+use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
 use crate::output::{plural, print_text, say_note};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
-use ymlio_core::{Kind, NodeId};
+use ymlio_core::{Kind, NodeId, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
@@ -29,8 +30,8 @@ folder or a pattern in quotes as FILE, each value is one line, from all
 documents. Maps and lists between them are left out, and a note says so. If a
 star finds nothing, a note says that, and the exit code is 0. It is 2 if the
 keys in front of it are missing or a key is most likely a typo. A text over
-several lines is an error there. 'ymlio paths' shows it in one line, and has the
-file, the line and the path in front of each value.
+several lines is an error there. 'ymlio paths' and '--format json' show it in one
+line, with the file, the line and the path of each value.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries: with the path 'services[*].image', --without
@@ -42,12 +43,12 @@ template (Helm, Jinja), only values without a template action can be printed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   ymlio get compose.yml services.web.image
-  ymlio get compose.yml 'services.web.ports[0]'
   ymlio get --path compose.yml:7   # the path of the value on line 7
   ymlio get k8s.yml metadata.name --document 2
   ymlio get config.yml '\"database.yml\".port'
   ymlio get k8s '[**].image'   # all images in the folder k8s
   ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'
+  ymlio get compose.yml 'services[*].image' --format json   # for a script
   kubectl get service web -o yaml | ymlio get - spec.clusterIP",
     define,
     run,
@@ -57,15 +58,27 @@ fn define(command: Command) -> Command {
     let command = command
         .arg(yaml_files())
         .arg(path_word())
-        .arg(switch("path", "Print the path and not the value").id("path-only"));
+        .arg(switch("path", "Print the path and not the value").id("path-only"))
+        .arg(json_format("How to show the values"));
     Choice::flags_for_questions(command)
 }
 
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
+    let has_json = wants_json(call)?;
+    if has_json && call.has("path-only") {
+        let message = "--path is not needed with --format json, because each value has its path there";
+        return Err(Failure::wrong_use(message));
+    }
     if let Some(question) = Question::of(call, &named, true)? {
-        return print_several(call, &question);
+        return if has_json {
+            answer_as_json(&question, |entries, file| {
+                add_as_json(entries, file.name, file.tree, &file.found)
+            })
+        } else {
+            print_several(call, &question)
+        };
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
@@ -87,9 +100,24 @@ fn run(call: &Call) -> Result<Answer> {
         print_text(&format!("{path}\n"))?;
         return Ok(Answer::Fine);
     }
+    if has_json {
+        let found = tree.find(document, &path).map_err(wrong)?;
+        let found = [Answered { document, path, found }];
+        let mut entries = Entries::default();
+        add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
+        return entries.print();
+    }
     let shown = tree.get(document, &path).map_err(wrong)?;
     print_text(&with_line_break(shown.single.unwrap_or(shown.text)))?;
     Ok(Answer::Fine)
+}
+
+/// Refuses the same values of a template as without JSON.
+fn add_as_json(entries: &mut Entries, name: &str, tree: &Tree, found: &[Answered]) -> ymlio_core::Result<()> {
+    for value in found.iter().filter(|_| tree.is_template()) {
+        tree.get(value.document, &value.path)?;
+    }
+    entries.add(name, tree, found)
 }
 
 fn with_line_break(mut text: String) -> String {

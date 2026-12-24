@@ -20,6 +20,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Change a value and keep the comments](changing-values.md): one line should change and nothing else, or the same key at every service
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
+- [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
@@ -28,7 +29,10 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
+- [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
+- [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
+- [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 
 ## Commands
 
@@ -41,7 +45,7 @@ Every command with its flags, the same text as in `--help`.
 - [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
-- [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio
+- [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of ymlio
 - [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands

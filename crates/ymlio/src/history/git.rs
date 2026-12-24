@@ -147,7 +147,7 @@ impl Git {
 }
 
 /// Relative folders of PATH such as `.` are left out, they could lead into the repository.
-fn find_program(search: &OsStr) -> Option<PathBuf> {
+pub(crate) fn find_program(search: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(search)
         .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join(PROGRAM))

@@ -753,6 +753,22 @@ fn documents_have_a_name_that_leads_to_them() {
 }
 
 #[test]
+fn paths_with_a_folder_shows_both_values_of_a_key_that_is_there_twice() {
+    let place = Workplace::new(&[("d/a.yml", "a:\n  b: 1\n  c: 2\n  b: 3\n")]);
+    let expected = "d/a.yml:2\ta.b\t1\nd/a.yml:3\ta.c\t2\nd/a.yml:4\ta.b\t3\n";
+    place.run(&["paths", "d"]).expect(0, expected, &[]);
+    let place = Workplace::new(&[("d/a.yml", "a: {b: 1, b: 1}\n")]);
+    place
+        .run(&["paths", "d"])
+        .expect(0, &"d/a.yml:1\ta.b\t1\n".repeat(2), &[]);
+    // each line comes only once, although both stars lead to it
+    let place = Workplace::new(&[("d/a.yml", "a: {b: {b: 1}}\n")]);
+    place
+        .run(&["paths", "d", "[**].b"])
+        .expect(0, "d/a.yml:1\ta.b.b\t1\n", &[]);
+}
+
+#[test]
 fn printed_paths_lead_to_the_same_values() {
     let odd = "\"a.b\": {\"c d\": 1}\nx: &x [1, {y: 2}]\nz: *x\nm: {<<: {y: 3}, n: 4}\n---\n\"/a\": {y: \"5\"}\n";
     let place = Workplace::new(&[("compose.yml", COMPOSE), ("k/odd.yml", odd), ("k/shop.yml", SHOP)]);

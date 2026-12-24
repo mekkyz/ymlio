@@ -3,7 +3,7 @@
 use crate::change::{Action, Change, Edit, apply};
 use crate::cut::Pieces;
 use crate::editor::{
-    Done, alias_notes, as_json, check_value, explain_anchor, first_proven, put_edits, read_again, with_last_break,
+    Done, alias_notes, check_value, explain_anchor, first_proven, in_file_form, put_edits, read_again, with_last_break,
 };
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
@@ -18,7 +18,7 @@ use crate::template;
 use crate::template::shown_action;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{NodeId, Style, Tree};
-use crate::write::{double_quoted, is_json, is_refused_in_brackets, parse_plain};
+use crate::write::{Braces, double_quoted, is_json, is_refused_in_brackets, parse_plain};
 
 struct Area<'t> {
     pieces: Pieces<'t>,
@@ -94,7 +94,8 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     check_value(&tree, "")?;
     // then no line of the old value has to stay as it is
     let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
-    let json = as_json(places, &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
+    let json =
+        in_file_form(places, Braces::of(places, None), &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
     let edited = json.unwrap_or_else(|| edited.clone());
     let tree = parse_plain(&edited);
     let root = check_value(&tree, "")?;
@@ -173,7 +174,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         text,
         checked,
         changes,
-        notes: alias_notes(places, old),
+        notes: alias_notes(places, old, None),
     })
 }
 

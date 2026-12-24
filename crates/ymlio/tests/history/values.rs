@@ -67,6 +67,30 @@ fn quotes_that_change_the_meaning_are_a_change() {
 }
 
 #[test]
+fn json_of_get_and_paths_has_the_type_and_the_value_of_log() {
+    let repository = Repository::new("json-of-get");
+    let text = "a: 1.10\nb: ~\nc: null\nd:\ne: 'no'\nf: no\ng: !Ref x\nh: !!str 5\ni: ! 5\nj: 0x1F\nk: |\n  one\n  two\nl: \"{{ x }}\"\nm: []\n\
+                n: {o: 1}\np: !Sub {q: 1}\nr: True\ns: !!binary aGk=\nt: !!null ~\nu: \"\"\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    for key in "abcdefghijklmnprstu".chars().map(String::from) {
+        let asked = history(&request(&repository, "a.yml", &key)).unwrap();
+        let json = read_json(&to_json(&asked));
+        let logged = json.get("changes").list()[0].get("new");
+        for command in ["get", "paths"] {
+            let found = read_json(&ymlio(&[command, &repository.path("a.yml"), &key, "--format", "json"]));
+            let found = &found.list()[0];
+            // paths goes into a map
+            for field in ["type", "value", "line"]
+                .iter()
+                .filter(|_| command == "get" || !"np".contains(&key))
+            {
+                assert_eq!(found.get(field), logged.get(field), "{field} of {key}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_value_is_removed_and_comes_back() {
     let repository = Repository::new("back");
     repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: one\n")]);

@@ -85,6 +85,11 @@ impl Note {
         }
     }
 
+    /// True for `a.b is a new key`. Other notes can end in the same way with a comment of the file, and have a place.
+    pub fn names_new_key(&self) -> bool {
+        self.place.is_none() && self.message.ends_with("is a new key")
+    }
+
     /// Adds a place.
     pub fn at(mut self, place: Place) -> Note {
         self.place = Some(place);

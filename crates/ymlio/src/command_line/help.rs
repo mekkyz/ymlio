@@ -50,7 +50,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
          The file name - is standard input. Data and messages never mix.\n  \
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
-         Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.\n  \
+         Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.\n  \
          ymlio COMMAND --help says more about a command.\n",
         ink.paint(Colour::Grey, "Paths, input and exit codes")
     ));

@@ -201,6 +201,27 @@ port: 8080
 name: web
 ```
 
+Two merge keys (`<<`) in one map are a mistake too. Docker Compose refuses such a file, and PyYAML 6.0.5 loses the keys of the first one
+without a word:
+
+<!-- file: two-merge-keys.yml -->
+```yaml
+small: &small {memory: 256, restart: always}
+large: &large {memory: 1024}
+web:
+  <<: *small
+  <<: *large
+```
+
+```console
+$ ymlio lint two-merge-keys.yml
+two-merge-keys.yml:5:3: The merge key << is already on line 4, so some programs refuse the file, and others lose keys. Write one with a list: <<: [*large, *small] keeps the values of PyYAML, Ruby and Helm, <<: [*small, *large] those of js-yaml 4. (duplicate-key)
+1 finding in 1 file
+```
+
+In a list, the first map counts in [most programs](surprising-values.md#merge-keys). So `<<: [*large, *small]` gives `web` the `memory` of
+`large` and the `restart` of `small`.
+
 ## unknown-alias
 
 A `*` at the start of a value is an alias: it points to an anchor (`&`) further up in the same document. Without the anchor, the file

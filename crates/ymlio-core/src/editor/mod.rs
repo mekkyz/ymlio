@@ -1,5 +1,6 @@
 //! Sets values and adds entries.
 
+mod hidden;
 mod new_entry;
 mod new_value;
 mod same_comments;
@@ -10,9 +11,9 @@ mod together;
 pub(crate) mod unsaid;
 mod words;
 
-pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
-pub(crate) use new_value::{adapted_breaks, as_json, check_value};
-pub(crate) use together::TruePath;
+pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_pieces, insert};
+pub(crate) use new_value::{adapted_breaks, check_value, in_file_form};
+pub(crate) use together::{Moves, TruePath};
 
 use crate::anchors::Unreadable;
 use crate::change::{Action, Change, Changed, Edit};
@@ -32,10 +33,13 @@ use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::parse_plain;
+use hidden::hidden_notes;
 use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
+use std::collections::{HashMap, HashSet};
+use unsaid::QuotedKeys;
 
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -64,6 +68,7 @@ pub struct Editor<'t> {
     original: &'t str,
     is_template: bool,
     text: String,
+    moves: Moves<'t>,
     changes: Vec<Change>,
     notes: Vec<Note>,
     checked: Checked,
@@ -84,6 +89,7 @@ impl<'t> Editor<'t> {
             original: tree.text(),
             is_template: tree.is_template(),
             text: tree.text().to_string(),
+            moves: Moves::of(tree.text()),
             changes: Vec::new(),
             notes: Vec::new(),
             checked: Checked::default(),
@@ -118,16 +124,40 @@ impl<'t> Editor<'t> {
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
         let tree = read_again(&self.text, self.is_template);
-        let done = change(&Places::new(&tree))?;
-        self.take(done);
+        let done = change(&Places::new(&tree).with_moves(&self.moves));
+        let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
+        self.write(&mut done);
+        self.changes.extend(done.changes);
+        self.notes.extend(done.notes);
         Ok(self)
     }
 
-    fn take(&mut self, done: Done) {
-        self.text = done.text;
-        self.checked += done.checked;
-        self.changes.extend(done.changes);
-        self.notes.extend(done.notes);
+    pub(crate) fn quoted_keys(&self) -> QuotedKeys {
+        QuotedKeys::of(&read_again(&self.text, self.is_template))
+    }
+
+    /// The step of a patch. Whether its new keys `<<` stay is known only after the last one.
+    pub(crate) fn step_with_keys(
+        &mut self,
+        keys: &mut QuotedKeys,
+        brings_new: bool,
+        change: impl FnOnce(&Places) -> Result<Done>,
+    ) -> Result<()> {
+        let (text, count) = (self.text.clone(), self.changes.len());
+        self.step(change)?;
+        let [before, after] = [&text, &self.text].map(|text| read_again(text, self.is_template));
+        keys.follow(
+            &before,
+            &after,
+            self.changes.get(count..).unwrap_or_default(),
+            brings_new,
+        );
+        Ok(())
+    }
+
+    pub(crate) fn name_quoted_keys(&mut self, keys: &QuotedKeys) {
+        let notes = keys.notes(&read_again(&self.text, self.is_template), &self.moves);
+        self.notes.extend(notes);
     }
 
     /// Checks the result with the second parser.
@@ -139,6 +169,7 @@ impl<'t> Editor<'t> {
         json_comments::check(&before, &self.text, &self.changes)?;
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
+        notes.extend(hidden_notes(&before, &after));
         notes.extend(proof.note());
         notes.extend(unsaid::circle_notes(&before, &after));
         Ok(Changed {
@@ -317,7 +348,7 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
             ..gap.problem
         });
     }
-    let (mut content, mut notes) = new_value(places, None, value, options.read_as)?;
+    let (mut content, mut notes) = new_value(places, None, gap.collection, value, options.read_as)?;
     if missing.iter().any(|step| step.as_key() == Some("<<")) {
         notes.push(unsaid::quoted_merge_key(places, gap.collection));
     }
@@ -328,7 +359,7 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         return Err(gap.problem);
     };
     let key = step_key(step, gap.collection.map(|id| places.node(id).kind))?;
-    let is_new_key = key.is_some();
+    let new_key = key.clone();
     let entry = NewEntry { key, value: content };
     let written_value = entry.value.clone();
     let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
@@ -347,11 +378,15 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         }
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
-    if is_new_key {
+    if new_key.is_some() {
         notes.insert(0, Note::new(format!("{} is a new key", places.true_path.of(&here))));
     }
-    notes.extend(gap.collection.into_iter().flat_map(|id| alias_notes(places, id)));
-    let path = if is_new_key {
+    notes.extend(
+        gap.collection
+            .into_iter()
+            .flat_map(|id| alias_notes(places, id, new_key.as_deref())),
+    );
+    let path = if new_key.is_some() {
         here
     } else {
         path.steps()
@@ -455,16 +490,17 @@ fn set_existing(
     let old = found.value;
     let is_text = is_given_as_text(places, old, value.text, read_as);
     let same_form = is_text.then(|| in_same_form(places, old, value.text)).flatten();
-    let (value, notes) = new_value(places, Some(old), value, read_as)?;
+    let (value, notes) = new_value(places, Some(old), places.tree.parent(old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
     let (text, checked) = same_form
         .and_then(|change| prove_change(places, old, &value, change).ok())
         .map_or_else(|| put_value(places, old, &value), Ok)
         .map_err(|problem| explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name())))?;
     let place = places.tree.place_of(old);
-    let mut all_notes = alias_notes(places, old);
+    let mut all_notes = alias_notes(places, old, None);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
     all_notes.extend(unsaid::replaced_note(places, old, &value, read_as).map(|note| note.at(place)));
+    all_notes.extend(delete::note_replaced(places, old, &text));
     all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
     let changes = vec![Change {
         document,
@@ -506,10 +542,10 @@ fn keep_text(
     value: &Given,
     read_as: ReadAs,
 ) -> Result<Done> {
-    let (value, new_notes) = new_value(places, Some(old), value, read_as)?;
+    let (value, new_notes) = new_value(places, Some(old), places.tree.parent(old), value, read_as)?;
     let (text, checked) = Expected::like(places).prove(places, &[])?;
     let place = places.tree.place_of(old);
-    let mut notes = alias_notes(places, old);
+    let mut notes = alias_notes(places, old, None);
     notes.extend(new_notes.into_iter().map(|note| note.at(place)));
     let changes = vec![Change {
         document,
@@ -540,7 +576,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
         is_inside.then_some(id)
     });
     let Some(alias) = used else { return problem };
-    let line = places.tree.place_of(alias).line;
+    let line = places.true_line(places.tree.node(alias).span.start);
     let name = places.tree.alias(alias);
     Problem {
         code: "lost-anchor",
@@ -553,25 +589,83 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     }
 }
 
-/// A change inside an anchored value also affects its aliases.
-pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
+/// A change inside an anchored value also affects its aliases, and the aliases of what they are in.
+/// `key` is the one that comes or goes if `changed` is a map.
+pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -> Vec<Note> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Vec::new();
     }
-    let around = std::iter::successors(Some(changed), |id| tree.parent(*id));
-    let anchored: Vec<_> = around.filter(|id| tree.node(*id).anchor.is_some()).collect();
+    let mut affected = Affected::default();
+    affected.add(places, changed, key.map(str::to_string));
     let root = places.root(tree.node(changed).document as usize);
-    let aliases = root.into_iter().flat_map(|root| tree.below(root));
-    aliases
-        .filter(|id| {
-            tree.anchors()
-                .target(*id)
-                .is_some_and(|target| anchored.contains(&target))
-        })
-        .map(|id| {
-            let message = format!("the alias *{} gets the new value too", tree.alias(id));
-            Note::new(message).at(tree.place_of(id))
-        })
-        .collect()
+    let mut notes = Vec::new();
+    // an anchor comes before its aliases, so everything in it was already looked at
+    for id in root.into_iter().flat_map(|root| tree.aliases_below(root)) {
+        let Some(target) = tree.anchors().target(id) else {
+            continue;
+        };
+        let Some(keys) = affected.0.get(&target).cloned() else {
+            continue;
+        };
+        let message = format!("the alias *{} gets the new value too", tree.alias(id));
+        notes.push(Note::new(message).at(tree.place_of(id)));
+        match merging_map(tree, id) {
+            Some(map) => {
+                for key in keys
+                    .into_iter()
+                    .filter(|key| takes_from(tree, map, target, key.as_deref()))
+                {
+                    affected.add(places, map, key);
+                }
+            }
+            None => affected.add(places, id, None),
+        }
+    }
+    notes
+}
+
+/// The nodes with an anchor in which something is new, with the key in them, or `None` for all of it.
+#[derive(Default)]
+struct Affected(HashMap<NodeId, HashSet<Option<String>>>);
+
+impl Affected {
+    fn add(&mut self, places: &Places, changed: NodeId, key: Option<String>) {
+        let (mut here, mut key) = (changed, key);
+        loop {
+            if places.node(here).anchor.is_some() {
+                self.0.entry(here).or_default().insert(key);
+            }
+            let Some(around) = places.tree.parent(here) else { return };
+            let is_named = places.node(around).anchor.is_some();
+            let entry = is_named.then(|| places.entry_of(here)).flatten();
+            key = entry.and_then(|entry| Some(places.tree.value(entry.key?).into_owned()));
+            here = around;
+        }
+    }
+}
+
+/// The map that takes in this alias with a merge key.
+fn merging_map(tree: &Tree, alias: NodeId) -> Option<NodeId> {
+    let around = tree.parent(alias)?;
+    let value = if tree.node(around).kind == Kind::List {
+        around
+    } else {
+        alias
+    };
+    let map = tree.parent(value)?;
+    let mut merged = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key));
+    merged.any(|(_, one)| one == value).then_some(map)
+}
+
+/// False if the map has the key itself, or takes it from another map before this one.
+fn takes_from(tree: &Tree, map: NodeId, source: NodeId, key: Option<&str>) -> bool {
+    let Some(key) = key else { return true };
+    if !matches!(tree.entry(map, key), Ok(None)) {
+        return false;
+    }
+    let step = Step::Key(key.to_string());
+    let merged = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key));
+    let mut sources = merged.flat_map(|(_, value)| tree.merged_maps(value));
+    sources.find(|one| *one == source || tree.child(*one, &step).is_ok()) == Some(source)
 }

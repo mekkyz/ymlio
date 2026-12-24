@@ -5,7 +5,7 @@ use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{one_line, plural, print_text, say_note, say_notes};
+use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, document_names, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
@@ -135,7 +135,10 @@ pub(super) struct Changing<'file> {
 pub(super) struct ChangedValue {
     /// Its line in the old text, or in the new one if it is new. See [`line_in_list`](crate::places::line_in_list).
     pub(super) line: String,
-    pub(super) path: String,
+    /// Its line in the text after all changes, `None` if it is gone.
+    pub(super) line_after: Option<String>,
+    pub(super) document: usize,
+    pub(super) path: Path,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
 }
@@ -261,6 +264,7 @@ impl Changing<'_> {
             .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
+        changed.notes.extend(deleted.still_there(&changed.text));
         Ok(changed)
     }
 
@@ -338,12 +342,48 @@ fn own_value_tip(
     Some(format!("{command} opens {map}, for a value only there"))
 }
 
+/// Names the deleted keys that still have a value, because `<<` brings it from another map.
+pub(super) fn still_there<'path>(
+    after: &str,
+    deleted: impl ExactSizeIterator<Item = &'path (usize, Path)>,
+) -> Option<Note> {
+    const MOST_SHOWN: usize = 3;
+    if deleted.len() == 0 || !after.contains("<<") {
+        return None;
+    }
+    let tree = parse(after);
+    let has_documents = tree.documents().len() > 1;
+    let still = |(document, path): &(usize, Path)| {
+        let alias = tree.find(*document, path).ok()?.alias?;
+        let name = if has_documents {
+            format!("{path} in document {}", document + 1)
+        } else {
+            path.to_string()
+        };
+        Some((name, alias))
+    };
+    let (names, aliases): (Vec<_>, Vec<_>) = deleted.filter_map(still).unzip();
+    let why = match aliases.as_slice() {
+        [] => return None,
+        [alias] if tree.node(*alias).kind == Kind::Alias => {
+            format!("is still there, because << takes it from &{}", tree.alias(*alias))
+        }
+        [_] => "is still there, because << brings it".into(),
+        _ => "are still there, because << brings them".into(),
+    };
+    Some(Note::new(format!("{} {why}", some_of(&names, MOST_SHOWN))))
+}
+
 /// Where a value starts, the length of its path, and the value.
 type Position = (u32, usize, NodeId);
 
 /// The places to delete, each one once however its path is written.
 #[derive(Default)]
-pub(super) struct Deleted(BTreeMap<Reverse<Position>, (usize, Path)>);
+pub(super) struct Deleted {
+    places: BTreeMap<Reverse<Position>, (usize, Path)>,
+    /// True if a list item goes, because then the numbers of the others change.
+    has_items: bool,
+}
 
 impl Deleted {
     /// False if the place is there already.
@@ -351,11 +391,19 @@ impl Deleted {
         let found = tree.find(document, &path)?;
         let start = tree.node(found.alias.unwrap_or(found.value)).span.start;
         let place = Reverse((start, path.steps().len(), found.value));
-        Ok(self.0.insert(place, (document, path)).is_none())
+        self.has_items |= found.key.is_none();
+        Ok(self.places.insert(place, (document, path)).is_none())
+    }
+
+    pub(super) fn still_there(&self, after: &str) -> Option<Note> {
+        if self.has_items {
+            return None;
+        }
+        still_there(after, self.places.values().rev())
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
-    pub(super) fn delete(self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
+    pub(super) fn delete(&self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
         let before = editor.clone();
         let mut delete = |rounds: Vec<Vec<(usize, Path)>>| {
             *editor = before.clone();
@@ -376,13 +424,13 @@ impl Deleted {
 
     /// The numbers of the other list items stay right, and no entry becomes the first one too early.
     fn in_one_round(&self) -> Vec<(usize, Path)> {
-        self.0.values().cloned().collect()
+        self.places.values().cloned().collect()
     }
 
     /// In rounds with one place of each document.
     fn in_rounds(&self) -> Vec<Vec<(usize, Path)>> {
         let mut documents: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
-        for (document, path) in self.0.values() {
+        for (document, path) in self.places.values() {
             documents.entry(*document).or_default().push(path.clone());
         }
         let mut rounds: Vec<Vec<(usize, Path)>> = Vec::new();

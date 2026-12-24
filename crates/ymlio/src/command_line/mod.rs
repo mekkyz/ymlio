@@ -15,13 +15,17 @@ use crate::view::Options;
 use clap::{ArgAction, Command};
 use std::process::ExitCode;
 
-/// Runs the command line. Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.
+/// Runs the command line. Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.
 pub fn run() -> ExitCode {
-    let arguments: std::result::Result<Vec<String>, _> = std::env::args_os()
-        .skip(1)
-        .map(std::ffi::OsString::into_string)
-        .collect();
-    let Ok(arguments) = arguments else {
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    // git gives the names of a file and of its branches, and they are only shown
+    let is_from_git =
+        arguments.first().is_some_and(|word| word == "merge") && arguments.iter().any(|word| word == "--git");
+    let arguments = arguments.into_iter().map(|word| match word.into_string() {
+        Err(word) if is_from_git => Ok(word.to_string_lossy().into_owned()),
+        word => word,
+    });
+    let Ok(arguments) = arguments.collect::<std::result::Result<Vec<_>, _>>() else {
         Failure::new("an argument is not UTF-8 text").show("ymlio");
         return ExitCode::from(2);
     };

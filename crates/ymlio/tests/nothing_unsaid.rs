@@ -84,7 +84,96 @@ fn a_note_says_that_a_new_merge_key_would_be_a_normal_key() {
     place.write("h.yml", text);
     let patch = place.run_with("[{op: add, path: /c/<<, value: {q: 1}}]", &["patch", "h.yml", "-"]);
     patch.expect(0, "", &[&format!("note: h.yml: line 2: {note}")]);
+    // a merge key gets quotes at its new place
+    for name in ["copy", "move"] {
+        place.write("h.yml", text);
+        let operation = format!("[{{op: {name}, from: /d/<<, path: /c/<<}}]");
+        let patch = place.run_with(&operation, &["patch", "h.yml", "-"]);
+        patch.expect(0, "", &[&format!("note: h.yml: line 2: {note}")]);
+        assert!(place.read("h.yml").contains("\"<<\": "), "{}", place.read("h.yml"));
+    }
+    place.write("h.yml", text);
     // this one is a merge key and stays one
     let set = place.run(&["set", "h.yml", "d.<<", "[*l]", "--yaml"]);
     assert!(set.code == 0 && !set.messages.contains("quotes"), "{}", set.messages);
+}
+
+#[test]
+fn a_note_names_the_comments_that_go_with_an_old_value() {
+    let text = "a:\n  b: 1 # one\n  # two\n  c: 2\nl:\n  - 1 # same\nn: 1 # stays\n";
+    let place = Workplace::new(&[("f.yml", text)]);
+    let of_map = "line 2: this comment goes with the old value: # one and 1 more line\n";
+    for (path, value, expected) in [
+        ("a", "{z: 1}", Some(of_map)),
+        ("l", "- 1 # same\n- 2\n", None),
+        ("n", "2", None),
+        ("n", "2 # new", None),
+    ] {
+        place.write("f.yml", text);
+        let ran = place.run(&["set", "f.yml", path, value, "--yaml"]);
+        ran.says(0, expected.as_slice());
+        let count = ran.messages.matches("goes with the old value").count();
+        assert_eq!(count, expected.iter().count(), "{}", ran.messages);
+    }
+    place.write("f.yml", text);
+    let patch = place.run_with("[{op: replace, path: /a, value: 1}]", &["patch", "f.yml", "-"]);
+    patch.expect(0, "", &[of_map]);
+}
+
+#[test]
+fn a_comment_that_sounds_like_another_note_is_named_too() {
+    let text = "x:\n  a: 1\n  b: 2\n  # c is a new key\n\n  c: 3\n";
+    let place = Workplace::new(&[("f.yml", text)]);
+    let note = "note: f.yml: line 4: the comment below x.b goes with it: # c is a new key\n";
+    place.run(&["delete", "f.yml", "[*].b"]).says(0, &[note]);
+    let set = place.run(&["set", "f.yml", "[*].d", "1"]);
+    assert!(set.code == 0 && !set.messages.contains("note:"), "{}", set.messages);
+}
+
+#[test]
+fn a_patch_names_the_quoted_merge_keys_that_are_left() {
+    let text = "l: &l {k: 1}\nc: {a: 1}\nd: {<<: *l}\no:\n  - {\"<<\": 1}\n  - 2\n";
+    let place = Workplace::new(&[("h.yml", text), ("j.json", "{\"c\": {\"a\": 1}}\n")]);
+    for (patch, expected) in [
+        ("[{op: add, path: /c/<<, value: 1}]", Some("line 2: ")),
+        ("[{op: add, path: /c/n, value: {<<: {q: 1}}}]", Some("line 2: ")),
+        ("[{op: replace, path: /c, value: {<<: {q: 1}}}]", Some("line 2: ")),
+        ("[{op: add, path: /o/-, value: {<<: 1}}]", Some("line ")),
+        (
+            "[{op: add, path: /o/0, value: 0}, {op: add, path: /c/<<, value: 1}]",
+            Some("line 2: "),
+        ),
+        ("[{op: add, path: /c/<<, value: 1}, {op: remove, path: /c/<<}]", None),
+        (
+            "[{op: add, path: /c/<<, value: 1}, {op: move, from: /c/<<, path: /c/z}]",
+            None,
+        ),
+        (
+            "[{op: replace, path: /c, value: {<<: 1}}, {op: replace, path: /c, value: 1}]",
+            None,
+        ),
+        // these were there before
+        ("[{op: add, path: /o/0, value: 0}, {op: remove, path: /l/k}]", None),
+        ("[{op: replace, path: /o/0/<<, value: 2}]", None),
+        ("[{op: move, from: /d, path: /c/z}]", None),
+    ] {
+        let ran = place.run_with(patch, &["patch", "h.yml", "-", "-n"]);
+        ran.says(0, &[]);
+        let found: Vec<&str> = ran
+            .messages
+            .lines()
+            .filter(|line| line.contains("the new key"))
+            .collect();
+        assert_eq!(found.len(), expected.iter().count(), "{patch}: {}", ran.messages);
+        if let Some(line) = expected {
+            assert!(
+                found.concat().starts_with(&format!("note: h.yml: {line}")),
+                "{patch}: {found:?}"
+            );
+        }
+    }
+    let note = "note: j.json: line 1: the new key \"<<\" takes in nothing, because JSON has no merge keys\n";
+    let patch = place.run_with("[{op: add, path: /c/<<, value: 1}]", &["patch", "j.json", "-", "-n"]);
+    patch.says(0, &[note]);
+    place.run(&["set", "j.json", "c.<<", "1", "-n"]).says(0, &[note]);
 }

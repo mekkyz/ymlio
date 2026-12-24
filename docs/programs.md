@@ -1,6 +1,6 @@
 # Exit codes, JSON and JSON Patch for scripts
 
-A script can read the answers of ymlio from its exit code and from JSON. For whole workflows see
+A script or an AI agent can read the answers of ymlio from its exit code and from JSON. For whole workflows see
 [GitHub Actions and pre-commit](github-actions.md).
 
 ## Exit codes
@@ -8,7 +8,7 @@ A script can read the answers of ymlio from its exit code and from JSON. For who
 | Code | Meaning |
 |---|---|
 | 0 | fine. For `get`, `paths` and `delete` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
-| 1 | a difference, a finding or a failed test of a patch |
+| 1 | a difference, a finding, a failed test of a patch, or a file from `ymlio merge` that somebody has to look at |
 | 2 | wrong use or an error, nothing was written |
 
 So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
@@ -16,7 +16,11 @@ for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothi
 that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
 so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
-Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
+`ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
+wrote, and a line on standard error says which. Use the result only if the code is 0.
+
+Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `ymlio edit` can ask
+something: whether you want to edit again, if the text is not valid YAML. With `< /dev/null` it does not wait for an answer.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -90,7 +94,59 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`. `new.yml` is `compose.yml` with `nginx:1.29`:
+`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+
+```console
+$ ymlio get compose.yml 'services[*].image' --format json
+[
+  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "data": "nginx:1.27"},
+  {"file": "compose.yml", "document": null, "path": "services.db.image", "line": 6, "type": "str", "value": "postgres:17", "data": "postgres:17"}
+]
+```
+
+`get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
+a text over several lines is no error. `ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same
+entry, so `paths` shows the value behind an alias too.
+
+With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
+
+<!-- not run: needs jq -->
+```sh
+ymlio get compose.yml 'services[*].image' --format json | jq -r '.[].data'          # nginx:1.27 and postgres:17
+ymlio get compose.yml services --format json | jq '.[0].data | keys'                # ["db", "web"]
+ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'        # each image with its file
+```
+
+| Field | What it is |
+|---|---|
+| `file` | the file, or `standard input` |
+| `document` | the name or the number for `--document`, null if the file has only one document |
+| `path`, `line` | the place of the value. An alias is where it stands, and not where its anchor is |
+| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, or another tag such as `!Ref`, or `binary` for `!!binary` |
+| `value` | the text without its quotes, `""` for null, and null for a map or a list |
+| `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
+
+| In the file | `value` | `data` |
+|---|---|---|
+| `1.10` | `"1.10"` | `1.10` |
+| `no`, `2026-12-24` | the text | the text |
+| `~` or nothing | `""` | `null` |
+| `0x1F`, `0123` | the text | `31`, `123` |
+| `.inf`, `.nan` | the text | the text, because JSON has no such number |
+| `!Ref web` | `"web"` | `"web"` |
+| `{{ name }}` | the text | the text |
+
+For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
+map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.
+
+In a template of Helm or Jinja, `paths --format json` lists what is written in the file, with an action such as `{{ .Values.image }}` as a
+text, and not what the template makes of it. `get` refuses the same values as without JSON.
+
+The exit code is 2 if JSON cannot hold the data: if a map in `data` has a key or a `<<` twice, if a value contains itself, or if all values
+from one file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the
+other files then, as it does if one cannot be read. `paths` lists both values of a key that is there twice.
+
+For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml

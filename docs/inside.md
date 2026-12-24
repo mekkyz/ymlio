@@ -45,6 +45,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
 | The interactive view | `ymlio/src/view` |
 | The history of a value | `ymlio/src/history` |
+| Merge two versions of a file, and prove it with other code | `three_way`, `witness`, `ymlio/src/merging` |
 
 ## Where to add something
 

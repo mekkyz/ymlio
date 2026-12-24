@@ -75,6 +75,23 @@ impl Count {
         }
     }
 
+    /// The paths and the conditions of the call.
+    fn words<'count>(&'count self, request: &'count Request) -> Vec<Word<'count>> {
+        let paths = request.steps.iter().filter_map(|work| match work.wanted() {
+            Wanted::Path { typed, address } => Some((typed.as_str(), address, "")),
+            Wanted::Line { .. } => None,
+        });
+        paths.chain(self.conditions.iter().map(Spelling::word)).collect()
+    }
+
+    /// The command with the closest key in the first `--where` with a key that is nowhere.
+    pub(super) fn close_condition(&self, call: &Call, request: &Request) -> Option<String> {
+        let words = self.words(request);
+        self.conditions
+            .iter()
+            .find_map(|spelling| spelling.close_where(call, &words))
+    }
+
     /// The failure if a key of a condition or a path is most likely a mistake.
     pub(super) fn mistake(&self, call: &Call, request: &Request) -> Option<Failure> {
         let idle = |spelling: &Spelling| {
@@ -82,11 +99,7 @@ impl Count {
             let tip = Some(tip).filter(|tip| !tip.is_empty());
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
-        let paths = request.steps.iter().filter_map(|work| match work.wanted() {
-            Wanted::Path { typed, address } => Some((typed.as_str(), address, "")),
-            Wanted::Line { .. } => None,
-        });
-        let words: Vec<Word> = paths.chain(self.conditions.iter().map(Spelling::word)).collect();
+        let words = self.words(request);
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
             let mistake = spelling.mistake(call, &words);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
@@ -175,8 +188,8 @@ impl Count {
         }
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
             let Some(spelling) = spelling else { continue };
-            let similar = self.similar.clone().unwrap_or_default();
-            let Some(failure) = seen.failure(call, request, work, place, spelling, similar) else {
+            let similar = self.close_condition(call, request).or_else(|| self.similar.clone());
+            let Some(failure) = seen.failure(call, request, work, place, spelling, similar.unwrap_or_default()) else {
                 continue;
             };
             if seen.has_start && matches!(work, Work::Delete { .. }) {
@@ -186,12 +199,22 @@ impl Count {
                         .into_iter()
                         .map(|message| message.text + &spelling.close() + &deeper),
                 );
-            } else {
+            } else if !failures.contains(&failure) {
                 failures.push(failure);
             }
         }
         if failures.is_empty() {
-            gone.iter().for_each(say_note);
+            // a path without a star brings the tip with its own failure
+            let has_all_stars = self.paths.iter().all(Option::is_some);
+            let tip = self
+                .close_condition(call, request)
+                .filter(|_| has_all_stars && !gone.is_empty());
+            gone.extend(tip.map(|tip| match place.1 {
+                None => format!("{}: {tip}", shown_name(place.0)),
+                Some(_) => tip,
+            }));
+            let mut seen = HashSet::new();
+            gone.iter().filter(|line| seen.insert(*line)).for_each(say_note);
         }
         failures
     }
@@ -260,11 +283,12 @@ impl Changing<'_> {
             }
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                let name = path.to_string();
-                if deleted.add(self.tree, document, path).map_err(in_file)? {
+                if deleted.add(self.tree, document, path.clone()).map_err(in_file)? {
                     values.push(ChangedValue {
                         line: line.unwrap_or_default(),
-                        path: name,
+                        line_after: None,
+                        document,
+                        path,
                         old,
                         new: None,
                     });
@@ -278,8 +302,21 @@ impl Changing<'_> {
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
+        let written = parse(&after.text);
+        // a place such as `users[+].name` is not found again
+        let has_place = |path: &Path| !path.steps().contains(&Step::NewItem);
+        for value in values
+            .iter_mut()
+            .filter(|value| value.new.is_some() && has_place(&value.path))
+        {
+            // a later step can have replaced all of the map around it
+            let around = |path: &Path| path.split_last().map(|(around, _)| around);
+            let mut ways = std::iter::successors(Some(value.path.clone()), around);
+            let found = ways.find_map(|path| written.find(value.document, &path).ok());
+            value.line_after = found.map(|found| line_in_list(&written, &found));
+        }
         // the list of all values shows the new ones
-        let is_other = |note: &Note| !note.message.ends_with("is a new key");
+        let is_other = |note: &Note| !note.names_new_key();
         let mut seen = HashSet::new();
         let first = after.notes.into_iter().filter(is_other);
         let mut notes: Vec<Note> = first.filter(|note| seen.insert(note.clone())).collect();
@@ -293,6 +330,7 @@ impl Changing<'_> {
                 notes.extend(note.filter(|note| seen.insert(note.clone())));
             }
         }
+        notes.extend(deleted.still_there(&after.text));
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
@@ -424,9 +462,11 @@ impl Changing<'_> {
             values.push(ChangedValue {
                 // a place such as `users[+].name` is not found again
                 line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
-                path: path.to_string(),
+                line_after: None,
                 old,
                 new: Some(text_of(&after, document, &path)),
+                document,
+                path,
             });
         }
         Ok(values)

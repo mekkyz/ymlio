@@ -1,10 +1,11 @@
 //! Explains a broken file: the cause in plain words and a possible repair, which is never written.
 
+use crate::command_line::shell_word;
 use std::fmt;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
-use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, parse};
+use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name, parse};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Broken {
@@ -93,6 +94,12 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
             },
         ));
         known.push(advice);
+    }
+    if first.code == "merge-conflict" && is_yaml_name(name) {
+        let command = format!("ymlio merge --install && git checkout -m {}", shell_word(name));
+        rows.push(Row::Tip(format!(
+            "if you have repaired nothing in it yet, this can take both changes: {command}"
+        )));
     }
     Some(broken(name, first, &first.message, rows))
 }

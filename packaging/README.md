@@ -11,8 +11,16 @@ same files and the programs have started on Linux, macOS and Windows.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
    [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It sets the tag and starts the release. Pushing a
    tag such as `v1.2.3` yourself does the same.
+4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new ymlio into
+   [tools.json](../comparison/tools.json): the version, the address, the checksum and the path in `program`. Start the workflow
+   [comparison](../.github/workflows/comparison.yml), and then put the numbers of its `results.json` into the page:
 
-If a job fails, press "Re-run failed jobs". It skips what is already public.
+<!-- not run: needs the results of the workflow -->
+```sh
+python3.12 comparison/compare.py --write-page results.json
+```
+
+If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
 ## Places
 

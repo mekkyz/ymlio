@@ -1,7 +1,7 @@
 # Why not yq?
 
-Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, merge or convert: it has a whole
-language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
+Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, put maps together or convert: it
+has a whole language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
 
 When yq writes a file, most blank lines are gone and the indentation can change. ymlio leaves every other line as it is. It is not the
 only one: [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
@@ -116,7 +116,8 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
   changes the value in every document that has the path and cannot choose one, and it refuses files with more than 250,000 keys, values,
   maps and lists.
-- **yaml-rt, yerba and yqr** also check a file against a JSON Schema.
+- **yqr, yerba and yaml-rt** also check a file against a JSON Schema. yaml-rt takes only draft 2020-12 and refuses older ones, such as the
+  schema for GitHub workflows. yerba checks only the first document.
 - **ruamel.yaml**: every change that you can write in Python.
 - **yq (Python)**: the language of jq, also for XML and TOML.
 - **dasel**: one way of asking for YAML, JSON, TOML, XML, CSV and more, and it converts between them. It chooses one of several

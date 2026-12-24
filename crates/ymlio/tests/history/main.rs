@@ -5,6 +5,8 @@
 mod aliases;
 mod answers;
 mod files;
+#[path = "../workplace/json.rs"]
+mod json;
 mod lists;
 mod main_line;
 mod merges;
@@ -13,9 +15,10 @@ mod repositories;
 mod repository;
 mod values;
 
+use json::{Json, read_json};
 #[cfg(unix)]
 use repository::write_program;
-use repository::{Json, Repository, log_program, read_json};
+use repository::{Repository, log_program, ymlio};
 use std::collections::HashSet;
 use ymlio::history::{Change, ChangeKind, Layout, Report, Request, history, to_json, to_text};
 

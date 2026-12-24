@@ -255,6 +255,9 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
 A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`. If no item of a list has the
 space, the whole list is one text, and Docker Compose says `must be a array`. `lint` says so in a note.
 
+If the line above starts with `<<<<<<<`, git has left a conflict in the file. See
+[in the middle of a conflict](merge.md#in-the-middle-of-a-conflict).
+
 ### did not find expected ',' or ']'
 
 A bracket is not closed. The line that is named is the one after it:
@@ -340,6 +343,9 @@ twice.yml:3:3: The key image is already on line 2, so one of the two values is l
 1 finding in 1 file
 ```
 
+Two merge keys in one map are refused as well: Docker Compose says `mapping key "<<" already defined`, js-yaml 5 `duplicated mapping key`,
+and the npm package `yaml` `Map keys must be unique`. `lint` shows how to [write one `<<` with a list](lint.md#duplicate-key).
+
 ### invalid leading UTF-8 octet
 
 The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. PyYAML says
@@ -390,7 +396,7 @@ of `ports:`. ymlio does not know which keys a program wants. These tools do:
 - GitHub workflows: [actionlint](https://github.com/rhysd/actionlint)
 - Kubernetes: [kubeconform](https://github.com/yannh/kubeconform)
 
-For the style of a file, such as long lines, there is [yamllint](https://yamllint.readthedocs.io). ymlio has no extension for VS Code. The
+For the style of a file, such as long lines, there are [yamllint and ryl](yamllint-and-ryl.md). ymlio has no extension for VS Code. The
 [YAML extension by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) shows broken lines and unknown keys
 while you type.
 

@@ -1,7 +1,7 @@
 //! Finds out which marks, comments and lines belong to an entry.
 
 use crate::change::{Edit, apply};
-use crate::editor::TruePath;
+use crate::editor::{Moves, TruePath};
 use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::problem::Result;
 use crate::text::Span;
@@ -43,6 +43,8 @@ pub(crate) struct Places<'text> {
     pub(crate) newline: &'text str,
     /// Where a piece of a text belongs, see `together.rs`.
     pub(crate) true_path: TruePath,
+    /// Leads to the text before the call, if this one is newer.
+    pub(crate) moves: Option<&'text Moves<'text>>,
     /// Many questions are about the same map.
     known: RefCell<Known>,
 }
@@ -63,8 +65,20 @@ impl<'text> Places<'text> {
             comments: tree.all_comments(),
             newline: first_break(tree.text()),
             true_path: TruePath::default(),
+            moves: None,
             known: RefCell::default(),
         }
+    }
+
+    pub(crate) fn with_moves(self, moves: &'text Moves<'text>) -> Places<'text> {
+        let moves = Some(moves);
+        Places { moves, ..self }
+    }
+
+    /// The line that a message names.
+    pub(crate) fn true_line(&self, at: u32) -> usize {
+        let place = self.tree.place(at);
+        self.moves.map_or(place, |moves| moves.true_place(place)).line
     }
 
     pub(crate) fn node(&self, id: NodeId) -> &'text Node {

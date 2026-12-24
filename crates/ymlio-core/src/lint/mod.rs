@@ -10,6 +10,7 @@ mod plain;
 pub use format::{Checked, Format};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
+use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
 use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
@@ -138,7 +139,7 @@ impl Rule {
             }
             Rule::DuplicateKey => {
                 "Many programs take the last of the two values without a word, others refuse the file. Remove one of \
-                 them."
+                 them, or write two << as one with a list, such as <<: [*a, *b]."
             }
             Rule::UnknownAlias => {
                 "A * at the start of a value points to an anchor (&) further up in the same document. Without the anchor \
@@ -354,6 +355,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
         linter.check_document(root);
     }
     linter.check_double_keys();
+    linter.check_merge_keys();
     linter.check_aliases();
     linter.check_hidden();
     linter.findings()
@@ -589,6 +591,28 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
+    fn check_merge_keys(&mut self) {
+        let (tree, sure_end) = (self.tree, self.sure_end);
+        if tree.is_template() {
+            return;
+        }
+        let mut merge_keys = tree.merge_keys();
+        merge_keys.retain(|one| one.has_map);
+        for of_one_map in merge_keys.chunk_by(|one, next| tree.parent(one.key) == tree.parent(next.key)) {
+            let [first, others @ ..] = of_one_map else { continue };
+            if others.is_empty() {
+                continue;
+            }
+            let line = self.lines.line(tree.node(first.key).span.start as usize);
+            let (harm, fix) = one_merge_key(tree, of_one_map);
+            let message = format!("The merge key << is already on line {line}, so {harm}.");
+            let spans = others.iter().map(|other| tree.node(other.key).span);
+            for span in spans.filter(|span| span.end as usize <= sure_end) {
+                self.add(Rule::DuplicateKey, span, message.clone(), fix.clone());
+            }
+        }
+    }
+
     fn check_aliases(&mut self) {
         for alias in self.tree.anchors().unknown() {
             let span = self.tree.node(*alias).span;
@@ -626,6 +650,51 @@ impl<'tree> Linter<'tree, '_> {
             })
             .collect()
     }
+}
+
+/// What several `<<` do, and how one with a list says the same.
+fn one_merge_key(tree: &Tree, merge_keys: &[MergeKey]) -> (&'static str, String) {
+    const LONGEST: usize = 60;
+    const REFUSED: &str = "some programs refuse the file";
+    const LOST: &str = "some programs refuse the file, and others lose keys";
+    let alias = |id: NodeId| {
+        let map = tree.resolve(id).ok().filter(|map| *map != id)?;
+        // an alias to a list cannot stand in a list of maps
+        (tree.node(map).kind == Kind::Map).then(|| (tree.alias(id), map))
+    };
+    let aliases = |one: &MergeKey| match tree.node(one.value).kind {
+        Kind::List => tree.children(one.value).map(alias).collect::<Option<Vec<_>>>(),
+        _ => Some(vec![alias(one.value)?]),
+    };
+    let all: Option<Vec<_>> = merge_keys.iter().map(aliases).collect();
+    let mut all = all.unwrap_or_default();
+    if !all.is_empty() && all.iter().all(|aliases| Some(aliases) == all.first()) {
+        return (REFUSED, "Remove one of them.".into());
+    }
+    let mut maps = HashMap::new();
+    let is_clear = all
+        .iter()
+        .flatten()
+        .all(|(name, map)| *maps.entry(*name).or_insert(*map) == *map);
+    let list = |all: &[Vec<(&str, NodeId)>]| {
+        let mut seen = HashSet::new();
+        let names = all.iter().flatten().filter(|(name, _)| seen.insert(*name));
+        names.map(|(name, _)| format!("*{name}")).collect::<Vec<_>>().join(", ")
+    };
+    let first_counts = list(&all);
+    all.reverse();
+    let last_counts = list(&all);
+    let fix = if !is_clear || first_counts.is_empty() || first_counts.len() > LONGEST {
+        "Write one with a list of these maps. If two have the same key, most programs take the first one.".into()
+    } else if first_counts == last_counts {
+        format!("Write one with a list: <<: [{first_counts}].")
+    } else {
+        format!(
+            "Write one with a list: <<: [{last_counts}] keeps the values of PyYAML, Ruby and Helm, \
+             <<: [{first_counts}] those of js-yaml 4."
+        )
+    };
+    (LOST, fix)
 }
 
 fn sentence(text: &str) -> String {

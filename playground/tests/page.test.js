@@ -1063,6 +1063,8 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await untilText(tab, "#changes", /^1 line changed/);
     for (const width of [360, 390, 600, 650, 768, 800, 820, 1000, 1024, 1300]) {
       await tab.setViewport({ width, height: 900 });
+      // the new width counts only after the next picture
+      await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       const [name, copy, changes, first] = await tab.$$eval("#file, #copy, #changes, #changes > :first-child", (all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => [Math.round(left), Math.round(right)]));
       assert.ok(name[1] - name[0] > 50 && copy[1] < changes[0] && changes[0] <= first[0] && first[1] <= changes[1], `${width}: ${[name, copy, changes, first].join(" ")}`);
       assert.deepEqual(await outside(tab), [], String(width));
