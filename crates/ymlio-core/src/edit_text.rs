@@ -173,7 +173,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         text,
         checked,
         changes,
-        notes: alias_notes(places, old),
+        notes: alias_notes(places, old, None),
     })
 }
 

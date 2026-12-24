@@ -37,6 +37,7 @@ use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
+use std::collections::{HashMap, HashSet};
 
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -329,7 +330,7 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         return Err(gap.problem);
     };
     let key = step_key(step, gap.collection.map(|id| places.node(id).kind))?;
-    let is_new_key = key.is_some();
+    let new_key = key.clone();
     let entry = NewEntry { key, value: content };
     let written_value = entry.value.clone();
     let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
@@ -348,11 +349,15 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         }
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
-    if is_new_key {
+    if new_key.is_some() {
         notes.insert(0, Note::new(format!("{} is a new key", places.true_path.of(&here))));
     }
-    notes.extend(gap.collection.into_iter().flat_map(|id| alias_notes(places, id)));
-    let path = if is_new_key {
+    notes.extend(
+        gap.collection
+            .into_iter()
+            .flat_map(|id| alias_notes(places, id, new_key.as_deref())),
+    );
+    let path = if new_key.is_some() {
         here
     } else {
         path.steps()
@@ -463,7 +468,7 @@ fn set_existing(
         .map_or_else(|| put_value(places, old, &value), Ok)
         .map_err(|problem| explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name())))?;
     let place = places.tree.place_of(old);
-    let mut all_notes = alias_notes(places, old);
+    let mut all_notes = alias_notes(places, old, None);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
     all_notes.extend(unsaid::replaced_note(places, old, &value, read_as).map(|note| note.at(place)));
     all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
@@ -510,7 +515,7 @@ fn keep_text(
     let (value, new_notes) = new_value(places, Some(old), value, read_as)?;
     let (text, checked) = Expected::like(places).prove(places, &[])?;
     let place = places.tree.place_of(old);
-    let mut notes = alias_notes(places, old);
+    let mut notes = alias_notes(places, old, None);
     notes.extend(new_notes.into_iter().map(|note| note.at(place)));
     let changes = vec![Change {
         document,
@@ -554,25 +559,83 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     }
 }
 
-/// A change inside an anchored value also affects its aliases.
-pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
+/// A change inside an anchored value also affects its aliases, and the aliases of what they are in.
+/// `key` is the one that comes or goes if `changed` is a map.
+pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -> Vec<Note> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Vec::new();
     }
-    let around = std::iter::successors(Some(changed), |id| tree.parent(*id));
-    let anchored: Vec<_> = around.filter(|id| tree.node(*id).anchor.is_some()).collect();
+    let mut affected = Affected::default();
+    affected.add(places, changed, key.map(str::to_string));
     let root = places.root(tree.node(changed).document as usize);
-    let aliases = root.into_iter().flat_map(|root| tree.below(root));
-    aliases
-        .filter(|id| {
-            tree.anchors()
-                .target(*id)
-                .is_some_and(|target| anchored.contains(&target))
-        })
-        .map(|id| {
-            let message = format!("the alias *{} gets the new value too", tree.alias(id));
-            Note::new(message).at(tree.place_of(id))
-        })
-        .collect()
+    let mut notes = Vec::new();
+    // an anchor comes before its aliases, so everything in it was already looked at
+    for id in root.into_iter().flat_map(|root| tree.aliases_below(root)) {
+        let Some(target) = tree.anchors().target(id) else {
+            continue;
+        };
+        let Some(keys) = affected.0.get(&target).cloned() else {
+            continue;
+        };
+        let message = format!("the alias *{} gets the new value too", tree.alias(id));
+        notes.push(Note::new(message).at(tree.place_of(id)));
+        match merging_map(tree, id) {
+            Some(map) => {
+                for key in keys
+                    .into_iter()
+                    .filter(|key| takes_from(tree, map, target, key.as_deref()))
+                {
+                    affected.add(places, map, key);
+                }
+            }
+            None => affected.add(places, id, None),
+        }
+    }
+    notes
+}
+
+/// The nodes with an anchor in which something is new, with the key in them, or `None` for all of it.
+#[derive(Default)]
+struct Affected(HashMap<NodeId, HashSet<Option<String>>>);
+
+impl Affected {
+    fn add(&mut self, places: &Places, changed: NodeId, key: Option<String>) {
+        let (mut here, mut key) = (changed, key);
+        loop {
+            if places.node(here).anchor.is_some() {
+                self.0.entry(here).or_default().insert(key);
+            }
+            let Some(around) = places.tree.parent(here) else { return };
+            let is_named = places.node(around).anchor.is_some();
+            let entry = is_named.then(|| places.entry_of(here)).flatten();
+            key = entry.and_then(|entry| Some(places.tree.value(entry.key?).into_owned()));
+            here = around;
+        }
+    }
+}
+
+/// The map that takes in this alias with a merge key.
+fn merging_map(tree: &Tree, alias: NodeId) -> Option<NodeId> {
+    let around = tree.parent(alias)?;
+    let value = if tree.node(around).kind == Kind::List {
+        around
+    } else {
+        alias
+    };
+    let map = tree.parent(value)?;
+    let mut merged = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key));
+    merged.any(|(_, one)| one == value).then_some(map)
+}
+
+/// False if the map has the key itself, or takes it from another map before this one.
+fn takes_from(tree: &Tree, map: NodeId, source: NodeId, key: Option<&str>) -> bool {
+    let Some(key) = key else { return true };
+    if !matches!(tree.entry(map, key), Ok(None)) {
+        return false;
+    }
+    let step = Step::Key(key.to_string());
+    let merged = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key));
+    let mut sources = merged.flat_map(|(_, value)| tree.merged_maps(value));
+    sources.find(|one| *one == source || tree.child(*one, &step).is_ok()) == Some(source)
 }

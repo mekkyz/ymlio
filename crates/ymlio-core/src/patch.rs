@@ -283,7 +283,7 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
         text,
         checked,
         changes,
-        notes: alias_notes(places, old),
+        notes: alias_notes(places, old, None),
     })
 }
 
@@ -364,7 +364,7 @@ fn add_entry(places: &Places, document: usize, path: &Path, value: &str) -> Resu
         .is_none()
         .then(|| step.as_key().unwrap_or_default().to_string());
     let entry = NewEntry {
-        key,
+        key: key.clone(),
         value: value.to_string(),
     };
     let index = match position {
@@ -398,7 +398,7 @@ fn add_entry(places: &Places, document: usize, path: &Path, value: &str) -> Resu
         text,
         checked,
         changes,
-        notes: alias_notes(places, collection),
+        notes: alias_notes(places, collection, key.as_deref()),
     })
 }
 

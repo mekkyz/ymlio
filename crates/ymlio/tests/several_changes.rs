@@ -2329,3 +2329,34 @@ fn a_note_names_each_map_that_loses_a_key_to_a_new_one() {
         assert_eq!(notes.collect::<Vec<_>>(), expected, "{change:?} in {text}");
     }
 }
+
+#[test]
+fn a_note_names_the_aliases_of_a_map_that_takes_in_the_changed_one() {
+    let chain = "x: &x {r: 1}\na: &a {<<: *x}\nb: {<<: *a}\n";
+
+    let list = "x: &x {r: 1}\na: &a [*x]\nb: {k: *a}\n";
+    let own = "x: &x {r: 1}\na: &a {<<: *x, r: 2, s: 3}\nb: {<<: *a}\n";
+    let later = "o: &o {r: 0}\nx: &x {r: 1}\na: &a {<<: [*o, *x]}\nb: {<<: *a}\n";
+    for (text, change, expected) in [
+        (chain, vec!["set", "w.yml", "x.r", "2"], vec![2, 3]),
+        (chain, vec!["delete", "w.yml", "x.r"], vec![2, 3]),
+        (chain, vec!["set", "w.yml", "x.new", "2"], vec![2, 3]),
+        (list, vec!["set", "w.yml", "x.r", "2"], vec![2, 3]),
+        (own, vec!["set", "w.yml", "x.r", "3"], vec![2]),
+        (own, vec!["delete", "w.yml", "x.r"], vec![2]),
+        (own, vec!["set", "w.yml", "x.s", "2"], vec![2]),
+        (own, vec!["set", "w.yml", "x.t", "2", "--create"], vec![2, 3]),
+        (later, vec!["set", "w.yml", "x.r", "3"], vec![3]),
+        (later, vec!["set", "w.yml", "x.t", "3", "--create"], vec![3, 4]),
+    ] {
+        let place = Workplace::new(&[("w.yml", text)]);
+        let ran = place.run(&change);
+        ran.says(0, &[]);
+        let line = |line: &str| {
+            let (line, _) = line.strip_prefix("note: w.yml: line ")?.split_once(": the alias *")?;
+            line.parse::<usize>().ok()
+        };
+        let lines: Vec<_> = ran.messages.lines().filter_map(line).collect();
+        assert_eq!(lines, expected, "{change:?} in {text}: {}", ran.messages);
+    }
+}
