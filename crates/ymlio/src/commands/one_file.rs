@@ -75,6 +75,23 @@ impl Count {
         }
     }
 
+    /// The paths and the conditions of the call.
+    fn words<'count>(&'count self, request: &'count Request) -> Vec<Word<'count>> {
+        let paths = request.steps.iter().filter_map(|work| match work.wanted() {
+            Wanted::Path { typed, address } => Some((typed.as_str(), address, "")),
+            Wanted::Line { .. } => None,
+        });
+        paths.chain(self.conditions.iter().map(Spelling::word)).collect()
+    }
+
+    /// The command with the closest key in the first `--where` with a key that is nowhere.
+    pub(super) fn close_condition(&self, call: &Call, request: &Request) -> Option<String> {
+        let words = self.words(request);
+        self.conditions
+            .iter()
+            .find_map(|spelling| spelling.close_where(call, &words))
+    }
+
     /// The failure if a key of a condition or a path is most likely a mistake.
     pub(super) fn mistake(&self, call: &Call, request: &Request) -> Option<Failure> {
         let idle = |spelling: &Spelling| {
@@ -82,11 +99,7 @@ impl Count {
             let tip = Some(tip).filter(|tip| !tip.is_empty());
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
-        let paths = request.steps.iter().filter_map(|work| match work.wanted() {
-            Wanted::Path { typed, address } => Some((typed.as_str(), address, "")),
-            Wanted::Line { .. } => None,
-        });
-        let words: Vec<Word> = paths.chain(self.conditions.iter().map(Spelling::word)).collect();
+        let words = self.words(request);
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
             let mistake = spelling.mistake(call, &words);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));

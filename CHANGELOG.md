@@ -16,6 +16,8 @@ What changed for users of ymlio, the newest version first.
   new one its new line. With `-n`, the list stays as it was.
 - With a pattern such as `f/**/*.yml`, the files in a folder with a name such as `x.yml` are found once. Before, `get` and `paths` showed them
   twice, and `set` and `delete` stopped.
+- `set` and `delete` also correct a wrong key that is in `--where`, such as `services.wbe.restart=always`. The command for an item in the
+  middle of a list has the document that `--where` chooses, and takes a value such as `"{{ name }}"` without its own quotes.
 
 ## 1.1.1, 2026-12-24
 
