@@ -98,7 +98,7 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     if first.code == "merge-conflict" && !name.is_empty() {
         let command = format!("ymlio merge --install && git checkout -m {}", shell_word(name));
         rows.push(Row::Tip(format!(
-            "in the middle of a merge, this can take both changes: {command}"
+            "if you have repaired nothing in it yet, this can take both changes: {command}"
         )));
     }
     Some(broken(name, first, &first.message, rows))

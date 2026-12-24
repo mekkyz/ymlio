@@ -86,7 +86,9 @@ fn a_file_with_marks_can_be_merged_again() {
     let place = Place::with_branches("k8s/f.yml", BASE, OURS, THEIRS);
     place.0.run(&["merge", "--uninstall"]).says(0, &[]);
     place.git(&["merge", "other"]).says(1, &[]);
-    let told = "ymlio merge --install && git checkout -m k8s/f.yml";
+    // it takes back what somebody has repaired by hand
+    let told = "if you have repaired nothing in it yet, this can take both changes: \
+                ymlio merge --install && git checkout -m k8s/f.yml";
     let ran = place.0.run(&["get", "k8s/f.yml", "a"]);
     ran.says(
         2,

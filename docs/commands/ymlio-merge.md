@@ -15,6 +15,8 @@ The result goes to standard output. The exit code is 1 if a conflict is left, or
 
 `--install` lets git merge `*.yml` and `*.yaml` with ymlio in this repository, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
 
+If a merge has stopped already, `git checkout -m FILE` merges the file once more. What you have repaired in it by hand is gone then.
+
 ## Examples
 
 <!-- file: base.yml -->
