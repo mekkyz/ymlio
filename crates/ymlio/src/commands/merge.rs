@@ -11,6 +11,7 @@ use crate::merging::{
 use crate::output::{print_bytes, print_text, say, say_note};
 use crate::writing::{past, private_mode, write_named};
 use clap::{Arg, Command, ValueHint};
+use std::io::Write;
 use std::path::Path;
 use ymlio_core::text::visible;
 use ymlio_core::three_way::Side;
@@ -218,10 +219,13 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         version(theirs, label(2, "theirs"))?,
     ];
     let merged = merge_versions(&versions, size.parse().ok())?;
-    std::fs::write(&output, &merged.content)
+    write_whole(&output, &merged.content)
         .map_err(|error| Failure::new(format!("the result cannot be written: {error}")))?;
     let shown = one_line(name);
+    let [base, ours, _] = &versions;
     match &merged.outcome {
+        // rerere asks about the texts with marks that it has kept
+        Outcome::Unchecked(_) if has_conflict(base) && has_conflict(ours) => {}
         Outcome::Entries(_) | Outcome::Look(_) | Outcome::NotAll(_) | Outcome::Unchecked(_) | Outcome::Binary => {
             say(format!("{shown}: {}", told(&merged.outcome)))
         }
@@ -238,6 +242,19 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         _ => {}
     }
     Ok(answer(&merged))
+}
+
+/// On some disks, an error only comes when everything has to be there.
+fn write_whole(file: &str, content: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(file)?;
+    file.write_all(content)?;
+    file.sync_all()
+}
+
+/// True if git has left the marks of a conflict in it.
+fn has_conflict(version: &Version) -> bool {
+    let mut lines = version.content.split(|byte| *byte == b'\n');
+    lines.any(|line| line.starts_with(b"<<<<<<<")) && lines.any(|line| line.starts_with(b">>>>>>>"))
 }
 
 fn set_up(call: &Call) -> Result<Answer> {

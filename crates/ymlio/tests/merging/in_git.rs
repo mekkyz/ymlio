@@ -39,6 +39,47 @@ fn neighbours_are_joined_also_with_an_odd_name() {
     assert_eq!(names, [name]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_in_an_old_encoding_does_not_matter() {
+    use std::os::unix::ffi::OsStrExt;
+    let place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+    let branch = std::ffi::OsStr::from_bytes(b"gr\xFC\xDFe");
+    let run = |arguments: &[&str]| place.0.command_of("git", arguments).arg(branch).output().unwrap();
+    run(&["branch", "-m", "other"]);
+    let output = run(&["merge", "-q", "-m", "both"]);
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(messages.contains("solved a conflict of git"), "{messages}");
+    assert_eq!(place.0.read("f.yml"), MERGED);
+}
+
+/// git asks for a merge of the text with the marks that it has kept from the last time.
+#[test]
+fn a_solution_that_git_knows_already_is_no_mistake() {
+    let place = Place::with_branches(
+        "f.yml",
+        LONG,
+        &LONG.replace("a: 1", "a: 2"),
+        &LONG.replace("a: 1", "a: 3"),
+    );
+    place.git(&["config", "rerere.enabled", "true"]).says(0, &[]);
+    place.git(&["merge", "other"]).says(1, &[]);
+    place.0.write("f.yml", &LONG.replace("a: 1", "a: 5"));
+    place.commit("both");
+    place.git(&["reset", "-q", "--hard", "HEAD~1"]).says(0, &[]);
+    place
+        .0
+        .write("f.yml", &LONG.replace("a: 1", "a: 2").replace("e: 1", "e: 9"));
+    place.commit("more");
+    let ran = place.git(&["merge", "other"]);
+    ran.says(1, &["Resolved 'f.yml' using previous resolution"]);
+    assert_eq!(
+        place.0.read("f.yml"),
+        LONG.replace("a: 1", "a: 5").replace("e: 1", "e: 9")
+    );
+    assert!(!ran.messages.contains("could not check"), "{}", ran.messages);
+}
+
 #[test]
 fn a_conflict_looks_as_always() {
     let place = Place::with_branches("f.yml", BASE, OURS, "a: 3\nb: 1\n");
