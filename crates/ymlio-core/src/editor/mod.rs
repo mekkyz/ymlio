@@ -1,5 +1,6 @@
 //! Sets values and adds entries.
 
+mod hidden;
 mod new_entry;
 mod new_value;
 mod same_comments;
@@ -31,6 +32,7 @@ use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::parse_plain;
+use hidden::hidden_notes;
 use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
@@ -137,6 +139,7 @@ impl<'t> Editor<'t> {
         );
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
+        notes.extend(hidden_notes(&before, &after));
         notes.extend(proof.note());
         notes.extend(unsaid::circle_notes(&before, &after));
         Ok(Changed {

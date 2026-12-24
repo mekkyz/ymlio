@@ -2256,3 +2256,76 @@ fn notes_and_errors_have_the_lines_of_the_file_if_many_entries_change() {
             .says(code, &[message]);
     }
 }
+
+#[test]
+fn a_note_names_each_map_that_loses_a_key_to_a_new_one() {
+    let start = "a: &a {}\nb: &b {d: {m: hunter2, c: 2}, p: [1]}\n";
+    let two = format!("{start}c: {{<<: [*a, *b]}}\n");
+    let chain = format!("{two}e: &e {{<<: [*a, *b]}}\nf:\n  g: {{<<: *e}}\n");
+    let own = format!("{start}c: {{<<: [*a, *b], d: 1}}\ne: {{<<: [*b, *a]}}\nf: {{<<: *a}}\n");
+    let inline = "a: &a {}\nc:\n  <<:\n    - *a\n    - d: 1\n";
+    let services = "x: &x {}\ny: &y {logging: 1}\nservices:\n  one: &one {}\n  two: {<<: [*one, *y]}\n";
+    let many: String = (0..9).map(|number| format!("c{number}: {{<<: [*a, *b]}}\n")).collect();
+    let many = format!("{start}{many}");
+    let without = "services[*].logging";
+    let path = "a.d.m";
+    let hides = " from &b, because the new a.d hides it";
+    for (text, change, expected) in [
+        (
+            &*two,
+            vec!["[*].d.m", "3"],
+            vec![format!("line 3: c no longer gets d{hides}")],
+        ),
+        (
+            &two,
+            vec![path, "3"],
+            vec![format!("line 3: c no longer gets d{hides}")],
+        ),
+        (
+            &two,
+            vec!["a.p[+]", "x", path, "3"],
+            vec!["line 3: c no longer gets d from &b, p from &b, because the new a.d, a.p hide them".into()],
+        ),
+        (
+            &chain,
+            vec![path, "3"],
+            vec![
+                format!("line 3: c no longer gets d{hides}"),
+                format!("line 4: e no longer gets d{hides}"),
+                format!("line 6: f.g no longer gets d{hides}"),
+            ],
+        ),
+        (&own, vec![path, "3"], vec![]),
+        (&two, vec!["a.n", "3"], vec![]),
+        (&two, vec!["b.d.m", "3"], vec![]),
+        (
+            inline,
+            vec!["a.d", "3"],
+            vec!["line 2: c no longer gets d from the map on line 5, because the new a.d hides it".into()],
+        ),
+        (
+            services,
+            vec![without, "2", "--without", without],
+            vec![
+                "line 5: services.two no longer gets logging from &y, because the new services.one.logging hides it"
+                    .into(),
+            ],
+        ),
+        (
+            &many,
+            vec![path, "3"],
+            (0..5)
+                .map(|number| format!("line {}: c{number} no longer gets d{hides}", number + 3))
+                .chain(["4 more maps no longer get a key that a new one hides".into()])
+                .collect(),
+        ),
+    ] {
+        let place = Workplace::new(&[("w.yml", text)]);
+        let ran = place.run(&[vec!["set", "w.yml", "--create"], change.clone()].concat());
+        ran.says(0, &[]);
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+        let notes = ran.messages.lines().filter(|line| line.contains(" no longer get"));
+        let expected: Vec<_> = expected.iter().map(|note| format!("note: w.yml: {note}")).collect();
+        assert_eq!(notes.collect::<Vec<_>>(), expected, "{change:?} in {text}");
+    }
+}
