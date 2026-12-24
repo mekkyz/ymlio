@@ -5935,6 +5935,76 @@ a: 2
 b: 1
 c: 2
 -> nobody can say: the key in line 1 is no plain word
+=== a question mark at the start of a line in a text
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 1
+b: 1
+c: 1
+-> ours
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 2
+b: 1
+c: 1
+-> theirs
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 1
+b: 1
+c: 2
+-> git joins them
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 2
+b: 1
+c: 2
+-> fine
+=== a question mark at the start of a line in a text, and two neighbours
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 1
+b: 1
+-> ours
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 2
+b: 1
+-> theirs
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 1
+b: 2
+-> merged
+rule: 'self.kind == ''a''
+  ? !has(self.size) : true'
+size: 2
+b: 2
+=== a key below its question mark and an anchor
+? &x # note
+  a
+: 1
+b: 1
+c: 1
+-> ours
+? &x # note
+  a
+: 2
+b: 1
+c: 1
+-> theirs
+? &x # note
+  a
+: 1
+b: 1
+c: 2
+-> git joins them
+? &x # note
+  a
+: 2
+b: 1
+c: 2
+-> nobody can say: the key in line 2 is no plain word
 === one side adds a document in front, the other takes the last one out
 a: {x: 1}
 ---
