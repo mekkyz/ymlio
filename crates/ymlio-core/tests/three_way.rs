@@ -512,7 +512,7 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "- x\n- job:\n    name: b\n    v: 2\n    w: 1\n",
             "- x\n- job:\n    name: a\n    v: 1\n    w: 2\n",
             "- x\n- job:\n    name: b\n    v: 2\n    w: 2\n",
-            "the file has other items",
+            "[1] got another name on one side, and the other side changed something in it",
         ),
     ] {
         let mistake = match judge(base, ours, theirs, joined).unwrap() {
