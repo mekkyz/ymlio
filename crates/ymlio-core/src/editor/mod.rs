@@ -9,8 +9,8 @@ mod tests;
 mod together;
 mod words;
 
-pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
-pub(crate) use new_value::{adapted_breaks, as_json, check_value};
+pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_pieces, insert};
+pub(crate) use new_value::{adapted_breaks, check_value, in_file_form};
 pub(crate) use together::TruePath;
 
 use crate::anchors::Unreadable;
@@ -313,7 +313,7 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
             ..gap.problem
         });
     }
-    let (mut content, mut notes) = new_value(places, None, value, options.read_as)?;
+    let (mut content, mut notes) = new_value(places, None, gap.collection, value, options.read_as)?;
     for step in missing.iter().skip(1).rev() {
         content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
     }
@@ -448,7 +448,7 @@ fn set_existing(
     let old = found.value;
     let is_text = is_given_as_text(places, old, value.text, read_as);
     let same_form = is_text.then(|| in_same_form(places, old, value.text)).flatten();
-    let (value, notes) = new_value(places, Some(old), value, read_as)?;
+    let (value, notes) = new_value(places, Some(old), places.tree.parent(old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
     let (text, checked) = same_form
         .and_then(|change| prove_change(places, old, &value, change).ok())
@@ -498,7 +498,7 @@ fn keep_text(
     value: &Given,
     read_as: ReadAs,
 ) -> Result<Done> {
-    let (value, new_notes) = new_value(places, Some(old), value, read_as)?;
+    let (value, new_notes) = new_value(places, Some(old), places.tree.parent(old), value, read_as)?;
     let (text, checked) = Expected::like(places).prove(places, &[])?;
     let place = places.tree.place_of(old);
     let mut notes = alias_notes(places, old);

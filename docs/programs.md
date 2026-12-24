@@ -90,7 +90,49 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`. `new.yml` is `compose.yml` with `nginx:1.29`:
+`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+
+```console
+$ ymlio get compose.yml 'services[*].image' --format json
+[
+  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "data": "nginx:1.27"},
+  {"file": "compose.yml", "document": null, "path": "services.db.image", "line": 6, "type": "str", "value": "postgres:17", "data": "postgres:17"}
+]
+```
+
+`get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
+a text over several lines is no error. For the same path, both have the same entry, so `paths` shows the value behind an alias too.
+
+| Field | What it is |
+|---|---|
+| `file` | the file, or `standard input` |
+| `document` | the name or the number for `--document`, null if the file has only one document |
+| `path`, `line` | the place of the value. An alias is where it stands, and not where its anchor is |
+| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq` or a tag such as `!Ref` |
+| `value` | the text without its quotes, `""` for null, and null for a map or a list |
+| `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
+
+| In the file | `value` | `data` |
+|---|---|---|
+| `1.10` | `"1.10"` | `1.10` |
+| `no`, `2026-12-24` | the text | the text |
+| `~` or nothing | `""` | `null` |
+| `0x1F`, `0123` | the text | `31`, `123` |
+| `.inf`, `.nan` | the text | the text, because JSON has no such number |
+| `!Ref web` | `"web"` | `"web"` |
+| `{{ name }}` | the text | the text |
+
+For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
+map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.
+
+In a template of Helm or Jinja, `paths` lists what is written in the file, with an action such as `{{ .Values.image }}` as a text, and not
+what the template makes of it. `get` refuses the same values as without JSON.
+
+The exit code is 2 if JSON cannot hold the data: if a map has a key twice, if a value contains itself, or if all values from one file
+together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the other files then,
+as it does if one cannot be read.
+
+For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml

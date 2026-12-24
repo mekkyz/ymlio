@@ -153,6 +153,33 @@ pub(crate) fn check_collection(places: &Places, collection: NodeId, path: &Path)
     check(places, collection, path)
 }
 
+/// Refuses a map or a list that an action between its entries or below the last one can change.
+pub(crate) fn check_entries(tree: &Tree, collection: NodeId, path: &Path) -> Result<()> {
+    if !tree.is_template() {
+        return Ok(());
+    }
+    let (start, end) = (tree.node(collection).span.start, tree.node(collection).span.end);
+    let tokens = tree.tokens();
+    let first = tokens.partition_point(|token| token.span.start < start);
+    let near = tokens.get(first..).unwrap_or_default().iter();
+    let is_block = tree.node(collection).style == Style::Block;
+    let near = near.take_while(|token| token.span.start < end || is_block && is_gap(token.kind));
+    let mut actions = near.filter(|token| token.kind == TokenKind::Template);
+    let Some(token) = actions.find(|token| token.span.start < end || !is_silent(tree.raw(token.span))) else {
+        return Ok(());
+    };
+    // the token can have more than the action
+    let mut actions = find_actions(tree.text().as_bytes()).into_iter();
+    let action = actions.find(|action| action.end > token.span.start);
+    let effect = if token.span.start < end { BELONGS } else { CAN_ADD };
+    Err(belongs_to_template(
+        &Places::new(tree),
+        action.unwrap_or(token.span),
+        path,
+        effect,
+    ))
+}
+
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
     let tree = parse_plain(new);

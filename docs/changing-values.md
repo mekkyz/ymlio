@@ -219,6 +219,73 @@ note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
 
+## In KYAML
+
+`kubectl get -o kyaml` prints [KYAML](https://kubernetes.io/docs/reference/encodings/kyaml/), which is YAML with brackets and with double
+quotes around each text. In such a file, `set`, `patch` and `combine --into` write a new text in double quotes too, and each entry of a new
+map or list on its own line:
+
+<!-- file: web.yml -->
+```yaml
+---
+{
+  apiVersion: "apps/v1",
+  kind: "Deployment",
+  metadata: {
+    name: "web",
+    labels: {
+      app: "web",
+    },
+  },
+  spec: {
+    containers: [{
+      name: "web",
+      image: "nginx:1.27",
+    }],
+  },
+}
+```
+
+```console
+$ ymlio set web.yml metadata.labels.tier front --dry-run
+note: web.yml: metadata.labels.tier is a new key
+--- web.yml
++++ web.yml (changed)
+@@ -6,6 +6,7 @@
+     name: "web",
+     labels: {
+       app: "web",
++      tier: "front",
+     },
+   },
+   spec: {
+dry run, nothing was written (1 line added, 17 stay exactly as they are)
+$ ymlio set web.yml 'spec.containers[name=web].resources.limits.memory' 1Gi --create --dry-run
+note: web.yml: spec.containers[0].resources is a new key
+--- web.yml
++++ web.yml (changed)
+@@ -12,6 +12,11 @@
+     containers: [{
+       name: "web",
+       image: "nginx:1.27",
++      resources: {
++        limits: {
++          memory: "1Gi",
++        },
++      },
+     }],
+   },
+ }
+dry run, nothing was written (5 lines added, 17 stay exactly as they are)
+```
+
+A document counts as KYAML if it is one map in `{ }` with a comma behind its last entry, and if it has at least one text, all in double
+quotes. A new map or list is on one line if the one around it is, or if its lines start with tabs. For a new key, a word such as `no` or
+`1.10` stays as you type it, as in every other file, and `--text` puts it in quotes.
+
+Some things still look different from the output of `kubectl`: ymlio writes a text with several lines on one line, with `\n`, and a key such
+as `a b` without quotes.
+
 ## At every service
 
 `[*]` in a path means every entry of a map or a list, here every service. `--without` leaves out the ones that have the key already:

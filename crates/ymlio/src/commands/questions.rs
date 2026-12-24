@@ -326,6 +326,10 @@ impl Rest {
         Failure::all(self.failures).err().unwrap_or_default()
     }
 
+    pub(super) fn has_failures(&self) -> bool {
+        !self.failures.is_empty()
+    }
+
     pub(super) fn add(&mut self, failure: Failure) {
         self.failures.push(failure);
     }

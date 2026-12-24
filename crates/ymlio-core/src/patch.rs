@@ -6,19 +6,19 @@ use crate::delete;
 use crate::delete::{comments_of, end_of_top_comment};
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
-    flow_text, insert, put_value, read_again, set,
+    flow_pieces, in_file_form, insert, put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::find::{Found, plural};
-use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
+use crate::lines::{count_spaces, is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
 use crate::tree::{Kind, NodeId, Tree};
-use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
+use crate::write::{Braces, in_braces, in_lines, parse_plain};
 
 /// Limit for the new text, on top of ten times the size of the file and the patch.
 const MOST_WRITTEN: usize = 1 << 20;
@@ -222,10 +222,9 @@ impl Operation<'_> {
 }
 
 fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
-    let written = if is_json(places) {
-        in_braces(tree, value, Braces::Json)
-    } else {
-        in_lines(tree, value)
+    let written = match Braces::of(places, None) {
+        Braces::Json => in_braces(tree, value, Braces::Json),
+        _ => in_lines(tree, value),
     };
     written.or_else(|| in_braces(tree, value, Braces::Yaml))
 }
@@ -271,7 +270,9 @@ fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let found = template::target(places, document, path)?;
     let old = found.value;
-    let value = with_anchor(places, old, value);
+    let braces = Braces::of(places, places.tree.parent(old));
+    let in_form = in_file_form(places, braces, &parse_plain(value)).filter(|_| braces != Braces::Json);
+    let value = with_anchor(places, old, in_form.as_deref().unwrap_or(value));
     let (text, checked) = put_value(places, old, &value).map_err(|problem| explain_anchor(places, old, problem))?;
     let changes = vec![Change {
         document,
@@ -417,8 +418,8 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     first_proven(places, &expected, |way| {
         let text = places.text;
         if places.is_flow(collection) {
-            let written = flow_text(&entry, way, is_json(places))?;
-            let written = places.without_tabs(collection, &written);
+            let margin = count_spaces(text, line_start_of_text(text, next.start));
+            let written = flow_pieces(places, collection, std::slice::from_ref(&entry), way, margin)?.concat();
             let has_own_line = is_first_on_line(text, next.start);
             let gap = if has_own_line {
                 format!(
@@ -594,6 +595,46 @@ mod tests {
         assert!(found.contains("the alias \"*x\" has no anchor"), "{found}");
         let with_short_name = "%TAG !e! t:e,1:\n--- [{op: add, path: /c, value: !e!b [1]}]\n";
         assert_eq!(patch("a: 1\n", with_short_name), "a: 1\nc: !<t:e,1:b>\n  - 1\n");
+    }
+
+    #[test]
+    fn a_new_text_in_kyaml_gets_double_quotes() {
+        for (operation, expected) in [
+            ("{op: add, path: /c, value: z}", "{a: \"x\", l: [\"y\"], c: \"z\",}\n"),
+            ("{op: add, path: /l/0, value: z}", "{a: \"x\", l: [\"z\", \"y\"],}\n"),
+            ("{op: add, path: /l/-, value: z}", "{a: \"x\", l: [\"y\", \"z\"],}\n"),
+            ("{op: replace, path: /a, value: z}", "{a: \"z\", l: [\"y\"],}\n"),
+            ("{op: replace, path: /l, value: {b: z}}", "{a: \"x\", l: {b: \"z\"},}\n"),
+            ("{op: copy, from: /a, path: /l/0}", "{a: \"x\", l: [\"x\", \"y\"],}\n"),
+        ] {
+            let found = patch("{a: \"x\", l: [\"y\"],}\n", &format!("[{operation}]"));
+            assert_eq!(found, expected, "{operation}");
+        }
+        let text = "{\n  a: \"x\",\n  l: [{\n    b: \"y\",\n  }],\n}\n";
+        for (operation, old, new) in [
+            (
+                "{op: add, path: /l/0, value: {b: z}}",
+                "[{",
+                "[{\n    b: \"z\",\n  }, {",
+            ),
+            (
+                "{op: add, path: /l/-, value: {b: z}}",
+                "}]",
+                "}, {\n    b: \"z\",\n  }]",
+            ),
+            ("{op: replace, path: /a, value: [z]}", "\"x\"", "[\n    \"z\",\n  ]"),
+            ("{op: replace, path: /l/0, value: {}}", "{\n    b: \"y\",\n  }", "{}"),
+            ("{op: copy, from: /l, path: /a}", "\"x\"", "[{\n    b: \"y\",\n  }]"),
+        ] {
+            let found = patch(text, &format!("[{operation}]"));
+            assert_eq!(found, text.replacen(old, new, 1), "{operation}");
+        }
+        // in JSON, a copied value keeps its lines
+        let copied = patch(
+            "{\n  \"a\": {\n    \"b\": 1\n  },\n  \"c\": 1\n}\n",
+            "[{op: copy, from: /a, path: /c}]",
+        );
+        assert!(copied.contains("\"c\": {\n"), "{copied}");
     }
 
     #[test]
