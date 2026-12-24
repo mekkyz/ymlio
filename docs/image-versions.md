@@ -167,11 +167,12 @@ note: kustomization.yaml: line 3: the old value is a text, so 1.10 is written as
 changed kustomization.yaml (1 line changed, 2 stay exactly as they are)
 ```
 
-Without quotes `1.10` would be the number 1.1, and Kubernetes would look for an image with the tag 1.1. Here the old value was a text, so
-the new one is written as a text too. If yours is still a number, add `--text`.
+Without quotes `1.10` would be the number 1.1. Then Helm writes an image with the tag 1.1, and Kustomize stops with
+[an error](surprising-values.md#cannot-unmarshal-number-into-go-struct-field). Here the old value was a text, so the new one is written as a
+text too. If yours is still a number, add `--text`.
 
 Kustomize has a command for this, `kustomize edit set image ghcr.io/shop/web:1.10`. It is shorter and adds the image if it is not in the
-list yet. But it writes the list anew, so comments in it get lost or move to another place.
+list yet. But it writes the whole file anew, so comments can get lost or move to another place, also outside of the list.
 
 ## Only the tag
 
