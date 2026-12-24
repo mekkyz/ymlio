@@ -342,6 +342,38 @@ fn own_value_tip(
     Some(format!("{command} opens {map}, for a value only there"))
 }
 
+/// Names the deleted keys that still have a value, because `<<` brings it from another map.
+pub(super) fn still_there<'path>(
+    after: &str,
+    deleted: impl ExactSizeIterator<Item = &'path (usize, Path)>,
+) -> Option<Note> {
+    const MOST_SHOWN: usize = 3;
+    if deleted.len() == 0 || !after.contains("<<") {
+        return None;
+    }
+    let tree = parse(after);
+    let has_documents = tree.documents().len() > 1;
+    let still = |(document, path): &(usize, Path)| {
+        let alias = tree.find(*document, path).ok()?.alias?;
+        let name = if has_documents {
+            format!("{path} in document {}", document + 1)
+        } else {
+            path.to_string()
+        };
+        Some((name, alias))
+    };
+    let (names, aliases): (Vec<_>, Vec<_>) = deleted.filter_map(still).unzip();
+    let why = match aliases.as_slice() {
+        [] => return None,
+        [alias] if tree.node(*alias).kind == Kind::Alias => {
+            format!("is still there, because << takes it from &{}", tree.alias(*alias))
+        }
+        [_] => "is still there, because << brings it".into(),
+        _ => "are still there, because << brings them".into(),
+    };
+    Some(Note::new(format!("{} {why}", some_of(&names, MOST_SHOWN))))
+}
+
 /// Where a value starts, the length of its path, and the value.
 type Position = (u32, usize, NodeId);
 
@@ -363,33 +395,11 @@ impl Deleted {
         Ok(self.places.insert(place, (document, path)).is_none())
     }
 
-    /// Names the keys that still have a value, because `<<` brings it from another map.
     pub(super) fn still_there(&self, after: &str) -> Option<Note> {
-        const MOST_SHOWN: usize = 3;
-        if self.places.is_empty() || self.has_items || !after.contains("<<") {
+        if self.has_items {
             return None;
         }
-        let tree = parse(after);
-        let has_documents = tree.documents().len() > 1;
-        let still = |(document, path): &(usize, Path)| {
-            let alias = tree.find(*document, path).ok()?.alias?;
-            let name = if has_documents {
-                format!("{path} in document {}", document + 1)
-            } else {
-                path.to_string()
-            };
-            Some((name, alias))
-        };
-        let (names, aliases): (Vec<_>, Vec<_>) = self.places.values().rev().filter_map(still).unzip();
-        let why = match aliases.as_slice() {
-            [] => return None,
-            [alias] if tree.node(*alias).kind == Kind::Alias => {
-                format!("is still there, because << takes it from &{}", tree.alias(*alias))
-            }
-            [_] => "is still there, because << brings it".into(),
-            _ => "are still there, because << brings them".into(),
-        };
-        Some(Note::new(format!("{} {why}", some_of(&names, MOST_SHOWN))))
+        still_there(after, self.places.values().rev())
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
