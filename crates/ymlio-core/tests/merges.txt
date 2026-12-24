@@ -6423,6 +6423,33 @@ w: 2
 a:
   c: 1
 -> like git: both sides took a.b out, and it would be at another place again
+=== both sides take a single value out, and a new entry has one with the same name
+v: 1
+w: 1
+granted:
+  one: 1 badge
+  other: badges
+-> ours
+v: 2
+w: 1
+granted:
+  other: badges
+-> theirs
+v: 1
+w: 2
+granted:
+  other: badges
+taken:
+  one: 1 user
+  other: users
+-> merged
+v: 2
+w: 2
+granted:
+  other: badges
+taken:
+  one: 1 user
+  other: users
 === both sides move an entry to the same place in the same way
 v: 1
 w: 1
