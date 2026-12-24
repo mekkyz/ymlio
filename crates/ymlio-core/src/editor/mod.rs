@@ -7,6 +7,7 @@ mod same_form;
 #[cfg(test)]
 mod tests;
 mod together;
+pub(crate) mod unsaid;
 mod words;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
@@ -457,6 +458,7 @@ fn set_existing(
     let place = places.tree.place_of(old);
     let mut all_notes = alias_notes(places, old);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
+    all_notes.extend(unsaid::replaced_note(places, old, &value, read_as).map(|note| note.at(place)));
     all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
     let changes = vec![Change {
         document,

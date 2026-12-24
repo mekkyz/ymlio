@@ -8,6 +8,8 @@ What changed for users of ymlio, the newest version first.
 
 - `delete`, `patch` and `combine --into --delete` name every comment directly below a deleted entry. Before, one that stands further to the
   right than the entry was gone without a note.
+- `set` says in a note if `{{ name }}` or `null` takes the place of a whole map or list, with the number of its keys or items. With another
+  single value, it stops as before.
 
 ## 1.1.0, 2026-12-24
 
