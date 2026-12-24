@@ -10,12 +10,16 @@ use crate::merging::{
     uninstall,
 };
 use crate::output::{print_bytes, print_text, say, say_note};
-use crate::writing::{past, private_mode, write_named};
+use crate::writing::{STOPPING, listen, past, private_mode, write_named};
 use clap::{Arg, Command, ValueHint};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use ymlio_core::text::visible;
 use ymlio_core::three_way::Side;
+
+/// There is no --force here.
+const NEW_FILE: &str = "-o takes the name of a new file, or the one of OURS";
 
 pub(super) const ENTRY: Entry = Entry {
     name: "merge",
@@ -104,12 +108,23 @@ fn run(call: &Call) -> Result<Answer> {
         .as_ref()
         .filter(|output| !is_ours(output) && Path::new(output).exists())
     {
-        return Err(Failure::new(format!("{output} exists, so it stays as it is"))
-            .tip("-o takes the name of a new file, or the one of OURS"));
+        return Err(Failure::new(format!("{output} exists, so it stays as it is")).tip(NEW_FILE));
     }
     let [base, ours, theirs] = names.each_ref().map(|name| version(call, name));
     let versions = [base?, ours?, theirs?];
+    let is_empty = |version: &Version| version.content.is_empty();
+    let mut pipes = versions.iter().zip(&names).filter(|(_, name)| *name == STANDARD_INPUT);
+    if pipes.any(|(version, _)| is_empty(version)) && !versions.iter().all(is_empty) {
+        return Err(Failure::new("standard input is empty, so nothing was merged")
+            .tip("look at the command in front of the |, it could have failed"));
+    }
+    // a copy for git would stay if a signal ended the program
+    let has_copies = versions.iter().any(|version| version.file.is_none());
+    let stop = has_copies.then(|| listen(STOPPING));
     let merged = merge_versions(&versions, None)?;
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Err(Failure::new("stopped"));
+    }
     let name = shown_name(output.as_ref().unwrap_or(&names[1]));
     say(format!("{}: {}", one_line(name), told(&merged.outcome)));
     if let Some(output) = &output {
@@ -142,9 +157,17 @@ fn version(call: &Call, name: &str) -> Result<Version> {
     }
     let is_file = std::fs::metadata(name).map_err(|error| explain(call, name, &error));
     let is_file = name != STANDARD_INPUT && is_file?.is_file();
+    // for git, /dev/stdin is another file
+    let real = |name: &str| {
+        if cfg!(unix) {
+            std::fs::canonicalize(name).ok()
+        } else {
+            Some(name.into())
+        }
+    };
     Ok(Version {
         content: read(call, name)?,
-        file: is_file.then(|| name.into()),
+        file: real(name).filter(|_| is_file),
         label: shown_name(name).into(),
     })
 }
@@ -155,7 +178,14 @@ fn write(output: &str, merged: &Merged, before: Option<&[u8]>, names: &[String; 
         new_mode: private_mode(names.iter().map(String::as_str)),
         ..Options::default()
     };
-    let action = write_named(output, &merged.content, before, &options)?;
+    let action = write_named(output, &merged.content, before, &options).map_err(|mut failure| {
+        // somebody else can have written it in the meantime
+        let tips = failure.messages.iter_mut().flat_map(|message| &mut message.tips);
+        for tip in tips.filter(|tip| tip.contains("--force")) {
+            *tip = NEW_FILE.into();
+        }
+        failure
+    })?;
     let marks = if matches!(merged.outcome, Outcome::Conflict(_)) {
         ", look for <<<<<<< in it"
     } else {

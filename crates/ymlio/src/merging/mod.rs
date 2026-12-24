@@ -162,10 +162,14 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
         command.args([1, 0, 2].into_iter().filter_map(|place| files.get(place)));
         git::output_of(command)
     };
-    // `git merge` compares with histogram, and `git merge-file` only does so if it is told to, since 2.44
     let is_binary = versions.iter().any(|version| is_binary(&version.content));
-    let mut output = run(&["--diff-algorithm=histogram"])?;
-    let is_old = output.status.code() == Some(WRONG_USE);
+    let algorithm = algorithm(&git)?;
+    let mut output = match &algorithm {
+        Some(name) => run(&[&format!("--diff-algorithm={name}")])?,
+        None => run(&[])?,
+    };
+    // only since 2.44, `git merge-file` can be told so
+    let is_old = algorithm.is_some() && output.status.code() == Some(WRONG_USE);
     if is_old {
         output = run(&[])?;
         let style = git.ask_list(&["config", "-z", "--get", "merge.conflictStyle"])?;
@@ -208,6 +212,21 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
         _ if is_binary => Ok(None),
         _ => Err(git::explain(&output.stderr)),
     }
+}
+
+/// How `git merge` compares the lines. `None` stands for the usual way of `git merge-file`.
+fn algorithm(git: &Git) -> Result<Option<String>> {
+    const FIRST_WITH_HISTOGRAM: [u32; 2] = [2, 34];
+    const FIRST_WITH_SETTING: [u32; 2] = [2, 50];
+    let version = git.version()?;
+    if version.is_some_and(|version| version < FIRST_WITH_HISTOGRAM) {
+        return Ok(None);
+    }
+    let mut set = Vec::new();
+    if version.is_some_and(|version| version >= FIRST_WITH_SETTING) {
+        set = git.ask_list(&["config", "-z", "--get", "diff.algorithm"])?;
+    }
+    Ok(Some(set.pop().unwrap_or_else(|| "histogram".into())))
 }
 
 /// As git sees it.

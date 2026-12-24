@@ -61,6 +61,59 @@ fn a_conflict_has_the_marks_of_git_and_a_reason() {
     assert_eq!(place.0.read("ours.yml"), marked);
 }
 
+#[cfg(unix)]
+#[test]
+fn the_name_of_standard_input_works_too() {
+    let list = "l:\n- a\n- b\n- c\n- d\n";
+    let (ours, theirs) = (list.replace("- a", "- x"), list.replace("- d", "- y"));
+    let place = Place::new(&[("base.yml", list), ("ours.yml", &ours), ("theirs.yml", &theirs)]);
+    for number in 0..3 {
+        let mut names = ["base.yml", "ours.yml", "theirs.yml"];
+        let input = fs::File::open(place.0.path(names[number])).unwrap();
+        names[number] = "/dev/stdin";
+        let arguments = [&["merge"], &names[..]].concat();
+        let output = place.0.command(&arguments).stdin(input).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "l:\n- x\n- b\n- c\n- y\n",
+            "{number}"
+        );
+    }
+}
+
+#[test]
+fn nothing_is_merged_if_a_pipe_was_empty() {
+    let place = place();
+    place.0.write("ours.yml", BASE);
+    let ran = place
+        .0
+        .run_with("", &["merge", "base.yml", "ours.yml", "-", "-o", "ours.yml"]);
+    ran.expect(2, "", &["standard input is empty, so nothing was merged"]);
+    assert_eq!(place.0.read("ours.yml"), BASE);
+    place.0.write("empty.yml", "");
+    let ran = place.0.run_with("", &["merge", "empty.yml", "-", "empty.yml"]);
+    ran.expect(0, "", &["nobody changed anything"]);
+}
+
+/// git gets a copy of what comes from a pipe.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stopped_merge_leaves_no_copy() {
+    let mut place = place();
+    let folder = place.0.home().join("copies");
+    fs::create_dir(&folder).unwrap();
+    place.0.set("TMPDIR", folder.to_str().unwrap());
+    let search = std::env::var("PATH").unwrap();
+    let script = format!("case $1 in merge-file) kill -TERM $PPID; sleep 0.2;; esac\nPATH='{search}' exec git \"$@\"");
+    place.with_program("git", &script);
+    let ran = place
+        .0
+        .run_with(BASE, &["merge", "-", "ours.yml", "theirs.yml", "-o", "ours.yml"]);
+    ran.expect(2, "", &["stopped"]);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    assert_eq!(place.0.read("ours.yml"), OURS);
+}
+
 #[test]
 fn a_mistake_of_git_is_named() {
     let place = place();
@@ -180,8 +233,10 @@ fn wrong_use_changes_nothing() {
 fn with_old_git(more: &str) -> Place {
     let mut place = Place::new(&[]);
     let search = std::env::var("PATH").unwrap();
-    let script =
-        format!("case \"$*\" in merge-file*--diff-algorithm*) exit 129;; {more} esac\nPATH='{search}' exec git \"$@\"");
+    let script = format!(
+        "case \"$*\" in merge-file*--diff-algorithm*) exit 129;; version) echo git version 2.40.0; exit;; {more} esac\n\
+         PATH='{search}' exec git \"$@\""
+    );
     place.with_program("git", &script);
     place
 }
@@ -197,7 +252,15 @@ fn run(place: &Place, base: &str, ours: &str, theirs: &str) -> Ran {
 #[test]
 fn an_old_git_joins_the_same_lines_as_a_new_one() {
     let place = with_old_git("");
+    // an empty line in its output could have no blank
+    place
+        .git(&["config", "--global", "diff.suppressBlankEmpty", "true"])
+        .says(0, &[]);
     let run = |base: &str, ours: &str, theirs: &str| run(&place, base, ours, theirs);
+    let long = "{{ x }}\n\na: 1\nb: 1\nc: 1\nd: 1\n";
+    let (ours, theirs) = (long.replace("a: 1", "a: 2"), long.replace("d: 1", "d: 2"));
+    let joined = ours.replace("d: 1", "d: 2");
+    run(long, &ours, &theirs).expect(0, &joined, &["could not check them: the base is a template"]);
     let changed = WEB.replace("s: 1\n  m", "s: 9\n  m");
     run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check them: the base is a template"]);
     let returns = |text: &str| text.replace('\n', "\r\n");
@@ -212,6 +275,38 @@ fn an_old_git_joins_the_same_lines_as_a_new_one() {
             &format!("{{{{ x }}}}\n{}{end}", block("web", 5)),
         );
         ran.says(1, &["a conflict is left"]);
+    }
+}
+
+/// The script stands for a git of this version, and writes down how it is told to compare.
+#[cfg(unix)]
+#[test]
+fn git_compares_the_lines_as_in_its_own_merge() {
+    let search = std::env::var("PATH").unwrap();
+    for (version, setting, algorithm) in [
+        ("2.30.9", "patience", ""),
+        ("2.45.0", "patience", "--diff-algorithm=histogram"),
+        ("2.50.0 (Apple Git-155)", "", "--diff-algorithm=histogram"),
+        ("2.51.2.windows.1", "patience", "--diff-algorithm=patience"),
+        ("3.0.0", "myers", "--diff-algorithm=myers"),
+        ("unknown", "", "--diff-algorithm=histogram"),
+    ] {
+        let mut place = place();
+        let seen = place.0.home().join("seen");
+        let script = format!(
+            "case \"$1\" in version) echo 'git version {version}'; exit;; merge-file)\n\
+             for word; do case $word in --diff*) printf %s $word;; esac; done > '{}'; echo; exit 0;; esac\n\
+             PATH='{search}' exec git \"$@\"",
+            seen.display()
+        );
+        place.with_program("git", &script);
+        if !setting.is_empty() {
+            place
+                .git(&["config", "--global", "diff.algorithm", setting])
+                .says(0, &[]);
+        }
+        place.0.run(&["merge", "base.yml", "ours.yml", "theirs.yml"]);
+        assert_eq!(fs::read_to_string(&seen).unwrap(), algorithm, "{version}");
     }
 }
 

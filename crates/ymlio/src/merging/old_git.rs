@@ -58,6 +58,7 @@ fn changes_of<'side>(
     let mut command = git.command();
     // it counts more than -U
     command.env_remove("GIT_DIFF_OPTS");
+    command.args(["-c", "diff.suppressBlankEmpty=false"]);
     command.args([
         "diff",
         "--no-index",
