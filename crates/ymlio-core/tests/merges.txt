@@ -6260,6 +6260,160 @@ version: 2
 pods: 10
 services: 30
 -> fine
+=== both sides add the same heading above another new entry
+services:
+  web:
+    image: a
+-> ours
+services:
+  web:
+    image: a
+
+  # Monitoring
+  grafana:
+    image: g
+-> theirs
+services:
+  web:
+    image: a
+
+  # Monitoring
+  prometheus:
+    image: p
+-> like git: both sides added the same comment above services.prometheus, so it would be there twice
+=== the same line for the editor above another new first key
+kind: A
+-> ours
+# schema: x.json
+apiVersion: v1
+kind: A
+-> theirs
+# schema: x.json
+title: b
+kind: A
+-> like git: both sides added the same comment above title, so it would be there twice
+=== the same heading, and one side has two entries below it
+a: 1
+-> ours
+a: 1
+# more
+b: 1
+c: 1
+-> theirs
+a: 1
+# more
+d: 1
+-> like git: both sides added the same comment above d, so it would be there twice
+=== headings with the same line around them
+a: 1
+-> ours
+a: 1
+# ----
+# cache
+# ----
+b: 1
+-> theirs
+a: 1
+# ----
+# queue
+# ----
+c: 1
+-> merged
+a: 1
+# ----
+# cache
+# ----
+b: 1
+# ----
+# queue
+# ----
+c: 1
+-> merged the other way round
+a: 1
+# ----
+# queue
+# ----
+c: 1
+# ----
+# cache
+# ----
+b: 1
+=== both sides move an entry to different places and change something in it
+v: 1
+w: 1
+staging:
+  api:
+    image: api:1
+    port: 80
+  db: 1
+production:
+  blue:
+    db: 2
+-> ours
+v: 2
+w: 1
+staging:
+  db: 1
+production:
+  blue:
+    db: 2
+api:
+  image: api:2
+  port: 80
+-> theirs
+v: 1
+w: 2
+staging:
+  db: 1
+production:
+  blue:
+    db: 2
+    api:
+      image: api:1
+      port: 81
+-> like git: both sides took staging.api out, and it would be at another place again
+=== one side takes an entry out that the other one moved and changed
+v: 1
+w: 1
+a:
+  b: 1
+  c: 1
+-> ours
+v: 2
+w: 1
+a:
+  c: 1
+b: 2
+-> theirs
+v: 1
+w: 2
+a:
+  c: 1
+-> like git: both sides took a.b out, and it would be at another place again
+=== both sides move an entry to the same place in the same way
+v: 1
+w: 1
+a:
+  b: 1
+  c: 1
+-> ours
+v: 2
+w: 1
+a:
+  c: 1
+b: 2
+-> theirs
+v: 1
+w: 2
+a:
+  c: 1
+b: 2
+-> merged
+v: 2
+w: 2
+a:
+  c: 1
+b: 2
 === a question mark at the start of a line in a text
 rule: 'self.kind == ''a''
   ? !has(self.size) : true'

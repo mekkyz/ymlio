@@ -47,6 +47,8 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
         check_parts(b, side, r, &names)?;
         check_new_places(b, side, other, &names)?;
     }
+    check_moves([b, o, t], &names)?;
+    check_new_comments([b, o, t, r], &names)?;
     count_lines(texts)?;
     Ok(changes(b, o, t, r, &names))
 }
@@ -267,6 +269,57 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
             if let Some(place) = new.get(&known_by(*gone, *data)) {
                 let (old, new) = (names.show(*gone), names.show(*place));
                 return Err(Doubt::new(format!("one side moved {old} to {new}")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What both sides took out can be a new entry with the same name now, also if something in it is another one. Only the same
+/// new places on both sides are for sure.
+fn check_moves([b, o, t]: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
+    let is_gone = |place: &Place| [o, t].iter().all(|side| !side.values.contains_key(place));
+    let gone: Vec<Place> = b.values.keys().copied().filter(is_gone).collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let [ours, theirs] = [o, t].map(|side| {
+        let mut new: HashMap<_, BTreeSet<Place>> = HashMap::new();
+        for place in side.values.keys().filter(|place| !b.values.contains_key(place)) {
+            new.entry(names.name(*place)).or_default().insert(*place);
+        }
+        new
+    });
+    let is_moved = |place: &Place| ours.get(&names.name(*place)) != theirs.get(&names.name(*place));
+    match gone.into_iter().find(is_moved) {
+        Some(place) => Err(Doubt::new(format!(
+            "both sides took {} out, and it would be at another place again",
+            names.show(place)
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// A heading that both sides wrote above different new entries at one place was meant once.
+fn check_new_comments([b, o, t, r]: [&Tables; 4], names: &Names) -> Result<(), Doubt> {
+    let is_text = |line: &&&str| is_comment(line) && line.contains(char::is_alphanumeric);
+    let mut known: HashMap<&str, bool> = HashMap::new();
+    for place in r.order.iter().copied() {
+        let [is_old, is_ours, is_theirs] = [b, o, t].map(|table| table.lines.contains_key(&place));
+        if is_old {
+            known.clear();
+            continue;
+        }
+        if is_ours == is_theirs {
+            continue;
+        }
+        let above = r.above.get(&place).copied().unwrap_or_default();
+        for line in above.iter().chain(r.comments(place)).filter(is_text) {
+            if *known.entry(line.trim()).or_insert(is_ours) != is_ours {
+                return Err(Doubt::new(format!(
+                    "both sides added the same comment above {}, so it would be there twice",
+                    names.show(place)
+                )));
             }
         }
     }
