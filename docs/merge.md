@@ -32,7 +32,7 @@ The first file is the version that the other two come from:
 
 ```console
 $ ymlio merge base.yml ours.yml theirs.yml
-ours.yml: joined by entries, git alone has a conflict: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
+ours.yml: solved a conflict of git, all changes are in the file: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
 services:
   web:
     image: nginx:1.29
@@ -87,7 +87,7 @@ git switch -q main && cp ours.yml compose.yml && git commit -q -a -m "three for 
 -->
 ```console
 $ git merge cache
-compose.yml: joined by entries, git alone has a conflict: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
+compose.yml: solved a conflict of git, all changes are in the file: services.web.image (theirs), services.web.replicas (ours), services.cache (theirs)
 Auto-merging compose.yml
 Merge made by the 'ort' strategy.
  compose.yml | 4 +++-

@@ -42,7 +42,7 @@ web:
 
 ```console
 $ ymlio merge base.yml ours.yml theirs.yml
-ours.yml: joined by entries, git alone has a conflict: web.image (theirs), web.replicas (ours)
+ours.yml: solved a conflict of git, all changes are in the file: web.image (theirs), web.replicas (ours)
 web:
   image: nginx:1.29
   replicas: 3   # for the sale
