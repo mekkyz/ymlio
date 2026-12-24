@@ -87,13 +87,13 @@ repos:
         name: ymlio lint
         entry: ymlio lint --
         language: python
-        additional_dependencies: [ymlio==1.1.0]
+        additional_dependencies: [ymlio==1.1.1]
         types: [yaml]
       - id: ymlio-check
         name: ymlio check
         entry: ymlio check compose.yml services --at services
         language: python
-        additional_dependencies: [ymlio==1.1.0]
+        additional_dependencies: [ymlio==1.1.1]
         pass_filenames: false
         always_run: true
 ```
