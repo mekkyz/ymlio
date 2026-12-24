@@ -270,6 +270,13 @@ fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
 }
 
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
+    let old = template::target(places, document, path)?.value;
+    let mut done = replace_value(places, document, path, value)?;
+    done.notes.extend(delete::note_replaced(places, old, &done.text));
+    Ok(done)
+}
+
+fn replace_value(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let found = template::target(places, document, path)?;
     let old = found.value;
     let value = with_anchor(places, old, value);

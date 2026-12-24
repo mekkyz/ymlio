@@ -469,6 +469,7 @@ fn set_existing(
     let mut all_notes = alias_notes(places, old, None);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
     all_notes.extend(unsaid::replaced_note(places, old, &value, read_as).map(|note| note.at(place)));
+    all_notes.extend(delete::note_replaced(places, old, &text));
     all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
     let changes = vec![Change {
         document,
