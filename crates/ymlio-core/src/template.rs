@@ -93,7 +93,7 @@ pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Fo
 
 pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
     let tree = places.tree;
-    let line = |id: NodeId| tree.place_of(id).line;
+    let line = |id: NodeId| places.true_line(tree.node(id).span.start);
     let name = if tree.node(alias).kind == Kind::Alias {
         tree.alias(alias)
     } else {
@@ -103,7 +103,7 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
         Some(anchor) => format!(
             "{path} comes from the alias on line {}, change it at the anchor &{name} on line {}",
             line(alias),
-            tree.place(tree.node(anchor).outer_start).line
+            places.true_line(tree.node(anchor).outer_start)
         ),
         None => format!(
             "{path} comes from the merge key on line {}, change it there",
@@ -222,7 +222,7 @@ fn belongs_to_template(places: &Places, action: Span, path: &Path, effect: &str)
     let name = path.name();
     let place = places.tree.place(action.start);
     let shown = shown_action(places.tree.raw(action));
-    let line = place.line;
+    let line = places.true_line(action.start);
     let message =
         format!("{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is");
     Problem::new("template-action", message, "change the template itself").at(place)

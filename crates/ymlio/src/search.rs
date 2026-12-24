@@ -5,6 +5,7 @@ use crate::failure::{Failure, Result};
 use crate::files::is_own;
 use crate::input::{explain, explain_folder};
 use crate::output::{say_note, some_of};
+use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
@@ -140,6 +141,11 @@ impl<'call> Search<'call> {
         }
         for place in places {
             self.add_place(&place, false);
+        }
+        if self.has_only_yaml {
+            // a folder such as x.yml can fit, and what is in it too
+            let mut known = HashSet::new();
+            self.found.retain(|file| known.insert(file.place.clone()));
         }
     }
 

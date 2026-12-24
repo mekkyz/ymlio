@@ -179,7 +179,7 @@ impl Tree<'_> {
     }
 
     /// A duplicate key is an error, because programs disagree on which one counts.
-    fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
+    pub(crate) fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
         if self.entries(map).nth(MANY_ENTRIES).is_some() {
             let keys = self.large_maps().get(&map).and_then(|keys| keys.get(wanted));
             return match keys.map(Vec::as_slice) {

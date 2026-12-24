@@ -41,7 +41,7 @@ fn every_entry_gets_the_value() {
         "",
         &["compose.yml:4   services.web.restart     changed\n\
            compose.yml:8   services.worker.restart  new\n\
-           compose.yml:11  services.db.restart      changed\n\
+           compose.yml:12  services.db.restart      changed\n\
            changed compose.yml (2 lines changed, 1 added, 9 stay exactly as they are)\n"],
     );
     let expected = COMPOSE
@@ -1792,6 +1792,9 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
         ),
         (vec!["9", "--text"], "value: \"9\"}]' | ymlio patch a.yml -\n"),
         (vec!["{{ x }}"], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (vec!["\"{{ x }}\""], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (vec!["'{{ x }}'"], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (vec!["9", "--where", "[0].l"], "value: 9}]' | ymlio patch a.yml -\n"),
         (
             vec!["a\\b"],
             "printf '%s\\n' '[{op: add, path: /0/l/1, value: \"a\\\\b\"}]' | ymlio patch a.yml -\n",
@@ -1799,6 +1802,16 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
     ] {
         let ran = place.run(&[&["set", "a.yml", "[0].l[+1]"], &arguments[..]].concat());
         assert!(ran.code == 2 && ran.messages.contains(command), "{}", ran.messages);
+    }
+    // `patch` has no --where, so it gets the document
+    let documents = "kind: A\nl: [1, 2]\n---\nkind: B\nmetadata: {name: n}\nl: [1, 2]\n---\nkind: A\nl: [1, 2]\n";
+    place.write("d.yml", documents);
+    let ask = |condition: &str| place.run(&["set", "d.yml", "l[+1]", "9", "--where", condition]);
+    ask("kind=B").says(2, &["value: 9}]' | ymlio patch d.yml - --document B/n\n"]);
+    for condition in ["kind=A", "kind=C"] {
+        let ran = ask(condition);
+        assert!(!ran.messages.contains("echo"), "{}", ran.messages);
+        ran.says(2, &["add in a JSON Patch"]);
     }
     // no safe command for these
     for value in ["a: b", "- x", "*x", "&a b", "[{{ a }}]", "{a: {{ b }}}"] {
@@ -2115,6 +2128,18 @@ fn a_tip_corrects_the_same_typo_in_path_and_condition() {
             }
         }
     }
+    // two letters in the wrong order in a short key
+    let web = "services:\n  web: {image: a, restart: always}\n";
+    for file in ["c.yml", "f"] {
+        for path in ["services.wbe.image", "services.web.image"] {
+            let place = Workplace::new(&[("c.yml", web), ("f/a.yml", "kind: A\n"), ("f/c.yml", web)]);
+            let ran = place.run(&["set", file, path, "x", "--where", "services.wbe.restart=always"]);
+            let right = "services.web.image x --where services.web.restart=always\n";
+            ran.says(2, &[&format!("did you mean ymlio set {file} {right}")]);
+            let ran = run_tip(&place, &ran.messages);
+            assert!(ran.code == 0 && ran.messages.contains("changed"), "{}", ran.messages);
+        }
+    }
     // another typo in the condition gets a tip of its own
     let place = Workplace::new(&files);
     let ran = place.run(&["get", "a.yml", "spec.replicas", "--where", "spec.pausd=true"]);
@@ -2287,7 +2312,7 @@ fn a_refused_delete_with_a_star_is_fast() {
     refused.expect(
         2,
         "",
-        &["l.s300.a cannot be deleted: line 5004 uses the anchor &x in it"],
+        &["l.s300.a cannot be deleted: line 7502 uses the anchor &x in it"],
     );
     assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
 }
@@ -2337,5 +2362,183 @@ fn notes_and_errors_have_the_lines_of_the_file_if_many_entries_change() {
         place
             .run(&["set", file, path, "v", "--create", "-n"])
             .says(code, &[message]);
+    }
+}
+
+#[test]
+fn a_note_names_each_map_that_loses_a_key_to_a_new_one() {
+    let start = "a: &a {}\nb: &b {d: {m: hunter2, c: 2}, p: [1]}\n";
+    let two = format!("{start}c: {{<<: [*a, *b]}}\n");
+    let chain = format!("{two}e: &e {{<<: [*a, *b]}}\nf:\n  g: {{<<: *e}}\n");
+    let own = format!("{start}c: {{<<: [*a, *b], d: 1}}\ne: {{<<: [*b, *a]}}\nf: {{<<: *a}}\n");
+    let inline = "a: &a {}\nc:\n  <<:\n    - *a\n    - d: 1\n";
+    let services = "x: &x {}\ny: &y {logging: 1}\nservices:\n  one: &one {}\n  two: {<<: [*one, *y]}\n";
+    let many: String = (0..9).map(|number| format!("c{number}: {{<<: [*a, *b]}}\n")).collect();
+    let many = format!("{start}{many}");
+    let without = "services[*].logging";
+    let path = "a.d.m";
+    let hides = " from &b, because the new a.d hides it";
+    for (text, change, expected) in [
+        (
+            &*two,
+            vec!["[*].d.m", "3"],
+            vec![format!("line 3: c no longer gets d{hides}")],
+        ),
+        (
+            &two,
+            vec![path, "3"],
+            vec![format!("line 3: c no longer gets d{hides}")],
+        ),
+        (
+            &two,
+            vec!["a.p[+]", "x", path, "3"],
+            vec!["line 3: c no longer gets d from &b, p from &b, because the new a.d, a.p hide them".into()],
+        ),
+        (
+            &chain,
+            vec![path, "3"],
+            vec![
+                format!("line 3: c no longer gets d{hides}"),
+                format!("line 4: e no longer gets d{hides}"),
+                format!("line 6: f.g no longer gets d{hides}"),
+            ],
+        ),
+        (&own, vec![path, "3"], vec![]),
+        (&two, vec!["a.n", "3"], vec![]),
+        (&two, vec!["b.d.m", "3"], vec![]),
+        (
+            inline,
+            vec!["a.d", "3"],
+            vec!["line 2: c no longer gets d from the map on line 5, because the new a.d hides it".into()],
+        ),
+        (
+            services,
+            vec![without, "2", "--without", without],
+            vec![
+                "line 5: services.two no longer gets logging from &y, because the new services.one.logging hides it"
+                    .into(),
+            ],
+        ),
+        (
+            &many,
+            vec![path, "3"],
+            (0..5)
+                .map(|number| format!("line {}: c{number} no longer gets d{hides}", number + 3))
+                .chain(["4 more maps no longer get a key that a new one hides".into()])
+                .collect(),
+        ),
+    ] {
+        let place = Workplace::new(&[("w.yml", text)]);
+        let ran = place.run(&[vec!["set", "w.yml", "--create"], change.clone()].concat());
+        ran.says(0, &[]);
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+        let notes = ran.messages.lines().filter(|line| line.contains(" no longer get"));
+        let expected: Vec<_> = expected.iter().map(|note| format!("note: w.yml: {note}")).collect();
+        assert_eq!(notes.collect::<Vec<_>>(), expected, "{change:?} in {text}");
+    }
+}
+
+#[test]
+fn a_note_names_the_aliases_of_a_map_that_takes_in_the_changed_one() {
+    let chain = "x: &x {r: 1}\na: &a {<<: *x}\nb: {<<: *a}\n";
+
+    let list = "x: &x {r: 1}\na: &a [*x]\nb: {k: *a}\n";
+    let own = "x: &x {r: 1}\na: &a {<<: *x, r: 2, s: 3}\nb: {<<: *a}\n";
+    let later = "o: &o {r: 0}\nx: &x {r: 1}\na: &a {<<: [*o, *x]}\nb: {<<: *a}\n";
+    for (text, change, expected) in [
+        (chain, vec!["set", "w.yml", "x.r", "2"], vec![2, 3]),
+        (chain, vec!["delete", "w.yml", "x.r"], vec![2, 3]),
+        (chain, vec!["set", "w.yml", "x.new", "2"], vec![2, 3]),
+        (list, vec!["set", "w.yml", "x.r", "2"], vec![2, 3]),
+        (own, vec!["set", "w.yml", "x.r", "3"], vec![2]),
+        (own, vec!["delete", "w.yml", "x.r"], vec![2]),
+        (own, vec!["set", "w.yml", "x.s", "2"], vec![2]),
+        (own, vec!["set", "w.yml", "x.t", "2", "--create"], vec![2, 3]),
+        (later, vec!["set", "w.yml", "x.r", "3"], vec![3]),
+        (later, vec!["set", "w.yml", "x.t", "3", "--create"], vec![3, 4]),
+    ] {
+        let place = Workplace::new(&[("w.yml", text)]);
+        let ran = place.run(&change);
+        ran.says(0, &[]);
+        let line = |line: &str| {
+            let (line, _) = line.strip_prefix("note: w.yml: line ")?.split_once(": the alias *")?;
+            line.parse::<usize>().ok()
+        };
+        let lines: Vec<_> = ran.messages.lines().filter_map(line).collect();
+        assert_eq!(lines, expected, "{change:?} in {text}: {}", ran.messages);
+    }
+}
+
+/// Notes have the lines of the file before the call.
+#[test]
+fn several_changes_in_one_call_name_the_lines_of_the_file() {
+    let text = "a: &a {r: 1, s: 1, t: 1}\nb: 1\nc: {<<: *a}\nd: [*a]\n";
+    let place = Workplace::new(&[("w.yml", text)]);
+    let note = "note: w.yml: lines 3, 4: the alias *a gets the new value too\n";
+    for change in [
+        vec!["set", "w.yml", "b", "[1,\n2]", "a.r", "2", "--yaml", "-n"],
+        vec!["set", "w.yml", "a.r", "{x: 1,\ny: 2}", "a.s", "2", "--yaml", "-n"],
+        vec!["delete", "w.yml", "a.r", "b", "a.s", "-n"],
+    ] {
+        place.run(&change).says(0, &[note]);
+    }
+    let set = ["set", "w.yml", "b", "[1,\n2]", "c.r", "2", "--yaml"];
+    let from_alias = "c.r comes from the alias on line 3, change it at the anchor &a on line 1";
+    place.run(&set).says(2, &[from_alias]);
+    // the alias moves up to the line of the dash before the note is written
+    place.write("l.yml", "s:\n  - &x\n    k: 1\n  - k: 2\n    <<: *x\n");
+    let note = "note: l.yml: line 5: the alias *x gets the new value too\n";
+    place.run(&["delete", "l.yml", "s[*].k", "-n"]).says(0, &[note]);
+    let block = "x:\n  a: 1\n  b: 1\ny: &y 1\nz: *y\n";
+    place.write("w.yml", block);
+    let refused = "y cannot be deleted: line 5 uses the anchor &y in it";
+    place.run(&["delete", "w.yml", "x.a", "y"]).says(2, &[refused]);
+    assert_eq!(place.read("w.yml"), block);
+}
+
+/// The file is written then, so these are the lines to look at.
+#[test]
+fn the_list_after_a_change_has_the_lines_of_the_new_file() {
+    let text = "x:\n  a:\n    i: 1\n  b:\n    k: 1\n  c:\n    i: 1\n  d:\n    k: 1\n";
+    let place = Workplace::new(&[("f.yml", text)]);
+    let set = ["set", "f.yml", "x[*].k", "2"];
+    // a script can read this one, and it stays as in 1.1.0
+    place.write("k/f.yml", text);
+    let trial = place.run(&["set", "k", "x[*].k", "2", "--create", "-n"]);
+    trial.expect(
+        0,
+        "k/f.yml:4  x.a.k  new: 2\nk/f.yml:5  x.b.k  1 -> 2\nk/f.yml:9  x.c.k  new: 2\nk/f.yml:9  x.d.k  1 -> 2\n",
+        &[],
+    );
+    let list = "f.yml:4   x.a.k  new\nf.yml:6   x.b.k  changed\nf.yml:9   x.c.k  new\nf.yml:11  x.d.k  changed\n";
+    place.run(&set).expect(0, "", &[list]);
+    let lines: Vec<String> = place.read("f.yml").lines().map(str::to_string).collect();
+    assert!([4, 6, 9, 11].iter().all(|line| lines[line - 1] == "    k: 2"));
+    // the second pair replaces what the first one has added
+    place.write("f.yml", "x:\n  a:\n    i: {}\n  b:\n    i: {}\n");
+    let gone = ["set", "f.yml", "x[*].i.n", "1", "x[*].i", "3", "--yaml"];
+    let list = "f.yml:3  x.a.i.n  new\nf.yml:5  x.b.i.n  new\nf.yml:3  x.a.i    changed\nf.yml:5  x.b.i    changed\n";
+    place.run(&gone).expect(0, "", &[list]);
+    // an earlier pair moves the places of a later one, and a later one those of an earlier one
+    place.write("f.yml", text);
+    let two = [
+        "set",
+        "f.yml",
+        "x[*].k",
+        "2",
+        "x[*].i",
+        "{a: 1,\nb: 1}",
+        "--yaml",
+        "--create",
+    ];
+    let ran = place.run(&two);
+    ran.says(0, &[]);
+    let after = place.read("f.yml");
+    let lines: Vec<&str> = after.lines().collect();
+    for line in ran.messages.lines().filter_map(|line| line.strip_prefix("f.yml:")) {
+        let (number, rest) = line.split_once(' ').unwrap();
+        let key = rest.split_whitespace().next().unwrap().rsplit('.').next().unwrap();
+        let found = lines[number.parse::<usize>().unwrap() - 1].trim_start();
+        assert!(found.starts_with(&format!("{key}:")), "{line} is {found} in\n{after}");
     }
 }

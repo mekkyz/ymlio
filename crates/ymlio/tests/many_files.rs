@@ -496,3 +496,17 @@ fn create_for_several_files_needs_a_condition() {
         .expect(2, "", &said[..1]);
     assert_eq!(place.all(), before);
 }
+
+#[test]
+fn a_folder_with_the_name_of_a_file_brings_each_file_once() {
+    let files = ["f/a.yml", "f/x.yml/a.yml", "f/x.yml/b.yaml", "f/x.yml/y.yml/c.yml"];
+    let place = Workplace::new(&files.map(|name| (name, "k: 1\n")));
+    let all: String = files.iter().map(|name| format!("{name}:1\tk\n")).collect();
+    let pattern = "f/**/*.yml";
+    place.run(&["get", "--path", pattern, "k"]).expect(0, &all, &[]);
+    let set = place.run(&["set", pattern, "k", "2"]);
+    set.expect(0, "", &["4 values in 4 files changed"]);
+    assert!(files.iter().all(|name| place.read(name) == "k: 2\n"));
+    let delete = place.run(&["delete", pattern, "k"]);
+    delete.expect(0, "", &["4 values in 4 files changed"]);
+}
