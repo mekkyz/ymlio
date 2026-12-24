@@ -106,19 +106,22 @@ printf 'web:\n  image: "nginx:1.27"\n  restart: "always"\n' > web.yml
 git add -A && commit Sam 2026-03-20 "format"
 -->
 ```console
-$ cd formatted && git blame -s web.yml
+$ git -C formatted blame -s web.yml
 003b01bd 1) web:
 9be42cc7 2)   image: "nginx:1.27"
 9be42cc7 3)   restart: "always"
-$ cd formatted && git blame -s --ignore-rev HEAD web.yml
+$ git -C formatted blame -s --ignore-rev HEAD web.yml
 003b01bd 1) web:
 934159ce 2)   image: "nginx:1.27"
 003b01bd 3)   restart: "always"
 ```
 
-In a real repository, write the ids of such commits into a file `.git-blame-ignore-revs`, one on each line, and run
-`git config blame.ignoreRevsFile .git-blame-ignore-revs`. GitHub and GitLab read this file too. If the commit also sorted the file, git often
-does not find the older line.
+In a real repository, write the full ids of such commits, as `git log` shows them, into a file `.git-blame-ignore-revs` in the top folder,
+one on each line, and run `git config blame.ignoreRevsFile .git-blame-ignore-revs`. GitHub and GitLab read this file too. If the
+commit also sorted the file, git often does not find the older line, or it names a wrong commit.
+
+With a short id, or on a branch without this file, `git blame` then stops with an error. `git config --unset blame.ignoreRevsFile` takes the
+setting back.
 
 ---
 
