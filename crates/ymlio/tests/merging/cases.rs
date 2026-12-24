@@ -68,6 +68,8 @@ fn check(cases: &[Case]) -> [usize; 3] {
                     }
                     (i32::from(has_mistake), alone.content)
                 }
+                // git merge-file before 2.44 knows only another algorithm than git merge
+                Answer::Joined(..) if alone.code > 0 => continue,
                 _ if alone.code > 127 => (1, fs::read(place.0.path(ours)).unwrap()),
                 _ if alone.code > 0 => {
                     counts[1] += 1;
