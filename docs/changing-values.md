@@ -224,8 +224,8 @@ changed compose.yml (2 lines added, 12 stay exactly as they are)
 ## In KYAML
 
 `kubectl get -o kyaml` prints [KYAML](https://kubernetes.io/docs/reference/encodings/kyaml/), which is YAML with brackets and with double
-quotes around each text. In such a file, `set`, `patch` and `combine --into` write a new text in double quotes too, and each entry of a new
-map or list on its own line:
+quotes around each text. In such a file, `set` and `patch` write a new text in double quotes too, and each entry of a new map or list on
+its own line. `combine --into` does so for a new part:
 
 <!-- file: web.yml -->
 ```yaml
