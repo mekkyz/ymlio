@@ -56,3 +56,35 @@ fn a_note_says_that_an_action_replaces_a_whole_map() {
         .run(&["set", "g.yml", "a", "hello"])
         .says(2, &["would replace all of it"]);
 }
+
+#[test]
+fn a_note_says_that_a_new_merge_key_would_be_a_normal_key() {
+    let text = "l: &l {k: 1}\nc: {a: 1}\nd: {<<: *l}\n";
+    let place = Workplace::new(&[("h.yml", text)]);
+    let note = "the new key \"<<\" has quotes, so it takes in nothing, 'ymlio edit' can write << without them\n";
+    for (path, lines, after) in [
+        ("c.<<", "line 2", text.replace("{a: 1}", "{a: 1, \"<<\": *l}")),
+        (
+            "c.n.<<",
+            "line 2",
+            text.replace("{a: 1}", "{a: 1, \"n\": {\"<<\": *l}}"),
+        ),
+        (
+            "[*].<<",
+            "lines 1, 2",
+            text.replace("k: 1}", "k: 1, \"<<\": *l}")
+                .replace("{a: 1}", "{a: 1, \"<<\": *l}"),
+        ),
+    ] {
+        place.write("h.yml", text);
+        let set = place.run(&["set", "h.yml", path, "*l", "--yaml", "--create"]);
+        set.expect(0, "", &[&format!("note: h.yml: {lines}: {note}")]);
+        assert_eq!(place.read("h.yml"), after);
+    }
+    place.write("h.yml", text);
+    let patch = place.run_with("[{op: add, path: /c/<<, value: {q: 1}}]", &["patch", "h.yml", "-"]);
+    patch.expect(0, "", &[&format!("note: h.yml: line 2: {note}")]);
+    // this one is a merge key and stays one
+    let set = place.run(&["set", "h.yml", "d.<<", "[*l]", "--yaml"]);
+    assert!(set.code == 0 && !set.messages.contains("quotes"), "{}", set.messages);
+}

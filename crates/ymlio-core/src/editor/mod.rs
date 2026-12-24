@@ -315,6 +315,9 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         });
     }
     let (mut content, mut notes) = new_value(places, None, value, options.read_as)?;
+    if missing.iter().any(|step| step.as_key() == Some("<<")) {
+        notes.push(unsaid::quoted_merge_key(places, gap.collection));
+    }
     for step in missing.iter().skip(1).rev() {
         content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
     }
