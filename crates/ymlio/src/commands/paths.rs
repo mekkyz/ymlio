@@ -128,7 +128,8 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
             });
         }
         let mut lines = lines(file.tree, found.found.value, &found.path);
-        lines.retain(|line| known.insert((found.document, line.path.clone())));
+        // a key that is there twice has two values at the same path
+        lines.retain(|line| known.insert((found.document, line.path.clone(), line.node)));
         if let Some(part) = parts.last_mut() {
             part.lines.append(&mut lines);
         }
@@ -173,6 +174,7 @@ fn single_values(tree: &Tree, found: &[Answered]) -> Vec<Answered> {
 }
 
 struct Line {
+    node: NodeId,
     number: usize,
     path: String,
     value: String,
@@ -198,6 +200,7 @@ enum Task {
 
 fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
     let line = |(path, value): (Path, NodeId)| Line {
+        node: value,
         number: tree.line_number(&found_at(value)),
         path: visible(&path.to_string()).into_owned(),
         value: shown_value(tree, value),
