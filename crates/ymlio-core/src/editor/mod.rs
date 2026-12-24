@@ -7,6 +7,7 @@ mod same_form;
 #[cfg(test)]
 mod tests;
 mod together;
+pub(crate) mod unsaid;
 mod words;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
@@ -137,6 +138,7 @@ impl<'t> Editor<'t> {
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
         notes.extend(proof.note());
+        notes.extend(unsaid::circle_notes(&before, &after));
         Ok(Changed {
             text: self.text,
             changes: self.changes,
@@ -314,6 +316,9 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         });
     }
     let (mut content, mut notes) = new_value(places, None, value, options.read_as)?;
+    if missing.iter().any(|step| step.as_key() == Some("<<")) {
+        notes.push(unsaid::quoted_merge_key(places, gap.collection));
+    }
     for step in missing.iter().skip(1).rev() {
         content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
     }
@@ -457,6 +462,7 @@ fn set_existing(
     let place = places.tree.place_of(old);
     let mut all_notes = alias_notes(places, old);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
+    all_notes.extend(unsaid::replaced_note(places, old, &value, read_as).map(|note| note.at(place)));
     all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
     let changes = vec![Change {
         document,

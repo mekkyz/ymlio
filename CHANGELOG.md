@@ -2,6 +2,18 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.1.1, 2026-12-24
+
+### Fixed
+
+- A comment below a deleted value such as `restart: always` goes with it if it stands further to the right. `delete`, `patch` and
+  `combine --into --delete` now say so in a note.
+- Without `--yaml` or `--text`, `set` says in a note if `{{ name }}` or `null` takes the place of a whole map or list. With another single
+  value, it stops as before.
+- If the path ends with a new key `<<`, `set` and `patch` say in a note that it gets quotes and takes in nothing, and how to write a merge
+  key.
+- `patch` and `set` name a map or list that contains itself after the change, such as `d: &d {b: *d}`, because many programs cannot read that.
+
 ## 1.1.0, 2026-12-24
 
 The most important changes:
