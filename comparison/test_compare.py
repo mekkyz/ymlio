@@ -400,8 +400,6 @@ class Tasks(StandIns):
     compose = case("# top\nservices:\n  web:\n    image: a # x\n\n  db:\n    image: b\n    restart: always\n")
     objects = case("# top\nkind: A\nmetadata:\n  name: a\n---\nkind: B\nmetadata:\n  name: b # c\n", kind="kubernetes")
 
-    paths = "[[ $1 == paths ]] && exec printf 'services.web.image\\ta\\nservices.db.image\\tb\\nservices.db.restart\\talways\\n'\n"
-
     def result(self, tool, script, rows):
         self.write_program(tool, script)
         return next((row["result"], row.get("other lines"), row["programs"]) for row in rows if row["tool"] == tool)
@@ -437,23 +435,23 @@ class Tasks(StandIns):
         self.assertEqual(self.result("yq", "echo web", rows(self.compose)), ("right", None, 1))
         self.assertEqual(self.result("yq", "echo web; echo db", rows(self.compose)), ("wrong", None, 1))
         self.assertEqual(self.result("yaml-rt", """echo '"/services/web": {}'""", rows(self.compose)), ("right", None, 2))
-        self.assertEqual(self.result("ymlio", self.paths, rows(self.compose)), ("right", None, 2))
+        self.assertEqual(self.result("ymlio", "echo services.web", rows(self.compose)), ("right", None, 2))
         self.assertEqual(self.result("yq", "echo a warning >&2; echo web", rows(self.compose)), ("right", None, 1))
         nobody = case("services:\n  a:\n    restart: x\n")
         self.assertEqual(self.result("yq", "echo no >&2; exit 1", rows(nobody)), ("wrong", None, 1))
         self.assertEqual(self.result("yaml-rt", "true", rows(nobody)), ("right", None, 2))
 
     def test_every_service(self):
-        paths = self.paths + '[[ $* == "set f.yml services.web.restart unless-stopped services.db.restart unless-stopped" ]] || exit 1\n'
+        only = '[[ $* == "set f.yml services[*].restart unless-stopped" ]] || exit 1\n'
         careful = "sed -i 's/always/unless-stopped/; s/^    image: a.*/&\\n    restart: unless-stopped/' f.yml"
         for script, result in (
-            (careful, ("right", 0, 4)),
-            (careful + "; echo '# new' >> f.yml", ("right", 1, 4)),
-            ("sed -i 's/always/unless-stopped/' f.yml", ("wrong", 0, 4)),
+            (careful, ("right", 0, 1)),
+            (careful + "; echo '# new' >> f.yml", ("right", 1, 1)),
+            ("sed -i 's/always/unless-stopped/' f.yml", ("wrong", 0, 1)),
         ):
             with self.subTest(script):
                 rows = (row for row in compare.list_tasks(self.compose) if row["task"] == "every service")
-                self.assertEqual(self.result("ymlio", paths + script, rows), result)
+                self.assertEqual(self.result("ymlio", only + script, rows), result)
 
     def test_examine_does_all_tasks_of_a_kind(self):
         tasks = lambda case: set(row["task"] for row in compare.examine(case)) - {"change", "same", "again", "read"}
