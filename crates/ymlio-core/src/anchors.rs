@@ -158,11 +158,11 @@ pub(crate) struct Unreadable<'t> {
 }
 
 /// A `<<` with its value.
-struct MergeKey {
-    key: NodeId,
-    value: NodeId,
+pub(crate) struct MergeKey {
+    pub(crate) key: NodeId,
+    pub(crate) value: NodeId,
     /// Also true for a list of maps, and for an alias without an anchor, which is another problem.
-    has_map: bool,
+    pub(crate) has_map: bool,
 }
 
 impl<'t> Unreadable<'t> {
@@ -284,7 +284,8 @@ impl<'text> Tree<'text> {
         Some(Problem::new("merge-without-map", message, hint).at(self.place_of(one.key)))
     }
 
-    fn merge_keys(&self) -> Vec<MergeKey> {
+    /// Those of one map stand together.
+    pub(crate) fn merge_keys(&self) -> Vec<MergeKey> {
         if !self.text().contains("<<") {
             return Vec::new();
         }

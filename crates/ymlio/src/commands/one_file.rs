@@ -293,6 +293,7 @@ impl Changing<'_> {
                 notes.extend(note.filter(|note| seen.insert(note.clone())));
             }
         }
+        notes.extend(deleted.still_there(&after.text));
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
