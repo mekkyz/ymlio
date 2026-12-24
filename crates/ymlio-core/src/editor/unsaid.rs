@@ -6,6 +6,7 @@ use crate::find::plural;
 use crate::problem::Note;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
+use std::collections::{HashMap, HashSet};
 
 /// A single value such as `{{ name }}` or `null` in place of a whole map or list can be a mistake.
 pub(super) fn replaced_note(places: &Places, old: NodeId, value: &str, read_as: ReadAs) -> Option<Note> {
@@ -37,33 +38,48 @@ pub(crate) fn quoted_merge_key(places: &Places, around: Option<NodeId>) -> Note 
 
 /// Names each map or list that contains itself now, because many programs cannot read that.
 pub(super) fn circle_notes(before: &Tree, after: &Tree) -> Vec<Note> {
-    let (known, now) = (circles(before), circles(after));
-    // an item that is gone moves the others
-    if now.len() <= known.len() {
+    let now = circles(after);
+    if now.is_empty() {
         return Vec::new();
     }
-    let known: Vec<_> = known.into_iter().map(|(alias, _)| before.locate_value(alias)).collect();
+    let known: HashSet<_> = circles(before)
+        .into_iter()
+        .map(|(_, target)| name_of(before, target))
+        .collect();
+    let mut places = HashMap::new();
+    for id in before.roots().flat_map(|root| before.below(root)) {
+        if before.anchor(id).is_some() {
+            let here = before.place(before.node(id).outer().start);
+            // the same name twice says nothing about the place
+            let place = places.entry(name_of(before, id)).or_insert(Some(here));
+            *place = place.filter(|place| *place == here);
+        }
+    }
     let new = now
         .into_iter()
-        .map(|(alias, target)| (after.locate_value(alias), target));
-    let new = new.filter(|(place, _)| !known.contains(place));
-    let note = |((document, alias), target)| {
-        let (_, path) = after.locate_value(target);
-        let name = after.anchor(target).unwrap_or_default();
+        .filter(|(_, target)| !known.contains(&name_of(after, *target)));
+    let note = |(alias, target)| {
+        let name = name_of(after, target);
+        let ((_, inside), (_, path)) = (after.locate_value(alias), after.locate_value(target));
         let message = format!(
-            "{} contains itself now, because {alias} is *{name}, and many programs cannot read that",
-            path.name()
+            "{} contains itself now, because {inside} is *{}, and many programs cannot read that",
+            path.name(),
+            name.1
         );
-        let old = before.find(document, &path).ok();
         Note {
-            place: old.map(|old| before.place_of(old.value)),
+            place: places.get(&name).copied().flatten(),
             ..Note::new(message)
         }
     };
     new.map(note).collect()
 }
 
-/// The aliases inside of their own anchor, each with this anchor.
+/// An anchor keeps its name if its entry moves, and counts for one document.
+fn name_of<'t>(tree: &Tree<'t>, id: NodeId) -> (u32, &'t str) {
+    (tree.node(id).document, tree.anchor(id).unwrap_or_default())
+}
+
+/// Each map or list with an alias of itself inside, after the first such alias.
 fn circles(tree: &Tree) -> Vec<(NodeId, NodeId)> {
     let aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
     let targets = aliases.filter_map(|alias| Some((alias, tree.anchors().target(alias)?)));
@@ -71,5 +87,7 @@ fn circles(tree: &Tree) -> Vec<(NodeId, NodeId)> {
         let outer = tree.node(*target).outer();
         outer.contains(tree.node(*alias).span)
     };
-    targets.filter(is_inside).collect()
+    let mut seen = HashSet::new();
+    let first = targets.filter(is_inside).filter(|(_, target)| seen.insert(*target));
+    first.collect()
 }

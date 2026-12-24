@@ -1554,3 +1554,41 @@ fn a_note_names_a_map_that_contains_itself() {
     let other = place.run_with("[{op: move, from: /e, path: /f}]", &["patch", "i.yml", "-"]);
     assert!(!other.messages.contains("contains itself"), "{}", other.messages);
 }
+
+#[test]
+fn a_map_that_contains_itself_is_named_once_and_on_its_line() {
+    for (text, patch, expected) in [
+        (
+            "l:\n  - &d\n    a: 1\n  - z: 1\ne: *d\n",
+            "[{op: add, path: /l/0, value: 0}, {op: move, from: /e, path: /l/1/b}]",
+            vec!["line 2: l[1] contains itself now, because l[1].b is *d,"],
+        ),
+        // the old circle in l only moves
+        (
+            "l: &l [1, *l]\nd: &d {a: 1}\ne: *d\n",
+            "[{op: add, path: /l/0, value: 0}, {op: move, from: /e, path: /d/b}]",
+            vec!["line 2: d contains itself now, because d.b is *d,"],
+        ),
+        // one goes, another one comes
+        (
+            "d: &d {a: *d, b: 1}\nx: &x {y: 1}\ne: *x\n",
+            "[{op: remove, path: /d/a}, {op: move, from: /e, path: /x/z}]",
+            vec!["line 2: x contains itself now, because x.z is *x,"],
+        ),
+        (
+            "d: &d {a: 1}\ne: [*d, *d, *d]\n",
+            "[{op: move, from: /e, path: /d/b}]",
+            vec!["line 1: d contains itself now, because d.b[0] is *d,"],
+        ),
+    ] {
+        let place = Workplace::new(&[("i.yml", text)]);
+        let ran = place.run_with(patch, &["patch", "i.yml", "-"]);
+        ran.says(0, &expected);
+        assert_eq!(
+            ran.messages.matches("contains itself now").count(),
+            1,
+            "{}",
+            ran.messages
+        );
+    }
+}
