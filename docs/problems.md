@@ -1,8 +1,8 @@
-# YAML error messages and what to do
+# YAML errors: mapping values are not allowed, and others
 
-Look for the message of Docker Compose, kubectl, PyYAML or ymlio. Below it is the usual mistake and how to repair it.
+Look for the message of Docker Compose, kubectl, Helm, PyYAML or VS Code. Below it is the usual mistake and how to repair it.
 
-## Find the mistake
+## Check a file from the command line
 
 Many programs name a line, but often the mistake is further up. `ymlio lint` looks for the real place, says what is wrong and shows a
 possible repair:
@@ -31,9 +31,22 @@ Docker Compose names line 4 here. You can also type `ymlio compose.yml`, which o
 and `s` and enter save it. The repair is a guess, so read it first. With broken files from questions on the web, it was exactly what the
 person had meant in about 6 of 10 cases.
 
+Without ymlio, `yamllint compose.yml` or `yq . compose.yml` also tell you if a file can be read, with the messages below.
+
 ## What Docker Compose, kubectl and PyYAML say
 
-kubectl and Helm often write `error converting YAML to JSON` in front of these messages.
+### error converting YAML to JSON
+
+kubectl and Helm write this in front of the real message, such as `did not find expected key`. So look for the part after it on this page.
+
+With Helm, the line number belongs to the finished text and not to your template. `helm template . --debug` prints this text, although it is
+broken. Helm counts from the first line of the broken object, so line 1 is usually its `apiVersion`.
+
+If the part after it is `invalid map key`, there is a `{{ }}` without quotes in the file:
+
+- If kubectl says it, the file is a template that Helm has to fill in first: `helm template . | kubectl apply -f -`.
+- If Helm says it about `values.yaml`, put the value there in quotes. Helm does not fill in `values.yaml` by itself, so for a key `url` also
+  write `{{ tpl .Values.url . }}` in the template.
 
 ### mapping values are not allowed in this context
 
@@ -345,7 +358,30 @@ In VS Code, click on the encoding at the bottom right and choose "Reopen with En
 right, click there again and choose "Save with Encoding" and "UTF-8". If you save without the first step, the letters are lost. In Notepad,
 choose UTF-8 in the window of "Save as".
 
+### What VS Code, Prettier and other JavaScript programs say
+
+Prettier and the YAML extension of VS Code use the package `yaml`, and Serverless uses `js-yaml`. Both have other words for the same
+mistakes:
+
+| Message | Look at |
+|---|---|
+| `bad indentation of a mapping entry` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context), [did not find expected key](#did-not-find-expected-key) or [did not find expected '-' indicator](#did-not-find-expected---indicator) |
+| `Nested mappings are not allowed in compact mappings` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) |
+| `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) or [did not find expected '-' indicator](#did-not-find-expected---indicator) |
+| `can not read a block mapping entry; a multiline key may not be an implicit key` | [could not find expected ':'](#could-not-find-expected-) |
+| `Implicit keys need to be on a single line` | [could not find expected ':'](#could-not-find-expected-) |
+| `unexpected end of the stream within a double quoted scalar` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `deficient indentation` | [found unexpected end of stream](#found-unexpected-end-of-stream) or [did not find expected ','](#did-not-find-expected--or-) |
+| `Missing closing "quote` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `tab characters must not be used in indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `Tabs are not allowed as indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `duplicated mapping key` | [mapping key already defined](#mapping-key-image-already-defined) |
+| `Map keys must be unique` | [mapping key already defined](#mapping-key-image-already-defined) |
+
 ## What ymlio does not check
+
+If the message is `cannot unmarshal number into Go struct field`, the YAML is fine and
+[a value needs quotes](surprising-values.md#cannot-unmarshal-number-into-go-struct-field).
 
 If `ymlio lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
 of `ports:`. ymlio does not know which keys a program wants. These tools do:

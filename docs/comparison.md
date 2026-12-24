@@ -32,7 +32,7 @@ Real files from Docker Compose, Kubernetes, GitHub Actions, OpenAPI, Helm, Ansib
 | ruamel.yaml | 226 of 249, 23 more for YAML 1.2 only | 11 of 249 | 2 of 185 | 2 of 161 |
 | dasel | 242 of 249 | 0 of 249 | 184 of 184 | 160 of 160 |
 
-The complete run, 2026-12-23, a GitHub machine with 4 processors: 278 files, 249 with one document in this table and 29 with several further below. 2 of the 280 files are left out, because they are templates or have no value that fits.
+The complete run, 2026-12-24, a GitHub machine with 4 processors: 278 files, 249 with one document in this table and 29 with several further below. 2 of the 280 files are left out, because they are templates or have no value that fits.
 <!-- end of numbers -->
 
 The last two columns count the files that have blank lines or comments and that the tool could change. A difference of one or two files
@@ -75,7 +75,7 @@ any. Each gets `-new` at its end, so only its last line has to change.
 <!-- numbers: texts, written by comparison/compare.py -->
 | Tool | Block text: data right | Rest of the file the same | In the text only its last line changed | Long text: data right | Rest of the file the same | In the text only its last line changed |
 | --- | --- | --- | --- | --- | --- | --- |
-| ymlio | 80 of 80 | 80 of 80 | 58 of 80 | 40 of 40 | 40 of 40 | 35 of 40 |
+| ymlio | 80 of 80 | 80 of 80 | 80 of 80 | 40 of 40 | 40 of 40 | 40 of 40 |
 | yq for the place, then sed | 80 of 80 | 80 of 80 | 80 of 80 | 40 of 40 | 40 of 40 | 40 of 40 |
 | yqr | 42 of 80 | 42 of 80 | 24 of 80 | 40 of 40 | 40 of 40 | 34 of 40 |
 | edikt | 80 of 80 | 80 of 80 | 72 of 80 | 35 of 40 | 35 of 40 | 35 of 40 |
@@ -95,8 +95,7 @@ any. Each gets `-new` at its end, so only its last line has to change.
 <!-- end of numbers -->
 
 yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools only
-get the text and choose the way of writing themselves. ymlio writes a text behind `>` with `|` or on one line. It does the same with a
-long text over several lines, in quotes or without any.
+get the text and choose the way of writing themselves. ymlio keeps the way that is there.
 
 yqr refuses a block text if one of its lines starts with a space. edikt cannot change a long text over several lines in its place.
 
@@ -109,12 +108,11 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
   its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
 - **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL, `.env` files and JSON with comments. It converts between them,
-  has conditions, calculates, and changes and adds comments. It keeps the `>` of a text. One command sets a key at every service, and
-  with ymlio that takes four programs. It needs less memory than ymlio for small files.
-- **yaml-rt**: changes a value like ymlio, and finds and changes many values at once with JSONPath. It keeps the form of block texts. For
-  files with thousands of lines it is about three times as fast as ymlio, and for very large ones even more. It also needs less memory.
-- **yerba**: changes a value like ymlio, or many at once with `*`. It has conditions, sorts lists and keys, keeps the form of block texts,
-  and can enforce one kind of quotes. With several documents, it only finds values in the first one.
+  has conditions, calculates, and changes and adds comments. It needs less memory than ymlio for small files.
+- **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about three
+  times as fast as ymlio, and for very large ones even more. It also needs less memory.
+- **yerba**: changes one value or many like ymlio. It has conditions, sorts lists and keys, and can enforce one kind of quotes. With
+  several documents, it only finds values in the first one.
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
   changes the value in every document that has the path and cannot choose one, and it refuses files with more than 250,000 keys, values,
   maps and lists.
@@ -191,48 +189,48 @@ three you can choose other names.
 |  | ymlio | 40 of 40 | - | 2 |
 |  | yqr | 40 of 40 | - | 4 |
 | Set `restart` at every service | edikt | 40 of 40 | 40 of 40 | 1 |
+|  | ymlio | 40 of 40 | 40 of 40 | 1 |
 |  | yq-keep | 40 of 40 | 40 of 40 | 1 |
 |  | yq writes for sed | 40 of 40 | 40 of 40 | 2 |
 |  | yaml-rt | 40 of 40 | 40 of 40 | 3 |
 |  | yerba | 40 of 40 | 40 of 40 | 3 |
-|  | ymlio | 40 of 40 | 40 of 40 | 4 |
 |  | yq | 40 of 40 | 7 of 40 | 1 |
 |  | yq (Python) | 40 of 40 | 3 of 40 | 1 |
 |  | dasel | 40 of 40 | 0 of 40 | 2 |
 
 | Time to change one value | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
 | --- | --- | --- | --- | --- | --- |
-| yaml-rt | 1.4 ms (1.4 ms to 3.5 ms) | 3.2 ms (3.0 ms to 3.3 ms) | 69 ms (68 ms to 69 ms) | 171 ms (169 ms to 183 ms) | 227 ms (224 ms to 228 ms) |
-| edikt | 1.7 ms (1.6 ms to 4.3 ms) | 7.5 ms (7.3 ms to 8.1 ms) | 237 ms (220 ms to 237 ms) | 768 ms (766 ms to 834 ms) | 1.1 s (1.1 s to 1.2 s) |
-| yqr | 1.9 ms (1.8 ms to 2.3 ms) | 10 ms (10 ms to 13 ms) | cannot choose the document | refused | refused |
-| ymlio | 2.2 ms (2.0 ms to 2.9 ms) | 8.0 ms (7.7 ms to 8.6 ms) | 230 ms (222 ms to 232 ms) | 566 ms (553 ms to 584 ms) | 767 ms (751 ms to 780 ms) |
-| dasel | 3.1 ms (2.9 ms to 3.5 ms) | 11 ms (10 ms to 11 ms) | 249 ms (249 ms to 258 ms) | 924 ms (897 ms to 946 ms), right for YAML 1.2 | 1.4 s (1.4 s to 1.4 s), right for YAML 1.2 |
-| yq | 3.8 ms (3.5 ms to 12 ms) | 11 ms (10 ms to 14 ms) | 194 ms (188 ms to 197 ms) | 798 ms (796 ms to 828 ms) | 1.2 s (1.2 s to 1.2 s) |
-| yq, then diff and patch | 5.0 ms (4.7 ms to 5.8 ms) | 13 ms (13 ms to 14 ms) | 226 ms (225 ms to 235 ms) | 867 ms (862 ms to 879 ms) | 1.2 s (1.2 s to 1.3 s) |
-| yq for the place, then sed | 6.0 ms (5.6 ms to 31 ms) | 10 ms (9.6 ms to 10 ms) | 100 ms (99 ms to 101 ms) | 312 ms (311 ms to 323 ms) | 434 ms (432 ms to 492 ms) |
-| yq twice, then diff and patch | 8.0 ms (7.6 ms to 9.4 ms) | 23 ms (21 ms to 25 ms), wrong | 400 ms (398 ms to 410 ms), wrong | refused | refused |
-| ruamel.yaml, best layout | 33 ms (32 ms to 66 ms) | 168 ms (161 ms to 179 ms) | 5.9 s (5.8 s to 6.0 s) | 23 s (one run) | 34 s (one run) |
-| yq-keep | 35 ms (33 ms to 62 ms) | 76 ms (74 ms to 78 ms) | 41 s (one run) | over 120 s | over 120 s |
-| yq (Python) | 41 ms (40 ms to 47 ms) | 128 ms (124 ms to 133 ms) | 3.4 s (3.3 s to 3.4 s) | 11 s (11 s to 12 s), right for YAML 1.2 | 17 s (17 s to 17 s), right for YAML 1.2 |
-| yerba | refused | 6.5 ms (6.2 ms to 7.1 ms) | cannot choose the document | refused | 1.1 s (1.1 s to 1.1 s) |
+| yaml-rt | 1.0 ms (0.93 ms to 1.1 ms) | 2.7 ms (2.7 ms to 2.9 ms) | 76 ms (75 ms to 80 ms) | 194 ms (190 ms to 196 ms) | 242 ms (241 ms to 244 ms) |
+| edikt | 1.2 ms (1.1 ms to 1.4 ms) | 6.5 ms (6.2 ms to 6.6 ms) | 210 ms (208 ms to 216 ms) | 748 ms (743 ms to 749 ms) | 1.1 s (1.1 s to 1.1 s) |
+| yqr | 1.5 ms (1.4 ms to 1.6 ms) | 12 ms (11 ms to 12 ms) | cannot choose the document | refused | refused |
+| ymlio | 1.5 ms (1.4 ms to 2.5 ms) | 8.4 ms (8.2 ms to 8.5 ms) | 264 ms (258 ms to 275 ms) | 691 ms (673 ms to 691 ms) | 956 ms (953 ms to 970 ms) |
+| dasel | 2.7 ms (2.5 ms to 3.2 ms) | 11 ms (10 ms to 11 ms) | 309 ms (304 ms to 310 ms) | 1.1 s (1.1 s to 1.1 s), right for YAML 1.2 | 1.6 s (1.6 s to 1.6 s), right for YAML 1.2 |
+| yq | 3.1 ms (2.8 ms to 3.7 ms) | 10 ms (9.7 ms to 11 ms) | 240 ms (238 ms to 255 ms) | 962 ms (937 ms to 967 ms) | 1.4 s (1.3 s to 1.4 s) |
+| yq, then diff and patch | 4.3 ms (4.0 ms to 4.6 ms) | 12 ms (12 ms to 12 ms) | 266 ms (262 ms to 273 ms) | 1.0 s (980 ms to 1.0 s) | 1.4 s (1.4 s to 1.5 s) |
+| yq for the place, then sed | 5.0 ms (4.8 ms to 6.1 ms) | 8.8 ms (8.4 ms to 9.9 ms) | 116 ms (115 ms to 117 ms) | 341 ms (340 ms to 350 ms) | 457 ms (457 ms to 476 ms) |
+| yq twice, then diff and patch | 7.0 ms (6.7 ms to 7.8 ms) | 21 ms (20 ms to 22 ms), wrong | 489 ms (487 ms to 490 ms), wrong | refused | refused |
+| yq-keep | 35 ms (34 ms to 37 ms) | 77 ms (76 ms to 78 ms) | 48 s (one run) | over 120 s | over 120 s |
+| ruamel.yaml, best layout | 37 ms (36 ms to 38 ms) | 200 ms (198 ms to 203 ms) | 6.9 s (6.9 s to 7.0 s) | 25 s (one run) | 36 s (one run) |
+| yq (Python) | 46 ms (45 ms to 48 ms) | 148 ms (146 ms to 150 ms) | 4.0 s (4.0 s to 4.1 s) | 13 s (13 s to 13 s), right for YAML 1.2 | 18 s (18 s to 19 s), right for YAML 1.2 |
+| yerba | refused | 6.6 ms (6.5 ms to 6.7 ms) | cannot choose the document | refused | 1.2 s (1.1 s to 1.2 s) |
 
-The rows with sed and patch start several programs with bash. bash alone takes 1.2 ms of that.
+The rows with sed and patch start several programs with bash. bash alone takes 0.93 ms of that.
 
 | Computing time and memory | 55 lines | 2,780 lines | 77,392 lines | 206,202 lines | 286,102 lines |
 | --- | --- | --- | --- | --- | --- |
-| yaml-rt | 1.0 ms, 2.2 MB | 2.6 ms, 3.2 MB | 62 ms, 43 MB | 153 ms, 103 MB | 197 ms, 144 MB |
-| edikt | 1.2 ms, 2.7 MB | 6.9 ms, 4.3 MB | 220 ms, 72 MB | 751 ms, 205 MB | 1.1 s, 307 MB |
-| yqr | 1.4 ms, 2.8 MB | 9.9 ms, 4.6 MB | cannot choose the document | refused | refused |
-| ymlio | 1.4 ms, 5.3 MB | 7.2 ms, 6.3 MB | 211 ms, 55 MB | 547 ms, 157 MB | 733 ms, 223 MB |
-| dasel | 3.4 ms, 13 MB | 15 ms, 19 MB | 430 ms, 100 MB | 1.5 s, 540 MB | 2.2 s, 893 MB |
-| yq | 4.0 ms, 15 MB | 15 ms, 21 MB | 298 ms, 65 MB | 1.4 s, 760 MB | 1.9 s, 1127 MB |
-| yq, then diff and patch | 6.9 ms, 16 MB | 19 ms, 22 MB | 344 ms, 56 MB | 1.4 s, 776 MB | 1.9 s, 1119 MB |
-| yq for the place, then sed | 6.2 ms, 16 MB | 12 ms, 18 MB | 129 ms, 30 MB | 447 ms, 192 MB | 603 ms, 267 MB |
-| yq twice, then diff and patch | 10 ms, 16 MB | 32 ms, 22 MB | 611 ms, 65 MB | refused | refused |
-| ruamel.yaml, best layout | 32 ms, 14 MB | 168 ms, 18 MB | 5.9 s, 78 MB | 23 s, 471 MB | 34 s, 692 MB |
-| yq-keep | 36 ms, 16 MB | 88 ms, 22 MB | 41 s, 111 MB | over 120 s | over 120 s |
-| yq (Python) | 42 ms, 18 MB | 130 ms, 21 MB | 3.4 s, 67 MB | 11 s, 259 MB | 17 s, 379 MB |
-| yerba | refused | 6.2 ms, 6.8 MB | cannot choose the document | refused | 1.1 s, 291 MB |
+| yaml-rt | 0.80 ms, 2.2 MB | 2.5 ms, 3.2 MB | 75 ms, 43 MB | 193 ms, 103 MB | 241 ms, 144 MB |
+| edikt | 1.00 ms, 2.7 MB | 6.2 ms, 4.3 MB | 209 ms, 72 MB | 747 ms, 205 MB | 1.1 s, 307 MB |
+| yqr | 1.2 ms, 2.8 MB | 11 ms, 4.6 MB | cannot choose the document | refused | refused |
+| ymlio | 1.2 ms, 5.8 MB | 8.0 ms, 6.7 MB | 263 ms, 55 MB | 689 ms, 159 MB | 955 ms, 232 MB |
+| dasel | 3.0 ms, 13 MB | 15 ms, 19 MB | 545 ms, 97 MB | 1.9 s, 600 MB | 2.8 s, 766 MB |
+| yq | 3.4 ms, 15 MB | 15 ms, 22 MB | 376 ms, 58 MB | 1.7 s, 755 MB | 2.4 s, 1156 MB |
+| yq, then diff and patch | 6.0 ms, 15 MB | 18 ms, 21 MB | 412 ms, 65 MB | 1.6 s, 755 MB | 2.5 s, 1062 MB |
+| yq for the place, then sed | 5.4 ms, 15 MB | 11 ms, 18 MB | 157 ms, 31 MB | 511 ms, 192 MB | 670 ms, 266 MB |
+| yq twice, then diff and patch | 9.2 ms, 15 MB | 31 ms, 22 MB | 783 ms, 59 MB | refused | refused |
+| yq-keep | 37 ms, 16 MB | 91 ms, 22 MB | 49 s, 111 MB | over 120 s | over 120 s |
+| ruamel.yaml, best layout | 37 ms, 14 MB | 200 ms, 18 MB | 6.9 s, 78 MB | 25 s, 471 MB | 36 s, 692 MB |
+| yq (Python) | 47 ms, 18 MB | 150 ms, 21 MB | 4.1 s, 67 MB | 13 s, 259 MB | 19 s, 379 MB |
+| yerba | refused | 6.5 ms, 6.9 MB | cannot choose the document | refused | 1.2 s, 291 MB |
 
 <details><summary>One example of every command</summary>
 
@@ -317,7 +315,7 @@ ymlio split f.yml --at services -o parts && ymlio combine parts --into f.yml --a
 yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services[] | {"services": {key: .}}' f.yml && yq ea -i -I2 '. as $part ireduce ({}; . * $part)' f.yml parts/*.yml
 
 # Which services have no `restart`?: ymlio
-ymlio paths f.yml services | awk 'match($0, /^services\.("[^"]*"|[^.[\t]+)/) { name = substr($0, 10, RLENGTH - 9); if (!(name in has)) names[++n] = name; has[name] += substr($0, RLENGTH + 1) ~ /^\.restart\t/ } END { for (i = 1; i <= n; i++) if (!has[names[i]]) print names[i] }'
+ymlio get --path f.yml 'services[*]' --without 'services[*].restart' | sed 's/^services\.//'
 
 # Which services have no `restart`?: yq
 yq '.services[] | select(has("restart") | not) | key' f.yml
@@ -341,7 +339,7 @@ paste <(yqr -r '.services | to_entries[] | .key' f.yml) <(yqr -r '.services[].re
 dasel -i yaml -o plain 'services.entries().filter(value.has("restart") == false).map(key).join("\n")' < f.yml
 
 # Set `restart` at every service: ymlio
-ymlio paths f.yml services | awk 'match($0, /^services\.("[^"]*"|[^.[\t]+)/) { name = substr($0, 1, RLENGTH); if (!seen[name]++) print name ".restart\nunless-stopped" }' | xargs -d '\n' ymlio set f.yml
+ymlio set f.yml 'services[*].restart' unless-stopped
 
 # Set `restart` at every service: yq
 yq -i -I2 '.services[].restart = "unless-stopped"' f.yml
@@ -392,7 +390,7 @@ kubectl-slice -f f.yml -o parts
 - **Next change**: another change in the file that the tool wrote itself.
 - **Programs to start**: all programs in the command, also mv. The run counts them. A program that a tool starts by itself does not
   count.
-- **ymlio** has no command of its own that finds the services without `restart`, awk does that here.
+- **ymlio** prints `services.web`, and sed makes `web` of it.
 - **yq writes for sed**: this is wrong for a service with an anchor or in `{ }`, and a comment behind the old value is lost.
 - **yqr** is not in the last task. It adds a key in one place at a time, so it needs one start for each service.
 - **The first three tasks** only have tools that write several files by themselves. The others were not tried there.

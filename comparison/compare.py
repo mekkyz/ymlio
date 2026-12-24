@@ -700,13 +700,8 @@ OBJECTS_TO_FILES = {
     "yq": with_layouts(f"""yq LAYOUT --no-doc -s '"parts/" + .kind + "-" + .metadata.name' {FILE}"""),
     "kubectl-slice": [f"kubectl-slice -f {FILE} -o parts"],
 }
-# the start of a line of `ymlio paths`: a service, also with a dot in its name
-SERVICE = r"""match($0, /^services\.("[^"]*"|[^.[\t]+)/)"""
 WITHOUT_RESTART = {
-    "ymlio": [
-        f"""ymlio paths {FILE} services | awk '{SERVICE} {{ name = substr($0, 10, RLENGTH - 9); if (!(name in has)) names[++n] = name; """
-        r"""has[name] += substr($0, RLENGTH + 1) ~ /^\.restart\t/ } END { for (i = 1; i <= n; i++) if (!has[names[i]]) print names[i] }'"""
-    ],
+    "ymlio": [f"ymlio get --path {FILE} 'services[*]' --without 'services[*].restart' | sed 's/^services\\.//'"],
     "yq": [f"yq '.services[] | select(has(\"restart\") | not) | key' {FILE}"],
     "yq (Python)": [f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
     "edikt": [f"""edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""],
@@ -724,10 +719,7 @@ WITHOUT_RESTART = {
     ],
 }
 ALL_RESTART = {
-    "ymlio": [
-        f"""ymlio paths {FILE} services | awk '{SERVICE} {{ name = substr($0, 1, RLENGTH); """
-        f"""if (!seen[name]++) print name ".restart\\nunless-stopped" }}' | xargs -d '\\n' ymlio set {FILE}"""
-    ],
+    "ymlio": [f"ymlio set {FILE} 'services[*].restart' unless-stopped"],
     "yq": with_layouts(f"yq -i LAYOUT '.services[].restart = \"unless-stopped\"' {FILE}"),
     "yq writes for sed": [
         """yq '.services[] | ((select(has("restart")) | .restart | (line | tostring) + "s/: .*/: unless-stopped/"), """
@@ -754,7 +746,7 @@ ALL_RESTART = {
     ],
 }
 # all programs of Linux that the commands use
-USUAL_PROGRAMS = ("awk", "cat", "csplit", "diff", "grep", "mv", "paste", "patch", "sed", "xargs")
+USUAL_PROGRAMS = ("awk", "cat", "csplit", "diff", "grep", "mv", "paste", "patch", "sed")
 TIME = "/usr/bin/time"  # bash has a time of its own that shows no memory
 USUAL_PLACES = "/usr/bin:/bin"
 
