@@ -80,6 +80,25 @@ fn a_solution_that_git_knows_already_is_no_mistake() {
     assert!(!ran.messages.contains("could not check"), "{}", ran.messages);
 }
 
+/// A person can hear of ymlio when the merge has stopped already.
+#[test]
+fn a_file_with_marks_can_be_merged_again() {
+    let place = Place::with_branches("k8s/f.yml", BASE, OURS, THEIRS);
+    place.0.run(&["merge", "--uninstall"]).says(0, &[]);
+    place.git(&["merge", "other"]).says(1, &[]);
+    let told = "ymlio merge --install && git checkout -m k8s/f.yml";
+    let ran = place.0.run(&["get", "k8s/f.yml", "a"]);
+    ran.says(
+        2,
+        &["git left a conflict in this file that nobody has solved yet", told],
+    );
+    place.0.run(&["merge", "--install"]).says(0, &[]);
+    place
+        .git(&["checkout", "-m", "k8s/f.yml"])
+        .says(0, &["solved a conflict of git"]);
+    assert_eq!(place.0.read("k8s/f.yml"), MERGED);
+}
+
 #[test]
 fn a_conflict_looks_as_always() {
     let place = Place::with_branches("f.yml", BASE, OURS, "a: 3\nb: 1\n");

@@ -556,7 +556,8 @@ impl Parser<'_> {
     pub(super) fn explain(&self, finding: &mut Finding) {
         let line = line_start(self.text, finding.at.min(self.bytes.len()));
         if is_conflict_mark(self.rest_of_line(line)) {
-            let hint = "keep one of the two versions and remove the lines with <<<<<<<, ======= and >>>>>>>";
+            let hint =
+                "put both changes together or keep one of them, and remove the lines with <<<<<<<, ======= and >>>>>>>";
             *finding = Finding::new(
                 line,
                 "merge-conflict",
