@@ -52,10 +52,6 @@ impl Names {
         self.places.get(place.0).map(|(_, name)| name)
     }
 
-    pub(super) fn has_same_name(&self, one: Place, two: Place) -> bool {
-        self.name(one) == self.name(two)
-    }
-
     /// Such as `containers[name=web].image`.
     pub(super) fn show(&self, place: Place) -> String {
         let mut steps = Vec::new();
