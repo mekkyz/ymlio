@@ -2142,7 +2142,7 @@ c: 1
 a: 1<U+000D>
 b: 2<U+000D>
 c: 1<U+000D>
--> like git: the byte order mark, the line breaks or the end of the last line differ
+-> like git: one side changed all line breaks, the last one or the byte order mark
 === two kinds of line ends in one file
 a: 1<U+000D>
 b: 1
@@ -2156,6 +2156,36 @@ a: 1<U+000D>
 b: 2
 c: 1<U+000D>
 -> like git: the base has two kinds of line breaks
+=== one side adds the last line break, and the other one changes the line above
+a: 1
+b: 1<NO LINE BREAK>
+-> ours
+a: 1
+b: 2
+-> theirs
+a: 2
+b: 1<NO LINE BREAK>
+-> merged
+a: 2
+b: 2
+=== one side adds the last line break to a text, and the other one an entry
+a: 1
+b: |
+  x<NO LINE BREAK>
+-> ours
+a: 2
+b: |
+  x
+-> theirs
+a: 1
+c: 1
+b: |
+  x<NO LINE BREAK>
+-> merged
+a: 2
+c: 1
+b: |
+  x
 === the last line break goes, the other side adds an entry
 a: 1
 -> ours
@@ -2163,7 +2193,7 @@ a: 1<NO LINE BREAK>
 -> theirs
 a: 1
 b: 1
--> like git: the byte order mark, the line breaks or the end of the last line differ
+-> like git: one side changed all line breaks, the last one or the byte order mark
 === a template of Helm
 metadata:
   {{- if .Values.on }}
@@ -3709,7 +3739,7 @@ a:
   b: 1
   c: 1
   d: 1
--> like git: in the result, line 4 cannot be read
+-> like git: the changes of both sides do not fit together
 === a question mark for a key
 ? a
 : 1
