@@ -1,6 +1,6 @@
 # Edit YAML from the command line and keep the comments
 
-`ymlio set` changes a value in a YAML file, by hand or in a script, and leaves every other line alone, with its comments and blank lines.
+`ymlio set` replaces a value in a YAML file, by hand or in a script, and leaves every other line alone, with its comments and blank lines.
 
 <!-- file: compose.yml -->
 ```yaml
