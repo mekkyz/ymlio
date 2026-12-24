@@ -376,3 +376,47 @@ fn help_is_a_command_and_standard_input_is_read_from_a_file() {
     assert!(command.stdin(input).output().unwrap().status.success());
     assert_eq!(place.read("out/a.yml"), "1\n");
 }
+
+/// YAML takes `// always` for text, so the new value ended up in the comment, with the exit code 0.
+#[test]
+fn a_json_file_with_comments_is_not_damaged() {
+    let text =
+        "{\n  // the port\n  \"port\": 80, // not 8080\n  \"url\": \"http://a//b\",\n  \"on\": true /* always */\n}\n";
+    let place = Workplace::new(&[("a.json", text), ("p.yml", "[{op: add, path: /new, value: 1}]")]);
+    let stops = "this is JSON with comments, and the change would damage it";
+    for arguments in [
+        &["set", "a.json", "on", "false"][..],
+        &["set", "a.json", "port", "81"],
+        &["set", "a.json", "url", "x"],
+        &["set", "a.json", "new", "1"],
+        &["set", "a.json", "new", "1", "--dry-run"],
+        &["patch", "a.json", "p.yml"],
+        &["delete", "a.json:4"],
+    ] {
+        place.run(arguments).says(2, &[stops, "Take the comments out"]);
+        assert_eq!(place.read("a.json"), text, "{arguments:?}");
+    }
+    // YAML takes this comment for the first item
+    let list = "[ // one,\n  \"a\", \"b\", \"c\"]\n";
+    place.write("l.json", list);
+    place.run(&["set", "l.json", "[1]", "x"]).says(2, &[stops]);
+    assert_eq!(place.read("l.json"), list);
+    // a change that comes out right still works
+    let text = "{\n  \"port\": 80, // not 8080\n  \"url\": \"http://a//b\"\n}\n";
+    place.write("a.json", text);
+    place.run(&["set", "a.json", "port", "81"]).says(0, &["changed a.json"]);
+    assert_eq!(place.read("a.json"), text.replace("80,", "81,"));
+    place.write("a.json", "{\n  \"a\": 1,\n  \"b\": 2 // two\n}\n");
+    place.run(&["delete", "a.json", "b"]).says(0, &["changed a.json"]);
+    assert_eq!(place.read("a.json"), "{\n  \"a\": 1\n}\n");
+    // no comments, and a text with // in YAML
+    for (text, path, after) in [
+        ("{\"url\": \"http://a//b\"}\n", "url", "{\"url\": \"x\"}\n"),
+        ("{url: http://a//b, c: d // e}\n", "url", "{url: x, c: d // e}\n"),
+        ("a: b // c\nd: e\n", "a", "a: x\nd: e\n"),
+    ] {
+        place.write("b.yml", text);
+        place.run(&["set", "b.yml", path, "x"]).says(0, &["changed b.yml"]);
+        assert_eq!(place.read("b.yml"), after);
+    }
+}

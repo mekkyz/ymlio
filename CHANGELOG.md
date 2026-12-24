@@ -48,6 +48,13 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 - The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
   a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
 
+## 1.1.2, 2026-12-24
+
+### Fixed
+
+- In JSON with comments, such as a `tsconfig.json`, `set`, `patch`, `delete` and `combine --into` stop before a change that would damage the
+  file. Before, a new value could end up in a comment with `//`, or beside the old one, and the exit code was 0.
+
 ## 1.1.1, 2026-12-24
 
 ### Fixed
