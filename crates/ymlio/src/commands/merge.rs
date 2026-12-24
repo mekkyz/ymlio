@@ -126,7 +126,8 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("stopped"));
     }
     let name = shown_name(output.as_ref().unwrap_or(&names[1]));
-    say(format!("{}: {}", one_line(name), told(&merged.outcome)));
+    let tip = tip(&merged.outcome, &names).unwrap_or_default();
+    say(format!("{}: {}{tip}", one_line(name), told(&merged.outcome)));
     if let Some(output) = &output {
         write(
             output,
@@ -216,6 +217,17 @@ fn told(outcome: &Outcome) -> String {
         Outcome::Mistake(mistake) => format!("git joined the lines, but {mistake}"),
         Outcome::Binary => "this is binary data, so nothing was merged".into(),
     }
+}
+
+/// The command that explains a mistake in one of the versions.
+fn tip(outcome: &Outcome, names: &[String; 3]) -> Option<String> {
+    let Outcome::Conflict(reason) = outcome else {
+        return None;
+    };
+    let has_mistake = |side: &str| reason.starts_with(&format!("{side} has a mistake"));
+    let mut sides = ["the base", "ours", "theirs"].into_iter().zip(names);
+    let (_, name) = sides.find(|(side, _)| has_mistake(side))?;
+    (name != STANDARD_INPUT).then(|| format!(", ymlio lint {} explains it", shell_word(name)))
 }
 
 /// A name can have a line break.

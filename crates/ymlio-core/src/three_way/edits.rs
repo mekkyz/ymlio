@@ -153,13 +153,10 @@ impl<'text> Version<'text> {
         if tree.is_template() {
             return Err(refuse(format!("{name} is a template")));
         }
+        // the message of the problem can show a password
         let tree = tree.valid().map_err(|problem| {
             let line = problem.place.map(|place| format!(" in line {}", place.line));
-            refuse(format!(
-                "{name} has a mistake{}: {}",
-                line.unwrap_or_default(),
-                problem.message
-            ))
+            refuse(format!("{name} has a mistake{}", line.unwrap_or_default()))
         })?;
         Ok(Version {
             name,
