@@ -138,6 +138,7 @@ impl<'t> Editor<'t> {
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
         notes.extend(proof.note());
+        notes.extend(unsaid::circle_notes(&before, &after));
         Ok(Changed {
             text: self.text,
             changes: self.changes,

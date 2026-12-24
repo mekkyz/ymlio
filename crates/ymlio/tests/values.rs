@@ -1535,3 +1535,22 @@ fn lint_shows_no_text_of_an_action() {
         ran.output
     );
 }
+
+#[test]
+fn a_note_names_a_map_that_contains_itself() {
+    let text = "o: 1\nd: &d {a: 1}\ne: *d\n";
+    let place = Workplace::new(&[("i.yml", text)]);
+    let note = "note: i.yml: line 2: d contains itself now, because d.b is *d, and many programs cannot read that\n";
+    let move_it = "[{op: move, from: /e, path: /d/b}]";
+    let patch = place.run_with(move_it, &["patch", "i.yml", "-"]);
+    patch.expect(0, "", &[note]);
+    assert_eq!(place.read("i.yml"), "o: 1\nd: &d {a: 1, b: *d}\n");
+    // it did so before
+    let set = place.run(&["set", "i.yml", "d.a", "2"]);
+    assert!(!set.messages.contains("contains itself"), "{}", set.messages);
+    place.write("i.yml", text);
+    place.run(&["set", "i.yml", "d.b", "*d", "--yaml"]).says(0, &[note]);
+    place.write("i.yml", text);
+    let other = place.run_with("[{op: move, from: /e, path: /f}]", &["patch", "i.yml", "-"]);
+    assert!(!other.messages.contains("contains itself"), "{}", other.messages);
+}
