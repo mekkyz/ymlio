@@ -22,9 +22,10 @@ An anchor does not help, because an alias such as `*name` only finds `&name` in 
 | [Symfony](https://symfony.com/doc/current/configuration.html) | `imports` |
 | [Traefik](https://doc.traefik.io/traefik/providers/file/) | `directory` of the file provider |
 
-`kubectl` needs no include, because `kubectl apply -f k8s/` reads all files in a folder.
+`kubectl` needs no include, because `kubectl apply -f k8s/` reads all YAML and JSON files in a folder. With `-R` it also reads those in the
+folders below it.
 
-`!include` only works in programs that know it. Others, such as every script with PyYAML, stop with
+`!include` only works in programs that know it. Others, such as a normal script with PyYAML, stop with
 `could not determine a constructor for the tag '!include'`. For Python there is
 [pyyaml-include](https://pypi.org/project/pyyaml-include/).
 
@@ -91,16 +92,25 @@ person changes `config.yml` itself, [the parts win](way-back.md#the-parts-win).
 
 ## With yq
 
-[yq](https://github.com/mikefarah/yq) can load a file into another one. Here `main.yml` has everything except for the jobs, and the command
-names each file:
+[yq](https://github.com/mikefarah/yq) can load a file into another one. Here `main.yml` has everything except for the jobs:
+
+<!-- file: main.yml -->
+```yaml
+# read by the server when it starts
+port: 8080
+```
+
+The command names each file:
 
 <!-- not run: needs yq -->
 ```sh
-yq '.jobs.backup = load("jobs/backup.yml") | .jobs.report = load("jobs/report.yml")' main.yml > config.yml
+yq '.jobs.backup = load("jobs/backup.yml") | .jobs.report = load("jobs/report.yml") |
+  .jobs.mail = load("jobs/mail.yml")' main.yml > new.yml &&
+  mv new.yml config.yml
 ```
 
-`config.yml` is written anew each time, so nobody has to edit it. The comments of all files are kept, but
-[most blank lines are not](yq-blank-lines.md).
+`config.yml` is written anew each time, so nobody has to edit it. If yq stops with an error, the old one stays. The comments of all files
+are kept, but [most blank lines are not](yq-blank-lines.md).
 
 ---
 
