@@ -38,7 +38,8 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 - `set` and `patch` name each map that loses a key because a new one hides it. After `<<: [*a, *b]`, a new `d` in `a` hides the `d` of `b`.
   If a map with an anchor takes in the changed one, as in `a: &a {<<: *x}`, the note names the lines with `*a` too.
 - With several changes in one call, the lines in notes and errors of `set`, `delete` and `patch` are the ones of the file before the call,
-  and the list after `set` has the lines of the new file. Before, they could be lines of a text between two changes.
+  and the list after `set` has the lines of the new file. Before, they could be lines of a text between two changes, or after the first half
+  of a `move` in a patch.
 - With a pattern such as `f/**/*.yml`, the files in a folder with a name such as `x.yml` are found once. Before, `get` and `paths` showed them
   twice, and `set` and `delete` stopped.
 - `paths` with a folder shows both values of a key that is there twice in one map. Before, only the first one was there.

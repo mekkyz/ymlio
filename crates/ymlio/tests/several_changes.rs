@@ -2601,6 +2601,27 @@ fn several_changes_in_one_call_name_the_lines_of_the_file() {
     assert_eq!(place.read("w.yml"), block);
 }
 
+/// A move takes the old entry out before it writes the new one.
+#[test]
+fn a_move_names_the_lines_of_the_file() {
+    let base = "base: &base {key: 1, other: 2}\na:\n  <<: *base\n  key: 1\nb: *base\n";
+    let deep = "a:\n  k: 1\n  z: 2\nb: text\nx: &x {q: 1}\ny: *x\n";
+    let place = Workplace::new(&[("a.yml", base), ("e.yml", deep)]);
+    let note = "note: a.yml: lines 3, 5: the alias *base gets the new value too\n";
+    for operations in [
+        "[{op: remove, path: /a/key}, {op: move, from: /base/key, path: /base/key2}]",
+        "[{op: move, from: /a/key, path: /base/key}]",
+    ] {
+        let ran = place.run_with(operations, &["patch", "-n", "a.yml", "-"]);
+        ran.says(0, &[note]);
+    }
+    for (path, line) in [("/b/n", "4"), ("/y/n", "6")] {
+        let operations = format!("[{{op: move, from: /a/k, path: {path}}}]");
+        let ran = place.run_with(&operations, &["patch", "-n", "e.yml", "-"]);
+        ran.says(2, &[&format!("line {line}")]);
+    }
+}
+
 /// The file is written then, so these are the lines to look at.
 #[test]
 fn the_list_after_a_change_has_the_lines_of_the_new_file() {

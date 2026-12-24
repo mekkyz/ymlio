@@ -44,7 +44,7 @@ pub(crate) struct Places<'text> {
     /// Where a piece of a text belongs, see `together.rs`.
     pub(crate) true_path: TruePath,
     /// Leads to the text before the call, if this one is newer.
-    moves: Option<&'text Moves<'text>>,
+    pub(crate) moves: Option<&'text Moves<'text>>,
     /// Many questions are about the same map.
     known: RefCell<Known>,
 }

@@ -6,7 +6,7 @@ use crate::delete;
 use crate::delete::{comments_of, end_of_top_comment};
 use crate::editor::unsaid::QuotedKeys;
 use crate::editor::{
-    Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
+    Done, Editor, Moves, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
     flow_pieces, in_file_form, insert, put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
@@ -221,17 +221,25 @@ impl Operation<'_> {
         let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(&text, places.newline));
         let removed = remove(places, document, from)?;
         let tree = read_again(&removed.text, places.tree.is_template());
-        let after = Places::new(&tree);
+        // the caller leads the places back from the text before the removal, but not the lines in a message
+        let back = Moves::of(places.text).and(places.text, &removed.text);
+        let moves = places.moves.cloned().unwrap_or_else(|| Moves::of(places.text));
+        let moves = moves.and(places.text, &removed.text);
+        let after = Places::new(&tree).with_moves(&moves);
         let added =
             add(&after, document, &self.path, &with_aliases).or_else(|_| add(&after, document, &self.path, &text));
         // a comment has no place in brackets
         let mut added = match added {
             Err(problem) if problem.code == "comment-in-brackets" => {
                 let text = Cutter::new(places).copy(found.value)?;
-                add(&after, document, &self.path, &adapted_breaks(&text, places.newline))?
+                add(&after, document, &self.path, &adapted_breaks(&text, places.newline))
             }
-            added => added?,
-        };
+            added => added,
+        }
+        .map_err(|problem| back.true_problem(problem))?;
+        for note in &mut added.notes {
+            note.place = note.place.map(|place| back.true_place(place));
+        }
         added.checked += removed.checked;
         added.changes = removed.changes.into_iter().chain(added.changes).collect();
         added.notes = removed.notes.into_iter().chain(added.notes).collect();
