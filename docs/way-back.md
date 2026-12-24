@@ -69,7 +69,7 @@ $ cat services/db.yml
 image: postgres:17
 ```
 
-One service is one file, and a comment above it goes along. The two notes are about
+One service is one file, and a comment above it goes along. The note is about
 [the values that `web` and `cart` share](#values-that-services-share-with-an-anchor).
 
 `compose.yml` is still there and unchanged, so you have two copies now. You edit the parts, the server gets `compose.yml`, and both go into
