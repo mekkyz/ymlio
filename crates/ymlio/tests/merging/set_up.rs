@@ -81,7 +81,7 @@ fn it_is_set_up_and_everything_goes_back() {
             for line in [
                 "+ *.yml merge=ymlio\n",
                 "+ [merge \"ymlio\"]\n",
-                "+     driver = if ",
+                "+     driver = \"if ",
                 "+     recursive = text\n",
             ] {
                 assert!(ran.output.contains(line), "{line} is not in {}", ran.output);
@@ -106,13 +106,70 @@ fn it_is_set_up_and_everything_goes_back() {
 fn a_repository_can_go_back_and_the_others_keep_it() {
     let place = repository(&[]);
     place.0.run(&["merge", "--install"]).says(0, &[]);
-    place.0.run(&["merge", "--uninstall"]).says(0, &[]);
     let attributes = place.0.home().join(".config/git/attributes");
+    let told = format!(
+        "note: the two lines in {} stay for your other repositories, 'ymlio merge --uninstall --global' takes them out",
+        attributes.display()
+    );
+    for _ in 0..2 {
+        place.0.run(&["merge", "--uninstall"]).says(0, &[&told]);
+    }
     assert_eq!(fs::read_to_string(&attributes).unwrap(), ATTRIBUTES);
     place.0.run(&["merge", "--install", "--global"]).says(0, &[]);
     place.0.run(&["merge", "--install"]).says(0, &[]);
     let told = "git still uses ymlio here, because it is set up for all of your repositories";
     place.0.run(&["merge", "--uninstall"]).says(0, &[told]);
+}
+
+#[test]
+fn comments_and_other_settings_stay_in_the_file_of_git() {
+    let place = repository(&[]);
+    write_at_home(&place, ".gitconfig", "[user]\n\tname = me\n");
+    place.0.run(&["merge", "--install", "--global"]).says(0, &[]);
+    let file = place.0.home().join(".gitconfig");
+    let more = "# co is for build.sh\n[alias]\n\tco = checkout\n";
+    fs::write(&file, fs::read_to_string(&file).unwrap() + more).unwrap();
+    place.0.run(&["merge", "--uninstall", "--global"]).says(0, &[]);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.ends_with(more), "{text}");
+    assert!(!text.contains("driver") && !text.contains("recursive"), "{text}");
+    // an empty section does not stop git
+    place.0.write("f.yml", "a: 1\n");
+    place.commit("base");
+}
+
+#[test]
+fn the_shown_lines_can_be_copied() {
+    let place = repository(&[]);
+    let ran = place.0.run(&["merge", "--install", "--global", "--dry-run"]);
+    let (_, settings) = ran.output.split_once("+ [").unwrap();
+    write_at_home(&place, ".gitconfig", &format!("[{}", settings.replace("\n+ ", "\n")));
+    write_at_home(&place, ".config/git/attributes", ATTRIBUTES);
+    place
+        .0
+        .run(&["merge", "--install", "--global"])
+        .expect(0, "", &["git already merges *.yml and *.yaml"]);
+}
+
+#[test]
+fn a_file_that_cannot_be_written_leaves_the_other_one_as_it_was() {
+    let place = repository(&[]);
+    write_at_home(&place, ".config/git/attributes", "*.md diff\n");
+    let lock = place.0.path(".git/config.lock");
+    fs::write(&lock, "").unwrap();
+    let before = everything(&place);
+    let run = |flag: &str| place.0.run(&["merge", flag]);
+    run("--install").expect(2, "", &["could not lock config file"]);
+    assert_eq!(everything(&place), before);
+    fs::remove_file(&lock).unwrap();
+    run("--install").says(0, &[]);
+
+    place.0.run(&["merge", "--install", "--global"]).says(0, &[]);
+    fs::write(place.0.home().join(".gitconfig.lock"), "").unwrap();
+    let before = everything(&place);
+    let ran = place.0.run(&["merge", "--uninstall", "--global"]);
+    ran.expect(2, "", &["could not lock config file"]);
+    assert_eq!(everything(&place), before);
 }
 
 #[test]
@@ -143,30 +200,45 @@ fn every_other_rule_wins() {
 
 #[test]
 fn nothing_changes_if_git_could_not_use_it() {
-    for (settings, own, flag, message) in [
+    for (settings, own, flag, messages) in [
         (
             "[merge]\n\tdefault = other\n",
             "",
             "--global",
-            "the setting merge.default is other",
+            &[
+                "the setting merge.default is other",
+                "git config --global --unset merge.default",
+            ][..],
         ),
         (
             "",
             "[merge]\n\tdefault = other\n",
             "--install",
-            "the setting merge.default is other",
+            &[
+                "the setting merge.default is other",
+                "git config --local --unset merge.default",
+            ],
         ),
         (
             "",
             "[core]\n\tattributesFile = /x\n",
             "--install",
-            "this repository has its own setting core.attributesFile",
+            &[
+                "this repository has its own setting core.attributesFile",
+                "then: ymlio merge --install --global",
+            ],
+        ),
+        (
+            "[core]\n\tattributesFile = .rules\n",
+            "",
+            "--global",
+            &["the setting core.attributesFile is .rules, which is another file in each repository"],
         ),
         (
             "[core]\n\tattributesFile =\n",
             "",
             "--install",
-            "the setting core.attributesFile is empty",
+            &["the setting core.attributesFile is empty"],
         ),
     ] {
         let place = repository(&[]);
@@ -180,9 +252,14 @@ fn nothing_changes_if_git_could_not_use_it() {
                 .take(if flag == "--global" { 3 } else { 2 })
                 .collect::<Vec<_>>(),
         );
-        ran.expect(2, "", &[message, "nothing was changed"]);
-        assert_eq!(everything(&place), before, "{message}");
+        ran.expect(2, "", &["nothing was changed"]);
+        ran.expect(2, "", messages);
+        assert_eq!(everything(&place), before, "{messages:?}");
     }
+    let place = repository(&[]);
+    write_at_home(&place, ".gitconfig", "[user]\n\tname = \"me\n");
+    let ran = place.0.run(&["merge", "--install", "--global"]);
+    ran.expect(2, "", &["git stopped: bad config line 2 in file"]);
     let place = Place::new(&[]);
     for flag in ["--install", "--uninstall"] {
         let told = "this folder is in no git repository";

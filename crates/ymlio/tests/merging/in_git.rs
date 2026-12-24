@@ -209,7 +209,7 @@ fn without_ymlio_git_merges_the_lines() {
     let mut place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
     without_ymlio(&mut place);
     let ran = place.git(&["merge", "other"]);
-    ran.says(1, &[]);
+    ran.says(1, &["f.yml: ymlio is not in PATH, so git merged this file alone\n"]);
     assert!(place.0.read("f.yml").contains(BOTH), "{}", ran.messages);
     assert_eq!(place.unmerged(), "f.yml\n");
 }
@@ -281,6 +281,50 @@ fn whatever_happens_to_ymlio_git_gets_a_whole_file() {
             .filter(|name| name.ends_with(".new"))
             .collect();
         assert!(left.is_empty(), "{script}: {left:?}");
+    }
+}
+
+/// Neither of the two programs can write a whole file.
+#[cfg(unix)]
+#[test]
+fn on_a_full_disk_the_file_stays_ours() {
+    let lines = |first: &str, last: &str| {
+        let middle: String = (0..2000).map(|number| format!("k{number}: 1\n")).collect();
+        format!("{first}{middle}{last}")
+    };
+    let ours = lines("a: 2\nb: 1\n", "c: 1\n");
+    for has_ymlio in [true, false] {
+        let mut place = Place::with_branches("f.yml", &lines(BASE, "c: 1\n"), &ours, &lines(THEIRS, "c: 2\n"));
+        if !has_ymlio {
+            without_ymlio(&mut place);
+        }
+        let driver = place.git(&["config", "merge.ymlio.driver"]).output;
+        for (name, version) in [(".base", "main~1"), (".ours", "main"), (".theirs", "other")] {
+            place
+                .0
+                .write(name, &place.git(&["show", &format!("{version}:f.yml")]).output);
+        }
+        let values = [
+            ("%O", ".base"),
+            ("%A", ".ours"),
+            ("%B", ".theirs"),
+            ("%L", "7"),
+            ("%P", "'f.yml'"),
+        ];
+        let call = values
+            .iter()
+            .fold(driver, |call, (name, value)| call.replace(name, value));
+        // half of a file, in blocks of 512 or 1024 bytes
+        let script = format!("trap '' XFSZ; ulimit -f 8; {call}");
+        let output = place.0.command_of("sh", &["-c", &script]).output().unwrap();
+        let messages = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{messages}");
+        assert!(
+            messages.contains("f.yml: nothing was merged, so the file is still ours\n"),
+            "{messages}"
+        );
+        assert_eq!(place.0.read(".ours"), ours);
+        assert!(!place.0.path(".ours.new").exists());
     }
 }
 
