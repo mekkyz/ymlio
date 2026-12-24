@@ -105,8 +105,9 @@ meaning: `"\n"` is a line break. So a Windows path belongs in single quotes.
 ## cannot unmarshal number into Go struct field
 
 kubectl, Helm and Kustomize say this, or the same with `bool`, if they want a text and find a number or `true`. The end of the message names
-the place: `Image.images.newTag of type string` is the `newTag` in a `kustomization.yaml`. It often happens with labels, with the values of
-a ConfigMap, with `value` below `env`, and with an image tag such as `1.10`.
+the place: `Kustomization.images.0.newTag of type string`, or `Image.images.newTag` in older versions, is the `newTag` in a
+`kustomization.yaml`. It often happens with labels, with the values of a ConfigMap, with `value` below `env`, and with an image tag such as
+`1.10`.
 
 Write the value in quotes. In a Helm template, `quote` does it:
 
