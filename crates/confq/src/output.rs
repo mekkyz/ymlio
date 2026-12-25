@@ -97,7 +97,29 @@ pub(crate) fn has_printed() -> bool {
     HAS_PRINTED.load(Ordering::Relaxed)
 }
 
+/// `None` if the output goes out at once.
+static KEPT_OUTPUT: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+fn kept_output() -> MutexGuard<'static, Option<Vec<u8>>> {
+    KEPT_OUTPUT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// From now on, [`take_output`] gives what a command prints.
+pub(crate) fn keep_output() {
+    *kept_output() = Some(Vec::new());
+}
+
+/// What was printed since the last time.
+pub(crate) fn take_output() -> String {
+    let content = kept_output().as_mut().map(std::mem::take).unwrap_or_default();
+    String::from_utf8_lossy(&content).into_owned()
+}
+
 pub(crate) fn print_bytes(content: &[u8]) -> Result<()> {
+    if let Some(kept) = kept_output().as_mut() {
+        kept.extend_from_slice(content);
+        return Ok(());
+    }
     HAS_PRINTED.store(true, Ordering::Relaxed);
     let mut output = std::io::stdout().lock();
     match output.write_all(content).and_then(|()| output.flush()) {

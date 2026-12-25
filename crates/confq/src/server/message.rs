@@ -56,7 +56,7 @@ pub(super) fn read(input: &mut impl BufRead) -> io::Result<Incoming> {
 }
 
 /// A message as a tree, because JSON is YAML too. `None` if it cannot be read or is no map.
-pub(super) fn parse(text: &str) -> Option<Tree<'_>> {
+pub(crate) fn parse(text: &str) -> Option<Tree<'_>> {
     let templates = Templates::Never;
     let tree = parse_with(
         text,
@@ -70,7 +70,7 @@ pub(super) fn parse(text: &str) -> Option<Tree<'_>> {
 }
 
 /// A message with a sign in place of bytes that are no letter, and of half a pair of escapes such as `\ud83c`.
-pub(super) fn repaired(content: &[u8]) -> String {
+pub(crate) fn repaired(content: &[u8]) -> String {
     let text = String::from_utf8_lossy(content);
     let mut parts = text.split('\\');
     let mut repaired = parts.next().unwrap_or_default().to_string();
@@ -108,18 +108,18 @@ fn root(tree: &Tree) -> Option<NodeId> {
 
 /// A part of a message.
 #[derive(Clone, Copy)]
-pub(super) struct Field<'m> {
+pub(crate) struct Field<'m> {
     tree: &'m Tree<'m>,
     node: NodeId,
 }
 
 impl<'m> Field<'m> {
-    pub(super) fn of(tree: &'m Tree<'m>) -> Option<Field<'m>> {
+    pub(crate) fn of(tree: &'m Tree<'m>) -> Option<Field<'m>> {
         root(tree).map(|node| Field { tree, node })
     }
 
     /// The field at the end of these names. `None` for `null` too.
-    pub(super) fn get(self, names: &str) -> Option<Field<'m>> {
+    pub(crate) fn get(self, names: &str) -> Option<Field<'m>> {
         let mut here = self;
         for name in names.split('.') {
             let mut entries = here.tree.entries(here.node);
@@ -129,28 +129,47 @@ impl<'m> Field<'m> {
         (here.raw() != "null").then_some(here)
     }
 
-    pub(super) fn raw(self) -> &'m str {
+    /// The field with this name, which can have dots in it, and also be `null`.
+    pub(crate) fn entry(self, name: &str) -> Option<Field<'m>> {
+        let mut entries = self.tree.entries(self.node);
+        let (_, node) = entries.find(|(key, _)| self.tree.value(*key) == name)?;
+        Some(Field { node, ..self })
+    }
+
+    pub(crate) fn names(self) -> Vec<String> {
+        let entries = self.tree.entries(self.node);
+        entries.map(|(key, _)| self.tree.value(key).into_owned()).collect()
+    }
+
+    pub(crate) fn is_map(self) -> bool {
+        self.tree.node(self.node).kind == Kind::Map
+    }
+
+    pub(crate) fn is_list(self) -> bool {
+        self.tree.node(self.node).kind == Kind::List
+    }
+
+    pub(crate) fn raw(self) -> &'m str {
         let span = self.tree.node(self.node).span;
         self.tree.text().get(span.range()).unwrap_or_default()
     }
 
-    pub(super) fn text(self) -> Option<String> {
+    pub(crate) fn text(self) -> Option<String> {
         let is_text = self.tree.node(self.node).style == Style::Double;
         is_text.then(|| self.tree.value(self.node).into_owned())
     }
 
-    pub(super) fn number(self) -> Option<i64> {
+    pub(crate) fn number(self) -> Option<i64> {
         self.raw().parse().ok()
     }
 
-    pub(super) fn is_true(self) -> bool {
+    pub(crate) fn is_true(self) -> bool {
         self.raw() == "true"
     }
 
-    pub(super) fn items(self) -> Vec<Field<'m>> {
+    pub(crate) fn items(self) -> Vec<Field<'m>> {
         let tree = self.tree;
-        let is_list = tree.node(self.node).kind == Kind::List;
-        let items = tree.children(self.node).filter(|_| is_list);
+        let items = tree.children(self.node).filter(|_| self.is_list());
         items.map(|node| Field { tree, node }).collect()
     }
 }

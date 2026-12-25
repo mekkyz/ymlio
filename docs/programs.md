@@ -23,7 +23,7 @@ has the new value already. A key that is most likely a typo, such as `iamge`, gi
 `confq merge` with three files always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
-`confq lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
+`confq lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops. `confq mcp` ends with 0 when the app closes it.
 
 Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `confq edit` can ask
 something: whether you want to edit again, if the text is not valid. With `< /dev/null` it does not wait for an answer.

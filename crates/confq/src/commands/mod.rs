@@ -24,6 +24,7 @@ mod log;
 pub(crate) mod look;
 mod lsp;
 mod many;
+mod mcp;
 mod merge;
 mod merge_open;
 mod move_entry;
@@ -43,6 +44,7 @@ mod set;
 mod sort;
 mod split;
 mod targets;
+pub(crate) mod tool;
 mod validate;
 mod version;
 pub(crate) mod wanted;
@@ -120,6 +122,7 @@ pub(crate) const ALL: &[Entry] = &[
     lint::ENTRY,
     validate::ENTRY,
     lsp::ENTRY,
+    mcp::ENTRY,
     completion::ENTRY,
     version::ENTRY,
     docs::ENTRY,

@@ -97,7 +97,7 @@ compose.yml:5:32: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in
 
 Many messages about a mistake name the command that helps, `--dry-run` shows a change without writing it, and `--format json` prints values
 with their path and line. Without a terminal, only `confq edit` can ask something.
-[The page for scripts and agents](https://confq.dev/docs/scripts-and-agents/)
+`gh skill install mekkyz/confq confq` teaches it to an agent. [The page for scripts and agents](https://confq.dev/docs/scripts-and-agents/)
 
 ```console
 $ confq set compose.yml services.wbe.image nginx:1.30

@@ -15,6 +15,7 @@ mod tests;
 pub use name::{folded, is_own};
 pub use stopped::StoppedRuns;
 
+use crate::fence;
 use check::{Entry, What};
 use confq_core::program::PROGRAM;
 use confq_core::{Note, Problem};
@@ -176,6 +177,10 @@ fn write_or_interrupt(
     } else {
         folder
     };
+    for planned in &planned {
+        let place = folder.join(&planned.name);
+        fence::check_writing(&place).map_err(|error| Problem::new("outside", error.to_string(), ""))?;
+    }
     let mut entries = check::names(planned, cfg!(windows))?;
     if entries.is_empty() {
         return Ok(Outcome::default());
@@ -231,6 +236,7 @@ pub fn write_file(
 pub fn read_content(place: &Path) -> std::io::Result<Vec<u8>> {
     // some files in /proc name the size 0 and never end
     const MOST_WITHOUT_SIZE: u64 = 64 << 20;
+    fence::check(place)?;
     let mut file = fs::File::open(place)?;
     let mut content = Vec::new();
     let found = file.metadata()?;

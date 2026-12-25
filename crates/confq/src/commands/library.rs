@@ -6,7 +6,7 @@ mod update;
 mod value;
 mod words;
 
-use super::changes::{After, Request as Changes, Work, change_text};
+use super::changes::{After, Form, Request as Changes, Work, change_text};
 use super::new_keys::NewKeys;
 use super::questions::Answered;
 use super::{paths, set};
@@ -235,16 +235,37 @@ impl Request {
         let (work, read_as) = match value {
             Some(Value::Word(json)) if tree.is_settings() => {
                 let value = json.clone();
-                (Work::Set { wanted, value }, ReadAs::Text)
+                (
+                    Work::Set {
+                        wanted,
+                        value,
+                        form: Form::Asked,
+                    },
+                    ReadAs::Text,
+                )
             }
             None => (Work::Delete { wanted }, ReadAs::Text),
             Some(Value::Text(text)) if way.is_yaml => {
                 let value = text.clone();
-                (Work::Set { wanted, value }, ReadAs::Yaml)
+                (
+                    Work::Set {
+                        wanted,
+                        value,
+                        form: Form::Asked,
+                    },
+                    ReadAs::Yaml,
+                )
             }
             Some(Value::Text(text)) => {
                 let (value, read_as) = as_written(&tree, text)?;
-                (Work::Set { wanted, value }, read_as)
+                (
+                    Work::Set {
+                        wanted,
+                        value,
+                        form: Form::Asked,
+                    },
+                    read_as,
+                )
             }
             Some(_) if way.is_yaml => {
                 let argument = self.language.switch("parse");
@@ -253,7 +274,14 @@ impl Request {
             }
             Some(Value::Word(json) | Value::Several(json)) => {
                 let value = written(&tree, &step.path, json)?;
-                (Work::Set { wanted, value }, ReadAs::Yaml)
+                (
+                    Work::Set {
+                        wanted,
+                        value,
+                        form: Form::Asked,
+                    },
+                    ReadAs::Yaml,
+                )
             }
         };
         let request = Changes {
@@ -377,7 +405,7 @@ impl Request {
 
 /// The text of a new value for the editor. In TOML it stays JSON, because then confq chooses its form, and a date that comes back as a
 /// text stays a date.
-fn written(tree: &Tree, path: &str, json: &str) -> confq_core::Result<String> {
+pub(super) fn written(tree: &Tree, path: &str, json: &str) -> confq_core::Result<String> {
     let text = tree.write_json(&parse_json(json)).map_err(|problem| {
         let message = format!("{path}: {}", problem.message);
         Problem { message, ..problem }
@@ -390,7 +418,7 @@ fn because(message: String, code: &'static str) -> Failure {
 }
 
 /// A text for the file. In HCL, `${var.size}` in it is an expression, because `get` gives one in this form.
-fn as_written(tree: &Tree, text: &str) -> confq_core::Result<(String, ReadAs)> {
+pub(super) fn as_written(tree: &Tree, text: &str) -> confq_core::Result<(String, ReadAs)> {
     if tree.is_hcl() && (text.contains("${") || text.contains("%{")) {
         let written = tree.write_json(&parse_json(&json::string(text)))?;
         return Ok((written, ReadAs::Yaml));

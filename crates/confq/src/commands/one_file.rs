@@ -1,11 +1,12 @@
 //! The changes of one file, alone or as one of several.
 
 use super::changes::{
-    After, ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out,
+    After, ChangedValue, Changing, Deleted, Form, Request, Work, already_there, check_value, close_key, leave_out,
     say_typed_break, there_is,
 };
 use super::image_tag::{self, NewTag};
 use super::json_values::without_pointer;
+use super::library::{as_written, written};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::{Call, example, shell_word};
@@ -743,6 +744,37 @@ impl Changing<'_> {
         options
     }
 
+    /// The value as this file writes it. A program often sends `"8080"` where the file has a number, and then it stays one.
+    fn typed(&self, now: &Tree, places: &[(usize, Path)], value: &str, form: Form) -> Result<(String, SetOptions)> {
+        let options = self.options_for(places, value);
+        let read_as = |read_as| SetOptions { read_as, ..options };
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.source.shown_name());
+        let is_json = form == Form::Json;
+        if let Some(settings) = now.settings().filter(|_| is_json) {
+            let is_single = !value.starts_with(['{', '[']) && value != "null";
+            let message = format!("{} holds only single texts", settings.language());
+            let failure = || Failure::new(message).in_file(self.source.shown_name());
+            return is_single
+                .then(|| (value.to_string(), read_as(ReadAs::Text)))
+                .ok_or_else(failure);
+        }
+        let is_other = |(document, path): &(usize, Path)| {
+            let old = now.find(*document, path).and_then(|found| now.resolve(found.value));
+            old.is_ok_and(|old| now.type_name(old) != "str")
+        };
+        Ok(match form {
+            Form::Json => {
+                let path = places.first().map(|(_, path)| path.to_string()).unwrap_or_default();
+                (written(now, &path, value).map_err(in_file)?, read_as(ReadAs::Yaml))
+            }
+            Form::Text if !places.iter().any(is_other) => {
+                let (value, way) = as_written(now, value).map_err(in_file)?;
+                (value, read_as(way))
+            }
+            Form::Asked | Form::Text => (value.to_string(), options),
+        })
+    }
+
     /// The value for each place. One version for many packages leaves the sign in front of each, such as `=`.
     fn values_with_signs(
         &self,
@@ -781,10 +813,11 @@ impl Changing<'_> {
         editor: &mut Editor,
         count: &mut Count,
     ) -> Result<Vec<ChangedValue>> {
-        let Work::Set { wanted, value } = work else {
+        let Work::Set { wanted, value, form } = work else {
             return Ok(Vec::new());
         };
-        let options = self.options_for(&places, value);
+        let (value, options) = self.typed(now, &places, value, *form)?;
+        let value = &value;
         for (document, path) in &places {
             // whether a key of an entry is a mistake was already checked for all entries together
             if !work.has_star() || now.find(*document, path).is_ok() {

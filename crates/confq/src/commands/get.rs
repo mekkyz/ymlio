@@ -98,6 +98,7 @@ fn run(call: &Call) -> Result<Answer> {
             let found = [Answered { document, path, found }];
             say_doubts(&found);
             let mut entries = Entries::default();
+            entries.only_one();
             add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
             return Ok(entries.into_text());
         }

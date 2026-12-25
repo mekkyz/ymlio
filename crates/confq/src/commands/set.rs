@@ -1,6 +1,6 @@
 //! `confq set`: change or add values.
 
-use super::changes::{Request, Work, change};
+use super::changes::{Form, Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, language, switch, yaml_file};
@@ -88,6 +88,7 @@ fn run(call: &Call) -> Result<Answer> {
         steps.push(Work::Set {
             wanted,
             value: value.clone(),
+            form: Form::Asked,
         });
         rest = more;
     }
@@ -111,6 +112,7 @@ fn run(call: &Call) -> Result<Answer> {
         steps.push(Work::Set {
             wanted,
             value: value.clone(),
+            form: Form::Asked,
         });
     }
     call.only_one("text", "yaml")?;
@@ -189,7 +191,7 @@ fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
             return Err(Failure::wrong_use(format!("use --tag or --{other}, not both")));
         }
     }
-    let [Work::Set { wanted, value }] = steps.as_slice() else {
+    let [Work::Set { wanted, value, .. }] = steps.as_slice() else {
         return Err(Failure::wrong_use("--tag takes one PATH and one VALUE"));
     };
     let (wanted, tag) = (wanted.clone(), NewTag::read(value)?);
@@ -198,7 +200,7 @@ fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
 
 /// Such as `ghcr.io/shop/*:2.1` for `[**].image`, where the flag was probably forgotten.
 fn is_pattern_for_images(work: &Work) -> bool {
-    let Work::Set { wanted, value } = work else {
+    let Work::Set { wanted, value, .. } = work else {
         return false;
     };
     let path = wanted.address().map(ToString::to_string).unwrap_or_default();

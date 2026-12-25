@@ -5,7 +5,7 @@ mod completion;
 mod findings;
 mod hover;
 mod keys;
-mod message;
+pub(crate) mod message;
 mod rename;
 mod schemas;
 mod waiting;
@@ -64,7 +64,7 @@ pub(crate) fn serve(ignored: Vec<Rule>, ignored_of_validate: Vec<schema::Rule>) 
 }
 
 /// They could have a part of the file in them, and many editors write standard error into a log.
-fn hide_the_words_of_panics() {
+pub(crate) fn hide_the_words_of_panics() {
     std::panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string).unwrap_or_default();
         eprintln!("a mistake in {PROGRAM} at {place}, please report it");

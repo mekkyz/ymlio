@@ -1,6 +1,7 @@
 //! Names that a file uses and does not have, if no other file can have them.
 
 use super::built_in::BuiltIn;
+use crate::fence;
 use confq_core::lint::Finding;
 use confq_core::schema::{Program, Rule, unknown_names};
 use confq_core::{Tree, is_yaml_name};
@@ -70,7 +71,13 @@ fn others_around(file: &str) -> Others {
 }
 
 fn names_in(folder: &Path) -> Vec<String> {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
+    let folder = Some(folder).filter(|folder| fence::is_open(folder));
+    let entries = folder
+        .map(std::fs::read_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(Result::ok);
     entries
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect()

@@ -110,6 +110,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
 - which repair is shown for a broken file, and which findings have a `command` in JSON
+- the tools of `confq mcp`, their arguments and their words, because an agent reads them new each time
 - what `confq lsp` offers at a finding or while you type, and what it says about a value
 - the library `confq-core`
 - the modules for [Python](python.md) and [JavaScript](javascript.md), because they are new. Only the codes of their errors stay

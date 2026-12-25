@@ -10,6 +10,11 @@ What changed for users of confq, the newest version first.
   does not know, a note says so and [names the one that was probably meant](docs/changing-values.md#a-new-key-with-a-typing-mistake). It is
   only a note: the change, the output and the exit code are the same as without it. `--format json` has it in the field
   [`notes`](docs/programs.md#json), the modules for Python and JavaScript have it in `doc.notes`, and `confq FILE` shows it too.
+- One command gives an AI agent such as Claude Code, Codex or GitHub Copilot [the instructions for confq](skills/confq/SKILL.md):
+  `gh skill install mekkyz/confq confq` ([more](docs/scripts-and-agents.md#tell-an-agent-about-it)).
+- [Rules for agents](docs/scripts-and-agents.md#commands-that-only-read) that allow all commands which only read, and each `--dry-run`.
+- `confq mcp` lets an agent in an [app without a terminal](docs/mcp.md), such as Claude Desktop, find, check and compare values in one folder,
+  and change them with `--write`. It shows a value of a `.env` file only if the agent asks for exactly this one.
 
 ### Changed
 
@@ -19,6 +24,8 @@ What changed for users of confq, the newest version first.
   keeps them.
 - In a Terraform file, a new value for a whole list keeps one line for each item if the old one had it, and the items that stay keep their
   comments. Before, all of it was written on one line.
+- The instructions for agents say when not to use confq, how to delete an item by its value, and that `git diff` shows the passwords of a
+  `.env` file.
 
 ### Fixed
 
