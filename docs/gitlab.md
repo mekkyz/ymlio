@@ -7,7 +7,7 @@ Add this to `.gitlab-ci.yml`:
 <!-- file: .gitlab-ci.yml -->
 ```yaml
 lint-yaml:
-  image: ghcr.io/mekkyz/confq:1.3.0-alpine
+  image: ghcr.io/mekkyz/confq:1.4.0-alpine
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -22,7 +22,7 @@ lint-yaml:
 - It fails if there is a finding. If your files still have old ones, add `allow_failure: {exit_codes: 1}`. A file that cannot be opened
   gives 2 and still stops the pipeline.
 - Start it at the top of the repository, because GitLab wants the paths from there. `--ignore boolean-word` turns a [rule](lint.md) off.
-- If your runner cannot load images from `ghcr.io`, take `image: python:3-alpine` and `before_script: [pip install confq-cli==1.3.0]`.
+- If your runner cannot load images from `ghcr.io`, take `image: python:3-alpine` and `before_script: [pip install confq-cli==1.4.0]`.
 
 For Kubernetes, Compose or your own schema, a second job with `confq validate --format gitlab k8s > gl-code-quality-report.json` finds
 [keys and values that do not fit](commands/confq-validate.md).
@@ -37,7 +37,7 @@ pipeline" or from the pipeline that has built the image:
 <!-- file: .gitlab-ci.yml -->
 ```yaml
 new-image:
-  image: ghcr.io/mekkyz/confq:1.3.0-alpine
+  image: ghcr.io/mekkyz/confq:1.4.0-alpine
   rules:
     - if: $TAG
   before_script:
@@ -66,7 +66,7 @@ yours:
 <!-- file: .gitlab-ci.yml -->
 ```yaml
 merge-yaml:
-  image: ghcr.io/mekkyz/confq:1.3.0-alpine
+  image: ghcr.io/mekkyz/confq:1.4.0-alpine
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual

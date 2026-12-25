@@ -2,7 +2,7 @@
 
 What changed for users of confq, the newest version first.
 
-## 1.4, not released yet
+## 1.4.0, 2026-12-25
 
 **ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
 [Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
