@@ -831,6 +831,11 @@ fn without_escapes(inside: &str) -> String {
     pieces(inside).into_iter().map(piece).collect()
 }
 
+/// The same text for a place where `${` and `%{` would start something.
+fn without_templates(text: &str) -> String {
+    text.replace("${", "$${").replace("%{", "%%{")
+}
+
 /// A text in quotes. With `is_literal`, `${` means nothing and gets another `$`.
 pub(super) fn written(text: &str, is_literal: bool) -> String {
     let escaped = |text: &str| {
@@ -838,7 +843,7 @@ pub(super) fn written(text: &str, is_literal: bool) -> String {
         text.replace('\r', "\\r").replace('\t', "\\t")
     };
     if is_literal {
-        return format!("\"{}\"", escaped(text).replace("${", "$${").replace("%{", "%%{"));
+        return format!("\"{}\"", without_templates(&escaped(text)));
     }
     // a \ in a new text is a letter, so only ${ } matters here
     let mut result = String::from("\"");
@@ -852,9 +857,18 @@ pub(super) fn written(text: &str, is_literal: bool) -> String {
     result + &escaped(rest) + "\""
 }
 
-/// The new lines of a heredoc, with its margin and its end mark.
-pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String> {
+/// The new lines of a heredoc, with its margin and its end mark. `is_literal` is the same as in [`written`].
+pub(super) fn in_heredoc(old: &str, text: &str, newline: &str, is_literal: bool) -> Option<String> {
     let found = heredoc(old, 0).filter(|_| text.ends_with('\n') && !text.contains('\r'))?;
+    let text = &if is_literal {
+        without_templates(text)
+    } else {
+        text.to_string()
+    };
+    let mark = slice(old, found.last_line, found.end).trim();
+    if text_lines(text).iter().any(|line| line.trim() == mark) {
+        return None;
+    }
     let body = slice(old, found.body, found.last_line);
     // Terraform would take a margin of the new text for the one of the file
     let mut filled = text_lines(text)
@@ -878,11 +892,8 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String>
     };
     let line = |line: &str| {
         let line = line.trim_end_matches('\n');
-        if line.is_empty() {
-            newline.to_string()
-        } else {
-            format!("{margin}{}{newline}", line.replace('\n', newline))
-        }
+        let margin = if line.trim().is_empty() { "" } else { margin };
+        format!("{margin}{}{newline}", line.replace('\n', newline))
     };
     let new: String = text_lines(text).into_iter().map(line).collect();
     Some(format!("{start}{new}{}", slice(old, found.last_line, old.len())))

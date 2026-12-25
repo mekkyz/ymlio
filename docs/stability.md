@@ -68,11 +68,13 @@ the action any more, because GitHub does not lead an action to a new name. [Writ
 - A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
   before, no comment did. So `lint` can end with 0 and not 1.
 
-**Version 1.6 makes two exceptions**, one for a text over several lines and one for `.env`, INI and HCL
+**Version 1.7 makes three exceptions**: for a new text over several lines, for one from a Windows file, and for `.env`, INI and HCL
 - If a new value has several lines and is no map, no list and no other YAML, `set` writes a text
   [with all its lines](changing-values.md#a-text-over-several-lines), because the result was wrong. Before, a new key, or one that was a
   number, got the lines joined with blanks, and the lines with `#` at the top, such as `#!/bin/bash`, became comments. A value with nothing
   but such lines was refused. `--yaml` still reads all of this as YAML, and nothing is different for a text that was there already.
+- A text from a Windows file gets normal line breaks. Before, it was one line in quotes with `\r\n` in it, also in place of a text that was
+  there already, and bash can fail on a script like that. `--text` still keeps every character.
 - A file with a name such as `.env`, `.env.local`, `web.env`, `app.ini`, `setup.cfg` or `.gitconfig` is read as what it is, and so is a
   `.conf`, `.cfg` or `.cnf` file that [is INI](ini.md#which-files-are-ini). If it is YAML with a map or a list, it is read as YAML as
   before. An empty file, or one with only comments, is no YAML any more: `set .env PORT 80` writes `PORT=80` there. Before, it was
@@ -80,11 +82,6 @@ the action any more, because GitHub does not lead an action to a new name. [Writ
 - `lint` can find something in a `.env` or INI file. Before, a file with `A=1` in it was a single text in YAML, and always fine.
 - A file that ends with `.tf`, `.tofu`, `.tfvars`, `.hcl` or `.nomad`, also with `.example` behind it, is read as
   [HCL](terraform.md). If it is YAML with a map or a list, it is read as YAML as before.
-
-**Version 1.7 makes two exceptions** for `set` without `--text`, because the result was wrong
-- A new text that starts with `---` keeps its lines too. In 1.6, they were joined with blanks.
-- A text from a Windows file gets normal line breaks. Before, it was one line in quotes with `\r\n` in it, also in place of a text that was
-  there already, and bash can fail on a script like that. `--text` still keeps every character.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments

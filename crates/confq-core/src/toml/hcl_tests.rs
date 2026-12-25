@@ -1080,6 +1080,47 @@ fn a_long_text_keeps_its_own_margin() {
     }
 }
 
+/// A script with `${HOME}` in it is no template of Terraform.
+#[test]
+fn text_and_stdin_write_a_text_also_in_place_of_a_long_one() {
+    let as_read = |read_as| SetOptions {
+        read_as,
+        creates_path: false,
+    };
+    for (start, margin) in [("<<-EOT", "    "), ("<<EOT", "")] {
+        let text = format!("a = {start}\n{margin}o\n  EOT\n");
+        for (value, written) in [
+            ("echo ${HOME}\n", "echo $${HOME}\n"),
+            ("%{ if x }\n", "%%{ if x }\n"),
+            ("a ${\n", "a $${\n"),
+            ("$${x} $x 5%\n", "$$${x} $x 5%\n"),
+        ] {
+            let (new, _) = set_in(Hcl::Plain, &text, ("a", value), as_read(ReadAs::Text)).unwrap();
+            assert_eq!(new, format!("a = {start}\n{margin}{written}  EOT\n"), "{value:?}");
+        }
+        // without --text, it stays what Terraform reads
+        let (new, _) = set_in(Hcl::Plain, &text, ("a", "a ${var.b}\n"), as_read(ReadAs::LikeBefore)).unwrap();
+        assert_eq!(new, format!("a = {start}\n{margin}a ${{var.b}}\n  EOT\n"));
+    }
+}
+
+/// Terraform leaves a line with only blanks as it is.
+#[test]
+fn a_line_with_only_blanks_gets_no_margin() {
+    let text = "a = <<-EOT\n    o\n  EOT\n";
+    for value in ["x\n  \ny\n", "x\n \n", "  \n"] {
+        let (new, _) = set_in(Hcl::Plain, text, ("a", value), SetOptions::default()).unwrap();
+        assert_eq!(
+            new,
+            format!(
+                "a = <<-EOT\n{}  EOT\n",
+                value.replace('x', "    x").replace('y', "    y")
+            )
+        );
+        assert_eq!(self::value(&new, "a"), value);
+    }
+}
+
 #[test]
 fn a_key_with_an_expression_is_found_in_each_form() {
     let creates = SetOptions {
@@ -1104,6 +1145,19 @@ fn a_key_with_an_expression_is_found_in_each_form() {
     for typed in ["\"${var.x}\"", "\"x-${var.k}\"", "\"$${var.k}\""] {
         let (new, _) = set_in(Hcl::Terraform, text, (&format!("locals.a.{typed}"), "2"), creates).unwrap();
         assert!(new.contains(&format!("{typed} = 2")), "{new}");
+    }
+}
+
+#[test]
+fn a_text_with_the_end_mark_in_it_is_written_in_quotes() {
+    for text in ["a = <<-EOT\n    o\n  EOT\n", "a = <<EOT\no\nEOT\n"] {
+        for (value, expected) in [("x\nEOT\ny\n", "x\\nEOT\\ny\\n"), ("  EOT \n", "  EOT \\n")] {
+            let (new, _) = set_in(Hcl::Plain, text, ("a", value), SetOptions::default()).unwrap();
+            assert_eq!(new, format!("a = \"{expected}\"\n"));
+            assert_eq!(self::value(&new, "a"), value);
+        }
+        let (new, _) = set_in(Hcl::Plain, text, ("a", "EOT x\n"), SetOptions::default()).unwrap();
+        assert!(new.contains("EOT x\n"), "{new}");
     }
 }
 

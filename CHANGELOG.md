@@ -4,6 +4,14 @@ What changed for users of confq, the newest version first.
 
 ## 1.7, not released yet
 
+confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them. This and more was made for
+[1.6.0](#160-not-published), which was not published. An AI agent gets the instructions for confq with one command, and notes tell it about
+a mistyped key and about a comment such as `do not edit`.
+
+A script for 1.0 works with 1.7 too, with the exceptions of the versions before and [three more](docs/stability.md): a file with a name such
+as `.env`, `app.ini` or `main.tf` is read as what it is, `set` does not join the lines of a new text any more, and it writes normal line
+breaks for a text from a Windows file.
+
 ### Added
 
 - If `set`, `patch`, `rename` or `move` writes a new key that Kubernetes, Compose, GitHub, GitLab, Helm, Kustomize or the schema of the file
@@ -25,7 +33,7 @@ What changed for users of confq, the newest version first.
 
 ### Changed
 
-- A new text that starts with `---`, such as a Markdown page, keeps its lines like every other text. In 1.6, they were joined with blanks
+- A new text that starts with `---`, such as a Markdown page, keeps its lines like every other text. Before, they were joined with blanks
   ([more](docs/stability.md)).
 - `set` writes a text from a Windows file with normal line breaks, because bash can fail on the ones of Windows. A note says so, and `--text`
   keeps them.
@@ -55,15 +63,19 @@ What changed for users of confq, the newest version first.
 - `confq merge` stopped with "the result cannot be used" if a `.json` file was no real JSON before either, such as a pattern with
   `"id": @integer@`. Now it takes what git joined and says in one line that it did not check it, as in a YAML file with a mistake.
 - A message about a name such as `pipeline`, which has the word "line" in it, names its line too, as in `pipeline is a number (line 4)`.
-- `set` could lose the new text without a message, in all versions up to 1.6. This happened if the old value had an anchor, as in `a: &x 1`,
+- `set` could lose the new text without a message, in all versions before. This happened if the old value had an anchor, as in `a: &x 1`,
   and the new one was a comment, then `---`, and then a text that starts with `---` or `...` itself. Only the comment was written.
+- In Terraform files, `--text` and `--stdin` write a text also in place of a long one such as `<<EOT`. Before, `${HOME}` in a new script was
+  left as it is, so Terraform calculated it. It is `$${HOME}` in the file now, which Terraform reads as `${HOME}`.
+- A line with only blanks in a long text of Terraform stays as it is given. Before, it got the margin of the lines beside it.
+- A new text with the line `EOT` in it can take the place of a long text that ends with `EOT`. It is written in quotes. Before, it was
+  refused.
 
-## 1.6.0, 2026-12-25
+## 1.6.0, not published
+
+Nobody could install this version. 1.7.0 has everything from it.
 
 confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them.
-
-A script for 1.0 works with 1.6 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with a name such as
-`.env`, `app.ini` or `main.tf` is read as what it is, and `set` does not join the lines of a new text any more.
 
 ### Added
 
