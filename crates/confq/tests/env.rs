@@ -492,3 +492,36 @@ fn a_sign_that_only_some_programs_take_for_a_comment_is_no_surprise() {
     assert!(!run.messages.contains("note"), "{}", run.messages);
     assert_eq!(place.read(".env"), "A=y\nB=y # c\n");
 }
+
+#[test]
+fn a_note_names_a_line_whose_quote_is_open_for_bash() {
+    let place = Workplace::new(&[
+        (".env", "A=it's\nB=1\nC='hunter2'\nD=2\n"),
+        ("fine.env", "A=\"it's\" # don't\nB=1\n"),
+    ]);
+    let note =
+        |name: &str| format!("line 1: a quote is open there for bash, so it reads {name} as a part of this value\n");
+    for (arguments, name) in [
+        (&["set", ".env", "B", "2"][..], "B"),
+        (&["set", ".env", "NEW", "2"], "NEW"),
+        (&["rename", ".env", "B", "E"], "E"),
+        (&["delete", ".env", "E"], "E"),
+    ] {
+        let ran = place.run(arguments);
+        ran.says(0, &[&note(name)]);
+        assert!(
+            !ran.messages.contains("it's") && !ran.messages.contains("hunter2"),
+            "{}",
+            ran.messages
+        );
+    }
+    for arguments in [
+        // C closes the quote, and the one in A can go
+        &["set", ".env", "A", "1"][..],
+        &["set", ".env", "D", "3"],
+        &["set", "fine.env", "B", "2"],
+    ] {
+        let ran = place.run(arguments);
+        assert!(ran.code == 0 && !ran.messages.contains("bash"), "{}", ran.messages);
+    }
+}

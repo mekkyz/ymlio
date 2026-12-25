@@ -97,6 +97,49 @@ pub(super) fn is_calculated(key: &str) -> bool {
     inside.is_some_and(|inside| inside.contains('.') && is_reference(inside))
 }
 
+fn in_brackets(key: &str) -> Option<&str> {
+    key.strip_prefix('(')?.strip_suffix(')')
+}
+
+/// The expression of a key such as `(var.x)`, or `"${(var.x)}"` in JSON. `None` for a text and for `"a-${var.x}"`.
+fn expression_of(key: &str) -> Option<&str> {
+    let in_quotes = key.strip_prefix("${").and_then(|key| key.strip_suffix('}'));
+    let mut inside = in_quotes.or_else(|| in_brackets(key))?.trim();
+    while let Some(less) = in_brackets(inside).filter(|less| !less.contains(['(', ')'])) {
+        inside = less.trim();
+    }
+    (in_quotes.is_none() || is_hcl_value(inside)).then_some(inside)
+}
+
+/// The same path with the keys as the file has them, because `(var.x)` and `"${var.x}"` are one key.
+pub(super) fn with_keys_of<'path>(dialect: Dialect, text: &str, path: &'path Path) -> Result<Cow<'path, Path>> {
+    if !path
+        .steps()
+        .iter()
+        .filter_map(Step::as_key)
+        .any(|key| expression_of(key).is_some())
+    {
+        return Ok(Cow::Borrowed(path));
+    }
+    let tree = &dialect.parse(text).valid()?;
+    let mut steps: Vec<Step> = Vec::new();
+    for step in path.steps() {
+        let known = step.as_key().and_then(|key| {
+            let expression = expression_of(key)?;
+            let map = tree.find(0, &steps.iter().cloned().collect()).ok()?.value;
+            let is_same = |(other, _): &(NodeId, NodeId)| {
+                let is_text = tree.raw(tree.node(*other).span).starts_with("\"(");
+                !is_text && expression_of(&tree.value(*other)) == Some(expression)
+            };
+            let is_there = tree.entries(map).any(|(other, _)| tree.value(other) == key);
+            let (other, _) = tree.entries(map).filter(|_| !is_there).find(is_same)?;
+            Some(Step::Key(tree.value(other).into_owned()))
+        });
+        steps.push(known.unwrap_or_else(|| step.clone()));
+    }
+    Ok(Cow::Owned(steps.into_iter().collect()))
+}
+
 /// A new key from a path, which has the form that `paths` shows.
 pub(super) fn key_in_path(key: &str) -> String {
     if is_calculated(key) {

@@ -811,7 +811,6 @@ fn a_text_stays_a_text() {
         ),
         ("a: 1\n", "abc #123", Text, "a: \"abc #123\"\n", ""),
         ("a: 1\n", "--- 8080", LikeBefore, "a: 8080\n", MARK),
-        ("a: 1\n", "--- x\ny", LikeBefore, "a: x\n  y\n", MARK),
         ("{\"a\": 1}\n", "--- x", LikeBefore, "{\"a\": \"x\"}\n", MARK),
         // a text keeps it, and whoever writes YAML knows it
         ("a: b\n", "--- x", LikeBefore, "a: \"--- x\"\n", ""),
@@ -888,6 +887,9 @@ fn a_new_text_keeps_its_lines() {
         ("a: 1\n", "a", "# x\n# y", "a: |-\n  # x\n  # y\n"),
         ("a: 1\n", "a", "yes\nno", "a: |-\n  yes\n  no\n"),
         ("a: 1\n", "a", "one\n...", "a: |-\n  one\n  ...\n"),
+        ("a: 1\n", "a", "---\none\ntwo", "a: |-\n  ---\n  one\n  two\n"),
+        ("a: 1\n", "a", "--- one\ntwo", "a: |-\n  --- one\n  two\n"),
+        ("{\"a\": 1}\n", "a", "---\none", "{\"a\": \"---\\none\"}\n"),
         // an alias keeps its anchor
         ("a: &x 1\nb: *x\n", "a", "one\ntwo", "a: &x |-\n  one\n  two\nb: *x\n"),
         ("a: &x {}\nb: *x\n", "a", "one\ntwo", "a: &x |-\n  one\n  two\nb: *x\n"),
@@ -913,10 +915,58 @@ fn a_new_text_keeps_its_lines() {
         ("|\n  b\n  c", ReadAs::LikeBefore, "a: |-\n  b\n  c\n"),
         ("\"b\nc\"", ReadAs::LikeBefore, "a: \"b\n  c\"\n"),
         ("!t b\nc", ReadAs::LikeBefore, "a: !t b\n  c\n"),
-        ("---\nb\nc", ReadAs::LikeBefore, "a: b\n  c\n"),
+        ("---\nb: 1", ReadAs::LikeBefore, "a:\n  b: 1\n"),
         ("b\nc", ReadAs::Yaml, "a: b\n  c\n"),
     ] {
         assert_eq!(set("a: 1\n", "a", value, read_as), expected, "{value:?}");
+    }
+}
+
+#[test]
+fn a_text_from_windows_gets_normal_line_breaks() {
+    const NOTE: &str = "the line breaks of Windows in the new value are written as normal ones";
+    let said = |text: &str, value: &str, options| {
+        let changed = set_with(text, "a", value, options).unwrap();
+        let has_note = changed.notes.iter().any(|note| note.message == NOTE);
+        (changed.text, has_note)
+    };
+    let expected = "a: |-\n  one\n  two\n";
+    for (text, expected) in [
+        ("a: 1\n", expected),
+        ("a: x\n", expected),
+        ("a: \"one\\r\\ntwo\"\n", "a: \"one\\ntwo\"\n"),
+        ("a: 1\r\n", "a: |-\r\n  one\r\n  two\r\n"),
+        ("{\"a\": \"x\"}\n", "{\"a\": \"one\\ntwo\"}\n"),
+    ] {
+        let found = said(text, "one\r\ntwo", SetOptions::default());
+        assert_eq!(found, (expected.to_string(), true), "{text:?}");
+        let again = said(expected, "one\r\ntwo", SetOptions::default());
+        assert_eq!(again, (expected.to_string(), false), "twice, {text:?}");
+    }
+    let as_text = SetOptions {
+        read_as: ReadAs::Text,
+        creates_path: false,
+    };
+    assert_eq!(
+        said("a: x\n", "one\r\ntwo", as_text),
+        ("a: \"one\\r\\ntwo\"\n".into(), false)
+    );
+    let map = said("a: 1\n", "b: 1\r\nc: 2\r\n", SetOptions::default());
+    assert_eq!(map, ("a:\n  b: 1\n  c: 2\n".into(), false));
+}
+
+#[test]
+fn a_block_text_with_an_old_line_break_can_stand_in_brackets() {
+    for (value, expected) in [
+        ("|-\n  one\u{2028}two", "a: {b: \"one\\u2028two\"}\n"),
+        (">-\n  one\u{85}two", "a: {b: \"one\\x85two\"}\n"),
+        ("- |-\n  one\u{2029}two", "a: {b: [\"one\\u2029two\"]}\n"),
+    ] {
+        assert_eq!(
+            set("a: {b: 1}\n", "a.b", value, ReadAs::LikeBefore),
+            expected,
+            "{value:?}"
+        );
     }
 }
 
@@ -955,7 +1005,13 @@ fn a_note_says_if_lines_are_read_as_yaml() {
         assert_eq!(notes(value, ReadAs::LikeBefore), [expected], "{value:?}");
         assert_eq!(notes(value, ReadAs::Yaml), [""; 0], "{value:?}");
     }
+    let lost = "the lines with # beside the new text are read as comments";
+    for value in ["# x\n\"b\"", "# x\n|\n  b", "'b'\n# x"] {
+        assert_eq!(notes(value, ReadAs::LikeBefore), [lost], "{value:?}");
+    }
     for value in [
+        "# x\n8080",
+        "\"b\n# c\"",
         "b: 1\nc: 2",
         "b:\n  # x\n  c: 2",
         "\"b c\": 1",

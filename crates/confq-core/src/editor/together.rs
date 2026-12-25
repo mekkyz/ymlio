@@ -1,15 +1,16 @@
 //! The same step in many places: each piece of the text changes alone, and the whole text is proven once at the end.
 
 use super::new_value::empty_value;
-use super::{Done, Editor, SetOptions, SetStep, read_again, set};
+use super::{Done, Editor, ReadAs, SetOptions, SetStep, read_again, set};
 use crate::change::{Action, Edit, apply};
 use crate::delete;
 use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::move_entry::move_entry;
+use crate::parser::parse;
 use crate::path::{Path, Position, Step};
-use crate::problem::Problem;
+use crate::problem::{Advice, Note, Problem};
 use crate::put::no_way;
 use crate::sequence;
 use crate::settings;
@@ -109,14 +110,50 @@ impl Editor<'_> {
         })
     }
 
-    pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
+    /// Without `--text`, a text has the line breaks that every program knows, also if it comes from a Windows file.
+    pub(super) fn set_step(&mut self, mut step: SetStep) -> Result<&mut Self> {
+        const WINDOWS: &str = "\r\n";
+        let is_open = step.options.read_as == ReadAs::LikeBefore;
+        if !is_open || !step.values.iter().any(|value| value.contains(WINDOWS)) {
+            return self.set_values(step);
+        }
+        let is_collection = |value: &String| {
+            let tree = parse(value);
+            let root = tree.first_root();
+            match self.original.dialect() {
+                Some(_) => value.trim_start().starts_with(['[', '{']),
+                None if self.settings().is_some() => false,
+                None => root.is_some_and(|root| tree.node(root).is_collection()),
+            }
+        };
+        let has_text = step
+            .values
+            .iter()
+            .any(|value| value.contains(WINDOWS) && !is_collection(value));
+        let (before, typed) = (self.text.clone(), step.values.clone());
+        for value in &mut step.values {
+            *value = value.replace(WINDOWS, "\n");
+        }
+        self.set_values(step)?;
+        // whoever makes the same steps again needs the same note
+        if let Some(last) = self.sets.as_mut().and_then(|sets| sets.last_mut()) {
+            last.values = typed;
+        }
+        if has_text && self.text != before {
+            let message = "the line breaks of Windows in the new value are written as normal ones";
+            self.notes.push(Note::new(message).advise(Advice::KeepLines));
+        }
+        Ok(self)
+    }
+
+    fn set_values(&mut self, step: SetStep) -> Result<&mut Self> {
         if self.is_toml() {
             return self.set_in_toml(&step, usize::MAX);
         }
         if let Some(dialect) = self.original.dialect() {
             return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
-                toml::set_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
+                toml::set_typed_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
             });
         }
         if let Some(settings) = self.settings() {

@@ -318,15 +318,29 @@ fn comments_that_go_with_a_table_are_named() {
 }
 
 #[test]
-fn a_line_break_of_windows_in_a_new_text_stays_what_it_is() {
-    let expected = "a = \"x\\r\\ny\"\r\n";
+fn a_line_break_of_windows_in_a_new_text_stays_only_with_a_flag() {
+    let as_text = SetOptions {
+        read_as: ReadAs::Text,
+        creates_path: false,
+    };
     for text in [
         "a = \"b\"\r\n",
         "a = 'b'\r\n",
         "a = \"\"\"b\"\"\"\r\n",
         "a = '''\r\nb\r\n'''\r\n",
     ] {
-        assert_eq!(set(text, "a", "x\r\ny"), expected, "{text:?}");
+        let tree = parse_toml(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.set(0, &path("a"), "x\r\ny", as_text).unwrap();
+        assert_eq!(editor.finish().unwrap().text, "a = \"x\\r\\ny\"\r\n", "{text:?}");
+        let without = set(text, "a", "x\r\ny");
+        let tree = parse_toml(&without).valid().unwrap();
+        assert_eq!(
+            tree.value(tree.find(0, &path("a")).unwrap().value),
+            "x\ny",
+            "{without:?}"
+        );
+        assert!(!without.contains("\\r"), "{without:?}");
     }
 }
 
@@ -861,6 +875,11 @@ fn a_deleted_package_that_a_feature_uses_gets_a_note() {
     assert_eq!(many(&all[1..]), [of_a]);
     // the feature goes too
     assert_eq!(many(&["dependencies.a", "features.x"]), [""; 0]);
+    // the items behind a deleted one have the numbers that they get
+    assert_eq!(
+        many(&["dev-dependencies.b", "dependencies.b", "features.x[0]"]),
+        ["line 2, column 15: b is also at features.x[0], features.b"]
+    );
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //!
 //! Programs read them in different ways. A line is changed only if the usual programs agree on the new one.
 
+mod bash;
 mod change;
 mod git;
 mod names;
@@ -45,6 +46,7 @@ enum Form {
 
 const PASSWORDS: &str = "the message does not show the line, because it could be a password";
 const BY_HAND: &str = "change it by hand";
+const BEHIND_QUOTE: &str = "programs do not agree on text behind the closing quote";
 const COMMENT: &str = "Python takes the comment behind the value as a part of it, most others do not";
 
 #[derive(Clone, Debug)]
@@ -241,6 +243,13 @@ impl Entry<'_> {
             .any(|value| !value.trim_start_matches('=').is_empty())
     }
 
+    /// True if the quote is most likely closed by the one that opens another value.
+    fn is_closed_too_late(&self, text: &str) -> bool {
+        let value = self.value.map_or("", |value| slice_of(text, value));
+        let last = value.rsplit_once('\n').and_then(|(_, last)| name_in_line(last));
+        self.doubt == Some(BEHIND_QUOTE) && (last.is_some() || self.has_other_name(text))
+    }
+
     fn name(&self) -> String {
         self.section
             .map_or_else(|| self.key.to_string(), |section| format!("{section}.{}", self.key))
@@ -377,7 +386,7 @@ impl<'text> Reading<'text> {
         let doubt = if behind.starts_with('#') {
             Some("programs do not agree on a # directly behind the closing quote")
         } else if !behind.trim_start().is_empty() && !behind.trim_start().starts_with('#') {
-            Some("programs do not agree on text behind the closing quote")
+            Some(BEHIND_QUOTE)
         } else if last_line.len() < stop - inside && name_in_line(last_line).is_some_and(|rest| rest.trim().is_empty())
         {
             // this one opens the value of the next name

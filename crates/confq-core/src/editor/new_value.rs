@@ -6,7 +6,7 @@ use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
-use crate::lines::{count_breaks, is_blank_line, is_mark, lines, next_line, slice, with_breaks};
+use crate::lines::{count_breaks, is_blank_line, is_line_start, is_mark, next_line, slice, with_breaks};
 use crate::parser::{Json, UNCLEAR, is_commented, parse, parse_as};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::program::PROGRAM;
@@ -166,14 +166,12 @@ pub(super) fn new_value(
 }
 
 /// True for a value over several lines that YAML would join with blanks to one text, or read as comments alone.
-/// Not behind `---`, which only YAML has.
 pub fn is_text_with_lines(value: &str) -> bool {
     is_text_over_lines(&parse(value.strip_prefix(BYTE_ORDER_MARK).unwrap_or(value)))
 }
 
 fn is_text_over_lines(tree: &Tree) -> bool {
-    let has_mark = || tree.tokens().iter().any(|token| token.kind == TokenKind::DocumentStart);
-    if count_breaks(tree.text().trim()) == 0 || has_mark() {
+    if count_breaks(tree.text().trim()) == 0 {
         return false;
     }
     let Ok(root) = check_value(tree, "") else {
@@ -450,12 +448,20 @@ fn joined_note(tree: &Tree, id: NodeId) -> Option<Note> {
 
 /// A script or a page can be a map or a list only by accident.
 fn script_note(tree: &Tree, id: NodeId) -> Option<Note> {
-    let what = match tree.node(id).kind {
+    let node = tree.node(id);
+    let has_hash = tree
+        .comments()
+        .any(|comment| is_line_start(tree.text(), comment.span.start as usize));
+    let what = match node.kind {
         Kind::Map => "a map",
         Kind::List => "a list",
+        // beside a number, somebody means a comment
+        Kind::Scalar if has_hash && !matches!(node.style, Style::Plain | Style::Empty) => {
+            let note = Note::new("the lines with # beside the new text are read as comments");
+            return Some(note.advise(Advice::KeepLines));
+        }
         _ => return None,
     };
-    let has_hash = lines(tree.text()).any(|line| line.starts_with('#'));
     let is_command = |key: NodeId| {
         let key = Some(key)
             .filter(|key| tree.node(*key).is_plain())

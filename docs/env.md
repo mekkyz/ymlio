@@ -41,14 +41,29 @@ error: .env: there is no key DB_USR, and it looks like a typo of DB_USER
 
 ## What is never shown
 
-A `.env` file is full of passwords, and the output of a command often ends in the log of a build server. So apart from `get`, no command prints
-a value of it: `paths` lists the names, and `set --dry-run`, `diff` and `log` say only which names change. With `--format json`, `value` and
-`data` are `null` in `paths`, and `old` and `new` are missing.
+A `.env` file is full of passwords, and the output of a command often ends in the log of a build server. So apart from `get`, no command
+that looks into it prints a value: `paths` lists the names, and `set --dry-run`, `diff` and `log` say only which names change. With
+`--format json`, `value` and `data` are `null` in `paths`, and `old` and `new` are missing.
 
 ```console
 $ confq set .env DB_PASSWORD 'other pass' --dry-run
 .env:6  DB_PASSWORD  changed
 dry run, nothing was written
+```
+
+`combine` and `merge` with three files are different, because their result is a whole file. What they print has every value in it, also with
+`--dry-run`, and so has the output of a command with `-` as `FILE`:
+
+<!-- file: mail.env -->
+```ini
+SMTP_PASSWORD=s3cret
+```
+
+```console
+$ confq combine mail.env --stdout
+mail.env:
+  __RAW: |
+    SMTP_PASSWORD=s3cret
 ```
 
 ## A password that is not in your command
@@ -123,8 +138,8 @@ dry run, nothing was written
 `delete` takes the comment directly above a name with it. If another name follows on the next line, the comment stays, because it can be the
 heading of all of them. If a name is there twice, `delete .env:12` deletes the one on line 12.
 
-`lint` finds a name that is there twice, a quote that is never closed, the marks of a merge conflict, and lines in which no program finds a
-name. It says nothing about lines that only some programs can read.
+`lint` finds a name that is there twice, a quote that is never closed or only by the one of another value, the marks of a merge conflict,
+and lines in which no program finds a name. It says nothing about lines that only some programs can read.
 
 `diff` compares the values and not the lines, so another order or other quotes are no difference:
 
@@ -175,6 +190,9 @@ changed either. `get` shows the text in the file, and one note if programs make 
 
 A new value stands directly behind the `=`, also in place of `A= b`, because bash runs that `b` as a command and shows it in its error. If a
 quote is probably never closed, `set` and `delete` stop and name the lines, because the names below it would be a part of the value.
+
+In the middle of a value without quotes, only bash knows a quote. After `A=it's`, it reads the lines below as a part of `A`, up to the next
+`'`, and its error message can show a password from there. If you change such a line below, a note names the line with the quote.
 
 ## In a script
 

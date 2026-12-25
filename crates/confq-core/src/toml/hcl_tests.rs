@@ -1081,6 +1081,33 @@ fn a_long_text_keeps_its_own_margin() {
 }
 
 #[test]
+fn a_key_with_an_expression_is_found_in_each_form() {
+    let creates = SetOptions {
+        read_as: ReadAs::LikeBefore,
+        creates_path: true,
+    };
+    for (key, typed) in [
+        ("(var.k)", "\"${(var.k)}\""),
+        ("(var.k)", "\"${var.k}\""),
+        ("\"${var.k}\"", "\"(var.k)\""),
+        ("(\"x-${var.k}\")", "\"${\\\"x-${var.k}\\\"}\""),
+    ] {
+        let text = format!("locals {{\n  a = {{\n    {key} = 1\n    b = 1\n  }}\n}}\n");
+        let (new, notes) = set_in(Hcl::Terraform, &text, (&format!("locals.a.{typed}"), "2"), creates).unwrap();
+        assert_eq!(new, text.replacen("= 1", "= 2", 1), "{typed}");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+    let text = "locals {\n  a = {\n    (var.k) = { c = 1 }\n  }\n}\n";
+    let (new, _) = set_in(Hcl::Terraform, text, ("locals.a.\"${var.k}\".d", "2"), creates).unwrap();
+    assert_eq!(new, text.replace("c = 1 }", "c = 1, d = 2 }"));
+    // another expression, and a text
+    for typed in ["\"${var.x}\"", "\"x-${var.k}\"", "\"$${var.k}\""] {
+        let (new, _) = set_in(Hcl::Terraform, text, (&format!("locals.a.{typed}"), "2"), creates).unwrap();
+        assert!(new.contains(&format!("{typed} = 2")), "{new}");
+    }
+}
+
+#[test]
 fn a_key_with_an_expression_is_written_as_paths_shows_it() {
     let creates = SetOptions {
         read_as: ReadAs::LikeBefore,
@@ -1133,6 +1160,48 @@ fn json_gives_each_new_key_of_a_map_its_form() {
     let both = "{\"tags\": {\"${f(y)}\": 2, \"f(y)\": 3}}";
     let problem = set_in(Hcl::Plain, text, ("a.b", both), SetOptions::default()).unwrap_err();
     assert!(problem.contains("the new value has the key f(y) twice"), "{problem}");
+}
+
+#[test]
+fn a_new_list_keeps_the_lines_of_the_old_one() {
+    const LIST: &str = "a \"b\" {\n  l = [ # all\n    \"x\", # one\n    # about y\n    \"y\",\n\n    { c = 1 }\n  ]\n  m = [1, 2]\n}\n";
+    let gone = "1 comment in the old value is gone";
+    for (at, new, old, expected, note) in [
+        // the last one has no comma, as before
+        (
+            "l",
+            "[\"x\", \"y\", { c = 1 }, var.z]",
+            "{ c = 1 }\n",
+            "{ c = 1 },\n    var.z\n",
+            "",
+        ),
+        ("l", "[\"x\", \"y\"]", "\"y\",\n\n    { c = 1 }\n", "\"y\"\n", ""),
+        ("l", "[\"x\", {\"c\": 1}]", "    # about y\n    \"y\",\n", "", gone),
+        (
+            "l",
+            "[\"w\", \"x\", \"z\", {\"c\": 1}]",
+            "    # about y\n    \"y\",\n",
+            "    \"z\",\n",
+            gone,
+        ),
+        ("l", "[]", "", "", "3 comments in the old value are gone"),
+        ("m", "[1, 3]", "[1, 2]", "[1, 3]", ""),
+        ("l", "[\n    1\n  ]", "", "", "3 comments in the old value are gone"),
+    ] {
+        let (text, notes) = set_in(Hcl::Plain, LIST, (&format!("a.b.{at}"), new), SetOptions::default()).unwrap();
+        let expected = match old {
+            "" => {
+                let (before, rest) = LIST.split_once("[ #").unwrap();
+                format!("{before}{new}{}", rest.split_once("\n  ]").unwrap().1)
+            }
+            _ => LIST.replace(old, expected),
+        };
+        let expected = match new.starts_with("[\"w\"") {
+            true => expected.replace("    \"x\"", "    \"w\",\n    \"x\""),
+            false => expected,
+        };
+        assert_eq!((text, notes.concat().as_str()), (expected, note), "{new}");
+    }
 }
 
 #[test]

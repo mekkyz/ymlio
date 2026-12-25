@@ -238,6 +238,31 @@ impl Tree<'_> {
             .unwrap_or_default()
     }
 
+    /// Values whose quote is closed in another value, each with the line where that is.
+    pub(crate) fn open_quotes(&self) -> Vec<(Span, usize)> {
+        let reading = self.reading_of_settings().filter(|_| self.is_env());
+        let Some(reading) = reading else {
+            return Vec::new();
+        };
+        let open = reading
+            .entries
+            .iter()
+            .filter(|entry| entry.is_closed_too_late(self.text));
+        let with_line = open.filter_map(|entry| {
+            let value = entry.value?;
+            let more = slice_of(self.text, value).matches('\n').count();
+            Some((
+                Span::new(value.start as usize - 1, value.start as usize),
+                reading.place(entry.span).line + more,
+            ))
+        });
+        with_line.collect()
+    }
+
+    fn is_env(&self) -> bool {
+        self.settings().is_some_and(Settings::is_env)
+    }
+
     /// Names that are there twice, each with its line and what programs do then.
     pub(crate) fn repeated_names(&self) -> Vec<(Span, String)> {
         let Some((reading, settings)) = self.reading_of_settings().zip(self.settings()) else {
@@ -757,6 +782,18 @@ mod tests {
         assert_eq!(findings("A=1\nexport A\nB\nB: 2\nC D=1\n  # x\n"), Vec::<String>::new());
         assert_eq!(findings("A=1\nmy secret\nA=2\n"), ["2:syntax", "3:duplicate-key"]);
         assert_eq!(findings("A=1\nA='secret\n"), ["2:syntax"]);
+        // the quote is closed by the one of another value
+        assert_eq!(findings("A=1\nB=\"secret\nC=2\nD=\"y\"\n"), ["2:syntax"]);
+        assert_eq!(findings("B='secret\nD='y'\n"), ["1:syntax"]);
+        for right in [
+            "A=\"one\nB=2\ntwo\" # c\n",
+            "A=\"-----BEGIN\nabc=\n-----END\"\n",
+            "A=\"abc\nZm9v=\"\n",
+            "A=\"one\nB=2\"#c\n",
+            "A=\"x\" y\n",
+        ] {
+            assert_eq!(findings(right), Vec::<String>::new(), "{right}");
+        }
         assert_eq!(
             findings("A=1\nA=2 # confq: ignore duplicate-key\n"),
             Vec::<String>::new()

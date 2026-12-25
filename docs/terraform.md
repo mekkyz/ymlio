@@ -207,7 +207,8 @@ $ confq set main.tf 'resource.aws_security_group.web.ingress[0]' '{ from_port = 
 dry run, nothing was written (1 line added, 1 removed, 42 stay exactly as they are)
 ```
 
-A map such as `tags` works in the same way if each of its entries has a line of its own.
+A map such as `tags` works in the same way if each of its entries has a line of its own, and so does a list: the items that stay keep their
+lines and comments.
 
 For all blocks with one name, the value is a list: `ingress '[{ … }, { … }]'`.
 

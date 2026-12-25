@@ -171,6 +171,8 @@ dry run, nothing was written (5 lines added, 6 stay exactly as they are)
 With `--yaml`, the lines are read as in a YAML file: they are joined with blanks, and a line with `#` at the top is a comment. A single line
 with a line break behind it is written without the break.
 
+A text from a Windows file gets normal line breaks, because bash can fail on the ones of Windows. A note says so, and `--text` keeps them.
+
 If the lines could also be a map or a list, such as a script with the line `echo: x` or a text with `- ` in front of each line, they are
 read as one. `--text` is always right for a text. Here it is the content of `notice.txt`:
 

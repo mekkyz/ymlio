@@ -104,7 +104,7 @@ fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) 
     let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
     let tables = each(texts.map(|text| Tables::of(text, by_title, false, &mut names)))?;
     let tables = tables.each_ref();
-    let moved = returned_block(tables, &names).or_else(|| moved_line(tables, &names, &r));
+    let moved = returned_block(tables, &names).or_else(|| moved_line(tables, &names, texts));
     if let Some(moved) = moved.filter(|_| has_same_documents) {
         return Ok(Some(moved));
     }
@@ -1321,8 +1321,26 @@ fn comments_between<'text>(text: &Text<'text>) -> Vec<Comments<'text>> {
     found
 }
 
+/// The lines that all texts start with. Nothing has moved them, whatever entry comes first below them.
+fn lines_at_the_top<'text>(texts: [&Text<'text>; 4]) -> HashSet<&'text str> {
+    let [b, o, t, r] = texts.map(|text| text.source.lines.iter().copied());
+    let is_same = |line: &(((&str, &str), &str), &str)| {
+        let (((b, o), t), r) = *line;
+        b == r && o == r && t == r
+    };
+    let same = b.zip(o).zip(t).zip(r).take_while(is_same).map(|(_, line)| line);
+    let is_alone = |line: &&str| {
+        texts
+            .iter()
+            .all(|text| lines_of(text, |other| other == *line).len() == 1)
+    };
+    same.filter(is_alone).collect()
+}
+
 /// Only one side changed the lines of an entry or an item, and git changed another one that looks alike.
-fn moved_line(tables: [&Tables; 4], names: &Names, r: &Text) -> Option<String> {
+fn moved_line(tables: [&Tables; 4], names: &Names, texts: [&Text; 4]) -> Option<String> {
+    let [.., r] = texts;
+    let top = lines_at_the_top(texts);
     let counts = count_each(tables.map(|table| table.lines.values().chain(table.above.values()).copied().flatten()));
     let is_changed = |line: &str, by: [bool; 2]| {
         let [b, o, t, _] = counts.get(&line).copied().unwrap_or_default();
@@ -1344,11 +1362,12 @@ fn moved_line(tables: [&Tables; 4], names: &Names, r: &Text) -> Option<String> {
         wanted.iter().for_each(|line| *missing.entry(line).or_default() += 1);
         found.iter().for_each(|line| *missing.entry(line).or_default() -= 1);
         let mut lines = wanted.iter().chain(found);
-        let odd = lines.find(|line| missing.get(**line) != Some(&0) && is_changed(line, by))?;
+        let odd =
+            lines.find(|line| missing.get(**line) != Some(&0) && is_changed(line, by) && !top.contains(**line))?;
         Some(is_elsewhere(place, odd))
     };
     let find_own = |place: Place, versions: [&[&str]; 4]| {
-        find(place, versions).or_else(|| Some(is_elsewhere(place, lost_comment(versions)?)))
+        find(place, versions).or_else(|| Some(is_elsewhere(place, lost_comment(versions, &top)?)))
     };
     // the lines of an entry in one piece hold everything inside of it
     let is_divided = |table: &Tables, place: Place| {
@@ -1427,7 +1446,7 @@ fn comment_in_copy<'text>(tables: [&Tables<'text>; 4], names: &Names, place: Pla
 }
 
 /// The first line with a comment that is not there as often as both sides together want it, if both changed these lines.
-fn lost_comment<'text>(versions: [&[&'text str]; 4]) -> Option<&'text str> {
+fn lost_comment<'text>(versions: [&[&'text str]; 4], top: &HashSet<&str>) -> Option<&'text str> {
     let [old, ours, theirs, _] = versions;
     if rule(old, ours, theirs).is_some() {
         return None;
@@ -1437,7 +1456,7 @@ fn lost_comment<'text>(versions: [&[&'text str]; 4]) -> Option<&'text str> {
     let counts = count_each(lines.clone());
     lines.into_iter().flatten().find(|line| {
         let [b, o, t, r] = counts.get(line).copied().unwrap_or_default();
-        !allowed([b, o, t]).contains(&r)
+        !allowed([b, o, t]).contains(&r) && !top.contains(line)
     })
 }
 

@@ -2,6 +2,31 @@
 
 What changed for users of confq, the newest version first.
 
+## 1.7, not released yet
+
+### Changed
+
+- A new text that starts with `---`, such as a Markdown page, keeps its lines like every other text. In 1.6, they were joined with blanks
+  ([more](docs/stability.md)).
+- `set` writes a text from a Windows file with normal line breaks, because bash can fail on the ones of Windows. A note says so, and `--text`
+  keeps them.
+- In a Terraform file, a new value for a whole list keeps one line for each item if the old one had it, and the items that stay keep their
+  comments. Before, all of it was written on one line.
+
+### Fixed
+
+- After a line such as `A=it's` in a `.env` file, bash reads the lines below as a part of this value. If you change one of them, a note says
+  so and names the line with the quote.
+- If a new value has lines with `#` beside a text in quotes or after `|`, a note says that they become comments.
+- A text after `|` or `>` with the rare characters U+2028, U+2029 or U+0085 can stand in a map or a list in brackets. Before, `set` stopped
+  there and called it a mistake in confq.
+- In Terraform files, `set` finds a key such as `(var.k)` also in the form that JSON has, `"${(var.k)}"`. Before, it wrote the key a second
+  time, and `get --format json` could not read the file any more.
+- `lint` finds a quote in a `.env` file that is closed only by the quote of another value, so that the names between them are lost.
+- The note about a deleted package that `[features]` still names has the number that the item has after the change, as in `features.x[0]`.
+- `merge` no longer asks for a look at a right result, with exit code 1, if comments stand at the top, one side deletes the first entry and
+  the other side sorts the keys.
+
 ## 1.6.0, 2026-12-25
 
 confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them.

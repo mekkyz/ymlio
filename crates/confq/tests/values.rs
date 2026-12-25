@@ -1951,3 +1951,21 @@ fn a_new_text_over_several_lines_keeps_them() {
             .expect(2, "", &["a is a map with 1 key", &tip]);
     }
 }
+
+#[test]
+fn a_text_from_a_windows_file_gets_normal_line_breaks_in_every_format() {
+    let note = "the line breaks of Windows in the new value are written as normal ones, use --text to keep them\n";
+    let files = [
+        ("a.yml", "a: 1\n", "one\r\ntwo", "a: |-\n  one\n  two\n"),
+        ("a.json", "{\"a\": 1}\n", "one\r\ntwo", "{\"a\": \"one\\ntwo\"}\n"),
+        ("a.toml", "a = 1\n", "one\r\ntwo", "a = \"\"\"\none\ntwo\"\"\"\n"),
+        ("a.tfvars", "a = 1\n", "one\r\ntwo", "a = \"one\\ntwo\"\n"),
+        // it is no map there
+        ("a.env", "a=1\n", "one: 1\r\ntwo: 2", "a='one: 1\ntwo: 2'\n"),
+    ];
+    let place = Workplace::new(&files.map(|(name, text, ..)| (name, text)));
+    for (name, _, value, expected) in files {
+        place.run(&["set", name, "a", value]).says(0, &[note]);
+        assert_eq!(place.read(name), expected);
+    }
+}
