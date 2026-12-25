@@ -15,6 +15,13 @@ What changed for users of confq, the newest version first.
 - [Rules for agents](docs/scripts-and-agents.md#commands-that-only-read) that allow all commands which only read, and each `--dry-run`.
 - `confq mcp` lets an agent in an [app without a terminal](docs/mcp.md), such as Claude Desktop, find, check and compare values in one folder,
   and change them with `--write`. It shows a value of a `.env` file only if the agent asks for exactly this one.
+- A comment such as `never less than 3` is no longer missed by a script or an AI agent that does not read the file. `get` and `paths` show
+  the comments at a value [with `--comments`](docs/scripts-and-agents.md#comments-at-a-value), and `--format json` has them in the field
+  [`comments`](docs/programs.md#json).
+- A comment that could be an old value or a password, such as `# port: 80`, is not shown there. In `.env` and INI files, no comment is shown
+  without `--comments`.
+- If `set`, `delete`, `rename`, `move`, `sort` or `patch` changes something and a comment there looks like a warning, such as `do not edit`
+  or `keep in sync`, a note shows it with its line. With `--format json`, each change has its comments too.
 
 ### Changed
 

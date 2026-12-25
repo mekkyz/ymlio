@@ -460,11 +460,11 @@ impl Tree<'_> {
     }
 
     /// True for a table or a list of tables in TOML with a header, which can be far away from the first use of its name.
-    fn has_header(&self, value: NodeId) -> bool {
+    pub(crate) fn has_header(&self, value: NodeId) -> bool {
         matches!(self.origin(value), Some(Origin::Header | Origin::Tables)) && self.parent(value).is_some()
     }
 
-    fn start_of(&self, found: &Found) -> u32 {
+    pub(crate) fn start_of(&self, found: &Found) -> u32 {
         match found.key {
             _ if self.has_header(found.value) => self.node(found.value).outer_start,
             _ if self.is_on_own_line(found.value) => self.node(found.value).outer_start,

@@ -1,5 +1,6 @@
 //! Values as JSON, for `get` and `paths`.
 
+use super::own_comments::field;
 use super::questions::{Answered, Answers, Question};
 use crate::failure::{Answer, Failure, Result};
 use crate::fence;
@@ -20,6 +21,8 @@ pub(super) struct Entries {
     /// Exactly one value is asked for.
     is_for_one: bool,
     has_hidden: bool,
+    /// Comments are asked for, also in a `.env` file.
+    has_comments: bool,
 }
 
 impl Entries {
@@ -38,6 +41,11 @@ impl Entries {
     /// For `get` with the path of a single value.
     pub(super) fn only_one(&mut self) {
         self.is_for_one = true;
+    }
+
+    /// For the flag `--comments`.
+    pub(super) fn with_comments(&mut self, is_asked: bool) {
+        self.has_comments = is_asked;
     }
 
     /// Adds these values of a file, or none if one of them cannot be written.
@@ -69,8 +77,10 @@ impl Entries {
                 0 => format!("\"data\": {}", writer.write(value, path)?),
                 count => format!("\"entries\": {count}"),
             };
+            let comments = field(tree, *document, path, self.has_comments);
+            let comments = comments.map_or(String::new(), |field| format!("{field}, "));
             lines.push(format!(
-                "  {{\"file\": {}, \"document\": {}, \"path\": {}, \"line\": {}, \"type\": {}, \"value\": {}, {last}}}",
+                "  {{\"file\": {}, \"document\": {}, \"path\": {}, \"line\": {}, \"type\": {}, \"value\": {}, {comments}{last}}}",
                 json::string(file),
                 word(name.map(Cow::from)),
                 json::string(&path.to_string()),

@@ -31,6 +31,7 @@ mod move_entry;
 mod names;
 pub(crate) mod new_keys;
 mod one_file;
+mod own_comments;
 mod parts;
 mod patch;
 mod patched;

@@ -82,7 +82,7 @@ k8s/shop.yml:8	spec.template.spec.containers[1].image	fluent-bit:3.1
 ```console
 $ confq paths compose.yml services.web --format json
 [
-  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "data": "nginx:1.27"},
+  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "comments": [{"line": 3, "text": "# the page"}], "data": "nginx:1.27"},
   {"file": "compose.yml", "document": null, "path": "services.web.ports[0]", "line": 4, "type": "str", "value": "80:80", "data": "80:80"},
   {"file": "compose.yml", "document": null, "path": "services.web.environment.DEBUG", "line": 5, "type": "str", "value": "no", "data": "no"}
 ]
@@ -104,6 +104,10 @@ What the paths mean is in [How to write a path](../path-syntax.md).
 `--depth <NUMBER>`
 
 Only so many steps deep, with the number of entries of each map and list there.
+
+### `--comments`
+
+Show the comments at a value as the last column, also for a map or a list that has some.
 
 ### `--format`
 

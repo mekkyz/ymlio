@@ -66,6 +66,9 @@ mail.env:
     SMTP_PASSWORD=s3cret
 ```
 
+A comment can have an old password in it, so nobody sees comments without asking either. `confq get .env PORT --comments` shows [the
+comments at a name](scripts-and-agents.md#comments-at-a-value), except the ones that could be a password.
+
 ## A password that is not in your command
 
 A value that you type is in the history of your shell, and other users of the machine can see it in the list of programs. With `--stdin`, the

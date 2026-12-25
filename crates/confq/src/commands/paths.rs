@@ -1,8 +1,9 @@
 //! `confq paths`: every value with its path.
 
 use super::json_values::{Entries, answer_as_json, without_pointer};
+use super::own_comments::Hidden;
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, language, option, path_word, wants_json, yaml_files};
+use super::{Entry, Group, json_format, language, option, path_word, switch, wants_json, yaml_files};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
@@ -62,7 +63,11 @@ fn define(command: Command) -> Command {
         "NUMBER",
         "Only so many steps deep, with the number of entries\nof each map and list there",
     );
-    let command = command.arg(yaml_files()).arg(path).arg(depth);
+    let comments = switch(
+        "comments",
+        "Show the comments at a value as the last column,\nalso for a map or a list that has some",
+    );
+    let command = command.arg(yaml_files()).arg(path).arg(depth).arg(comments);
     Choice::flags_for_questions(command.arg(json_format("How to show the values")).arg(language()))
 }
 
@@ -70,17 +75,22 @@ fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
     let has_json = wants_json(call)?;
-    let depth = depth_of(call)?;
+    let wants = Wants {
+        depth: depth_of(call)?,
+        has_comments: call.has("comments"),
+    };
+    let is_outline = wants.depth.is_some() || wants.has_comments;
     if let Some(question) = Question::of(call, &named, false)? {
         return question.answer(|question| {
             if !has_json {
-                return print_several(question, depth);
+                return print_several(question, wants);
             }
             let mut has_names = false;
-            let answer = answer_as_json(question, depth.is_some(), |entries, file| {
+            let answer = answer_as_json(question, is_outline, |entries, file| {
                 entries.only_names();
+                entries.with_comments(wants.has_comments);
                 has_names |= file.tree.hides_values();
-                entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
+                entries.add(file.name, file.tree, &single_values(file.tree, &file.found, wants))
             });
             say_hidden(has_names);
             answer
@@ -103,16 +113,27 @@ fn run(call: &Call) -> Result<Answer> {
         };
         say_hidden(tree.hides_values());
         if has_json {
-            let mut entries = Entries::new(depth.is_some());
+            let mut entries = Entries::new(is_outline);
             entries.only_names();
-            let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
+            entries.with_comments(wants.has_comments);
+            let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, wants));
             added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
             return Ok(entries.into_text());
         }
-        Ok(as_text(&tree, &found, depth))
+        let mut hidden = Hidden::default();
+        let text = as_text(source.shown_name(), &tree, &found, wants, &mut hidden);
+        hidden.say();
+        Ok(text)
     })?;
     print_bytes(text.as_bytes())?;
     Ok(Answer::Fine)
+}
+
+/// What somebody asked for.
+#[derive(Clone, Copy, Default)]
+struct Wants {
+    depth: Option<usize>,
+    has_comments: bool,
 }
 
 /// Says why there are only names.
@@ -143,10 +164,11 @@ pub(super) fn listed(
         return Ok(Vec::new());
     };
     if address.is_empty() && !choice.has_document() {
-        return Ok(single_values(tree, &whole_documents(tree), None));
+        return Ok(single_values(tree, &whole_documents(tree), Wants::default()));
     }
     if address.count_stars() == 0 {
-        return Ok(single_values(tree, &[one(call, choice, source, tree, wanted)?], None));
+        let one = one(call, choice, source, tree, wanted)?;
+        return Ok(single_values(tree, &[one], Wants::default()));
     }
     let explain = |problem| choice.explain_missing(call, source, tree, wanted, problem);
     let places = choice.places(tree, None, address).map_err(explain)?;
@@ -165,7 +187,7 @@ pub(super) fn listed(
             found: place.found?,
         })
     });
-    Ok(single_values(tree, &found.collect::<Vec<_>>(), None))
+    Ok(single_values(tree, &found.collect::<Vec<_>>(), Wants::default()))
 }
 
 fn depth_of(call: &Call) -> Result<Option<usize>> {
@@ -178,12 +200,13 @@ fn depth_of(call: &Call) -> Result<Option<usize>> {
     call.value("depth").map(number).transpose()
 }
 
-fn print_several(question: &Question, depth: Option<usize>) -> Result<Answer> {
-    let mut parts = Vec::new();
+fn print_several(question: &Question, wants: Wants) -> Result<Answer> {
+    let (mut parts, mut hidden) = (Vec::new(), Hidden::default());
     let rest = question.ask(|file| {
-        parts.append(&mut parts_of(file, question.is_folder, depth));
+        parts.append(&mut parts_of(file, question.is_folder, wants, &mut hidden));
         Ok(())
     })?;
+    hidden.say();
     let mut lines = parts.iter().flat_map(|part| &part.lines);
     say_hidden(lines.any(|line| line.value.is_none()));
     print_bytes(text_of(&parts).as_bytes())?;
@@ -191,7 +214,7 @@ fn print_several(question: &Question, depth: Option<usize>) -> Result<Answer> {
 }
 
 /// What was found in one file, a part for each document and each line only once.
-fn parts_of(file: &Answers, is_folder: bool, depth: Option<usize>) -> Vec<Part> {
+fn parts_of(file: &Answers, is_folder: bool, wants: Wants, hidden: &mut Hidden) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
     let names = document_names(file.tree);
     let mut known = HashSet::new();
@@ -213,9 +236,10 @@ fn parts_of(file: &Answers, is_folder: bool, depth: Option<usize>) -> Vec<Part> 
                 lines: Vec::new(),
             });
         }
-        let mut lines = lines(file.tree, found.found.value, &found.path, depth);
+        let mut lines = lines(file.tree, found, wants);
         // a key that is there twice has two values at the same path
         lines.retain(|line| known.insert((found.document, line.path.clone(), line.node)));
+        add_comments(&mut lines, file.name, file.tree, found.document, wants, hidden);
         if let Some(part) = parts.last_mut() {
             part.lines.append(&mut lines);
         }
@@ -227,7 +251,8 @@ fn parts_of(file: &Answers, is_folder: bool, depth: Option<usize>) -> Vec<Part> 
 pub(super) fn print_all(call: &Call, name: &str) -> Result<()> {
     let (_, text) = Source::work_on(call, name, |source| {
         let tree = source.any_tree()?;
-        Ok(as_text(&tree, &whole_documents(&tree), None))
+        let found = whole_documents(&tree);
+        Ok(as_text(name, &tree, &found, Wants::default(), &mut Hidden::default()))
     })?;
     print_bytes(text.as_bytes())
 }
@@ -246,21 +271,28 @@ fn whole_documents(tree: &Tree) -> Vec<Answered> {
 }
 
 /// The same places as in the text, but a `{{ name }}` is one value.
-fn single_values(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Vec<Answered> {
+fn single_values(tree: &Tree, found: &[Answered], wants: Wants) -> Vec<Answered> {
     let mut known = HashSet::new();
     let mut values = Vec::new();
     for Answered { document, path, found } in found {
         let path = without_pointer(tree, *document, path);
         let is_action = |id| tree.bare_action(id).is_some();
-        each_place(tree, found.value, &path, depth, is_action, |path, value| {
-            if known.insert((*document, path.clone(), value)) {
-                values.push(Answered {
-                    document: *document,
-                    path: path.clone(),
-                    found: found_at(value),
-                });
-            }
-        });
+        each_place(
+            tree,
+            (*document, found.value),
+            &path,
+            wants,
+            is_action,
+            |path, value| {
+                if known.insert((*document, path.clone(), value)) {
+                    values.push(Answered {
+                        document: *document,
+                        path: path.clone(),
+                        found: found_at(value),
+                    });
+                }
+            },
+        );
     }
     values
 }
@@ -268,9 +300,18 @@ fn single_values(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Vec<A
 struct Line {
     node: NodeId,
     number: usize,
+    place: Path,
     path: String,
     /// `None` for a value that is not shown.
     value: Option<String>,
+    comments: Vec<String>,
+}
+
+impl Line {
+    fn comments_as_text(&self) -> Option<String> {
+        let text = self.comments.join("\\n").replace('\n', "\\n").replace('\t', "\\t");
+        (!text.is_empty()).then(|| visible(&text).into_owned())
+    }
 }
 
 /// Lines that belong together.
@@ -291,7 +332,7 @@ enum Task {
     Up,
 }
 
-fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<Line> {
+fn lines(tree: &Tree, start: &Answered, wants: Wants) -> Vec<Line> {
     let mut found = Vec::new();
     let line = |path: &Path, value| {
         // the values of files such as .env are often passwords
@@ -299,24 +340,37 @@ fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<L
         found.push(Line {
             node: value,
             number: tree.line_number(&found_at(value)),
+            place: path.clone(),
             path: visible(&path.to_string()).into_owned(),
             value: is_shown.then(|| shown_value(tree, value)),
+            comments: Vec::new(),
         });
     };
-    each_place(tree, start, path, depth, |_| false, line);
+    let Answered {
+        document,
+        path,
+        found: one,
+    } = start;
+    each_place(tree, (*document, one.value), path, wants, |_| false, line);
     found
+}
+
+fn add_comments(lines: &mut [Line], file: &str, tree: &Tree, document: usize, wants: Wants, hidden: &mut Hidden) {
+    for line in lines.iter_mut().filter(|_| wants.has_comments) {
+        line.comments = hidden.shown(file, tree, document, &line.place);
+    }
 }
 
 /// Goes to all single values below one, and to maps and lists that are empty or so many steps deep. A large file has millions.
 fn each_place(
     tree: &Tree,
-    start: NodeId,
+    (document, start): (usize, NodeId),
     path: &Path,
-    depth: Option<usize>,
+    wants: Wants,
     is_single: impl Fn(NodeId) -> bool,
     mut take: impl FnMut(&Path, NodeId),
 ) {
-    let deepest = depth.map(|depth| path.steps().len() + depth);
+    let deepest = wants.depth.map(|depth| path.steps().len() + depth);
     let mut path = path.clone();
     let mut tasks = vec![Task::Value(start)];
     while let Some(task) = tasks.pop() {
@@ -347,13 +401,28 @@ fn each_place(
         };
         // an empty file or section has nothing to list
         let is_nothing = tree.is_settings() && node.is_collection() && tree.children(id).next().is_none();
-        if below.is_empty() && !is_nothing {
+        let has_own_comments = || {
+            let (first, _) = below.first()?;
+            Some(!path.is_empty() && has_other_comments(tree, document, &path, &path.join(first.clone())))
+        };
+        if below.is_empty() && !is_nothing || wants.has_comments && has_own_comments() == Some(true) {
             take(&path, id);
         }
         for (step, value) in below.into_iter().rev() {
             tasks.extend([Task::Up, Task::Value(value), Task::Down(step)]);
         }
     }
+}
+
+/// True for a map or a list with a comment that does not stand at its first entry too, as in `- name: x`.
+fn has_other_comments(tree: &Tree, document: usize, path: &Path, first: &Path) -> bool {
+    let own = tree.own_comments(document, path);
+    let of_first = if own.is_empty() {
+        Vec::new()
+    } else {
+        tree.own_comments(document, first)
+    };
+    own.iter().any(|comment| !of_first.contains(comment))
 }
 
 fn found_at(value: NodeId) -> Found {
@@ -386,16 +455,18 @@ fn shown_value(tree: &Tree, id: NodeId) -> String {
     visible(&text.replace('\n', "\\n").replace('\t', "\\t")).into_owned()
 }
 
-fn as_text(tree: &Tree, found: &[Answered], depth: Option<usize>) -> String {
+fn as_text(file: &str, tree: &Tree, found: &[Answered], wants: Wants, hidden: &mut Hidden) -> String {
     let has_several = found.len() > 1;
     let names = if has_several { document_names(tree) } else { Vec::new() };
     let part = |found: &Answered| {
         let name = names.get(found.document).cloned();
+        let mut lines = lines(tree, found, wants);
+        add_comments(&mut lines, file, tree, found.document, wants, hidden);
         Part {
             heading: name.as_ref().map(|name| format!("document {name}")),
             file: None,
             name,
-            lines: lines(tree, found.found.value, &found.path, depth),
+            lines,
         }
     };
     text_of(&found.iter().map(part).collect::<Vec<_>>())
@@ -423,7 +494,11 @@ fn text_of(parts: &[Part]) -> String {
                 .as_ref()
                 .map(|value| format!("\t{value}"))
                 .unwrap_or_default();
-            let line = format!("{start}{}{value}{end}", line.path);
+            let comments = line
+                .comments_as_text()
+                .map(|text| format!("\t{text}"))
+                .unwrap_or_default();
+            let line = format!("{start}{}{value}{end}{comments}", line.path);
             text.push_str(&line);
             text.push('\n');
         }
@@ -451,11 +526,14 @@ fn for_person(lines: &[Line], ink: Ink) -> String {
         let number = format!("{:>number_width$}", line.number);
         let path = &line.path;
         let space = " ".repeat(width.saturating_sub(path.chars().count()));
+        let comments = line.comments_as_text().map(|text| one_line(&text, LONGEST));
+        let comments = comments.map(|text| format!("  {}", ink.paint(Colour::Grey, &text)));
         text.push_str(&format!(
-            "{} {}{space} {}\n",
+            "{} {}{space} {}{}\n",
             ink.paint(Colour::Grey, &number),
             ink.paint(Colour::Cyan, path),
-            one_line(line.value.as_deref().unwrap_or_default(), LONGEST)
+            one_line(line.value.as_deref().unwrap_or_default(), LONGEST),
+            comments.unwrap_or_default()
         ));
     }
     text
@@ -471,7 +549,12 @@ mod tests {
         let text = "a: 1\nb:\n  - x\n  - {c: d, e: []}\n  - - 5\nf: {}\n? [k, l]\n: {m: 2}\n\"g.h\": |\n  one\n  two\ni:\nj: *x\n";
         let tree = parse(text);
         let root = tree.documents()[0].root.unwrap();
-        let found: Vec<String> = lines(&tree, root, &Path::default(), None)
+        let whole = Answered {
+            document: 0,
+            path: Path::default(),
+            found: found_at(root),
+        };
+        let found: Vec<String> = lines(&tree, &whole, Wants::default())
             .into_iter()
             .map(|line| format!("{} {} = {}", line.number, line.path, line.value.unwrap()))
             .collect();

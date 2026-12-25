@@ -138,7 +138,7 @@ $ confq get config.yml '"database.yml".port'
 ```console
 $ confq get compose.yml 'services[*].image' --format json
 [
-  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "data": "nginx:1.27"},
+  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "comments": [{"line": 3, "text": "# the page"}], "data": "nginx:1.27"},
   {"file": "compose.yml", "document": null, "path": "services.db.image", "line": 7, "type": "str", "value": "postgres:17", "data": "postgres:17"}
 ]
 ```
@@ -176,6 +176,10 @@ All forms of a path are in [How to write a path](../path-syntax.md).
 ### `--path`
 
 Print the path and not the value.
+
+### `--comments`
+
+Print the comments at a value too, in front of it.
 
 ### `--format`
 

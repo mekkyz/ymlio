@@ -35,7 +35,7 @@ call](#commands-that-only-read), are below.
 | To | Command |
 |---|---|
 | list every value with its path | `confq paths compose.yml`, and `--depth 2` for an outline |
-| read a value | `confq get compose.yml services.web.image` |
+| read a value | `confq get compose.yml services.web.image`, and `--comments` for the comments there |
 | change or add values, all of them or none | `confq set compose.yml services.web.image nginx:1.29 services.web.tty true` |
 | add a key and the map around it, which is missing too | `confq set compose.yml services.cache.image redis:7 --create` |
 | add an item at the end of a list | `confq set compose.yml 'services.web.ports[+]' 8443:443` |
@@ -126,6 +126,75 @@ confq set compose.yml services.db.restrat always --format json | jq -r '.notes[]
 
 There is no backup file: `git diff` shows a change, also a password in it, and `git restore` takes back all that is not committed.
 
+## Comments at a value
+
+Often a comment says why a value is as it is. Whoever only calls `get` and `set` does not see the file, so `--comments` shows the comments
+directly above a value and the ones on its line:
+
+<!-- file: deploy.yml -->
+```yaml
+spec:
+  replicas: 5  # never less than 3
+  # image: ghcr.io/shop/web:1.8
+  image: ghcr.io/shop/web:1.9
+# made by the release script, do not edit
+labels:
+  version: "1.9"
+```
+
+```console
+$ confq get deploy.yml spec.replicas --comments
+# never less than 3
+5
+$ confq paths deploy.yml --comments
+note: deploy.yml: line 3: this comment is not shown, because it could be an old value or a password
+spec.replicas	5	# never less than 3
+spec.image	ghcr.io/shop/web:1.9
+labels	{1 key}	# made by the release script, do not edit
+labels.version	1.9
+$ confq get deploy.yml spec.replicas --format json
+[
+  {"file": "deploy.yml", "document": null, "path": "spec.replicas", "line": 2, "type": "int", "value": "5", "comments": [{"line": 2, "text": "# never less than 3"}], "data": 5}
+]
+```
+
+In `paths`, the comments are the last column, and a map or a list has a line too if it has some. In JSON, they are always there.
+
+If you change something and a comment there looks like a warning, a note shows it, also with `--dry-run`. That is a comment with words such
+as `do not`, `never`, `must`, `generated` or `in sync`. One that forbids a change, such as `do not edit`, also counts for everything in the
+map below it:
+
+```console
+$ confq set deploy.yml spec.replicas 2 --dry-run
+note: deploy.yml: line 2: this comment looks like a warning: # never less than 3
+--- deploy.yml
++++ deploy.yml (changed)
+@@ -1,5 +1,5 @@
+ spec:
+-  replicas: 5  # never less than 3
++  replicas: 2  # never less than 3
+   # image: ghcr.io/shop/web:1.8
+   image: ghcr.io/shop/web:1.9
+ # made by the release script, do not edit
+dry run, nothing was written (1 line changed, 6 stay exactly as they are)
+$ confq set deploy.yml labels.version 2.0
+note: deploy.yml: line 7: the old value is a text, so 2.0 is written as a text too, use --yaml if it is something else
+note: deploy.yml: line 5: this comment looks like a warning: # made by the release script, do not edit
+changed deploy.yml (1 line changed, 6 stay exactly as they are)
+```
+
+A comment can have a password in it, for example an old value that somebody switched off. So these are not shown:
+
+- a comment that could be a line of a file, such as `# image: web`, `# PORT=80` or `# - web`, and the lines that belong to it
+- a single word or number behind a value, and what follows `was` or `old`
+- a comment about a password, or at a value with a name such as `password`, `apiKey` or `DB_TOKEN`
+- in `.env` and INI files, all comments, as long as nobody asks with `--comments`
+
+In all others, `...` stands for each word that could be a password, such as `hunter2`. A note names the lines of the comments that are not
+shown. This is a good guess and no promise: a password that looks like an everyday word in the middle of a sentence is shown.
+
+A comment in the first line of a file is most often about the whole file, so it gives no note.
+
 ## Tell an agent about it
 
 `gh skill install` can do it without a question too, here for all projects of one agent. Other names are `codex`, `cursor`, `gemini-cli`,
@@ -151,6 +220,7 @@ few lines in AGENTS.md are enough:
 ```text
 Change YAML, JSON, TOML, HCL, .env and INI files with confq, not with sed or by writing the file again. Comments and all other lines stay.
 `confq --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
+`confq get FILE PATH --comments` shows the comments at a value. Follow them, or ask.
 ```
 
 ## Commands that only read

@@ -511,7 +511,8 @@ fn changes_and_errors_can_be_json() {
     let place = place();
     let file = "one/Cargo.toml";
     let changed = "{\n  \"written\": true,\n  \"changes\": [\n    {\"file\": \"one/Cargo.toml\", \"document\": null, \"path\": \
-                   \"package.version\", \"change\": \"changed\", \"old_line\": 3, \"new_line\": 3},\n    {\"file\": \"one/Cargo.toml\", \
+                   \"package.version\", \"change\": \"changed\", \"old_line\": 3, \"new_line\": 3, \"comments\": \
+                   [{\"line\": 3, \"text\": \"# with two\"}]},\n    {\"file\": \"one/Cargo.toml\", \
                    \"document\": null, \"path\": \"dependencies.log\", \"change\": \"added\", \"new_line\": 6}\n  ],\n  \"skipped\": []\n}\n";
     let set = [
         "set",

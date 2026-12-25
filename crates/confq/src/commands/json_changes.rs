@@ -4,7 +4,7 @@ use super::json_values::{self, without_pointer};
 use super::new_keys::UnknownKey;
 use super::one_file::{FileChange, is_same};
 use super::patched::patched;
-use super::{get, wants_json};
+use super::{get, own_comments, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::STANDARD_INPUT;
@@ -71,6 +71,7 @@ impl Report {
                 if what == "changed" && is_as_before() || !known.insert((document, shown.clone())) {
                     continue;
                 }
+                let is_old = old.is_some();
                 let mut fields = fields(&change.place, &names, document, &shown, what);
                 for (name, found) in [("old", old), ("new", new)] {
                     let Some((text, line)) = found else { continue };
@@ -83,6 +84,13 @@ impl Report {
                     .entry(document)
                     .or_insert_with(|| object_name(&before, document));
                 fields.extend(name.as_deref().map(object_field));
+                // a new value has no comments yet, and an entry with a new place brings its own
+                let tree = match is_old {
+                    true => Some(&before),
+                    false => value.to.as_ref().map(|_| &after),
+                };
+                let tree = tree.filter(|_| !change.hides_values);
+                fields.extend(tree.and_then(|tree| own_comments::field_of_change(tree, document, path)));
                 self.changes.push(object(&fields));
             }
         }
@@ -103,6 +111,8 @@ impl Report {
             let shown = without_pointer(tree, document, path).to_string();
             let mut fields = fields(file, &names, document, &shown, what);
             fields.extend(name.as_deref().map(object_field));
+            let old = one.old.as_ref();
+            fields.extend(old.and_then(|old| own_comments::field_of_change(before, document, old)));
             self.changes.push(object(&fields));
         }
     }

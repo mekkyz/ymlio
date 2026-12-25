@@ -170,7 +170,8 @@ confq get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, `timestamp` for a date in TOML, `expression` in [Terraform](terraform.md), or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
-| `entries` | only with `paths --depth`, in place of `data`: the number of entries in a map or list that is not opened |
+| `entries` | only with `paths --depth` and `paths --comments`, in place of `data`: the number of entries in a map or list |
+| `comments` | [the comments at the value](scripts-and-agents.md#comments-at-a-value), if there are some, each with its `line` and its `text`. `text` is null if the comment is not shown. For `.env` and INI files, only with `--comments` |
 
 | In the file | `value` | `data` |
 |---|---|---|
@@ -215,6 +216,7 @@ $ confq set compose.yml services.web.image nginx:1.29 services.db.restart always
 | `change` | `changed`, `added` or `removed` |
 | `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
 | `object` | kind and name of the object that has the value, such as `Deployment/mail`, if it has both |
+| `comments` | [the comments at this place](scripts-and-agents.md#comments-at-a-value), if there are some, with their lines in the file that has the value. Not for `.env` and INI files |
 | `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
 | `skipped` | files in a folder that were left out: `reason` is `template`, `link` or, for a Markdown file, `no-yaml` |
 

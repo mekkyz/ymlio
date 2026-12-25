@@ -46,11 +46,13 @@ fn the_list_of_changes_has_the_line_and_what_changed() {
             "  \"changes\": [\n    {{\"file\": \"main.tf\", \"document\": null, \"path\": \"{ami}\", {change}}}\n  ],\n"
         )
     };
-    let changed = "\"change\": \"changed\", \"old\": \"ami-1\", \"old_line\": 3, \"new\": \"ami-2\", \"new_line\": 3";
+    let changed = "\"change\": \"changed\", \"old\": \"ami-1\", \"old_line\": 3, \"new\": \"ami-2\", \"new_line\": 3, \
+                   \"comments\": [{\"line\": 3, \"text\": null}]";
     let ran = place.run(&["set", "main.tf", ami, "ami-2", "-n", "--format", "json"]);
     assert!(ran.output.contains(&list(changed)), "{}", ran.output);
     let ran = place.run(&["delete", "main.tf", ami, "-n", "--format", "json"]);
-    let removed = "\"change\": \"removed\", \"old\": \"ami-1\", \"old_line\": 3";
+    let removed =
+        "\"change\": \"removed\", \"old\": \"ami-1\", \"old_line\": 3, \"comments\": [{\"line\": 3, \"text\": null}]";
     assert!(ran.output.contains(&list(removed)), "{}", ran.output);
     place
         .run(&["set", "ma*.tf", "resource.aws_instance.web.ingress[1].from_port", "1"])
@@ -229,11 +231,11 @@ fn a_block_goes_through_json_and_back() {
         "[{\"ami\": \"ami-1\", \"count\": \"${var.count}\", \"ingress\": [{\"from_port\": 80}, {\"from_port\": 443}]}]";
     let line = format!(
         "[\n  {{\"file\": \"main.tf\", \"document\": null, \"path\": \"{web}\", \"line\": 2, \"type\": \"seq\", \"value\": null, \
-         \"data\": {data}}}\n]\n"
+         \"comments\": [{{\"line\": 1, \"text\": \"# web\"}}], \"data\": {data}}}\n]\n"
     );
     shown.expect(0, &line, &[]);
     let item = place.run(&["get", "main.tf", &format!("{web}[0]"), "--format", "json"]);
-    let line = line.replace("web\"", "web[0]\"").replace("seq", "map");
+    let line = line.replacen("web\"", "web[0]\"", 1).replace("seq", "map");
     let line = line.replace("[{\"ami", "{\"ami").replace("}]}]}", "}]}}");
     item.expect(0, &line, &[]);
     let count = format!("{web}.count");

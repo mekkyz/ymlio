@@ -21,18 +21,26 @@ const SIGNS: [&str; 14] = [
 
 /// True if a comment above the first entry says that nobody should edit the file by hand.
 pub(super) fn is_generated(text: &str) -> bool {
+    last_line_of_sign(text) > 0
+}
+
+/// The last line with a comment above the first entry, or 0 if none of these comments says it.
+pub(super) fn last_line_of_sign(text: &str) -> usize {
     const MOST_LINES: usize = 40;
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let lines = text.trim_start_matches('\u{feff}').lines().take(MOST_LINES);
     let lines = lines
         .map(str::trim)
-        .filter(|line| !matches!(*line, "" | "---" | "{" | "["));
-    let comments = lines.map_while(|line| {
+        .zip(1..)
+        .filter(|(line, _)| !matches!(*line, "" | "---" | "{" | "["));
+    let comments = lines.map_while(|(line, number)| {
         let is_comment = line.starts_with(['#', ';', '*', '%']) || line.starts_with("//") || line.starts_with("/*");
-        is_comment.then(|| words(line.trim_start_matches(['#', ';', '*', '/', '!'])))
+        is_comment.then(|| (words(line.trim_start_matches(['#', ';', '*', '/', '!'])), number))
     });
-    let top = comments.collect::<Vec<_>>().join(" ");
-    SIGNS.iter().any(|sign| top.contains(sign))
+    let (top, numbers): (Vec<String>, Vec<usize>) = comments.unzip();
+    let top = top.join(" ");
+    let has_sign = SIGNS.iter().any(|sign| top.contains(sign));
+    numbers.last().copied().filter(|_| has_sign).unwrap_or(0)
 }
 
 /// One note for all of these files, without any text of them.
