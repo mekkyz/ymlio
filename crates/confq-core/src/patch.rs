@@ -23,7 +23,7 @@ use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
 use crate::toml;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{Braces, in_braces, in_lines, parse_plain, parse_value};
 
 /// Limit for the new text, on top of ten times the size of the file and the patch.
@@ -43,6 +43,7 @@ impl Editor<'_> {
             let message = "a JSON Patch is a list of operations";
             return Err(Problem::new("wrong-patch", message, "put the operation in [ ]"));
         };
+        let is_flow = tree.node(root).style == Style::Flow;
         let before = self.clone();
         let mut keys = None;
         let most = MOST_WRITTEN + 10 * (self.text().len() + patch.len());
@@ -58,6 +59,11 @@ impl Editor<'_> {
                     let new = operation.value.filter(|_| operation.name != "test");
                     let note = new.and_then(|value| other_number_note(places, &tree, value));
                     done.notes.extend(note);
+                    if is_flow && new.is_some_and(|value| has_joined_lines(&tree, value)) {
+                        let start = format!("operation {} of the patch has a text over several lines", number + 1);
+                        let note = format!("{start}, and YAML joins them, \\n in quotes makes a line break");
+                        done.notes.push(Note::new(note));
+                    }
                     Ok(done)
                 };
                 match &mut keys {
@@ -97,6 +103,12 @@ impl Tree<'_> {
         }
         written(&Places::new(self), json, value).ok_or_else(nothing)
     }
+}
+
+/// In a patch on one line, `echo` of some shells makes a line break of `\n`.
+fn has_joined_lines(tree: &Tree, value: NodeId) -> bool {
+    let has_break = |id| tree.node(id).kind == Kind::Scalar && tree.raw(tree.node(id).span).contains('\n');
+    tree.below(value).any(has_break)
 }
 
 struct Operation<'p> {
@@ -871,6 +883,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_line_break_in_a_patch_on_one_line_is_named() {
+        let notes = |patch: &str| {
+            let tree = parse("a: 1\n");
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.patch(0, patch).unwrap();
+            let notes = editor.finish().unwrap().notes;
+            notes.into_iter().map(|note| note.message).collect::<Vec<_>>()
+        };
+        let note = "operation 2 of the patch has a text over several lines, and YAML joins them, \\n in quotes makes a \
+                    line break";
+        let start = "[{op: replace, path: /a, value: 2},";
+        for value in ["\"one\ntwo\"", "{\"b\": \"one\ntwo\"}", "one\n  two"] {
+            assert_eq!(
+                notes(&format!("{start} {{op: add, path: /b, value: {value}}}]")),
+                [note],
+                "{value:?}"
+            );
+        }
+        for value in [r#""one\ntwo""#, "{\"b\":\n\"one\",\n\"c\": 2}"] {
+            assert_eq!(
+                notes(&format!("{start} {{op: add, path: /b, value: {value}}}]")),
+                [""; 0],
+                "{value:?}"
+            );
+        }
+        assert_eq!(notes("- op: add\n  path: /b\n  value: one\n    two\n"), [""; 0]);
     }
 
     #[test]

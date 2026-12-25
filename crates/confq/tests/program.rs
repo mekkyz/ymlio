@@ -989,3 +989,40 @@ fn only_a_person_at_a_terminal_sees_colours() {
     }
     assert!(at_terminal(&["get", "--help"], None).contains("\x1b[90mUsage:\x1b[0m"));
 }
+
+#[test]
+fn the_flags_for_json_of_other_programs_lead_to_the_right_one() {
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "A=1\n")]);
+    for (wrong, right) in [
+        (&["get", "a.yml", "a", "--json"][..], "get a.yml a --format json"),
+        (&["get", "a.yml", "a", "-o", "json"], "get a.yml a --format json"),
+        (&["paths", "-ojson", "a.yml"], "paths --format json a.yml"),
+        (&["lint", "a.yml", "-o=json"], "lint a.yml --format json"),
+        (
+            &["validate", "--output", "json", "a.yml"],
+            "validate --format json a.yml",
+        ),
+        (&["log", "a.yml", "--output=json"], "log a.yml --format json"),
+        (&["diff", "a.yml", "a.yml", "--json"], "diff a.yml a.yml --format json"),
+        (
+            &["diff", "a.yml", "a.yml", "-o", "json"],
+            "diff a.yml a.yml --format json",
+        ),
+        (&["set", "a.yml", "a", "2", "--json"], "set a.yml a 2 --format json"),
+        (
+            &["set", ".env", "-o", "json", "A", "hunter2"],
+            "set .env --format json A <value>",
+        ),
+    ] {
+        let ran = place.run(wrong);
+        ran.expect(2, "", &["flag: -", &format!("\n\n  tip: did you mean confq {right}\n")]);
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    }
+    for other in [
+        &["get", "a.yml", "a", "-o", "yaml"][..],
+        &["why", "a.yml", "a", "--json"],
+    ] {
+        let ran = place.run(other);
+        assert!(ran.code == 2 && !ran.messages.contains("tip:"), "{}", ran.messages);
+    }
+}

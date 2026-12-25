@@ -16,6 +16,7 @@ pub(crate) use new_entry::{
     NewEntry, comma_after, common_break, entry_text, flow_pieces, has_blank_lines, insert, json_text,
     pieces_in_brackets,
 };
+pub use new_value::is_text_with_lines;
 pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, other_number_note};
 pub(crate) use together::{Moves, TruePath};
 

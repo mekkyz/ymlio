@@ -2,7 +2,12 @@
 
 What changed for users of confq, the newest version first.
 
-## 1.6, not released yet
+## 1.6.0, 2026-12-25
+
+confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them.
+
+A script for 1.0 works with 1.6 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with a name such as
+`.env`, `app.ini` or `main.tf` is read as what it is, and `set` does not join the lines of a new text any more.
 
 ### Added
 
@@ -31,9 +36,17 @@ What changed for users of confq, the newest version first.
 - `--language toml` says what comes through a pipe, as in `confq get - package.version --language toml < Cargo.toml`. It knows all formats, also
   for `<(command)` in a shell. Without it, a note names the ones that fit ([more](docs/formats.md#standard-input)).
 - [One table](docs/formats.md) shows which command works in which format.
+- A note says so if a script or a page becomes a map or a list only because of a line such as `echo: x` or `- one`, and that `--text` keeps
+  it a text.
+- `set`, `delete` and all other changes have a note if the comment at the top of a file says that it is generated or must not be edited.
+- If you type `--json` or `-o json`, as for many other programs, the tip has the command with `--format json`.
+- If a patch in one line has a real line break in a text, a note says that YAML makes a blank of it. `echo` does this in some shells.
 
 ### Changed
 
+- A new text over several lines keeps them: `confq set ci.yml 'jobs.test.steps[0].run' $'npm ci\nnpm test'` writes them after `|`. Before,
+  they were joined to `npm ci npm test`, and lines with `#` at the top were gone from the text. The same goes for a new text in place of a
+  number, and for JSON ([more](docs/stability.md)).
 - A line such as `PORT=80` that gets another value is counted as changed and no longer as one line added and one removed.
 - An empty `.env` file, or one with only comments, gets `PORT=80` from `set`. Before, it was `PORT: 80`, as in YAML
   ([more](docs/stability.md)).
@@ -46,6 +59,10 @@ What changed for users of confq, the newest version first.
   what the file is if nothing can be added to it.
 - For TOML files, `set` names a new key as in YAML, and `lint` names the pattern that finds them in a folder.
 - For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
+
+### Fixed
+
+- `set` leaves a space between an anchor and new brackets, as in `{k: &w {x: 1}}`. Without it, PyYAML refuses the file.
 
 ## 1.5.0, 2026-12-25
 

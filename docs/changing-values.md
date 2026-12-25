@@ -148,7 +148,31 @@ dry run, nothing was written (2 lines changed, 1 added, 2 removed, 2 stay exactl
 An argument such as `'npm test'` has no line break at its end, and the `-` after `|` says so. In bash, `$'npm test\n'` has one, and the `|`
 stays. If less than half of the old words are left, the text is written like a new one.
 
-For a new text over several lines, use `--text`. Here it is the content of `notice.txt`:
+A new text keeps its lines too, also the ones that start with `#`, and a note says so:
+
+```console
+$ confq set deploy.yml check $'#!/bin/bash\n# all tests\nnpm ci\nnpm test' --dry-run
+note: deploy.yml: check is a new key
+note: deploy.yml: the new value is written as a text with all its lines, use --yaml if it is something else
+--- deploy.yml
++++ deploy.yml (changed)
+@@ -4,3 +4,8 @@
+ run: |
+   npm ci
+   npm test
++check: |-
++  #!/bin/bash
++  # all tests
++  npm ci
++  npm test
+dry run, nothing was written (5 lines added, 6 stay exactly as they are)
+```
+
+With `--yaml`, the lines are read as in a YAML file: they are joined with blanks, and a line with `#` at the top is a comment. A single line
+with a line break behind it is written without the break.
+
+If the lines could also be a map or a list, such as a script with the line `echo: x` or a text with `- ` in front of each line, they are
+read as one. `--text` is always right for a text. Here it is the content of `notice.txt`:
 
 <!-- run
 printf 'We close at 6.\nClosed on Mondays.\n' > notice.txt

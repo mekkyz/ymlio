@@ -6,7 +6,7 @@ use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
-use crate::lines::{count_breaks, is_blank_line, is_mark, next_line, slice, with_breaks};
+use crate::lines::{count_breaks, is_blank_line, is_mark, lines, next_line, slice, with_breaks};
 use crate::parser::{Json, UNCLEAR, is_commented, parse, parse_as};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::program::PROGRAM;
@@ -86,8 +86,19 @@ pub(super) fn new_value(
     }
     let quoted = given.quoted.as_ref().filter(|_| read_as == ReadAs::LikeBefore);
     let text = quoted.map_or(text, |quoted| &quoted.text);
-    let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
+    let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+    let value = adapted_breaks(text, places.newline);
     let tree = parse(&value);
+    if read_as == ReadAs::LikeBefore && is_text_over_lines(&tree) {
+        let (value, _) = text_value(places, old, text, ReadAs::Text, braces)?;
+        let anchor = old.map(|old| places.node(old)).filter(|old| old.is_collection());
+        let value = match anchor.and_then(|old| old.anchor) {
+            Some(anchor) => format!("{} {value}", places.tree.raw(anchor)),
+            None => value,
+        };
+        let note = Note::new("the new value is written as a text with all its lines").advise(Advice::ReadAsYaml);
+        return Ok((value, vec![note]));
+    }
     let mark = lost_mark_note(&tree).filter(|_| read_as == ReadAs::LikeBefore);
     if places.tree.is_json()
         && let Some(problem) = tree.unknown_aliases().into_iter().next()
@@ -111,6 +122,10 @@ pub(super) fn new_value(
     let number = tree
         .first_root()
         .and_then(|root| other_number_note(places, &tree, root));
+    let about_lines = tree.first_root().and_then(|root| {
+        let script = || script_note(&tree, root).filter(|_| read_as == ReadAs::LikeBefore);
+        joined_note(&tree, root).or_else(script)
+    });
     let value = match check_value(&tree, "the new value: ")? {
         None if tree.comments().next().is_some() => {
             let hint = "put it in quotes if the # belongs to it";
@@ -139,6 +154,7 @@ pub(super) fn new_value(
         .or(mark)
         .or(number)
         .or_else(|| misread_note(&tree, root))
+        .or(about_lines)
         .into_iter()
         .collect();
     let Some(old) = old else { return Ok((value, notes)) };
@@ -147,6 +163,27 @@ pub(super) fn new_value(
     }
     let kept = with_old_style(places, old, &Places::new(&tree), root);
     Ok((kept, notes))
+}
+
+/// True for a value over several lines that YAML would join with blanks to one text, or read as comments alone.
+/// Not behind `---`, which only YAML has.
+pub fn is_text_with_lines(value: &str) -> bool {
+    is_text_over_lines(&parse(value.strip_prefix(BYTE_ORDER_MARK).unwrap_or(value)))
+}
+
+fn is_text_over_lines(tree: &Tree) -> bool {
+    let has_mark = || tree.tokens().iter().any(|token| token.kind == TokenKind::DocumentStart);
+    if count_breaks(tree.text().trim()) == 0 || has_mark() {
+        return false;
+    }
+    let Ok(root) = check_value(tree, "") else {
+        return false;
+    };
+    let is_bare_text = |root: NodeId| {
+        let node = tree.node(root);
+        node.is_plain() && node.tag.is_none() && node.anchor.is_none() && tree.is_tagged(root, "str")
+    };
+    root.map_or_else(|| tree.comments().next().is_some(), is_bare_text)
 }
 
 fn stays_text(places: &Places, old: NodeId, text: &str) -> bool {
@@ -397,6 +434,42 @@ fn misread_note(tree: &Tree, id: NodeId) -> Option<Note> {
             "programs with YAML 1.1 read {text} as {}, others as a text",
             meaning_in_words(&reading)
         )
+    } else {
+        return None;
+    };
+    Some(Note::new(message).advise(Advice::KeepAsText))
+}
+
+/// About a text without quotes and without `|`, which goes on in the next line.
+fn joined_note(tree: &Tree, id: NodeId) -> Option<Note> {
+    let node = tree.node(id);
+    let is_bare = node.kind == Kind::Scalar && node.style == Style::Plain;
+    let has_lines = is_bare && count_breaks(tree.raw(node.span)) > 0;
+    has_lines.then(|| Note::new("YAML joins the lines of the new value, because there is no | in front of them"))
+}
+
+/// A script or a page can be a map or a list only by accident.
+fn script_note(tree: &Tree, id: NodeId) -> Option<Note> {
+    let what = match tree.node(id).kind {
+        Kind::Map => "a map",
+        Kind::List => "a list",
+        _ => return None,
+    };
+    let has_hash = lines(tree.text()).any(|line| line.starts_with('#'));
+    let is_command = |key: NodeId| {
+        let key = Some(key)
+            .filter(|key| tree.node(*key).is_plain())
+            .map(|key| tree.value(key));
+        key.is_some_and(|key| {
+            [" \"", " '", " $", "$(", " | ", " && "]
+                .iter()
+                .any(|sign| key.contains(sign))
+        })
+    };
+    let message = if has_hash {
+        format!("the new value is read as {what}, and its lines with # as comments")
+    } else if tree.entries(id).any(|(key, _)| is_command(key)) {
+        format!("the new value is read as {what}, because it has a colon with a blank behind it")
     } else {
         return None;
     };

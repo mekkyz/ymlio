@@ -69,7 +69,8 @@ impl Settings {
             form,
             has_passwords,
             has_all_lists: false,
-            needs_proof: needs_proof(name),
+            // a .my.cnf with a mistake is still full of passwords
+            needs_proof: needs_proof(name) && !has_passwords,
         })
     }
 

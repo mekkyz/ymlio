@@ -225,6 +225,15 @@ fn with_short_ids(text: &str) -> String {
     text.split('\n').map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// `cargo install` without `--locked` would take a newer library, and its functions can be others.
+#[test]
+fn the_program_takes_only_the_library_of_its_version() {
+    let settings = fs::read_to_string(project().join("Cargo.toml")).unwrap();
+    let library = settings.lines().find(|line| line.starts_with("confq-core = ")).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(library.contains(&format!("version = \"={version}\"")), "{library}");
+}
+
 #[test]
 fn every_command_gives_the_output_of_the_page() {
     let mut count = 0;
@@ -294,6 +303,8 @@ fn every_command_of_the_skill_works() {
         ),
         (".env", "DB_PASSWORD=old\n"),
         ("password.txt", "new\n"),
+        ("ci.yml", "jobs:\n  test:\n    steps:\n      - run: npm test\n"),
+        ("test.sh", "npm ci\nnpm test\n"),
         ("old.yml", "a: 1\nb: 2\n"),
         ("new.yml", "b: 2\na: 1\n"),
         (

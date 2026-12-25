@@ -512,13 +512,19 @@ impl<'text> Open<'text> {
             (Form::Env, ..) => text.len(),
             (_, Some(last), _) => last.span.end as usize,
             (_, None, Some(header)) => header.end,
+            (Form::Npm, ..) if section.is_none() => reading.sections.first().map_or(text.len(), |first| first.start),
             (_, None, None) => text.len(),
         };
         if let Some(last) = reading.entries.last().filter(|_| at == text.len()) {
             self.check_line_before(last, &name)?;
         }
         let beginning = match beside.iter().rev().find(|entry| entry.value.is_some()) {
-            Some(like) => self.beginning_like(like, key),
+            Some(like) if settings.is_env() => self.beginning_like(like, key),
+            Some(like) => {
+                let [before, _] = around_key(text, beside.last().unwrap_or(like));
+                let [_, between] = around_key(text, like);
+                format!("{before}{key}{between}")
+            }
             None if matches!(settings.form, Form::Env | Form::Npm) => format!("{key}="),
             None if settings.form == Form::Git => {
                 let like = reading.entries.iter().find(|entry| entry.value.is_some());

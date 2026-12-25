@@ -151,6 +151,11 @@ impl Call {
         corrected_from(self.start_of_paths(wrong), &others.collect::<Vec<_>>(), wrong, right)
     }
 
+    /// The failure if this word is a flag for JSON of other programs.
+    pub(crate) fn json_of_others(&self, word: &str) -> Option<Failure> {
+        super::mistakes::json_of_others(self.name, &self.arguments, word)
+    }
+
     pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
         let failure = Failure::wrong_use(message);
         match closest(typed, known.iter().copied()) {

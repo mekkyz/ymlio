@@ -867,6 +867,107 @@ fn a_text_stays_a_text() {
 }
 
 #[test]
+fn a_new_text_keeps_its_lines() {
+    const LINES: &str = "the new value is written as a text with all its lines";
+    for (text, path, value, expected) in [
+        ("a: 1\n", "b", "one\ntwo\nthree", "a: 1\nb: |-\n  one\n  two\n  three\n"),
+        ("a: 1 # c\n", "a", "one\n\ntwo\n", "a: | # c\n  one\n\n  two\n"),
+        ("a:\nb: 1\n", "a", "one\n  two", "a: |-\n  one\n    two\nb: 1\n"),
+        ("- 1\n", "[+]", "one\ntwo", "- 1\n- |-\n  one\n  two\n"),
+        ("a: {b: 1}\n", "a.b", "one\ntwo", "a: {b: \"one\\ntwo\"}\n"),
+        ("{\"a\": 1}\n", "a", "one\ntwo", "{\"a\": \"one\\ntwo\"}\n"),
+        ("{\"a\": 1}\n", "b", "# x\ntwo", "{\"a\": 1, \"b\": \"# x\\ntwo\"}\n"),
+        ("a: {}\n", "a", "one\ntwo", "a: |-\n  one\n  two\n"),
+        // lines with # are a part of the text, also if there is nothing else
+        (
+            "a: 1\n",
+            "a",
+            "#!/bin/bash\n# x\nset -e\nls # y",
+            "a: |-\n  #!/bin/bash\n  # x\n  set -e\n  ls # y\n",
+        ),
+        ("a: 1\n", "a", "# x\n# y", "a: |-\n  # x\n  # y\n"),
+        ("a: 1\n", "a", "yes\nno", "a: |-\n  yes\n  no\n"),
+        ("a: 1\n", "a", "one\n...", "a: |-\n  one\n  ...\n"),
+        // an alias keeps its anchor
+        ("a: &x 1\nb: *x\n", "a", "one\ntwo", "a: &x |-\n  one\n  two\nb: *x\n"),
+        ("a: &x {}\nb: *x\n", "a", "one\ntwo", "a: &x |-\n  one\n  two\nb: *x\n"),
+    ] {
+        let changed = set_with(text, path, value, SetOptions::default()).unwrap_or_else(|problem| panic!("{problem}"));
+        assert_eq!(changed.text, expected, "{value:?}");
+        let has_note = |note: &Note| note.message == LINES && note.advice == Some(Advice::ReadAsYaml);
+        assert!(changed.notes.iter().any(has_note), "{value:?}");
+        let tree = parse(&changed.text);
+        let place = tree.find(0, &path.replace('+', "1").parse().unwrap()).unwrap();
+        assert_eq!(tree.value(place.value), value);
+        if path != "[+]" {
+            assert_eq!(set(expected, path, value, ReadAs::LikeBefore), expected, "twice");
+        }
+    }
+    for (value, read_as, expected) in [
+        // one line stays as it was, and so does everything else that YAML has a sign for
+        ("one\n", ReadAs::LikeBefore, "a: one\n"),
+        ("\none\n\n", ReadAs::LikeBefore, "a: one\n"),
+        ("8080\n# x", ReadAs::LikeBefore, "a: 8080\n  # x\n"),
+        ("b: 1\nc: 2", ReadAs::LikeBefore, "a:\n  b: 1\n  c: 2\n"),
+        ("- b\n- c", ReadAs::LikeBefore, "a:\n  - b\n  - c\n"),
+        ("|\n  b\n  c", ReadAs::LikeBefore, "a: |-\n  b\n  c\n"),
+        ("\"b\nc\"", ReadAs::LikeBefore, "a: \"b\n  c\"\n"),
+        ("!t b\nc", ReadAs::LikeBefore, "a: !t b\n  c\n"),
+        ("---\nb\nc", ReadAs::LikeBefore, "a: b\n  c\n"),
+        ("b\nc", ReadAs::Yaml, "a: b\n  c\n"),
+    ] {
+        assert_eq!(set("a: 1\n", "a", value, read_as), expected, "{value:?}");
+    }
+}
+
+#[test]
+fn a_note_says_if_lines_are_read_as_yaml() {
+    let notes = |value: &str, read_as| {
+        let options = SetOptions {
+            read_as,
+            creates_path: false,
+        };
+        let changed = set_with("a: {}\n", "a", value, options).unwrap();
+        changed.notes.into_iter().map(|note| note.message).collect::<Vec<_>>()
+    };
+    let joined = "YAML joins the lines of the new value, because there is no | in front of them";
+    assert_eq!(notes("b\nc", ReadAs::Yaml), [joined]);
+    assert_eq!(notes("!t b\nc", ReadAs::LikeBefore), [joined]);
+    let options = SetOptions {
+        read_as: ReadAs::Yaml,
+        creates_path: false,
+    };
+    let in_json = set_with("{\"a\": {}}\n", "a", "b\nc", options).unwrap();
+    assert_eq!(
+        (in_json.text.as_str(), in_json.notes[0].message.as_str()),
+        ("{\"a\": \"b c\"}\n", joined)
+    );
+    let map = "the new value is read as a map, and its lines with # as comments";
+    let list = "the new value is read as a list, and its lines with # as comments";
+    let colon = "the new value is read as a map, because it has a colon with a blank behind it";
+    for (value, expected) in [
+        ("#!/bin/bash\necho: x", map),
+        ("# News\n- one\n- two", list),
+        ("echo \"Status: done\"", colon),
+        ("curl -H 'Accept: x' y", colon),
+        ("test $A && echo B: C", colon),
+    ] {
+        assert_eq!(notes(value, ReadAs::LikeBefore), [expected], "{value:?}");
+        assert_eq!(notes(value, ReadAs::Yaml), [""; 0], "{value:?}");
+    }
+    for value in [
+        "b: 1\nc: 2",
+        "b:\n  # x\n  c: 2",
+        "\"b c\": 1",
+        "b c: 1",
+        "{b: '# x'}",
+        "[b, 'c: d']",
+    ] {
+        assert_eq!(notes(value, ReadAs::LikeBefore), [""; 0], "{value:?}");
+    }
+}
+
+#[test]
 fn a_text_that_is_there_already_keeps_its_form() {
     for (text, value) in [
         ("a: >-\n  one\n  two\nb: 1\n", "one two"),
@@ -1295,6 +1396,15 @@ fn new_entries_stand_like_the_others() {
             "a: 1\nb:\n  c:\n    - d: x\n",
         ),
         ("whole path in an empty file", "", "a.b", "1", true, "a:\n  b: 1\n"),
+        // PyYAML refuses &w{x: 1}
+        (
+            "behind an anchor in brackets",
+            "a: {k: &w}\n",
+            "a.k.x",
+            "1",
+            false,
+            "a: {k: &w {x: 1}}\n",
+        ),
         (
             "rest of a path",
             "a:\n    b: 1\n",

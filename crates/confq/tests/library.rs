@@ -320,6 +320,19 @@ fn a_note_says_that_a_tag_stays() {
 }
 
 #[test]
+fn a_text_over_several_lines_keeps_them() {
+    let text = "a: 1\n";
+    let answer = change(text, &[set_text("a", "one\ntwo")], "change_type=True");
+    assert_eq!(answer.at("text"), "a: |-\n  one\n  two\n");
+    assert!(answer.messages().is_empty());
+    // what source gives can go back in
+    let answer = change(text, &[set_text("a", "one\ntwo")], "parse=True");
+    assert_eq!(answer.at("text"), "a: one\n  two\n");
+    let note = "a.yml: YAML joins the lines of the new value, because there is no | in front of them";
+    assert_eq!(answer.messages(), [note]);
+}
+
+#[test]
 fn a_markdown_page_has_its_yaml_at_the_top() {
     let page = "---\ntitle: Hello # one\ntags: [a]\n---\n# Hello\n\nport: {\n";
     let on_page = |task: &str, text: &str, more: &str| {

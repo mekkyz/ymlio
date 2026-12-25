@@ -24,6 +24,7 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
             sections: Vec::new(),
             includes: Vec::new(),
             useless: Vec::new(),
+            has_passwords: false,
         }
     });
     let mut nodes = Nodes::with_capacity(text.len() / 16);

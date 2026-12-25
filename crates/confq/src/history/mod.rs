@@ -240,6 +240,7 @@ impl Question<'_> {
         let mut notes = Vec::new();
         let mut starts: Vec<_> = versions.iter().map(|(commit, _)| Start::At((file, *commit))).collect();
         let today = versions.into_iter().find_map(|(_, version)| version.readable());
+        walk.hides_values = today.as_ref().is_some_and(|today| today.hides_values());
         let document = request.document.as_deref();
         let typed = request.path.as_deref().unwrap_or_default();
         let wanted = names::read_path(typed)?;

@@ -306,8 +306,8 @@ impl Walk<'_> {
         let (line, lines) = snapshot.lines(entry);
         let is_single = matches!(entry.content.shape, Shape::Single | Shape::Comment);
         // no value of a .env file is shown, because it is often a password
-        let is_hidden = snapshot.hides_values() && entry.is_value;
-        let is_shown = !snapshot.hides_values();
+        let is_shown = !self.hides_values && !snapshot.hides_values();
+        let is_hidden = !is_shown && entry.is_value;
         Piece {
             is_hidden,
             value: (is_single && is_shown).then(|| self.names.text(entry.written).to_string()),

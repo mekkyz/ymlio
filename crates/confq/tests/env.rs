@@ -161,6 +161,35 @@ fn lint_finds_double_names_and_lines_that_nobody_can_read() {
 }
 
 #[test]
+fn a_file_without_an_ending_is_not_read_like_the_other_one() {
+    let place = Workplace::new(&[
+        (".env", "PORT=80\nPASSWORD=hunter2\n"),
+        (".npmrc", "_authToken=hunter2\n"),
+        ("app.ini", "[server]\nport=80\n"),
+        ("a.toml", "port = 80\n"),
+    ]);
+    for (old, new) in [
+        (".env", "app.ini"),
+        ("app.ini", ".env"),
+        (".npmrc", "app.ini"),
+        ("app.ini", ".npmrc"),
+        (".env", ".npmrc"),
+        (".env", "a.toml"),
+    ] {
+        for flags in [&[][..], &["--format", "json"]] {
+            let run = place.run(&[&["diff", old, new], flags].concat());
+            assert_eq!(run.code, 1, "{old} {new}: {}", run.messages);
+            assert!(
+                run.output.contains("PASSWORD") || run.output.contains("_authToken"),
+                "{}",
+                run.output
+            );
+            assert!(!(run.output + &run.messages).contains("hunter2"), "{old} {new}");
+        }
+    }
+}
+
+#[test]
 fn diff_and_log_name_what_changed() {
     let place = place();
     place.write(
@@ -189,6 +218,39 @@ fn diff_and_log_name_what_changed() {
     let run = place.run(&["log", ".env", "SECRET", "--patch"]);
     run.says(0, &["the lines of this file are not shown"]);
     assert!(run.output.contains(".env:5"), "{}", run.output);
+}
+
+/// The same password can still be in use.
+#[test]
+fn log_shows_no_value_from_the_time_when_the_file_was_yaml() {
+    let place = Workplace::new(&[(".env", "PASS: hunter1\nPORT: 80\n")]);
+    git(&place, &["init", "-q"]);
+    for (number, text) in ["PASS: hunter2\nPORT: 80\n", "PASS=hunter2\nPORT=80\n"]
+        .iter()
+        .enumerate()
+    {
+        git(&place, &["add", "-f", ".env"]);
+        git(&place, &["commit", "-qm", &number.to_string()]);
+        place.write(".env", text);
+    }
+    git(&place, &["commit", "-qam", "last"]);
+    for arguments in [
+        vec!["log", ".env"],
+        vec!["log", ".env", "PASS"],
+        vec!["log", ".env", "", "--patch"],
+        vec!["log", ".env", "PASS", "--format", "json", "--patch"],
+    ] {
+        let run = place.run(&arguments);
+        run.says(0, &[]);
+        assert!(
+            run.output.contains("PASS") || run.output.contains("changed"),
+            "{arguments:?}"
+        );
+        assert!(
+            !format!("{}{}", run.output, run.messages).contains("hunter"),
+            "{arguments:?}"
+        );
+    }
 }
 
 #[test]
@@ -323,6 +385,31 @@ fn no_value_is_shown_unless_get_asks_for_it() {
 }
 
 /// bash runs the value of `A= value` as a command, and its error shows it.
+/// The last line of a private key can end with `=`.
+#[test]
+fn the_end_of_a_private_key_is_no_name() {
+    const KEY: &str =
+        "A=1\nKEY=-----BEGIN KEY-----\nMIIhunter2\nhunter2/ab+c\nhunter2AbCdEf=\n-----END KEY-----\nB_2=\nC\nD=\n";
+    let place = Workplace::new(&[(".env", KEY), (".env.two", &KEY.replace("AbCdEf=", "=="))]);
+    for name in [".env", ".env.two"] {
+        assert_eq!(
+            place.run(&["paths", name]).says(0, &[]).output,
+            "A\nKEY\nB_2\nD\n",
+            "{name}"
+        );
+        place
+            .run(&["get", name, "none"])
+            .says(2, &["the keys are A, KEY, B_2, D"]);
+        place.run(&["lint", name]).says(1, &["3 findings"]);
+    }
+    // a whole key on one line, and an empty value below it
+    place.write(
+        ".env",
+        "KEY=\"-----BEGIN KEY-----\\nab\\n-----END KEY-----\"\nEmpty=\nC\nDebug=\n",
+    );
+    assert_eq!(place.run(&["paths", ".env"]).says(0, &[]).output, "KEY\nEmpty\nDebug\n");
+}
+
 #[test]
 fn a_new_value_stands_directly_behind_the_sign() {
     let place = Workplace::new(&[(".env", "")]);

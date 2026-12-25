@@ -77,6 +77,7 @@ struct Reading<'text> {
     includes: Vec<Span>,
     /// Lines in which no program finds a name.
     useless: Vec<Span>,
+    has_passwords: bool,
 }
 
 impl Settings {
@@ -196,6 +197,7 @@ impl Settings {
             sections: Vec::new(),
             includes: Vec::new(),
             useless: Vec::new(),
+            has_passwords: self.has_passwords,
         };
         let mut at = text_start(text);
         while at < text.len() {
@@ -217,6 +219,15 @@ fn name_in_line(line: &str) -> Option<&str> {
     let is_name = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
     let is_name = is_name && !name.is_empty() && !name.starts_with(|first: char| first.is_ascii_digit());
     is_name.then_some(value)
+}
+
+/// False for `_authToken npm_x`, where the `=` is missing, but true for a switch such as `save-exact`.
+fn is_switch(content: &str) -> bool {
+    content.len() <= 40
+        && content.contains(|letter: char| letter.is_ascii_alphabetic())
+        && content
+            .bytes()
+            .all(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 impl Entry<'_> {
@@ -290,6 +301,10 @@ impl<'text> Reading<'text> {
             return self.quoted(key_span, start, from, quote);
         }
         let value = slice(self.text, from, end);
+        if self.is_end_of_base64(key, value, start) {
+            self.useless.push(Span::new(start, end));
+            return Ok(next);
+        }
         let comment = value.char_indices().find(|(at, letter)| {
             *letter == '#' && (*at == 0 && from > key_end + 1 || slice(value, 0, *at).ends_with([' ', '\t']))
         });
@@ -311,6 +326,36 @@ impl<'text> Reading<'text> {
             doubt,
         );
         Ok(next)
+    }
+
+    /// The last line of a private key without quotes, such as `Zm9vYg==`.
+    fn is_end_of_base64(&self, key: &str, value: &str, start: usize) -> bool {
+        let is_first = self.entries.last().is_some_and(|entry| {
+            let value = entry.value.map_or("", |value| slice_of(self.text, value));
+            value.contains("-----BEGIN") && !value.contains("-----END")
+        });
+        let above = self.entries.last().filter(|entry| entry.value.is_none() || is_first);
+        let above = above.map(|entry| entry.span.end as usize);
+        let useless = self
+            .useless
+            .last()
+            .map(|line| next_line(self.text, line.start as usize));
+        let has_both = |is_kind: fn(&u8) -> bool| key.bytes().any(|byte| is_kind(&byte));
+        let is_mixed = has_both(u8::is_ascii_lowercase) && has_both(u8::is_ascii_uppercase);
+        let is_mixed = is_mixed && key.len() >= 12 && !key.contains('_');
+        let is_below = above == Some(start) || useless == Some(start);
+        is_below && (value.trim_end() == "=" || value.trim_end().is_empty() && (is_mixed || is_first))
+    }
+
+    /// True if the name of the line could be a password, because the `=` is missing in front of it.
+    fn hides_password(&self, content: &str, sign: Option<usize>, start: usize) -> bool {
+        let Some(length) = sign else {
+            return !is_switch(content);
+        };
+        let key = slice(content, 0, length).trim_end();
+        let value = slice(content, length + 1, content.len());
+        let has_blank = key.contains([' ', '\t']);
+        self.is_end_of_base64(key, value, start) || has_blank && !key.split_whitespace().all(is_switch)
     }
 
     fn quoted(&mut self, key: Span, start: usize, from: usize, quote: char) -> Result<usize> {
@@ -369,6 +414,7 @@ impl<'text> Reading<'text> {
             return Ok(next);
         }
         let section = self.sections.last().map(|section| section.end);
+        let section = section.max(self.useless.last().map(|line| line.end as usize));
         let is_beside = |entry: &&mut Entry| section.is_none_or(|end| entry.span.start as usize >= end);
         if let Some(last) = self
             .entries
@@ -406,7 +452,12 @@ impl<'text> Reading<'text> {
         let goes_on = form == Form::Ini && self.entries.last().is_some_and(is_after_backslash);
         let goes_on = goes_on.then_some("only some programs go on with the next line after \\");
         let signs: &[char] = if form == Form::Npm { &['='] } else { &['=', ':'] };
-        let Some(length) = content.find(signs) else {
+        let sign = content.find(signs);
+        if self.has_passwords && self.hides_password(content, sign, start) {
+            self.useless.push(Span::new(start, end));
+            return Ok(next);
+        }
+        let Some(length) = sign else {
             let key = Span::new(from, from + content.len());
             self.push(key, None, None, Span::new(start, next), goes_on);
             return Ok(next);

@@ -106,6 +106,8 @@ pub(super) struct Walk<'run> {
     pub(super) reading: Reading<'run>,
     pub(super) aim: Aim,
     pub(super) has_lines: bool,
+    /// The file has passwords in it today, so older versions show no value either.
+    pub(super) hides_values: bool,
     pub(super) end: End,
     waiting: HashMap<(FileId, CommitId), Vec<Strand>>,
     queue: BinaryHeap<(Order, FileId, CommitId)>,
@@ -147,6 +149,7 @@ impl<'run> Walk<'run> {
             reading,
             aim,
             has_lines,
+            hides_values: false,
             end: End::default(),
             waiting: HashMap::new(),
             queue: BinaryHeap::new(),

@@ -370,7 +370,9 @@ impl Source {
 
     /// For one of two files. A pipe has no ending, so it is read like the other one.
     pub(crate) fn tree_beside(&self, other: &Source) -> Result<Tree<'_>> {
-        let has_ending = Path::new(&self.name).extension().is_some() || is_given_for(&self.name);
+        // .env and .npmrc have no ending, but the name says what they are
+        let is_known = self.name != STANDARD_INPUT && !language_of(&self.name).is_yaml();
+        let has_ending = is_known || Path::new(&self.name).extension().is_some() || is_given_for(&self.name);
         self.tree_named(if has_ending { &self.name } else { &other.name })
     }
 

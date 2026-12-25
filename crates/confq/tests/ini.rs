@@ -589,6 +589,88 @@ fn no_token_is_shown_unless_get_asks_for_it() {
     }
 }
 
+/// npm reads a key below a section as a part of it.
+#[test]
+fn a_new_key_of_npm_stands_above_a_section() {
+    let place = Workplace::new(&[(".npmrc", "# mine\n[a]\nb=1\n"), ("x/.npmrc", "[a]\r\nb=1")]);
+    place.run(&["set", ".npmrc", "email", "x"]).says(0, &[]);
+    assert_eq!(place.read(".npmrc"), "# mine\nemail=x\n[a]\nb=1\n");
+    place.run(&["set", "x/.npmrc", "email", "x"]).says(0, &[]);
+    assert_eq!(place.read("x/.npmrc"), "email=x\r\n[a]\r\nb=1");
+}
+
+/// A deeper line would go on with the one above.
+#[test]
+fn a_new_key_is_as_deep_as_the_line_above() {
+    let place = Workplace::new(&[("my.cnf", "[mysqld]\n  port = 1\nskip-networking\n[a]\n")]);
+    place.run(&["set", "my.cnf", "mysqld.user", "x"]).says(0, &[]);
+    let expected = "[mysqld]\n  port = 1\nskip-networking\nuser = x\n[a]\n";
+    assert_eq!(place.read("my.cnf"), expected);
+}
+
+/// The token would be a part of the name then.
+#[test]
+fn a_token_behind_a_forgotten_sign_is_in_no_answer() {
+    const NPM: &str = "registry=https://r.example/\nsave-exact\n//r.example/:_authToken npm_hunter2\nemail=a\n";
+    const AWS: &str =
+        "[default]\naws_access_key_id = a\naws_secret_access_key hunter2/b=\n  hunter2\nregion = b\n---\n";
+    let place = Workplace::new(&[
+        (".npmrc", NPM),
+        (".aws/credentials", AWS),
+        (".pypirc", "[pypi]\nusername = a\npassword hunter2\n"),
+        ("old/.npmrc", "email=b\n_password: hunter2\n"),
+        (
+            "odbc.ini",
+            "[a]\nServer Name =\nDriver = b\nPWD hunter2:x\nPWD hunter2=x\n",
+        ),
+        (".odbc.ini", "[a]\nkey = -----BEGIN KEY-----\nhunter2=\nhunter2\n"),
+        (".my.cnf", "client]\nuser = a\npassword = hunter2\n"),
+    ]);
+    for (arguments, code) in [
+        (vec!["paths", ".odbc.ini"], 0),
+        (vec!["paths", ".my.cnf"], 0),
+        (vec!["get", ".my.cnf", "none"], 2),
+        (vec!["lint", ".my.cnf"], 1),
+        (vec!["paths", ".npmrc"], 0),
+        (vec!["paths", ".npmrc", "--format", "json"], 0),
+        (vec!["paths", ".aws/credentials"], 0),
+        (vec!["paths", ".pypirc"], 0),
+        (vec!["get", ".npmrc", "none"], 2),
+        (vec!["get", ".aws/credentials", "default.none"], 2),
+        (vec!["set", ".pypirc", "pypi.usernam", "x", "-n"], 0),
+        (vec!["delete", ".npmrc:3"], 2),
+        (vec!["rename", ".pypirc:3", "x"], 2),
+        (vec!["diff", ".npmrc", "old/.npmrc"], 1),
+        (vec!["diff", ".npmrc", "old/.npmrc", "--no-values"], 1),
+        (vec!["lint", ".npmrc"], 1),
+        (vec!["lint", ".aws/credentials", "--format", "json"], 1),
+        (vec!["lint", ".pypirc", "--format", "sarif"], 1),
+    ] {
+        let run = place.run(&arguments);
+        run.says(code, &[]);
+        assert!(
+            !format!("{}{}", run.output, run.messages).contains("hunter2"),
+            "{arguments:?}"
+        );
+    }
+    let run = place.run(&["paths", ".npmrc"]);
+    assert_eq!(run.output, "registry\nsave-exact\nemail\n");
+    let run = place.run(&["paths", ".aws/credentials"]);
+    assert_eq!(run.output, "default.aws_access_key_id\ndefault.region\n");
+    assert_eq!(
+        place.run(&["paths", "odbc.ini"]).output,
+        "a.\"Server Name\"\na.Driver\n"
+    );
+    // the line is still there, and a deeper one below it belongs to no other key
+    place
+        .run(&["delete", ".aws/credentials", "default.aws_access_key_id"])
+        .says(0, &[]);
+    assert_eq!(
+        place.read(".aws/credentials"),
+        AWS.replace("aws_access_key_id = a\n", "")
+    );
+}
+
 #[test]
 fn an_empty_value_in_front_of_a_comment_is_right_or_explained() {
     let place = Workplace::new(&[(".npmrc", ""), ("a.ini", "")]);

@@ -24,6 +24,7 @@ services:
 | add a key and the map around it, which is missing too | `confq set compose.yml services.cache.image redis:7 --create` |
 | add an item at the end of a list | `confq set compose.yml 'services.web.ports[+]' 8443:443` |
 | put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| confq patch compose.yml -` |
+| write a script over several lines | `confq set ci.yml 'jobs.test.steps[0].run' --stdin < test.sh`, or the lines as VALUE with `--text` |
 | change an item such as `PORT=80` | `confq set compose.yml 'services.web.environment[PORT=]' PORT=8000` |
 | remove an entry with its comments | `confq delete compose.yml services.db`, a note says where its name still is, such as in `depends_on` |
 | rename a key | `confq rename compose.yml services.db data`, with the same note |
@@ -35,7 +36,8 @@ services:
 | find keys that the program behind the file does not know | `confq validate compose.yml` |
 
 A new key in a map that is there needs no `--create`, but a new key in a folder or with a star does. A text stays a text. In place of
-anything else, and for a new key, `8080` is a number, `true` a switch and `'[a, b]'` a list, and `--text` makes a text of it.
+anything else, and for a new key, `8080` is a number, `true` a switch and `'[a, b]'` a list, and `--text` makes a text of it. A text over
+several lines keeps all of them, but if one could be a map, such as `echo: x`, only with `--text`.
 
 `FILE` can also be a folder, which means its `.yml` and `.yaml` files, or a pattern such as `'packages/**/package.json'`:
 
