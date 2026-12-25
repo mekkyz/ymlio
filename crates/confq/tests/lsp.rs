@@ -1296,7 +1296,7 @@ fn a_finding_leads_to_its_rule() {
     editor.open("file:///compose.yml", "yaml", "servics: {}\n");
     let found = editor.findings("file:///compose.yml").remove(0).raw;
     bye(editor);
-    let page = "https://confq.dev/docs/commands/confq-validate";
+    let page = "https://confq.dev/docs/commands/validate";
     assert_eq!(found.get("codeDescription.href").text(), page);
 }
 

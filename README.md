@@ -1,4 +1,4 @@
-<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo-dark.svg"><img alt="confq" src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo.svg" width="390" height="70"></picture></h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo-dark.svg"><img alt="confq" src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo.svg" width="231" height="90"></picture></h1>
 
 <p align="center"><b>Take big YAML files apart. Put them back. Nothing else changes.</b></p>
 
@@ -15,7 +15,8 @@
 confq splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
 [JSON files](https://confq.dev/docs/json/) such as `tsconfig.json` work too, also with comments.
 
-confq was called ymlio until version 1.3. [The command `ymlio` still works](https://confq.dev/docs/coming-from-ymlio/).
+confq was called ymlio until version 1.3. The command `ymlio` still works, but `uses: mekkyz/ymlio@` in a workflow for GitHub
+[needs a new line](https://confq.dev/docs/coming-from-ymlio/).
 
 ## Install
 

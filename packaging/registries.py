@@ -117,8 +117,9 @@ def wheel(name, version, target, binary, data, output):
     info = f"{start}.dist-info"
     wheel_tags = "".join(f"Tag: py3-none-{tag}\n" for tag in tags.split("."))
     licenses = "".join(f"License-File: {path}\n" for path in LICENSE_FILES)
+    about = DESCRIPTION if name == PYPI_NAME else f"The new name is {PYPI_NAME}, and this package has the same two commands"
     metadata = (
-        f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
+        f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nSummary: {about}\n"
         f"License-Expression: {LICENSE}\n{licenses}Requires-Python: >=3.8\n"
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )

@@ -24,8 +24,8 @@ GitHub leads links, clones and downloads from `mekkyz/ymlio` to `mekkyz/confq`, 
 - The variables `YMLIO_PLAIN`, `YMLIO_VERSION` and `YMLIO_FOLDER` count if the one with `CONFQ_` is not set.
 - Scripts for tab completion that `ymlio completion` has written keep working.
 - The hooks `ymlio-lint` and `ymlio-check` for pre-commit are still there, and the images `ghcr.io/mekkyz/ymlio` get every new version.
-- The report for SARIF still calls the program `ymlio`, so GitHub does not close your findings and open them again. The fingerprints for
-  GitLab stay too.
+- The report for SARIF still calls the program `ymlio`, so GitHub does not close your findings and open them again. Only the address of the
+  project in it is the new one. The fingerprints for GitLab stay too.
 - Files such as `.ymlio-unfinished` [keep their names](files.md#if-a-run-is-stopped).
 
 ## What is new
