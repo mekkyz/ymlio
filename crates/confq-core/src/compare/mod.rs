@@ -20,7 +20,7 @@ pub const MOST_DIFFERENCES: usize = 1000;
 /// A value prepared for display.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shown {
-    /// The value on one line, shortened if needed.
+    /// The value on one line, shortened if needed. Empty for a value that must not be shown.
     pub text: String,
     /// Where it is written, for an alias at its anchor. `None` for a file without a value.
     pub place: Option<Place>,
@@ -70,6 +70,18 @@ impl Difference {
         self.line(false)
     }
 
+    /// Takes the values out, for files with passwords.
+    pub fn hide_values(mut self) -> Difference {
+        match &mut self.what {
+            What::Changed { old, new } => {
+                old.text.clear();
+                new.text.clear();
+            }
+            What::Added(value) | What::Removed(value) | What::Moved { value, .. } => value.text.clear(),
+        }
+        self
+    }
+
     /// `~` changed, `+` added, `-` removed, `>` moved.
     fn line(&self, has_values: bool) -> String {
         let path = &self.shown_path;
@@ -82,14 +94,16 @@ impl Difference {
             (Some(number), path) => format!("{}, {path}", document(number)),
         };
         let value = |shown: &Shown| {
-            if has_values {
+            if has_values && !shown.text.is_empty() {
                 format!(": {}", shown.text)
             } else {
                 String::new()
             }
         };
         match &self.what {
-            What::Changed { old, new } if has_values => format!("~ {place}{} -> {}", value(old), new.text),
+            What::Changed { old, new } if has_values && !(old.text.is_empty() && new.text.is_empty()) => {
+                format!("~ {place}{} -> {}", value(old), new.text)
+            }
             What::Changed { .. } => format!("~ {place}"),
             What::Added(new) => format!("+ {place}{}", value(new)),
             What::Removed(old) => format!("- {place}{}", value(old)),
@@ -119,6 +133,16 @@ pub struct Report {
 
 /// Compares the data of two texts.
 pub fn compare(old: &Data, new: &Data) -> Report {
+    if old.tree.is_settings() == new.tree.is_settings() {
+        return compare_all(old, new);
+    }
+    match (old.without_sections(), new.without_sections()) {
+        (None, None) => compare_all(old, new),
+        (one, two) => compare_all(one.as_ref().unwrap_or(old), two.as_ref().unwrap_or(new)),
+    }
+}
+
+fn compare_all(old: &Data, new: &Data) -> Report {
     let mut comparison = Comparison {
         old,
         new,
@@ -308,6 +332,24 @@ impl Comparison<'_> {
             return;
         }
         let (old, new) = (self.old.value(old_id), self.new.value(new_id));
+        // one block of HCL is a map, and several of the same name are a list
+        let blocks = |(data, other): (&Data, &Data), value: &data::Value, id| match value.kind {
+            Kind::Map if value.node.is_some_and(|node| data.tree.is_block(node)) => Some(vec![id]),
+            Kind::List if value.node.is_some_and(|node| data.tree.is_list_of_blocks(node)) => Some(value.items.clone()),
+            // JSON has both forms for them
+            Kind::Map if !data.tree.is_hcl() && other.tree.is_hcl() => Some(vec![id]),
+            Kind::List if !data.tree.is_hcl() && other.tree.is_hcl() => Some(value.items.clone()),
+            _ => None,
+        };
+        if old.kind != new.kind
+            && let (Some(old), Some(new)) = (
+                blocks((self.old, self.new), old, old_id),
+                blocks((self.new, self.old), new, new_id),
+            )
+        {
+            self.items(step, &old, &new);
+            return;
+        }
         if old.kind != new.kind || old.tag != new.tag || old.kind == Kind::Scalar {
             let (old_text, new_text) = show::show_both((self.old, old_id), (self.new, new_id));
             let (old, new) = (place(self.old, old_id), place(self.new, new_id));
@@ -324,19 +366,29 @@ impl Comparison<'_> {
             self.add(step, what);
             return;
         }
-        let before = self.tasks.len();
         if old.kind == Kind::List {
-            for pair in self.align(&old.items, &new.items) {
-                let Some(index) = pair.old.or(pair.new) else { continue };
-                let item = |items: &[ValueId], place: Option<usize>| place.and_then(|place| items.get(place).copied());
-                let moved_to = pair.new.filter(|_| pair.is_moved);
-                let (one, two) = (item(&old.items, pair.old), item(&new.items, pair.new));
-                self.add_task(step, Way::Index(index), one, two, moved_to);
-            }
-        } else {
-            self.entries(step, &old.entries, &new.entries);
+            self.items(step, &old.items, &new.items);
+            return;
         }
-        // the stack is processed from its end
+        let before = self.tasks.len();
+        self.entries(step, &old.entries, &new.entries);
+        self.turn_round(before);
+    }
+
+    fn items(&mut self, step: Option<usize>, old: &[ValueId], new: &[ValueId]) {
+        let before = self.tasks.len();
+        for pair in self.align(old, new) {
+            let Some(index) = pair.old.or(pair.new) else { continue };
+            let item = |items: &[ValueId], place: Option<usize>| place.and_then(|place| items.get(place).copied());
+            let moved_to = pair.new.filter(|_| pair.is_moved);
+            let (one, two) = (item(old, pair.old), item(new, pair.new));
+            self.add_task(step, Way::Index(index), one, two, moved_to);
+        }
+        self.turn_round(before);
+    }
+
+    /// The stack is processed from its end.
+    fn turn_round(&mut self, before: usize) {
         if let Some(added) = self.tasks.get_mut(before..) {
             added.reverse();
         }

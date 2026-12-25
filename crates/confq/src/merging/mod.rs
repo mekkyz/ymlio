@@ -168,7 +168,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
 
 const NOT_UTF8: &str = "it is not UTF-8 text";
 const WRITTEN: &str = "a program writes this file, so let it do that again";
-pub(crate) const TOML: &str = "this is TOML, and merge does not know it yet";
+pub(crate) const UNKNOWN: &str = "merge only knows YAML and JSON so far";
 
 fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
     let [base, ours, theirs, joined] = contents;

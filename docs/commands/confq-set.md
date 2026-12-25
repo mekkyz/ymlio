@@ -7,7 +7,7 @@ confq set FILE PATH VALUE [PATH VALUE]... [OPTIONS]
 confq set FILE:LINE VALUE [OPTIONS]
 ```
 
-All changes are made or none. In a `.toml` file, `VALUE` is TOML, such as `{ a = 1 }`.
+All changes are made or none. TOML and HCL work too. In `.env` and INI, all is text.
 
 A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values.
 
@@ -142,21 +142,31 @@ Write every `VALUE` as a text, exactly as given.
 
 ### `--yaml`
 
-Read `VALUE` as YAML, or as TOML in a `.toml` file, with its # comment.
+Read every `VALUE` as YAML, or as it is in TOML and HCL.
 
 ### `--tag`
 
 A new tag for images, `VALUE` is such as `shop/*:2.1`.
 
+### `--stdin`
+
+Take the `VALUE` from standard input, as a text.
+
 ### `--create`
 
-Add all maps and lists that are missing, and keys that look like a typo.
+Add all that is missing, also a key like a typo.
 
 ### `--format`
 
 `--format <text|json>`
 
 How to show what changed.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
 
 ### `--document`
 

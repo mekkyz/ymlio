@@ -5,11 +5,12 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain, needs_whole};
+use crate::language::is_markdown_name;
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
 use crate::places::{Choice, Named, Wanted, document_names, has_value, with_quotes_for};
 use clap::Command;
 use confq_core::text::excerpt;
-use confq_core::{Problem, Tree, is_markdown_name};
+use confq_core::{Problem, Settings, Tree};
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -29,7 +30,8 @@ that was removed is not in this list. With '' as PATH, every change of the whole
 file is listed.
 
 A .toml file is read as TOML. If it was a YAML file before, its older versions
-are read as YAML.
+are read as YAML. For a .env file, no value is shown, only its name. INI and HCL
+work too.
 
 The history is read with the program git. Nothing is changed.",
     usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
@@ -91,7 +93,15 @@ fn run(call: &Call) -> Result<Answer> {
         hides_values,
     };
     // looked up in the file of today, so that they mean the same as in every other command
-    if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
+    let in_sections = Settings::of_name(&named.file).is_some();
+    if let Some(wanted) = wanted.as_ref().filter(|_| in_sections && named.line.is_none())
+        && let Ok(source) = Source::read(call, &named.file)
+        && let Ok(tree) = source.any_tree()
+        && let Ok((_, path)) = choice.one(call, &source, &tree, wanted)
+    {
+        // s.t.log.level can be a key with a dot, and a removed one stays as it is typed
+        request.path = Some(path.to_string());
+    } else if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
         let tree = source.any_tree();
         let tree = tree.map_err(|failure| source.or_needs_whole(failure, &call.command()))?;
@@ -108,6 +118,10 @@ fn run(call: &Call) -> Result<Answer> {
     let time = explain_time(call, &report);
     let removed = explain_removed(call, &report);
     report.notes.extend(time.into_iter().chain(removed));
+    if request.has_lines && report.has_hidden_values() {
+        let message = "the lines of this file are not shown, because they can have passwords in them";
+        report.notes.push(message.into());
+    }
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);

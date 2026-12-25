@@ -84,6 +84,8 @@ fn ask(place: &Workplace, fields: &str) -> Json {
             words
                 .replace("such as document=1:", "such as { document: 1 }:")
                 .replace("pass True or False", "pass true or false")
+                .replace("pass a dict", "pass an object")
+                .replace("a list of dicts", "a list of objects")
         };
         let expected: Vec<String> = answer.messages().into_iter().map(in_javascript).collect();
         assert_eq!(ask_in("javascript", place, fields).messages(), expected, "{fields}");
@@ -889,7 +891,7 @@ fn a_note_shows_no_comment() {
     for (file, text) in [
         ("a.json", "{\"a\": {\n  // geheim\n  \"b\": 1 /* geheim */\n}}\n"),
         ("a.yml", "a:\n  # geheim\n\n  b: 1 # geheim\n  c: 2 # geheim\n"),
-        ("a.toml", "a = [\n  1, # geheim\n]\n"),
+        ("a.toml", "a = [\n  1, # geheim\n  2,\n]\n"),
     ] {
         let fields = format!(
             "\"do\": \"change\", \"file\": \"{file}\", \"text\": {}, \"document\": null, \"steps\": [{}], \"create\": false, \
@@ -1080,6 +1082,17 @@ fn a_number_from_javascript_can_have_lost_its_point() {
             );
         }
     }
+}
+
+#[test]
+fn a_new_section_needs_the_word_of_the_language() {
+    let fields = format!(
+        "\"do\": \"change\", \"file\": \"app.ini\", \"text\": \"[s]\\na = 1\\n\", \"document\": null, \"steps\": [{}], \
+         \"create\": false, \"parse\": false, \"change_type\": false",
+        set("cache.ttl", "60")
+    );
+    let answer = ask(&Workplace::new(&[]), &fields);
+    answer.fails("app.ini: there is no section cache, create=True adds it", "null", true);
 }
 
 #[test]
@@ -1391,7 +1404,10 @@ fn what_toml_cannot_hold_is_an_error_with_a_code() {
     in_toml("get", broken, "\"path\": \"a\"").fails("a.toml: this is not valid TOML (line 3)", "3", false);
     let number =
         "package.edition is a number and the new value is a text, so pass a number, or a text with change_type=True";
-    let table = "package is a table, and a table cannot be replaced as a whole (line 2), so name a key in it";
+    let table = "package is a table, and the new value is a list (line 2), so name a key in it, or pass a dict";
+    let tables =
+        "bin is a list of tables, and the new value is a list (line 14), so name a key in it, or pass a list of dicts";
+    let none = "bin is a list of tables, and the new value is an empty list (line 14), so delete it instead";
     for (step, arguments, message, code) in [
         (set_text("package.edition", "2027"), "", number, "other-type"),
         (
@@ -1418,7 +1434,9 @@ fn what_toml_cannot_hold_is_an_error_with_a_code() {
             "bin is a list of tables, so a new item has to be one",
             "wrong-value",
         ),
-        (set("package", "{\"a\": 1}"), "change_type=True", table, "not-possible"),
+        (set("package", "[1]"), "change_type=True", table, "not-possible"),
+        (set("bin", "[1]"), "", tables, "not-possible"),
+        (set("bin", "[]"), "", none, "not-possible"),
         (
             delete("package.x"),
             "",
@@ -1435,6 +1453,81 @@ fn what_toml_cannot_hold_is_an_error_with_a_code() {
     assert_eq!(broken.at("error.code"), "not-valid");
     // a text without a name is YAML
     assert_eq!(get("a: 1\n", "a").at("value"), "1");
+}
+
+#[test]
+fn a_whole_table_of_toml_keeps_what_stays_the_same() {
+    let place = Workplace::new(&[]);
+    // JSON has a text for a date, and JavaScript writes 1000.0 as 1000
+    let text = TOML.replace("1_000.5", "1_000.0");
+    let package = |name: &str, rate: &str| {
+        format!(
+            "{{\"name\": \"{name}\", \"version\": \"1.4.0\", \"edition\": 2024, \"mask\": 65535, \"rate\": {rate}, \
+             \"when\": \"2026-01-02\", \"on\": true}}"
+        )
+    };
+    for (language, rate) in [("python", "1000.0"), ("javascript", "1000")] {
+        let new = package("store", rate);
+        let whole = format!("{{\"package\": {new}, \"bin\": [{{\"name\": \"server\"}}, {{\"name\": \"worker\"}}]}}");
+        for step in [
+            set("package", &new),
+            format!("{{\"update\": \"\", \"values\": {whole}}}"),
+        ] {
+            let fields = format!(
+                "\"do\": \"change\", \"file\": \"a.toml\", \"text\": {}, \"document\": null, \"steps\": [{step}], \
+                 \"create\": false, \"parse\": false, \"change_type\": false",
+                string(&text)
+            );
+            let answer = ask_in(language, &place, &fields);
+            assert_eq!(answer.at("text"), text.replace("shop", "store"), "{language}: {step}");
+        }
+    }
+    let answer = change_toml(TOML, &set("package", "{\"name\": \"shop\"}"), "");
+    let after = "# one\n[package]\nname = \"shop\"\n\n[dependencies]";
+    assert!(answer.at("text").starts_with(after), "{}", answer.0);
+    assert_eq!(answer.messages(), ["a.toml: 1 comment in the old value is gone"]);
+    // a new item, and one that goes
+    let answer = change_toml(TOML, &set("bin", "[{\"name\": \"worker\"}, {\"name\": \"x\"}]"), "");
+    let after = TOML.replace("[[bin]]\nname = \"server\"\n\n", "") + "\n[[bin]]\nname = \"x\"\n";
+    assert_eq!(answer.at("text"), after);
+}
+
+#[test]
+fn a_list_and_a_map_are_written_in_toml_as_the_command_writes_json() {
+    let list = "features = [\n  2026-01-02, # first\n  'one',\n]\n";
+    let text = format!("{list}{TOML}");
+    let written = |step: &str| change_toml(&text, step, "create=True").at("text");
+    let longer = list.replace("]", "  'two',\n]");
+    assert_eq!(
+        written(&set("features", r#"["2026-01-02", "one", "two"]"#)),
+        text.replace(list, &longer)
+    );
+    let black = r#"{"line-length": 100, "deep": {"a": 1}}"#;
+    let new = format!("{text}\n[tool.black]\nline-length = 100\n\n[tool.black.deep]\na = 1\n");
+    assert_eq!(written(&set("tool.black", black)), new);
+    for (path, json) in [
+        ("features", r#"["2026-01-02"]"#),
+        ("features", r#"[{"a": 1}]"#),
+        ("tool.black", black),
+        ("bin", r#"[{"name": "worker", "test": false}]"#),
+        ("bin[+]", r#"{"name": "x"}"#),
+        (
+            "dependencies.serde",
+            r#"{"version": "2", "features": ["derive", "rc"]}"#,
+        ),
+        ("dependencies.log", r#"{"version": "0.4"}"#),
+        ("package.metadata", r#"{"docs": {"all": true}}"#),
+        ("package.authors", r#"[{"name": "x"}]"#),
+    ] {
+        let place = Workplace::new(&[("a.toml", &text)]);
+        let ran = place.run(&["set", "a.toml", path, json, "--create"]);
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert_eq!(written(&set(path, json)), place.read("a.toml"), "{path}");
+        if let Some((around, key)) = path.rsplit_once('.') {
+            let step = format!("{{\"update\": \"{around}\", \"values\": {{\"{key}\": {json}}}}}");
+            assert_eq!(written(&step), place.read("a.toml"), "update {path}");
+        }
+    }
 }
 
 #[test]
@@ -1797,4 +1890,82 @@ fn the_call_stands_in_no_help() {
     for arguments in [&["--help"][..], &["help", "set"], &["completion", "bash"]] {
         assert!(!place.run(arguments).output.contains("--library"), "{arguments:?}");
     }
+}
+
+/// Only `get` gives a value, and every value is a text.
+#[test]
+fn an_env_file_gives_a_value_only_to_get() {
+    let ask_env = |fields: &str| {
+        let text = string("export PORT=80 # x\nSECRET='hunter2'\n");
+        let fields = format!("\"file\": \".env\", \"text\": {text}, \"document\": null, {fields}");
+        ask(&Workplace::new(&[]), &fields)
+    };
+    let change = |step: &str| {
+        ask_env(&format!(
+            "\"do\": \"change\", \"steps\": [{step}], \"create\": false, \"change_type\": false, \"parse\": false"
+        ))
+    };
+    assert_eq!(
+        ask_env("\"do\": \"get\", \"path\": \"PORT\"").0.trim(),
+        "{\"value\": \"80\"}"
+    );
+    let paths = ask_env("\"do\": \"paths\", \"path\": \"\"");
+    assert_eq!(paths.at("entries[1].path"), "SECRET");
+    assert!(!paths.0.contains("hunter2"), "{}", paths.0);
+    let expected = "export PORT=8080 # x\nSECRET='hunter2'\n";
+    assert_eq!(change(&set("PORT", "8080")).at("text"), expected);
+    assert_eq!(change(&set("PORT", "\"8080\"")).at("text"), expected);
+    assert_eq!(change(&delete("SECRET")).at("text"), "export PORT=80 # x\n");
+    change(&set("PORT", "[1]")).fails(".env: PORT: a .env file holds only single texts", "null", false);
+}
+
+/// An expression and a block have the form of the JSON of Terraform, so a script can write back what it has read.
+#[test]
+fn a_file_of_terraform_goes_through_a_script_and_back() {
+    const MAIN: &str = r#"module "vpc" {
+  cidr = var.cidr # keep
+  name = "p-${var.x}-$${y}"
+  size = 2
+  rule { port = 80 }
+}
+"#;
+    let ask_hcl = |text: &str, fields: &str| {
+        let text = string(text);
+        let fields = format!("\"file\": \"main.tf\", \"text\": {text}, \"document\": null, {fields}");
+        ask(&Workplace::new(&[]), &fields)
+    };
+    let change = |step: &str, parses: bool| {
+        let more = "\"create\": false, \"change_type\": false";
+        let fields = format!("\"do\": \"change\", \"steps\": [{step}], {more}, \"parse\": {parses}");
+        ask_hcl(MAIN, &fields)
+    };
+    let data = r#"{"cidr": "${var.cidr}", "name": "p-${var.x}-$${y}", "size": 2, "rule": [{"port": 80}]}"#;
+    for (path, value) in [
+        ("module.vpc[0]", data),
+        ("module.vpc", &format!("[{data}]")),
+        ("module.vpc.cidr", r#""${var.cidr}""#),
+        ("module.vpc.name", r#""p-${var.x}-$${y}""#),
+        ("module.vpc.size", "2"),
+        ("module.vpc.rule[0].port", "80"),
+    ] {
+        let answer = ask_hcl(MAIN, &format!("\"do\": \"get\", \"path\": \"{path}\""));
+        assert_eq!(answer.0.trim(), format!("{{\"value\": {value}}}"), "{path}");
+        assert_eq!(change(&set(path, value), false).at("text"), MAIN, "{path}");
+    }
+    let new = |text: &str| text.replace("80", "443").replace("var.cidr", "local.cidr");
+    let whole = format!("[{}]", new(data));
+    assert_eq!(change(&set("module.vpc", &whole), false).at("text"), new(MAIN));
+    let update = r#"{"update": "module.vpc[0]", "values": {"cidr": "${local.cidr}", "size": 3}}"#;
+    let expected = MAIN.replace("var.cidr", "local.cidr").replace("= 2", "= 3");
+    assert_eq!(change(update, false).at("text"), expected);
+    let answer = change(&set_text("module.vpc.cidr", "10.0.0.0/8"), false);
+    assert_eq!(answer.at("text"), MAIN.replace("var.cidr", "\"10.0.0.0/8\""));
+    let note = "module.vpc.cidr was an expression and is a text now";
+    assert!(answer.0.contains(note), "{}", answer.0);
+    let answer = change(&set_text("module.vpc.cidr", "f(var.a)"), true);
+    assert_eq!(answer.at("text"), MAIN.replace("var.cidr", "f(var.a)"));
+    let message = "main.tf: module.vpc.size: the new value is not valid HCL";
+    change(&set_text("module.vpc.size", "1 +"), true).fails(message, "null", false);
+    let broken = ask_hcl("a = {\n", "\"do\": \"get\", \"path\": \"a\"");
+    broken.fails("main.tf: this is not valid HCL (line 1)", "1", false);
 }

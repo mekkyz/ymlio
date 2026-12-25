@@ -6,7 +6,8 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, read_content};
 use crate::input::{
-    STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
+    STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, is_yaml_text, note_stopped, settle,
+    without_old_header,
 };
 use crate::output::{print_text, say, say_note, say_notes, some_of};
 use crate::places::{Named, document_name};
@@ -16,7 +17,7 @@ use crate::writing::{private_mode, say_saved, write_named};
 use clap::{Arg, Command, ValueHint};
 use confq_core::program::PROGRAM;
 use confq_core::{
-    Changed, Comment, File, Kind, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
+    Changed, Comment, File, Kind, Language, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
     combine_documents, extend, is_yaml_name, short_key,
 };
 use std::collections::HashSet;
@@ -155,6 +156,14 @@ fn run(call: &Call) -> Result<Answer> {
         say_note(format!(
             "{} is the output, so its old content is not added",
             target.output
+        ));
+    }
+    let language = Language::of_name(&target.output);
+    if has_output && language.word() != "YAML" {
+        say_note(format!(
+            "{} becomes a YAML file, although its name stands for {}",
+            target.output,
+            language.word()
         ));
     }
     say_notes("combine", &changed.notes);
@@ -502,7 +511,17 @@ fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, befo
             _ => "",
         },
     };
+    let language = Language::of_name(output);
+    if !is_yaml_text(language, existing) {
+        let language = language.word();
+        let message = format!("nothing was added to {output}: this is {language}, and files can only be added to YAML");
+        return Err(Failure::new(message));
+    }
     extend(existing, files).map_err(|problem| {
+        if Language::of_name(output).parse(existing).is_toml() {
+            let message = format!("nothing was added to {output}: this is TOML, and files can only be added to YAML");
+            return Failure::new(message);
+        }
         let mut failure = explain_part(problem);
         for message in &mut failure.messages {
             message.text = format!("nothing was added to {output}: {}", message.text);

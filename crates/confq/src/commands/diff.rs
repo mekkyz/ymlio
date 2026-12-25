@@ -1,16 +1,17 @@
 //! `confq diff`: what is different in meaning.
 
-use super::{Entry, Group, NO_VALUES, file_word, json_format, no_values, wants_json};
+use super::{Entry, Group, NO_VALUES, file_word, json_format, language, no_values, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, decode, read};
+use crate::language::{is_given_for, is_markdown_name};
 use crate::output::{Colour, Ink, print_bytes, say, say_note};
 use crate::preview::Changes;
 use clap::{Arg, Command};
 use confq_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
-use confq_core::{is_markdown_name, json};
+use confq_core::{Settings, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "diff",
@@ -25,12 +26,15 @@ Comments, quotes, the order of keys and other layout do not count.
 With --no-values, only the paths are shown, as for the public log of a build
 server. The exit code is 1 if there is a difference.
 
-A .toml file is read as TOML, and a pipe is read like the other file.
+TOML, .env and INI work too, and a pipe is read like the other file. For .env
+files, only the names are shown, because the values are often passwords.
 
 'git diff' can use it too. Put a line such as '*.yml diff=confq' or
 '*.json diff=confq' into the file .gitattributes and run this once:
 
-  git config diff.confq.command 'confq diff --'",
+  git config diff.confq.command 'confq diff --'
+
+It also compares .tf, .tfvars and .hcl files, the language of Terraform.",
     usage: "OLD NEW [OPTIONS]",
     examples: "
   confq diff compose.yml compose.new.yml
@@ -48,6 +52,7 @@ fn define(command: Command) -> Command {
         .arg(Arg::new("from-git").num_args(0..).allow_hyphen_values(true).hide(true))
         .arg(no_values())
         .arg(json_format("How to show the differences"))
+        .arg(language())
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -119,7 +124,8 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
         Ok(report) => print_report(&report, has_values)?,
         Err(failure) => {
             failure.messages.iter().for_each(|message| say_note(&message.text));
-            if has_values {
+            let has_passwords = |name| Settings::of_name(name).is_some_and(Settings::has_passwords);
+            if has_values && !has_passwords(name) && !has_passwords(new_name) {
                 Changes::new(&old.text, &new.text).print_lines(name)?;
             } else {
                 print_bytes(b"  the text is different\n")?;
@@ -132,7 +138,10 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
 /// Compares the whole files, as 1.0 did. If that fails, only the YAML at the top of a Markdown file is read.
 fn compare_any(old: Source, new: Source) -> Result<Report> {
     // standard input is the same kind of file as the other one
-    let is_markdown = |name: &str, other: &str| is_markdown_name(if name == STANDARD_INPUT { other } else { name });
+    let is_markdown = |name: &str, other: &str| {
+        let is_unknown = name == STANDARD_INPUT && !is_given_for(name);
+        is_markdown_name(if is_unknown { other } else { name })
+    };
     let (old_is, new_is) = (is_markdown(&old.name, &new.name), is_markdown(&new.name, &old.name));
     let compared = compare_files(&old, &new);
     if compared.is_ok() || !old_is && !new_is {
@@ -148,11 +157,22 @@ fn compare_any(old: Source, new: Source) -> Result<Report> {
 }
 
 fn compare_files(old: &Source, new: &Source) -> Result<Report> {
-    let trees = (old.tree_beside(new)?, new.tree_beside(old)?);
-    let data =
-        |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
-    let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
-    Ok(compare(&old, &new))
+    let trees = (
+        old.tree_beside(new)?.with_all_lists(),
+        new.tree_beside(old)?.with_all_lists(),
+    );
+    let data = |source: &Source, tree, other| {
+        let data = Data::read_beside(tree, other);
+        data.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))
+    };
+    let has_passwords = trees.0.hides_values() || trees.1.hides_values();
+    let (old, new) = (data(old, &trees.0, &trees.1)?, data(new, &trees.1, &trees.0)?);
+    let mut report = compare(&old, &new);
+    if has_passwords {
+        let differences = report.differences.into_iter();
+        report.differences = differences.map(Difference::hide_values).collect();
+    }
+    Ok(report)
 }
 
 /// A difference in the text of an answer.
@@ -196,7 +216,7 @@ pub(super) fn json_list(differences: &[Difference], space: &str, has_values: boo
         }
         fields.push(format!("\"path\": {}", json::string(&difference.path.to_string())));
         let mut add = |name: &str, shown: &Shown| {
-            if has_values {
+            if has_values && !shown.text.is_empty() {
                 fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
             }
             if let Some(place) = shown.place {

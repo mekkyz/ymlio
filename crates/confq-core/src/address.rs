@@ -157,6 +157,14 @@ impl Address {
 impl Tree<'_> {
     /// Turns an address into an exact path. Documents count from 0.
     pub fn locate(&self, document: usize, address: &Address) -> Result<Path> {
+        let steps = address.0.iter().map(|typed| match typed {
+            Typed::Step(step) => Some(step),
+            _ => None,
+        });
+        let steps = steps.collect::<Option<Vec<_>>>().filter(|_| self.is_settings());
+        if let Some(path) = steps.and_then(|steps| self.path_in_settings(&steps)) {
+            return Ok(path);
+        }
         let mut here = self.documents().get(document).and_then(|document| document.root);
         let mut steps: Vec<Step> = Vec::new();
         for typed in &address.0 {
@@ -181,7 +189,10 @@ impl Tree<'_> {
     /// `around` is the path of the collection.
     pub(crate) fn exact_step(&self, collection: NodeId, typed: &Typed, around: impl Fn() -> Path) -> Result<Step> {
         match typed {
-            Typed::Step(Step::Key(key)) if self.node(collection).kind == Kind::List => {
+            Typed::Step(Step::Key(key))
+                if self.node(collection).kind == Kind::List
+                    || self.is_single_block(collection) && self.is_only_block(collection, &around()) =>
+            {
                 let number = key.bytes().all(|byte| byte.is_ascii_digit()).then(|| key.parse().ok());
                 Ok(number.flatten().map_or(Step::Key(key.clone()), Step::Index))
             }
@@ -205,10 +216,14 @@ impl Tree<'_> {
             )
             .at(place)
         };
-        if self.node(list).kind != Kind::List {
+        let items: Vec<NodeId> = if self.is_only_block(list, around) {
+            vec![list]
+        } else if self.node(list).kind == Kind::List {
+            self.children(list).collect()
+        } else {
             let message = format!("this is {}, not a list", self.describe(list));
             return Err(wrong("not-a-list", message));
-        }
+        };
         let step = Step::Key(key.to_string());
         let value_of = |item: NodeId| {
             let map = self.resolve(item)?;
@@ -231,10 +246,10 @@ impl Tree<'_> {
             let is_text = self.node(item).kind == Kind::Scalar;
             self.is_toml() && key == "name" && is_text && is_about(&self.value(item), wanted)
         };
-        let values: Vec<_> = self.children(list).map(value_of).collect::<Result<_>>()?;
+        let values: Vec<_> = items.iter().copied().map(value_of).collect::<Result<_>>()?;
         let mut found = values
             .iter()
-            .zip(self.children(list))
+            .zip(items)
             .enumerate()
             .filter(|(_, (value, item))| {
                 let is_text = || wanted.is_empty() && is_text_of(*item) || is_package(*item);
@@ -512,7 +527,9 @@ impl Tree<'_> {
                 }
                 let span = node.outer().range();
                 // a table of TOML can be in several places
-                let is_elsewhere = !self.is_toml() && (span.start >= range.end || span.end < range.start);
+                let is_elsewhere = self.dialect().is_none()
+                    && !self.is_settings()
+                    && (span.start >= range.end || span.end < range.start);
                 // {{ name }} is one value, although YAML reads a map in a map
                 if is_elsewhere || self.bare_action(id).is_some() {
                     walk.leave_out(id);

@@ -4,6 +4,7 @@ use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Cause, Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
+use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
 use crate::output::{say_messages, say_note};
 use confq_core::lint::lint_in;
 use confq_core::markdown::{Top, top};
@@ -11,13 +12,12 @@ use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
 use confq_core::text::on_one_line;
 use confq_core::{
-    Json, Kind, Language, PartFormat, Problem, Tree, is_markdown_name, is_toml_name, is_yaml_name, parse_named,
-    parse_only_json, text,
+    Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_yaml_name, other_languages, parse_only_json, text,
 };
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 pub(crate) const ONLY_BY_PATTERN: &str =
@@ -89,8 +89,9 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
 
 /// How a file is read. The folder counts too, as in `.vscode/settings.json`, also from inside of it.
 pub(crate) fn language_of(name: &str) -> Language {
-    let path = std::path::absolute(name).ok().filter(|_| name != STANDARD_INPUT);
-    Language::of_name(&path.map_or(name.into(), |path| path.to_string_lossy().into_owned()))
+    let has_folder = name != STANDARD_INPUT && !is_given_for(name);
+    let path = std::path::absolute(name).ok().filter(|_| has_folder);
+    Language::of_name(&path.map_or(telling_name(name).into(), |path| path.to_string_lossy().into_owned()))
 }
 
 /// True for the names of YAML and of JSON files.
@@ -110,7 +111,15 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
-            let is_wanted = |entry: &str| is_known_name(entry) || is_markdown_name(name) && is_markdown_name(entry);
+            let language = Language::of_name(name);
+            // a mistyped ending such as .tmol can be the one of each language
+            let is_unknown = !is_known_name(name) && !is_markdown_name(name) && language.is_yaml();
+            let is_other = |entry: &str| {
+                let other = Language::of_name(entry);
+                !other.is_yaml() && (is_unknown || other.word() == language.word())
+            };
+            let is_page = |entry: &str| is_markdown_name(name) && is_markdown_name(entry);
+            let is_wanted = |entry: &str| is_known_name(entry) || is_page(entry) || is_other(entry);
             match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
@@ -140,10 +149,12 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
         .filter(|name| !name.contains(['\n', '\r']))
         .collect();
-    let same_start =
-        |name: &&str| name.rsplit_once('.').map(|(start, _)| start) == wrong.rsplit_once('.').map(|(start, _)| start);
-    let known = || names.iter().map(String::as_str);
-    let similar = known().find(same_start).or_else(|| closest(wrong, known()))?;
+    let start_of = |name: &str| Some(name.rsplit_once('.')?.0.to_string()).filter(|start| !start.is_empty());
+    let mut same_start: Vec<&str> = names.iter().map(String::as_str).collect();
+    same_start.retain(|name| start_of(name).is_some_and(|same| start_of(wrong) == Some(same)));
+    same_start.sort_unstable();
+    let same_start = closest(wrong, same_start.iter().copied()).or(same_start.first().copied());
+    let similar = same_start.or_else(|| closest(wrong, names.iter().map(String::as_str)))?;
     Some(match folder {
         Some(folder) => joined(&folder.to_string_lossy(), similar),
         None => similar.to_string(),
@@ -308,7 +319,8 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
-        refuse_toml(&self.name, &self.text)?;
+        note_language(&self.name, &self.text);
+        refuse_other_languages(&self.name, &self.text)?;
         valid(self.shown_name(), self.yaml())
     }
 
@@ -331,7 +343,7 @@ impl Source {
         needs_whole(what, &self.name).in_file(self.shown_name())
     }
 
-    /// For commands that also know TOML.
+    /// For commands that also know TOML and `.env`.
     pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
         self.tree_named(&self.name)
     }
@@ -339,23 +351,26 @@ impl Source {
     /// In the language of a file with this name.
     fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
         let shown = self.shown_name();
-        let is_toml = Language::of_name(name) == Language::Toml;
-        let language = if is_toml {
-            Language::Toml
-        } else {
-            Language::of_name(shown)
+        let language = match Language::of_name(telling_name(name)) {
+            Language::Yaml(_) => Language::of_name(telling_name(shown)),
+            other => other,
         };
-        let tree = language.parse(self.yaml());
-        if tree.is_toml() {
-            valid_toml(shown, tree)
-        } else {
-            explained(shown, tree)
+        if language.is_yaml() {
+            note_language(&self.name, &self.text);
+        }
+        let text = self.yaml();
+        let tree = language.parse(text);
+        match tree.settings() {
+            Some(settings) => valid_settings(shown, tree, settings),
+            None if tree.is_toml() => valid_toml(shown, tree),
+            None if tree.is_hcl() => valid_hcl(shown, tree),
+            None => valid_yaml(shown, tree, text),
         }
     }
 
     /// For one of two files. A pipe has no ending, so it is read like the other one.
     pub(crate) fn tree_beside(&self, other: &Source) -> Result<Tree<'_>> {
-        let has_ending = Path::new(&self.name).extension().is_some();
+        let has_ending = Path::new(&self.name).extension().is_some() || is_given_for(&self.name);
         self.tree_named(if has_ending { &self.name } else { &other.name })
     }
 
@@ -377,7 +392,7 @@ impl Source {
         if tree.is_json() {
             return Ok(tree);
         }
-        if Json::of_name(&self.name) == Json::Never {
+        if Json::of_name(telling_name(&self.name)) == Json::Never {
             let message = "this is a YAML file, and only a JSON file has .json files as parts";
             return Err(Failure::new(message).in_file(self.shown_name()).tip(TIP));
         }
@@ -400,6 +415,34 @@ impl Source {
     }
 }
 
+/// Says once that a pipe is read as YAML, because it has no name.
+pub(crate) fn note_language(name: &str, text: &str) {
+    static SAID: Once = Once::new();
+    if name != STANDARD_INPUT || is_given_for(name) {
+        return;
+    }
+    let found = other_languages(text);
+    let Some(first) = found.first() else {
+        return;
+    };
+    let words: Vec<&str> = found.iter().map(|language| language.word()).collect();
+    let words = match words.as_slice() {
+        [others @ .., last] if !others.is_empty() => format!("{} or {last}", others.join(", ")),
+        _ => words.concat(),
+    };
+    let word = match first {
+        Language::Toml => "toml",
+        Language::Hcl(_) => "hcl",
+        Language::Settings(settings) if settings.is_env() => "env",
+        _ => "ini",
+    };
+    SAID.call_once(|| {
+        say_note(format!(
+            "standard input is read as YAML, but this looks like {words}. Say what it is, as in --language {word}"
+        ));
+    });
+}
+
 pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'content str> {
     text::decode(content).map_err(|problem| {
         let what = match problem.place {
@@ -410,23 +453,56 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
     })
 }
 
+/// True for YAML and JSON, also in a file whose name stands for another language.
+pub(crate) fn is_yaml_text(language: Language, text: &str) -> bool {
+    let tree = language.parse(text);
+    !tree.is_toml() && !tree.is_hcl() && !tree.is_settings()
+}
+
 /// For commands that only know YAML.
-pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
-    let language = Language::of_name(name);
-    if language != Language::Toml || !language.parse(text).is_toml() {
+pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
+    let language = Language::of_name(telling_name(name));
+    if language.is_yaml() || is_yaml_text(language, text) {
         return Ok(());
     }
-    let message = "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
-    Err(Failure::new(message).in_file(name))
+    Err(refusal(name, language))
+}
+
+fn refusal(name: &str, language: Language) -> Failure {
+    let only_there = match language {
+        Language::Toml => " rename, sort,",
+        Language::Settings(_) => " rename,",
+        _ => "",
+    };
+    let language = language.word();
+    let message =
+        format!("this is {language}, and only get, paths, set, delete,{only_there} lint, diff and log can read it");
+    Failure::new(message).in_file(shown_name(name))
 }
 
 /// The same before a file is opened by other parts. They explain a file that cannot be read.
-pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
-    let content = is_toml_name(name).then(|| read_content(Path::new(name)).ok()).flatten();
+pub(crate) fn refuse_other_file(name: &str) -> Result<()> {
+    let language = Language::of_name(telling_name(name));
+    if is_given_for(name) && !language.is_yaml() {
+        return Err(refusal(name, language));
+    }
+    let is_other = !language.is_yaml();
+    let content = is_other.then(|| read_content(Path::new(name)).ok()).flatten();
     match content.as_deref().map(text::decode) {
-        Some(Ok(text)) => refuse_toml(name, text),
+        Some(Ok(text)) => refuse_other_languages(name, text),
         _ => Ok(()),
     }
+}
+
+/// True for a file that is there and is read as `.env` or INI.
+pub(crate) fn is_settings_file(name: &str) -> bool {
+    let has_name = matches!(Language::of_name(telling_name(name)), Language::Settings(_));
+    if is_given_for(name) {
+        return has_name;
+    }
+    let content = has_name.then(|| read_content(Path::new(name)).ok()).flatten();
+    let text = content.as_deref().and_then(|content| text::decode(content).ok());
+    text.is_some_and(|text| Settings::of(name, text).is_some())
 }
 
 /// The tree of a TOML file, or the explanation of its mistake.
@@ -436,18 +512,46 @@ fn valid_toml<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
             "too-deep" => ("deep-toml", problem.to_string()),
             _ => ("broken-toml", format!("this is not valid TOML: {problem}")),
         };
-        let cause = Cause {
-            code,
-            ..Cause::from(&problem)
-        };
-        let failure = Failure::new(message).in_file(name);
-        failure.because(cause).tip(problem.hint)
+        broken_file(name, problem, code, message)
     })
+}
+
+/// The same for HCL.
+fn valid_hcl<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
+    tree.valid().map_err(|problem| {
+        let message = format!("this is not valid HCL: {problem}");
+        broken_file(name, problem, "broken-hcl", message)
+    })
+}
+
+/// The tree of a `.env` or INI file, or the explanation of its mistake. The message never shows a line of it.
+fn valid_settings<'text>(name: &str, tree: Tree<'text>, settings: Settings) -> Result<Tree<'text>> {
+    tree.valid().map_err(|problem| {
+        let code = if settings.is_env() { "broken-env" } else { "broken-ini" };
+        let message = problem.to_string();
+        broken_file(name, problem, code, message)
+    })
+}
+
+fn broken_file(name: &str, problem: Problem, code: &'static str, message: String) -> Failure {
+    let cause = Cause {
+        code,
+        ..Cause::from(&problem)
+    };
+    Failure::new(message).in_file(name).because(cause).tip(problem.hint)
 }
 
 /// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    explained(name, parse_named(name, text))
+    valid_yaml(name, parse_named(name, text), text)
+}
+
+/// The tree, or why a file such as `nginx.conf` is neither YAML nor INI, or the explanation of its first mistake.
+fn valid_yaml<'text>(name: &str, tree: Tree<'text>, text: &str) -> Result<Tree<'text>> {
+    explained(name, tree).map_err(|failure| match Settings::why_not(name, text) {
+        Some(reason) => Failure::new(reason).in_file(name),
+        None => failure,
+    })
 }
 
 /// The tree, or the explanation of its first mistake.

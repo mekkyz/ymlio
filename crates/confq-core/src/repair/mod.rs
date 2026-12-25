@@ -61,11 +61,12 @@ impl Tree<'_> {
             && (self.is_template() || has_lines_with_actions(text) || first_ruby_action(text).is_some())
     }
 
-    /// Up to three repairs, the best one first. Empty for TOML, templates, foreign text and above [`LARGEST_FOR_REPAIRS`].
+    /// Up to three repairs, the best one first. Only for YAML and JSON, and empty for templates, foreign text and above [`LARGEST_FOR_REPAIRS`].
     pub fn repairs(&self) -> Vec<Repair> {
         let is_small = self.text().len() <= LARGEST_FOR_REPAIRS;
-        // the repairs below would read a TOML file as YAML
-        let is_known = !self.is_toml() && !self.needs_to_run() && self.looks_like().is_none();
+        // the repairs below would read any other language as YAML
+        let is_other = self.dialect().is_some() || self.is_settings();
+        let is_known = !is_other && !self.needs_to_run() && self.looks_like().is_none();
         if self.problems().is_empty() || !is_small || !is_known {
             return Vec::new();
         }

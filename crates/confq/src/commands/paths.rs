@@ -2,14 +2,15 @@
 
 use super::json_values::{Entries, answer_as_json, without_pointer};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, option, path_word, wants_json, yaml_files};
+use super::{Entry, Group, json_format, language, option, path_word, wants_json, yaml_files};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{Colour, Ink, is_person_reading, one_line, plural, print_bytes};
+use crate::output::{Colour, Ink, is_person_reading, one_line, plural, print_bytes, say_note};
 use crate::places::{Choice, Named, Wanted, document_names};
 use crate::spelling::Spelling;
 use clap::Command;
+use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::{Found, Kind, NodeId, Path, Step, Tree};
 use std::borrow::Cow;
@@ -38,7 +39,8 @@ path, line and type, its text and its data. An alias has the value behind it.
 they choose entries: with the path 'services[*].image', --without
 'services[*].restart' leaves the services that have no restart.
 
-A .toml file is read as TOML, with the same paths.",
+TOML, INI and HCL files work too, with the same paths. Of files that often have
+passwords, such as .env and .npmrc, only the names are listed.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   confq paths compose.yml | grep image
@@ -61,7 +63,7 @@ fn define(command: Command) -> Command {
         "Only so many steps deep, with the number of entries\nof each map and list there",
     );
     let command = command.arg(yaml_files()).arg(path).arg(depth);
-    Choice::flags_for_questions(command.arg(json_format("How to show the values")))
+    Choice::flags_for_questions(command.arg(json_format("How to show the values")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -71,13 +73,17 @@ fn run(call: &Call) -> Result<Answer> {
     let depth = depth_of(call)?;
     if let Some(question) = Question::of(call, &named, false)? {
         return question.answer(|question| {
-            if has_json {
-                answer_as_json(question, depth.is_some(), |entries, file| {
-                    entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
-                })
-            } else {
-                print_several(question, depth)
+            if !has_json {
+                return print_several(question, depth);
             }
+            let mut has_names = false;
+            let answer = answer_as_json(question, depth.is_some(), |entries, file| {
+                entries.only_names();
+                has_names |= file.tree.hides_values();
+                entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
+            });
+            say_hidden(has_names);
+            answer
         });
     }
     let choice = Choice::of(call)?;
@@ -95,8 +101,10 @@ fn run(call: &Call) -> Result<Answer> {
             None => whole_documents(&tree),
             Some(wanted) => vec![one(call, &choice, source, &tree, wanted)?],
         };
+        say_hidden(tree.hides_values());
         if has_json {
             let mut entries = Entries::new(depth.is_some());
+            entries.only_names();
             let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
             added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
             return Ok(entries.into_text());
@@ -105,6 +113,15 @@ fn run(call: &Call) -> Result<Answer> {
     })?;
     print_bytes(text.as_bytes())?;
     Ok(Answer::Fine)
+}
+
+/// Says why there are only names.
+fn say_hidden(is_hidden: bool) {
+    if is_hidden {
+        say_note(format!(
+            "only names are listed, because the values can be passwords, '{PROGRAM} get FILE NAME' shows one"
+        ));
+    }
 }
 
 fn one(call: &Call, choice: &Choice, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<Answered> {
@@ -167,6 +184,8 @@ fn print_several(question: &Question, depth: Option<usize>) -> Result<Answer> {
         parts.append(&mut parts_of(file, question.is_folder, depth));
         Ok(())
     })?;
+    let mut lines = parts.iter().flat_map(|part| &part.lines);
+    say_hidden(lines.any(|line| line.value.is_none()));
     print_bytes(text_of(&parts).as_bytes())?;
     rest.finish()
 }
@@ -250,7 +269,8 @@ struct Line {
     node: NodeId,
     number: usize,
     path: String,
-    value: String,
+    /// `None` for a value that is not shown.
+    value: Option<String>,
 }
 
 /// Lines that belong together.
@@ -274,11 +294,13 @@ enum Task {
 fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<Line> {
     let mut found = Vec::new();
     let line = |path: &Path, value| {
+        // the values of files such as .env are often passwords
+        let is_shown = !tree.hides_values() || tree.node(value).is_collection();
         found.push(Line {
             node: value,
             number: tree.line_number(&found_at(value)),
             path: visible(&path.to_string()).into_owned(),
-            value: shown_value(tree, value),
+            value: is_shown.then(|| shown_value(tree, value)),
         });
     };
     each_place(tree, start, path, depth, |_| false, line);
@@ -323,7 +345,9 @@ fn each_place(
                 .collect(),
             Kind::Scalar | Kind::Alias => Vec::new(),
         };
-        if below.is_empty() {
+        // an empty file or section has nothing to list
+        let is_nothing = tree.is_settings() && node.is_collection() && tree.children(id).next().is_none();
+        if below.is_empty() && !is_nothing {
             take(&path, id);
         }
         for (step, value) in below.into_iter().rev() {
@@ -394,7 +418,14 @@ fn text_of(parts: &[Part]) -> String {
         for line in &part.lines {
             let start = part.file.as_ref().map(|file| format!("{file}:{}\t", line.number));
             let start = start.unwrap_or_default();
-            text.push_str(&format!("{start}{}\t{}{end}\n", line.path, line.value));
+            let value = line
+                .value
+                .as_ref()
+                .map(|value| format!("\t{value}"))
+                .unwrap_or_default();
+            let line = format!("{start}{}{value}{end}", line.path);
+            text.push_str(&line);
+            text.push('\n');
         }
     }
     text
@@ -424,7 +455,7 @@ fn for_person(lines: &[Line], ink: Ink) -> String {
             "{} {}{space} {}\n",
             ink.paint(Colour::Grey, &number),
             ink.paint(Colour::Cyan, path),
-            one_line(&line.value, LONGEST)
+            one_line(line.value.as_deref().unwrap_or_default(), LONGEST)
         ));
     }
     text
@@ -442,7 +473,7 @@ mod tests {
         let root = tree.documents()[0].root.unwrap();
         let found: Vec<String> = lines(&tree, root, &Path::default(), None)
             .into_iter()
-            .map(|line| format!("{} {} = {}", line.number, line.path, line.value))
+            .map(|line| format!("{} {} = {}", line.number, line.path, line.value.unwrap()))
             .collect();
         assert_eq!(
             found,

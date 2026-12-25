@@ -12,6 +12,7 @@ use crate::parser::LONGEST_KEY;
 use crate::path::{Path, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::reader::{Meaning, read};
+use crate::settings;
 use crate::suggest::path_of;
 use crate::template;
 use crate::text::shown_name;
@@ -24,7 +25,11 @@ impl Editor<'_> {
     /// Gives the keys at these paths another name, all of them or none.
     pub fn rename(&mut self, places: &[(usize, Path)], name: &str) -> InDocument<&mut Self> {
         if self.is_toml() {
-            return self.step_in_toml(&[(0, Path::default())], |text, _, _| toml::rename(text, places, name));
+            return self.step_in_lines(&[(0, Path::default())], |text, _, _| toml::rename(text, places, name));
+        }
+        if let Some(settings) = self.settings() {
+            let rename = |text: &str, _, _: &Path| settings::rename(settings, text, places, name);
+            return self.step_in_lines(&[(0, Path::default())], rename);
         }
         self.step_in_documents(|text| {
             let key = |(document, path): &(usize, Path)| {
@@ -42,6 +47,12 @@ impl Editor<'_> {
         if self.is_toml() {
             let place = toml::parse_toml(self.text()).locate_key(line, column)?;
             return self.rename(&[place], name).map_err(|(_, problem)| problem);
+        }
+        if let Some(settings) = self.settings() {
+            let done = self.step_in_lines(&[(0, Path::default())], |text, _, _| {
+                settings::rename_on_line(settings, text, line, name)
+            });
+            return done.map_err(|(_, problem)| problem);
         }
         self.step(|text| {
             let value = text.tree.value_of_key(line, column)?;

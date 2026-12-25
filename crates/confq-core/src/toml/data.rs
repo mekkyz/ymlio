@@ -1,6 +1,6 @@
 //! The data of a text without its form, to prove a change.
 
-use super::scalar::type_of;
+use super::kind_of;
 use crate::path::{Path, Position, Step};
 use crate::tree::{Kind, NodeId, Tree};
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ impl Data {
             }
             Kind::List => Data::List(tree.children(id).map(|item| Data::of(tree, item)).collect()),
             Kind::Scalar | Kind::Alias => {
-                let name = type_of(tree.raw(tree.node(id).span)).map_or("", |found| found.name());
+                let name = kind_of(tree.dialect().unwrap_or_default(), tree.raw(tree.node(id).span));
                 Data::Single(name, tree.value(id).into_owned())
             }
         }
@@ -117,6 +117,26 @@ impl Data {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Several blocks of the same name are a list in HCL, and a single one is none.
+    pub(super) fn one_block(&mut self, path: &Path) {
+        let Some(here) = self.inside(path) else { return };
+        if let Data::List(items) = here
+            && items.len() == 1
+            && let Some(only) = items.pop()
+        {
+            *here = only;
+        }
+    }
+
+    /// The other way round, before a second block comes.
+    pub(super) fn several_blocks(&mut self, path: &Path) {
+        let Some(here) = self.inside(path) else { return };
+        if matches!(here, Data::Map(_)) {
+            let only = std::mem::replace(here, Data::List(Vec::new()));
+            *here = Data::List(vec![only]);
         }
     }
 

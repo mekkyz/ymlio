@@ -81,6 +81,9 @@ pub(super) fn without_values(mut failure: Failure, path: &str, file: &str) -> Fa
             }
             "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
             "broken-toml" => format!("this is not valid TOML (line {})", line.unwrap_or(1)),
+            "broken-hcl" => format!("this is not valid HCL (line {})", line.unwrap_or(1)),
+            "broken-env" => format!("this is not a valid .env file (line {})", line.unwrap_or(1)),
+            "broken-ini" => format!("this is not a valid INI file (line {})", line.unwrap_or(1)),
             "deep-toml" => {
                 let limit = message.text.rsplit(": ").next().unwrap_or_default();
                 format!("{limit} (line {})", line.unwrap_or(1))
@@ -124,9 +127,7 @@ fn without_action(text: &str) -> Option<(String, Option<usize>)> {
 /// The sentence of the program, with the words of the language in place of its flags.
 pub(super) fn error_text(message: &Message, language: Language) -> String {
     let create = language.switch("create");
-    let mut text = message
-        .text
-        .replace("--create adds all of it", &format!("{create} adds all of it"));
+    let mut text = message.text.replace("--create adds ", &format!("{create} adds "));
     if let Some((sentence, list)) = text.split_once(", choose one with --document:\n") {
         text = match list.split_whitespace().next() {
             Some(first) => {
@@ -157,8 +158,18 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
             text.push_str(&format!(", {tip}"));
         } else if tip.starts_with("--create adds") {
             text.push_str(&format!(", {create} adds it as a new key"));
+        } else if let Some(example) = tip.strip_prefix("name a key in it, or write all of it as ") {
+            let what = match (example.starts_with('['), language) {
+                (true, Language::Python) => "a list of dicts",
+                (true, Language::JavaScript) => "a list of objects",
+                (false, Language::Python) => "a dict",
+                (false, Language::JavaScript) => "an object",
+            };
+            text.push_str(&format!(", so name a key in it, or pass {what}"));
         } else if tip.starts_with("name a key in it") {
             text.push_str(", so name a key in it");
+        } else if tip == "delete it instead" {
+            text.push_str(", so delete it instead");
         } else if tip.starts_with("every entry is [*]") {
             text.push_str(", every entry is [*]");
         } else if tip.starts_with("did you mean ") && !hides_tip {
@@ -207,7 +218,7 @@ pub(super) fn code(cause: Cause, is_saving: bool) -> &'static str {
         "changed" => "file-changed",
         _ if is_saving => "not-written",
         _ if cause.is_missing => "missing",
-        "broken" | "broken-toml" => "not-valid",
+        "broken" | "broken-toml" | "broken-hcl" | "broken-env" | "broken-ini" => "not-valid",
         "broken-value" | "no-null" | "not-a-table" | "other-package" | "too-deep" | "wrong-value" => "wrong-value",
         "double-key" | "several-documents" | "several-items" | "several-places" => "several-places",
         "no-such-document" | "no-such-item" | "no-such-key" | "wrong-path" | "wrong-step" => "wrong-path",

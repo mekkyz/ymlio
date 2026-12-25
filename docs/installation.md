@@ -10,9 +10,6 @@ whether it worked. Each way also brings the command `ymlio`, the [name until ver
 curl -fsSL https://confq.dev/install.sh | sh
 ```
 
-If your shell says `command not found` afterwards, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new
-terminal.
-
 [The script](../install.sh) compares the checksum and puts the newest release into `~/.local/bin`, without `sudo`. Run it again to update,
 and delete the program to remove it. You can also choose the version and the folder:
 
@@ -20,6 +17,13 @@ and delete the program to remove it. You can also choose the version and the fol
 ```sh
 curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.5.0 CONFQ_FOLDER=~/bin sh
 ```
+
+### Command not found
+
+If your shell says `command not found` after the installation, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a
+new terminal.
+
+### macOS
 
 This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because confq is not notarised by
 Apple. Use the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine confq`.

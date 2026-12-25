@@ -396,7 +396,7 @@ syntax.yml:1: possible repair: put quotes around the whole value
   + 1 | title: "...: ..."
 
   With this change the file can be read. Nothing was written, confq lint syntax.yml --repair writes it.
-  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
+  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line, confq lint syntax.yml --repair=2 writes it
 
 1 finding in 1 file
 ```

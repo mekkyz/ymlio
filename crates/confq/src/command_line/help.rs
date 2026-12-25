@@ -65,12 +65,13 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
-         Only get, paths, set, delete, rename, sort, lint, diff, log and lsp know TOML (.toml).\n  \
-         The file name - is standard input. Data and messages never mix.\n  \
+         Only get, paths, set, delete, lint, diff and log know TOML, HCL, .env and INI too.\n  \
+         rename knows all of them but HCL, and sort and lsp know TOML.\n  \
+         The file name - is standard input, and --language toml says what comes in.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          {PROGRAM} FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
          Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.\n  \
-         {PROGRAM} COMMAND --help says more about a command.\n",
+         {PROGRAM} COMMAND --help says more about a command. Data and messages never mix.\n",
         ink.paint(Colour::Grey, "Paths, input and exit codes")
     ));
     let mut page = PROGRAM.typed_in(&page);

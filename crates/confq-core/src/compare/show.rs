@@ -110,6 +110,14 @@ impl Data<'_> {
 
     fn full(&self, id: ValueId, depth: usize) -> String {
         let value = self.value(id);
+        if self.tree.is_hcl() && value.kind == Kind::Scalar {
+            // the quotes are the difference between a text and an expression there
+            return if value.is_plain {
+                value.text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+            } else {
+                quoted(&value.text)
+            };
+        }
         let tag = value.shown_tag();
         match value.kind {
             Kind::Map => tag + &self.full_map(id, depth),
@@ -134,7 +142,7 @@ impl Data<'_> {
             let is_toml = self.tree.is_toml();
             let show = |(key, value): &(ValueId, ValueId)| {
                 let value = self.full(*value, depth + 1);
-                if is_toml {
+                if is_toml || self.tree.is_hcl() {
                     return format!("{} = {value}", self.show_key(*key));
                 }
                 format!("{}: {value}", self.full(*key, depth + 1))
@@ -176,7 +184,8 @@ pub(super) fn show_both(old: (&Data, ValueId), new: (&Data, ValueId)) -> (String
     let (mut old_text, mut new_text) = (full(old), full(new));
     let (old_value, new_value) = (old.0.value(old.1), new.0.value(new.1));
     let is_one_quoted = needs_quotes(&old_value.text) != needs_quotes(&new_value.text);
-    let is_yaml = !old.0.tree.is_toml() && !new.0.tree.is_toml();
+    let is_other = |data: &Data| data.tree.dialect().is_some();
+    let is_yaml = !is_other(old.0) && !is_other(new.0);
     if is_yaml && old_value.is_text() && new_value.is_text() && old_value.text != new_value.text && is_one_quoted {
         (old_text, new_text) = (in_quotes(old), in_quotes(new));
     }

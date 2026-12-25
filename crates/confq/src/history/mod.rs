@@ -16,10 +16,10 @@ mod walk;
 
 use address::Address;
 use confq_core::text::excerpt;
-use confq_core::{Json, Problem, Result, is_toml_name};
+use confq_core::{Json, Problem, Result, Settings};
 use names::{Names, PathId, Step, Wanted};
 use past::{Past, Start};
-use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, short_id};
+use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, language_of, short_id};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::RandomState;
@@ -114,6 +114,14 @@ pub struct Report {
     pub hides_values: bool,
     /// Set if the time that was asked for could be meant in another way.
     pub unclear_time: Option<UnclearTime>,
+}
+
+impl Report {
+    /// True if a value is from a file with passwords, such as `.env`.
+    pub fn has_hidden_values(&self) -> bool {
+        let mut pieces = self.changes.iter().flat_map(|change| [&change.old, &change.new]);
+        pieces.any(|piece| piece.as_ref().is_some_and(|piece| piece.is_hidden))
+    }
 }
 
 pub fn history(request: &Request) -> Result<Report> {
@@ -397,6 +405,11 @@ fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Optio
     let asked = double.filter(|path| names.contains(prefix, *path) || names.contains(*path, prefix));
     let keys: BTreeSet<_> = asked.map(|path| names.show(path).1).collect();
     let shown = list_some(keys.iter().cloned(), "keys")?;
+    if today.settings().is_some() {
+        return Some(format!(
+            "a key and a section have the same name, the key is the one with \"(key number 1)\": {shown}"
+        ));
+    }
     Some(format!(
         "of a key that appears twice, the last one counts, as for most programs: {shown}"
     ))
@@ -483,11 +496,13 @@ fn no_readable_version(walk: &Walk) -> Problem {
 }
 
 fn skipped_language(walk: &Walk) -> &'static str {
-    let is_toml = |(file, _): &(FileId, CommitId)| is_toml_name(walk.repository.name(*file));
-    let count = walk.skipped.keys().filter(|version| is_toml(version)).count();
-    match count {
-        0 => "YAML",
-        _ if count == walk.skipped.len() => "TOML",
+    let language = |(file, _): &(FileId, CommitId)| language_of(walk.repository.name(*file));
+    let languages: BTreeSet<_> = walk.skipped.keys().map(language).collect();
+    match (languages.first(), languages.len()) {
+        (Some(language), 1) => language,
+        (None, _) => "YAML",
+        _ if languages.contains(".env") => "YAML or .env",
+        _ if languages.contains("INI") => "YAML or INI",
         _ => "YAML or TOML",
     }
 }
@@ -553,11 +568,15 @@ impl Builder<'_, '_> {
         };
         let mut merges: Vec<(&LeftOut, BTreeSet<String>)> = Vec::new();
         for one in self.walk.left_out.iter().filter(is_late) {
+            let settings = Settings::of_name(self.walk.repository.name(one.file));
+            let is_hidden = settings.is_some_and(Settings::has_passwords);
             let value = excerpt(&one.value);
+            let is_hidden = is_hidden || self.hides_values;
             let value = match one.path.map(|path| self.walk.names.show(path).1) {
-                Some(path) if !self.hides_values => format!("{path} {value}"),
-                Some(path) => path,
-                None if !self.hides_values => value,
+                Some(path) if !is_hidden => format!("{path} {value}"),
+                Some(path) if self.hides_values => path,
+                Some(path) => format!("another value of {path}"),
+                None if !is_hidden => value,
                 None => "another value".into(),
             };
             let is_same = |(other, _): &&mut (&LeftOut, _)| (other.merge, other.was_live) == (one.merge, one.was_live);

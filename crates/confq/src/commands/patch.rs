@@ -2,7 +2,7 @@
 
 use super::changes::{After, finish, still_there};
 use super::json_changes::{Report, wants_json_of_changes};
-use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
+use super::{Entry, Group, dry_run, file_word, json_format, language, yaml_file};
 use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
@@ -40,7 +40,7 @@ fn define(command: Command) -> Command {
         .arg(yaml_file())
         .arg(file_word("patch", "PATCH", "The operations, - is standard input"))
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flag(command.arg(json_format("How to show what changed")))
+    Choice::flag(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

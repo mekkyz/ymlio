@@ -69,7 +69,13 @@ impl Tree<'_> {
             alias: None,
         };
         for (depth, step) in path.steps().iter().enumerate() {
-            found = self.next(found, step).map_err(|problem| {
+            let next = self.next(found, step);
+            let is_last = depth + 1 == path.steps().len();
+            if !is_last && let Some(section) = step.as_key().and_then(|key| self.section_beside_key(found.value, key)) {
+                found = section;
+                continue;
+            }
+            found = next.map_err(|problem| {
                 let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
                 let is_bare = self.bare_action(found.value).is_some();
                 if (is_bare || matches!(problem.code, "not-a-map" | "not-a-list"))
@@ -135,6 +141,17 @@ impl Tree<'_> {
             |code, message: String, hint: &str| Err(Problem::new(code, message, hint).at(self.place(node.span.start)));
         let (is_for_map, position) = (step.as_key().is_some(), step.as_position());
         match (node.kind, step.as_key(), position) {
+            // the path stays the same if a second block with this name comes
+            (Kind::Map, _, Some(Position::At(0))) if self.is_single_block(collection) => Ok(Found {
+                key: None,
+                value: collection,
+                alias: None,
+            }),
+            (Kind::Map, _, Some(Position::At(_))) if self.is_single_block(collection) => problem(
+                "no-such-item",
+                "there is only one block".into(),
+                "it is [0] and a new one is [+]",
+            ),
             (Kind::Map, Some(key), _) => self.child_of_map(collection, key),
             (Kind::List, _, Some(Position::At(index))) => match self.item(collection, index) {
                 Some(value) => Ok(Found {
@@ -147,6 +164,11 @@ impl Tree<'_> {
                     problem("no-such-item", message, "the first one is [0] and a new one is [+]")
                 }
             },
+            (Kind::Map, None, Some(Position::End)) if self.is_block(collection) => problem(
+                "no-such-item",
+                "[+] is a new block, so it has no value yet".into(),
+                "use a number such as [0]",
+            ),
             (Kind::List, _, Some(Position::End)) => problem(
                 "no-such-item",
                 "[+] is a new item, so it has no value yet".into(),

@@ -5,13 +5,14 @@ use crate::command_line::{Call, shell_word};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, shown_name};
+use crate::language::{flag_for, is_markdown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::{find_yaml_to_show, no_yaml_in};
 use crate::spelling::{Spelling, no_language};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::needs_language;
-use confq_core::{Address, Found, Match, Path, Problem, Tree, is_markdown_name};
+use confq_core::{Address, Found, Match, Path, Problem, Tree};
 
 pub(super) struct Question<'call> {
     call: &'call Call,
@@ -103,8 +104,8 @@ impl<'call> Question<'call> {
     pub(super) fn with_command(&self, command: &str) -> String {
         let conditions = self.choice.conditions().iter().map(|condition| condition.as_words());
         let words = [shell_word(&self.word), shell_word(&self.address.to_string())];
-        let words: Vec<_> = words.into_iter().chain(conditions).collect();
-        format!("{PROGRAM} {command} {}", words.join(" "))
+        let words = words.into_iter().chain(conditions).chain(flag_for(&self.word));
+        format!("{PROGRAM} {command} {}", words.collect::<Vec<_>>().join(" "))
     }
 
     /// Passes on what each file answers. A failure of `show` stops everything.

@@ -288,13 +288,18 @@ fn every_command_of_the_skill_works() {
         ("head.yml", head),
         (
             "compose.yml",
-            "services:\n  web:\n    image: nginx:1.27\n    ports: [\"80:80\"]\n    depends_on: [db]\n  db: {image: postgres:17}\n  \
+            "services:\n  web:\n    image: nginx:1.27\n    ports: [\"80:80\"]\n    environment: [PORT=80]\n    \
+             depends_on: [db]\n  db: {image: postgres:17}\n  \
              cache: {image: redis:8}\n",
         ),
+        (".env", "DB_PASSWORD=old\n"),
+        ("password.txt", "new\n"),
+        ("old.yml", "a: 1\nb: 2\n"),
+        ("new.yml", "b: 2\na: 1\n"),
         (
             "k8s/shop.yml",
             "kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1\n  containers:\n    - name: web\n      \
-             image: ghcr.io/shop/web:1.9\n---\nkind: Service\nmetadata: {name: web}\n",
+             image: ghcr.io/shop/web:1.9\n---\nkind: Service\nmetadata: {name: web}\n---\nkind: Deployment\nmetadata: {name: worker}\nspec: {replicas: 1}\n",
         ),
     ];
     let shell = Shell::new();
@@ -313,7 +318,7 @@ fn every_command_of_the_skill_works() {
         shell.run("git checkout -q .");
         let said = shell.run(&format!("{line}\necho \"exit $?\""));
         assert!(said.ends_with("exit 0\n"), "{line}\n{said}");
-        let only_shows = ["paths", "get", "log", "lint", "validate"]
+        let only_shows = ["paths", "get", "log", "lint", "validate", "diff"]
             .iter()
             .any(|name| line.starts_with(&format!("confq {name} ")));
         let is_changed = !shell.run("git status --short").is_empty();

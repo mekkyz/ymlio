@@ -12,6 +12,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::put::no_way;
 use crate::sequence;
+use crate::settings;
 use crate::text::{Lines, Place, Span, line_start};
 use crate::toml;
 use crate::tree::{Kind, NodeId, Tree, Visit};
@@ -112,6 +113,19 @@ impl Editor<'_> {
         if self.is_toml() {
             return self.set_in_toml(&step, usize::MAX);
         }
+        if let Some(dialect) = self.original.dialect() {
+            return self.step_in_lines(&step.places, |text, number, path| {
+                let value = step.values.get(number).or(step.values.first());
+                toml::set_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
+            });
+        }
+        if let Some(settings) = self.settings() {
+            return self.step_in_lines(&step.places, |text, number, path| {
+                let value = step.values.get(number).or(step.values.first());
+                let value = value.ok_or_else(empty_value)?;
+                settings::set(settings, text, path, value, step.options.creates_path)
+            });
+        }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
         let change = |text: &Places, target: &Target| {
             let value = values.get(target.number).or(values.first()).ok_or_else(empty_value)?;
@@ -136,7 +150,7 @@ impl Editor<'_> {
                 value,
             })
         };
-        self.in_toml(&step.places, most, |text, now| {
+        self.in_rounds(&step.places, most, |text, now| {
             let targets: Vec<_> = now.iter().filter_map(target).collect();
             if targets.len() < now.len() {
                 return Err((0, empty_value()));
@@ -145,16 +159,16 @@ impl Editor<'_> {
         })
     }
 
-    fn delete_in_toml(&mut self, places: &[(usize, Path)], most: usize) -> Result<&mut Self> {
-        self.in_toml(places, most, |text, now| {
+    fn delete_at_once(&mut self, dialect: toml::Dialect, places: &[(usize, Path)], most: usize) -> Result<&mut Self> {
+        self.in_rounds(places, most, |text, now| {
             let paths = now.iter().filter_map(|number| Some((*number, &places.get(*number)?.1)));
-            toml::delete(text, &paths.collect::<Vec<_>>())
+            toml::delete(dialect, text, &paths.collect::<Vec<_>>())
         })
     }
 
     /// Up to `most` places change at once, and the ones that need the new text in the next round. After a problem, nothing is
     /// changed.
-    fn in_toml(
+    fn in_rounds(
         &mut self,
         places: &[(usize, Path)],
         mut most: usize,
@@ -197,7 +211,7 @@ impl Editor<'_> {
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
-        if self.is_toml() {
+        if let Some(dialect) = self.original.dialect() {
             // what is in a table goes with it
             let all: HashSet<&[Step]> = places.iter().map(|(_, path)| path.steps()).collect();
             let is_outer = |(_, path): &&(usize, Path)| {
@@ -205,7 +219,10 @@ impl Editor<'_> {
                 !around.any(|around| all.contains(around))
             };
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
-            return self.delete_in_toml(&places, usize::MAX);
+            return self.delete_at_once(dialect, &places, usize::MAX);
+        }
+        if let Some(settings) = self.settings() {
+            return self.step_in_lines(places, |text, _, path| settings::delete(settings, text, path));
         }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
@@ -248,7 +265,7 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
-        self.refuse_toml().map_err(|problem| (0, problem))?;
+        self.refuse_other_languages().map_err(|problem| (0, problem))?;
         let tree = (places.len() > 1).then(|| self.tree());
         let text = tree.as_deref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {
@@ -1315,7 +1332,16 @@ mod tests {
             for path in paths {
                 let mut places = every(&tree, path);
                 places.reverse();
-                for value in ["2", "1.5", "abc", "'q'", "[1, 2]", "{ k = 1 }", "[broken"] {
+                for value in [
+                    "2",
+                    "1.5",
+                    "abc",
+                    "'q'",
+                    "[1, 2]",
+                    "{ k = 1 }",
+                    "{\"k\": [1]}",
+                    "[broken",
+                ] {
                     for read_as in [crate::ReadAs::LikeBefore, crate::ReadAs::Text, crate::ReadAs::Yaml] {
                         let options = SetOptions {
                             read_as,
@@ -1344,7 +1370,14 @@ mod tests {
     }
 
     #[test]
-    fn many_deletes_in_toml_give_the_same_text_as_one_after_the_other() {
+    fn many_deletes_give_the_same_text_as_one_after_the_other() {
+        use crate::toml::Dialect;
+        const HCL: [&str; 4] = [
+            "# mine\na = 1\n\n# b\nb \"x\" \"y\" {\n\n  a = 1 # one\n\n  c {\n    x = 1\n  }\n  c {\n    x = 2\n    a = 2\n  }\n\n  c {}\n\n}\n\nb \"x\" \"z\" { a = 1 }\nd = [1, 2]\n",
+            "a {\n  x = {\n    a = 1\n    c = \"b\", x = 3\n    # name\n    name = [1, 2, 3]\n  }\n  l = [\n    1, # one\n    { a = 1, x = 2 },\n  ]\n}\na {\n  x = 1\n}\n",
+            "a {\n  a {\n    a { x = 1 }\n    a { x = 2 }\n  }\n  a {\n    x = 1\n\n    # last\n  }\n}\n\n\na { x = 1 }\n\n# end\n",
+            "a = <<E\n  x\nE\nx = <<-E\n  a\n  E\n\n/* c */ c = 1\nname = \"a${1}\" // name\n",
+        ];
         const MORE: [&str; 6] = [
             "# mine\na = 1\nb = 2\n\n# c\nc = 3\n\n\nd = 4 # d\n\n# e\n\ne = 5\nf = 6\n\n# end\n",
             "[t]\n\na = 1\n\nb = 2\nc = 3\n\n\n# d\nd = 4\n\n[u]\na = 1\n# below\n[v]\n# w\n\n# x\n[w.a]\nb = 1\n\n\n",
@@ -1364,8 +1397,10 @@ mod tests {
             "[**].c",
         ];
         let mut count = 0;
-        for text in MORE.iter().chain(&TOML) {
-            let tree = crate::toml::parse_toml(text).valid().unwrap();
+        let toml = MORE.iter().chain(&TOML).map(|text| (Dialect::Toml, text));
+        let hcl = HCL.iter().map(|text| (Dialect::Hcl(crate::Hcl::Plain), text));
+        for (dialect, text) in toml.chain(hcl) {
+            let tree = dialect.parse(text).valid().unwrap();
             for path in paths {
                 let from_start = every(&tree, path);
                 let from_end: Vec<_> = from_start.iter().rev().cloned().collect();
@@ -1374,7 +1409,7 @@ mod tests {
                 for places in [half(0), half(1), from_end, mixed, from_start] {
                     let [one, some, many] = [1, 3, usize::MAX].map(|most| {
                         let mut editor = Editor::new(&tree).unwrap();
-                        let done = editor.delete_in_toml(&places, most).map(drop);
+                        let done = editor.delete_at_once(dialect, &places, most).map(drop);
                         done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
                         let done = editor.finish().unwrap();
                         let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
@@ -1391,21 +1426,22 @@ mod tests {
 
     #[test]
     fn many_places_in_toml_are_proven_once() {
-        let package = |number: usize| format!("p{number} = {{ version = \"1.0\" }} # {number}\n");
+        let package = |number| format!("p{number} = {{ version = \"1.0\", features = [\"a\", \"b\"] }} # {number}\n");
         let text = format!("[dependencies]\n{}", (0..100).map(package).collect::<String>());
         let tree = crate::toml::parse_toml(&text).valid().unwrap();
-        for path in ["dependencies[**].version", "dependencies[*].path"] {
+        for (path, value) in [
+            ("dependencies[**].version", "2.0"),
+            ("dependencies[*].path", "2.0"),
+            ("dependencies[*].features", "[\"a\", \"c\"]"),
+            ("dependencies[*]", "{\"version\": \"2.0\"}"),
+        ] {
             let mut places = every(&tree, path);
             // the table around all the others has to wait for them
             places.push((0, "dependencies.new".parse().unwrap()));
             let targets = places
                 .iter()
                 .enumerate()
-                .map(|(number, (_, path))| crate::toml::Target {
-                    number,
-                    path,
-                    value: "2.0",
-                });
+                .map(|(number, (_, path))| crate::toml::Target { number, path, value });
             let targets: Vec<_> = targets.collect();
             let round = crate::toml::set(&text, &targets, OPTIONS).unwrap().unwrap();
             assert_eq!((round.done.len(), round.rest), (100, vec![100]), "{path}");
@@ -1413,7 +1449,9 @@ mod tests {
         for path in ["dependencies[**].version", "dependencies[*]"] {
             let places = every(&tree, path);
             let places: Vec<_> = places.iter().rev().map(|(_, path)| path).enumerate().collect();
-            let round = crate::toml::delete(&text, &places).unwrap().unwrap();
+            let round = crate::toml::delete(crate::toml::Dialect::Toml, &text, &places)
+                .unwrap()
+                .unwrap();
             assert_eq!((round.done.len(), round.rest.len()), (100, 0), "{path}");
         }
     }

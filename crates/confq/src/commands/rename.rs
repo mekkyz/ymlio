@@ -3,14 +3,15 @@
 use super::changes::{Request, Work, change};
 use super::json_changes::wants_json_of_changes;
 use super::many::is_several;
-use super::{Entry, Group, dry_run, json_format, yaml_file};
+use super::{Entry, Group, dry_run, json_format, language, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
+use crate::language::is_toml_name;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::from_other_tools;
-use confq_core::{Address, SetOptions, is_toml_name};
+use confq_core::{Address, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "rename",
@@ -20,7 +21,8 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 Only the characters of the key change. Its value, its comments, its anchor and
 its place in the map stay. All keys are renamed or none. In a .toml file, a table
-changes its name in all its headers, such as [old], [old.part] and [[old]].
+changes its name in all its headers, such as [old], [old.part] and [[old]]. In a
+.env or .ini file, a note names the values that use the old name, such as ${OLD}.
 
 NEW-KEY is only the new name and not a path. A dot in it is part of the name. It
 gets quotes if other programs would read a number or something else, and a key
@@ -61,7 +63,7 @@ fn define(command: Command) -> Command {
                 .help("The key to rename, and its new name"),
         )
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -126,6 +128,7 @@ fn run(call: &Call) -> Result<Answer> {
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
         has_json: wants_json_of_changes(call, &named.file)?,
+        is_secret: false,
     };
     change(call, &named.file, &request)
 }

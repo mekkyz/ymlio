@@ -62,6 +62,7 @@ mod repair;
 pub mod schema;
 pub mod second_opinion;
 mod sequence;
+mod settings;
 mod several;
 mod sort;
 mod split;
@@ -85,12 +86,12 @@ pub use anchors::{Anchors, Size};
 pub use change::{Action, Change, Changed, Edit, apply};
 pub use combine::{File, combine, combine_documents, extend};
 pub use cut::Shown;
-pub use delete::delete_order;
+pub use delete::{delete_order, still_named};
 pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
-pub use language::Language;
+pub use language::{Language, other_languages};
 pub use layout::shown_comment;
 pub use names::{PartFormat, file_name, is_markdown_name, is_yaml_name, short_key};
 pub use parser::{Json, Options, Templates, parse, parse_as, parse_named, parse_only_json, parse_with};
@@ -100,6 +101,7 @@ pub use problem::{Advice, Note, Problem, Result};
 pub use proof::{Proof, same_value};
 pub use put_back::{PartAction, PartChange, PutBack, PutBackOptions};
 pub use repair::{LARGEST_FOR_REPAIRS, Repair};
+pub use settings::{Settings, is_env_example, parse_settings, with_list_names};
 pub use several::Match;
 pub use sort::SortOptions;
 pub use split::{IMPORT_MARK, Import, RAW_MARK, SplitBy, SplitOptions};
@@ -107,7 +109,7 @@ pub use template::{first_ruby_action, is_go_action, is_helm_action, shown_action
 pub use text::{Place, Span};
 pub use to_json::JsonWriter;
 pub use toml::{
-    LostPackage, SamePackage, is_bare_toml_key, is_package_in_toml, is_toml_name, is_toml_value, with_double_quotes,
-    with_same_sign,
+    Hcl, LostPackage, SamePackage, is_bare_toml_key, is_hcl_value, is_package_in_toml, is_toml_name, is_toml_value,
+    with_double_quotes, with_same_sign,
 };
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};

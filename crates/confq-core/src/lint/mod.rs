@@ -6,6 +6,7 @@ mod hidden;
 mod layout;
 mod likely;
 mod line_hash;
+mod names;
 mod notes;
 mod plain;
 mod values;
@@ -22,6 +23,8 @@ use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, pa
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::reader::{Meaning, read};
+use crate::second_opinion;
+use crate::settings::{Settings, parse_settings};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, is_like_key, line_start};
@@ -491,8 +494,8 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
 
 /// The language in a message.
 fn language(tree: &Tree) -> &'static str {
-    if tree.is_toml() {
-        "TOML"
+    if let Some(dialect) = tree.dialect() {
+        dialect.name()
     } else if tree.is_json() {
         "JSON"
     } else {
@@ -500,7 +503,7 @@ fn language(tree: &Tree) -> &'static str {
     }
 }
 
-/// Like [`lint`] for a file of this language. Only a few traps of YAML are left in TOML.
+/// Like [`lint`] for a file of this language. Only a few traps of YAML are left in TOML and HCL, and none in `.env` and INI.
 pub fn lint_in(content: &[u8], language: Language, ignored: &[Rule]) -> Result<Report> {
     without_wrong_comments(lint_all_in(content, language, ignored))
 }
@@ -508,8 +511,14 @@ pub fn lint_in(content: &[u8], language: Language, ignored: &[Rule]) -> Result<R
 /// Like [`lint_all`] for a file of this language.
 pub fn lint_all_in(content: &[u8], language: Language, ignored: &[Rule]) -> Report {
     let text = decode(content);
-    let toml = (language == Language::Toml).then(|| language.parse(text.as_deref().unwrap_or_default()));
-    let Some(tree) = toml.filter(Tree::is_toml) else {
+    if let Language::Settings(settings) = language
+        && text.as_ref().map_or(true, |text| settings.can_read(text))
+    {
+        return lint_settings(content, settings, ignored);
+    }
+    let is_other = matches!(language, Language::Toml | Language::Hcl(_));
+    let tree = is_other.then(|| language.parse(text.as_deref().unwrap_or_default()));
+    let Some(tree) = tree.filter(|tree| tree.dialect().is_some()) else {
         return lint_all(content, language.json(), ignored);
     };
     let mut report = Report::default();
@@ -525,6 +534,34 @@ pub fn lint_all_in(content: &[u8], language: Language, ignored: &[Rule]) -> Repo
         Err(problem) => report.findings.push(unreadable(problem)),
     }
     report.findings.retain(|finding| !ignored.contains(&finding.rule));
+    report
+}
+
+/// The text of a file for [`Format::mark_lines`]. In `.env` and INI, it has only the names, because a password could be guessed
+/// from the hash of its line.
+pub fn text_to_mark<'text>(text: &'text str, language: Language) -> Cow<'text, str> {
+    let tree = matches!(language, Language::Settings(_)).then(|| language.parse(text));
+    tree.filter(Tree::is_settings)
+        .map_or(Cow::Borrowed(text), |tree| Cow::Owned(names::only_names(&tree)))
+}
+
+/// Only lines that no program can use and names that are there twice are findings.
+fn lint_settings(content: &[u8], settings: Settings, ignored: &[Rule]) -> Report {
+    let mut report = Report::default();
+    match decode(content) {
+        Ok(text) => {
+            let tree = parse_settings(text, settings);
+            let exceptions = Exceptions::read(&tree);
+            report.findings = names::check(&tree);
+            report.findings.retain(|finding| !exceptions.allows(&tree, finding));
+            report.findings.retain(|finding| !ignored.contains(&finding.rule));
+            if tree.problems().is_empty() {
+                report.wrong_comments = exceptions.wrong_names;
+            }
+        }
+        Err(problem) if !ignored.contains(&Rule::Syntax) => report.findings.push(unreadable(&problem)),
+        Err(_) => {}
+    }
     report
 }
 
@@ -629,6 +666,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     // the parts of a table can be anywhere
     linter.scalars.sort_by_key(|scalar| scalar.span.start);
     linter.check_double_keys();
+    linter.check_with_second_parser();
     linter.check_merge_keys();
     linter.check_aliases();
     linter.check_hidden();
@@ -725,7 +763,7 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
-                    let is_double = tree.is_toml() && problem.code == "double-key";
+                    let is_double = tree.dialect().is_some() && problem.code == "double-key";
                     let rule = if is_double { Rule::DuplicateKey } else { Rule::Syntax };
                     let what = match tree.json() {
                         Json::Json5 if tree.is_json() => "This JSON5 cannot be read".to_string(),
@@ -819,7 +857,8 @@ impl<'tree> Linter<'tree, '_> {
         if node.style == Style::Empty && node.tag.is_none() && !is_key {
             self.check_color(node.span.end as usize);
         } else if node.is_plain() {
-            let reading = if tree.is_toml() {
+            let is_other = tree.dialect().is_some();
+            let reading = if is_other {
                 read(&tree.value(id))
             } else {
                 tree.reading(id)
@@ -828,12 +867,12 @@ impl<'tree> Linter<'tree, '_> {
             let is_infinite = matches!(reading.yaml12, Meaning::Float(number) if number.is_infinite());
             let is_only_for_yaml = |rule: Rule| match rule {
                 Rule::LostZero | Rule::RoundedNumber => false,
-                Rule::BooleanWord | Rule::Base60 => tree.is_json() || tree.is_toml(),
-                Rule::NumberOrText => tree.is_json() && !is_infinite || tree.is_toml(),
-                _ => tree.is_toml(),
+                Rule::BooleanWord | Rule::Base60 => tree.is_json() || is_other,
+                Rule::NumberOrText => tree.is_json() && !is_infinite || is_other,
+                _ => is_other,
             };
             if reading.needs_quotes()
-                && (!is_key || !tree.is_toml())
+                && (!is_key || !is_other)
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
                 && !is_only_for_yaml(rule)
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
@@ -931,6 +970,22 @@ impl<'tree> Linter<'tree, '_> {
             );
             self.add(Rule::DuplicateKey, span, message, "Remove one of them or rename it.");
         }
+    }
+
+    fn check_with_second_parser(&mut self) {
+        // it also refuses a key that is there twice, which has a better message
+        if self.traps.iter().any(|trap| trap.rule == Rule::DuplicateKey) {
+            return;
+        }
+        let Some(problem) = second_opinion::mistake(self.tree) else {
+            return;
+        };
+        let at = problem.place.map_or(0, |place| place.offset);
+        let (rule, message) = match problem.code {
+            "double-key" => (Rule::DuplicateKey, sentence(&problem.message)),
+            _ => (Rule::Syntax, format!("This is not valid HCL: {}.", problem.message)),
+        };
+        self.add(rule, Span::new(at, at), message, sentence(&problem.hint));
     }
 
     fn check_merge_keys(&mut self) {

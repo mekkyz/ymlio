@@ -4,11 +4,12 @@ use super::parts::{PartFiles, PartOptions, about_twin, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, joined, settle, valid_part, without_old_header};
+use crate::language::parse_named;
 use crate::output::{say, say_notes};
 use crate::places::Named;
 use crate::preview::Changes;
 use crate::writing::save;
-use confq_core::{PartAction, PartChange, PartFormat, Problem, PutBackOptions, parse_named};
+use confq_core::{PartAction, PartChange, PartFormat, Problem, PutBackOptions};
 
 pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let word = call.value("into").unwrap_or_default();

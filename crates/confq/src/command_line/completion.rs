@@ -88,6 +88,7 @@ fn command_with_file() -> clap::Command {
         )
         .arg(flag("plain", "Questions and answers line by line").action(ArgAction::SetTrue))
         .arg(flag("no-mouse", "Leave the mouse to the terminal").action(ArgAction::SetTrue))
+        .arg(flag("language", "What standard input is").add(language_completer()))
         .arg(flag("theme", "The colours").value_parser(["dark", "light", "terminal"]))
 }
 
@@ -140,6 +141,14 @@ pub(crate) fn document_completer() -> ArgValueCompleter {
     ArgValueCompleter::new(|word: &OsStr| {
         let word = word.to_string_lossy().to_lowercase();
         on_named_file(|tree| documents_for(tree, &word)).unwrap_or_default()
+    })
+}
+
+pub(crate) fn language_completer() -> ArgValueCompleter {
+    ArgValueCompleter::new(|word: &OsStr| {
+        let word = word.to_string_lossy().to_lowercase();
+        let fitting = crate::language::words().filter(|known| known.starts_with(&word));
+        fitting.map(CompletionCandidate::new).collect()
     })
 }
 
@@ -311,6 +320,7 @@ fn short_value(tree: &Tree, value: NodeId) -> String {
         Kind::Map => format!("map with {}", plural(tree.entries(value).count(), "key")),
         Kind::List => format!("list with {}", plural(tree.children(value).count(), "item")),
         Kind::Alias => format!("*{}", tree.alias(value)),
+        Kind::Scalar if tree.hides_values() => String::new(),
         Kind::Scalar => one_line(&tree.value(value), LONGEST),
     }
 }

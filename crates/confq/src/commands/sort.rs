@@ -2,7 +2,7 @@
 
 use super::changes::{Request, Work, change};
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, dry_run, json_format, yaml_file};
+use super::{Entry, Group, dry_run, json_format, language, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -20,9 +20,8 @@ changes. Only the map or the list at PATH is sorted, not the ones inside of it.
 '' is the whole file, and 'services[*]' is every service. FILE can be a folder or
 a pattern in quotes, then all files change or none.
 
-The order is the one of the characters, as yamllint checks it: capital letters
-come first, and web10 comes before web2. Values that are numbers have the order
-of numbers.
+The order is the one of the characters, as in yamllint: capital letters come
+first, and web10 comes before web2. Numbers have the order of numbers.
 
 A list of maps needs --by, the key that decides, such as name. A list of single
 values is only sorted with --values, because its order can have a meaning, as in
@@ -70,7 +69,7 @@ fn define(command: Command) -> Command {
                 .help("Also sort a list of single values"),
         )
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -101,6 +100,7 @@ fn run(call: &Call) -> Result<Answer> {
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
         has_json: wants_json_of_changes(call, &named.file)?,
+        is_secret: false,
     };
     change(call, &named.file, &request)
 }

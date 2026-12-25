@@ -10,16 +10,18 @@ use crate::lines::{
     blanks_before, count_breaks, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, lines,
     next_line, skip_blanks, slice, text_start, without_break,
 };
+use crate::mentions::{key_around, names_entry};
 use crate::path::{Path, Position};
-use crate::problem::{Note, Problem, Result};
+use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::mistake;
 use crate::put::{edit, no_way};
+use crate::rename::shown;
 use crate::suggest::path_of;
 use crate::template;
-use crate::text::{Span, break_length, line_start};
-use crate::tree::{Comment, Kind, NodeId, Style};
+use crate::text::{Span, break_length, line_start, listed};
+use crate::tree::{Comment, Kind, NodeId, Style, Tree};
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
@@ -158,6 +160,57 @@ fn with_next<'p>(places: &'p Places, own: &[Comment], more: &[Comment]) -> Optio
 
 pub(crate) fn note_top() -> Note {
     Note::new("the comment at the top stays, because it can be about the whole file")
+}
+
+/// A deleted service can still be in the `depends_on` of another one.
+pub fn still_named<'path>(
+    before: &Tree,
+    after: &str,
+    deleted: impl Iterator<Item = &'path (usize, Path)>,
+) -> Vec<Note> {
+    const MOST_SHOWN: usize = 3;
+    if before.dialect().is_some() || before.is_settings() {
+        return Vec::new();
+    }
+    // others name a service or a volume, but not a single value such as an image
+    let name_of = |(document, path): &'path (usize, Path)| {
+        let found = before.find(*document, path).ok()?;
+        let node = before.node(found.value);
+        let has_name = node.kind == Kind::Map || node.style == Style::Empty;
+        let name = before.key_name(found.key?).filter(|_| has_name)?;
+        Some((name.into_owned(), key_around(path)))
+    };
+    let mut names: HashMap<String, Vec<Option<&str>>> = HashMap::new();
+    for (name, around) in deleted.filter_map(name_of) {
+        names.entry(name).or_default().push(around);
+    }
+    if !names.keys().any(|name| after.contains(name.as_str())) {
+        return Vec::new();
+    }
+    let after = &before.read_again(after);
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for id in after.roots().flat_map(|root| after.below(root)) {
+        if after.node(id).kind != Kind::Scalar {
+            continue;
+        }
+        let name = after.value(id);
+        let Some(from) = names.get(name.as_ref()) else {
+            continue;
+        };
+        if from.iter().any(|around| names_entry(after, id, *around)) {
+            let places = found.entry(name.into_owned()).or_default();
+            places.push(path_of(after, id).to_string());
+        }
+    }
+    let note = |(name, places): (&String, &Vec<String>)| {
+        let message = format!(
+            "{} is gone, but it is still named at {}",
+            shown(name),
+            listed(places, MOST_SHOWN)
+        );
+        Note::new(message).advise(Advice::ChangeOthers)
+    };
+    found.iter().take(MOST_SHOWN).map(note).collect()
 }
 
 /// Such a comment can also be a switched-off entry, or be about the next one.

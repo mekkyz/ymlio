@@ -18,6 +18,7 @@ use crate::lines::{
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, Way, edit};
+use crate::settings;
 use crate::template;
 use crate::text::{Span, break_length, listed, shown_name};
 use crate::toml;
@@ -520,8 +521,11 @@ pub struct Shown {
 impl Tree<'_> {
     /// The value at a path, with aliases and merge keys resolved.
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
-        if self.is_toml() {
+        if self.dialect().is_some() {
             return toml::get(self, path);
+        }
+        if self.is_settings() {
+            return settings::show(self, path);
         }
         let places = Places::new(self);
         let found = places.tree.find(document, path)?;

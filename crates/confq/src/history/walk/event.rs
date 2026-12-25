@@ -59,6 +59,8 @@ pub struct Piece {
     pub line: usize,
     /// All lines, only if they were asked for.
     pub lines: String,
+    /// It is from a `.env` file, so it has no value and no lines.
+    pub is_hidden: bool,
 }
 
 #[derive(Clone, Debug)]

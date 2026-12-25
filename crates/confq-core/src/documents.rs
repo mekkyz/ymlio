@@ -179,6 +179,9 @@ impl Tree<'_> {
     /// The title of a document.
     pub fn document_title(&self, number: usize) -> DocumentTitle {
         let single = |keys: &[&str]| {
+            if self.is_settings() {
+                return String::new();
+            }
             let path: Path = keys.iter().map(|key| Step::Key((*key).into())).collect();
             let found = self.find(number, &path).and_then(|found| self.resolve(found.value));
             let value = found.ok().filter(|value| self.node(*value).kind == Kind::Scalar);

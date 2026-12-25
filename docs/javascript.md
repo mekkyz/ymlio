@@ -340,8 +340,10 @@ dependencies = ["requests", "rich"]
 strict = true
 ```
 
-TOML has no null, so `null` is an error there. A whole table such as `[project]` cannot be replaced, only the values in it. A date is a
-string here too, and `{ parse: true }` reads a string as TOML. [The page about TOML](toml.md) has more.
+TOML has no null, so `null` is an error there. A date is a string here too, and `{ parse: true }` reads a string as TOML. If you give a list
+or an object, only what is different changes here, also for a whole table such as `[project]`. The rest keeps its lines and comments, and a
+date stays a date.
+[The page about TOML](toml.md) has more.
 
 ## Good to know
 
@@ -355,6 +357,9 @@ string here too, and `{ parse: true }` reads a string as TOML. [The page about T
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
+- [`.env` files](env.md) and [INI files](ini.md) work too. `doc.get` gives every value as a string, and in `doc.paths()` the values are `null`.
+- [Terraform files](terraform.md) work too. `doc.get` gives an expression such as `var.size` as the string `"${var.size}"`, and a block always
+  in an array, as in the JSON of Terraform. `doc.set` takes the same, and `{ parse: true }` reads a string as HCL.
 - No message shows a value from the file, because it could be a password in a log.
 - For a bundler such as esbuild, `@confq/cli` has to be external, because the program comes with it.
 - The module is new and [can change with every update](stability.md), so name a fixed version in your `package.json`.

@@ -1,9 +1,9 @@
 //! Gives keys of a map their values, as `update` of a dict does. All of them are one change with one proof.
 
-use super::request::{Request, Value, Way, parse_json};
+use super::request::{Request, Value, Way};
 use super::value::is_same;
 use super::words::is_key_with_dot;
-use super::{because, check_kind, note_about_tag};
+use super::{as_written, because, check_kind, note_about_tag, written};
 use crate::command_line::Call;
 use crate::commands::changes::{After, already_there, check_value};
 use crate::failure::{Failure, Result};
@@ -98,7 +98,7 @@ impl Request {
                 Ok(found) => {
                     let old = now.resolve(found.value).unwrap_or(found.value);
                     part.start = Some(now.node(found.value).span.start);
-                    if is_same(now, old, &part.value.json(), self.language) {
+                    if is_same(now, (old, path), &part.value.json(), self.language) {
                         same.push(part);
                     } else if found.alias.is_some() {
                         shared.push((found.value, part));
@@ -297,21 +297,15 @@ fn write_parts(editor: &mut Editor, tree: &Tree, parts: Vec<&Part>, way: Way) ->
         // values of one kind are written at once
         old.sort_by_key(|part| matches!(part.value, Value::Text(_)));
     }
-    let mut written = Vec::new();
+    let mut texts = Vec::new();
     for part in old.into_iter().chain(new) {
         let (text, read_as) = match part.value {
-            Value::Text(text) => (text.clone(), ReadAs::Text),
-            Value::Word(json) | Value::Several(json) => {
-                let text = tree.write_json(&parse_json(json)).map_err(|problem| {
-                    let message = format!("{}: {}", part.place.1, problem.message);
-                    Problem { message, ..problem }
-                })?;
-                (text, ReadAs::Yaml)
-            }
+            Value::Text(text) => as_written(tree, text)?,
+            Value::Word(json) | Value::Several(json) => (written(tree, &part.place.1.to_string(), json)?, ReadAs::Yaml),
         };
-        written.push((read_as, (part.place.clone(), text)));
+        texts.push((read_as, (part.place.clone(), text)));
     }
-    for alike in written.chunk_by(|one, other| one.0 == other.0) {
+    for alike in texts.chunk_by(|one, other| one.0 == other.0) {
         let options = SetOptions {
             read_as: alike.first().map(|(read_as, _)| *read_as).unwrap_or_default(),
             creates_path: way.creates_path,

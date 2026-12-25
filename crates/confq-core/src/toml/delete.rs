@@ -1,27 +1,35 @@
-//! Deletes many places of a TOML text at once. Each one sees the text as if the ones before it were gone already.
+//! Deletes many places of a text in TOML or HCL at once. Each one sees the text as if the ones before it were gone already.
 
 use super::data::Data;
 use super::edit::{Round, Table, change, comma_behind_from, compare, root, start_behind_dots, start_with_comments};
 use super::packages::{Features, package_in};
-use super::{Origin, Statement, parse_toml};
+use super::{Dialect, Origin, Statement};
 use crate::change::{Action, Change, Edit, apply};
+use crate::editor::Done;
 use crate::find::plural;
-use crate::lines::{is_line_start, line_end, line_start_of_text, next_line, slice, text_start};
-use crate::path::Path;
+use crate::lines::{
+    blanks_before, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line, slice, text_start,
+};
+use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::suggest::path_of;
+use crate::proof::mistake;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const BLANKS: [char; 4] = [' ', '\t', '\r', '\n'];
 
 /// Deletes these places in their order, up to the first one that needs the new text. The whole text is proven only then.
 /// A problem comes with the number of its place. `None` if fewer places have to be tried.
-pub(crate) fn delete(text: &str, places: &[(usize, &Path)]) -> std::result::Result<Option<Round>, (usize, Problem)> {
+pub(crate) fn delete(
+    dialect: Dialect,
+    text: &str,
+    places: &[(usize, &Path)],
+) -> std::result::Result<Option<Round>, (usize, Problem)> {
     let first = places.first().map_or(0, |(number, _)| *number);
     let at_first = |problem| (first, problem);
-    let tree = parse_toml(text).valid().map_err(at_first)?;
+    let tree = dialect.parse(text).valid().map_err(at_first)?;
     let mut left = Left::new(&tree).map_err(at_first)?;
     let mut done: Vec<(usize, Change, Vec<Note>)> = Vec::new();
     for (number, path) in places {
@@ -32,6 +40,7 @@ pub(crate) fn delete(text: &str, places: &[(usize, &Path)]) -> std::result::Resu
             Err(problem) => return Err((*number, problem)),
         }
     }
+    left.finish_blocks();
     let edits = left.cuts.edits();
     let proven = apply(text, &edits).and_then(|text| {
         let checked = compare(&tree, &edits, &left.expected, &text)?;
@@ -42,7 +51,10 @@ pub(crate) fn delete(text: &str, places: &[(usize, &Path)]) -> std::result::Resu
         Err(_) if done.len() > 1 => return Ok(None),
         Err(problem) => return Err(at_first(why_not(&tree, places.first().map(|(_, path)| *path), problem))),
     };
-    if let Some(features) = Features::new(&tree, &text, |id| !left.cuts.has(tree.node(id).span.start as usize)) {
+    let is_left = |id| !left.cuts.has(tree.node(id).span.start as usize);
+    if tree.is_toml()
+        && let Some(features) = Features::new(&tree, &text, is_left)
+    {
         // another table can have the same package, also one that goes after it
         let mut others = HashSet::new();
         for (_, change, notes) in done.iter_mut().rev() {
@@ -59,6 +71,19 @@ pub(crate) fn delete(text: &str, places: &[(usize, &Path)]) -> std::result::Resu
         rest: places.iter().skip(done.len()).map(|(number, _)| *number).collect(),
         done,
     }))
+}
+
+/// Deletes one place as a step of a larger change.
+pub(super) fn delete_one(dialect: Dialect, text: &str, path: &Path) -> Result<Done> {
+    let round = delete(dialect, text, &[(0, path)]).map_err(|(_, problem)| problem)?;
+    let round = round.ok_or_else(|| Problem::new("other-data", "nothing was deleted", mistake()))?;
+    let (changes, notes): (_, Vec<_>) = round.done.into_iter().map(|(_, change, notes)| (change, notes)).unzip();
+    Ok(Done {
+        text: round.text,
+        checked: round.checked,
+        changes,
+        notes: notes.concat(),
+    })
 }
 
 fn why_not(tree: &Tree, path: Option<&Path>, problem: Problem) -> Problem {
@@ -200,7 +225,7 @@ struct Left<'tree, 'text> {
 
 impl<'tree, 'text> Left<'tree, 'text> {
     fn new(tree: &'tree Tree<'text>) -> Result<Left<'tree, 'text>> {
-        let tables = Table::all(tree);
+        let tables = if tree.is_hcl() { Vec::new() } else { Table::all(tree) };
         let mut parts: HashMap<NodeId, Vec<Part>> = HashMap::new();
         let around = |id| std::iter::successors(Some(id), |id| tree.parent(*id));
         for (number, table) in tables.iter().enumerate() {
@@ -213,6 +238,18 @@ impl<'tree, 'text> Left<'tree, 'text> {
                     parts.entry(id).or_default().push(Part::Line(line));
                 }
             }
+        }
+        // the reader of HCL knows a block after everything in it
+        let mut lines: Vec<&Statement> = tree.statements().iter().filter(|_| tree.is_hcl()).collect();
+        lines.sort_by_key(|line| (line.span.start, Reverse(line.span.end)));
+        let mut blocks: Vec<&Statement> = Vec::new();
+        for line in lines {
+            blocks.retain(|block| block.span.contains(line.span));
+            let own = blocks.last().map(|block| block.node);
+            for id in around(line.node).take_while(|id| Some(*id) != own) {
+                parts.entry(id).or_default().push(Part::Line(line));
+            }
+            blocks.extend(line.is_header.then_some(line));
         }
         Ok(Left {
             tree,
@@ -245,6 +282,51 @@ impl<'tree, 'text> Left<'tree, 'text> {
         })
     }
 
+    /// The path in the text that is left. Only the last block of its name is still an item of a list here.
+    fn path_now(&mut self, value: NodeId) -> Path {
+        let (mut steps, mut here) = (Vec::new(), value);
+        while let Some(around) = self.tree.parent(here) {
+            let tree = self.tree;
+            let entries = self.entries(around);
+            let number = entries.numbers.get(&here).copied().unwrap_or_default();
+            steps.push(match entries.keys.get(number) {
+                Some(key) => Step::Key(tree.key_name(*key).unwrap_or_default().into_owned()),
+                None if number > entries.first_gone => Step::Index(entries.left.range(..number).count()),
+                None => Step::Index(number),
+            });
+            here = around;
+        }
+        steps.into_iter().rev().collect()
+    }
+
+    /// A single block is no list in HCL. The inner ones come first, because then the paths of the others stay.
+    fn finish_blocks(&mut self) {
+        let tree = self.tree;
+        let is_single = |(id, entries): &(&NodeId, &Entries)| {
+            let has_lost = entries.left.len() < entries.values.len();
+            has_lost && entries.left.len() == 1 && tree.is_list_of_blocks(**id)
+        };
+        let lists: Vec<NodeId> = self.entries.iter().filter(is_single).map(|(id, _)| *id).collect();
+        let lists = lists.into_iter().filter(|id| self.is_left(*id));
+        let lists: Vec<NodeId> = lists.collect();
+        let mut paths: Vec<Path> = lists.into_iter().map(|id| self.path_now(id)).collect();
+        paths.sort_by_key(|path| Reverse(path.steps().len()));
+        for path in paths {
+            self.expected.one_block(&path);
+        }
+    }
+
+    fn is_left(&self, value: NodeId) -> bool {
+        let steps = std::iter::successors(Some(value), |id| self.tree.parent(*id));
+        let mut steps = steps.filter_map(|id| Some((id, self.entries.get(&self.tree.parent(id)?)?)));
+        steps.all(|(id, entries)| {
+            entries
+                .numbers
+                .get(&id)
+                .is_some_and(|number| entries.left.contains(number))
+        })
+    }
+
     /// Changes nothing if there is a problem.
     fn delete(&mut self, path: &Path) -> Result<Vec<Note>> {
         if path.is_empty() {
@@ -261,7 +343,7 @@ impl<'tree, 'text> Left<'tree, 'text> {
             return Err(nothing());
         }
         // a table that has nothing left and no line of its own is gone in TOML
-        let (mut target, mut depth, mut is_told) = (asked, path.steps().len(), false);
+        let (mut target, mut is_told) = (asked, false);
         while let Some(around) = tree.parent(target) {
             let origin = tree.origin(around);
             let has_no_line = matches!(origin, Some(Origin::Implied | Origin::Tables | Origin::Dotted));
@@ -269,13 +351,11 @@ impl<'tree, 'text> Left<'tree, 'text> {
                 break;
             }
             // the name tool in [tool.black] has no line of its own that somebody could miss
-            is_told |= origin != Some(Origin::Implied);
-            (target, depth) = (around, depth.saturating_sub(1));
+            is_told |= !tree.is_hcl() && origin != Some(Origin::Implied);
+            target = around;
         }
-        if !self
-            .expected
-            .delete(&path.steps().iter().take(depth).cloned().collect())
-        {
+        let gone = self.path_now(target);
+        if !self.expected.delete(&gone) {
             return Err(nothing());
         }
         let is_left = |part: &Part| !self.cuts.has(self.start_of(part));
@@ -283,18 +363,22 @@ impl<'tree, 'text> Left<'tree, 'text> {
         let parts: Vec<Part> = parts.filter(is_left).collect();
         let mut notes = Vec::new();
         if is_told {
-            let gone = path_of(tree, target);
             let message =
                 format!("{gone} has nothing left, so it is gone too, because TOML writes no empty table there");
             notes.push(Note::new(message));
         }
-        notes.extend(self.note_below(target, &parts));
+        notes.extend(self.note_below(&gone, &parts));
         if parts.is_empty() {
             let (start, end) = self.in_brackets(asked, target);
             self.cuts.add(start, end);
         } else {
             for (start, end) in self.lines_of(&parts) {
-                let (start, end) = self.without_double_gap(start, end);
+                let has_whole_lines = !tree.is_hcl() || slice(self.cuts.text, 0, end).ends_with('\n');
+                let (start, end) = if has_whole_lines {
+                    self.without_gaps(start, end)
+                } else {
+                    (start, end)
+                };
                 self.cuts.add(start, end);
             }
         }
@@ -336,6 +420,7 @@ impl<'tree, 'text> Left<'tree, 'text> {
     /// The lines of these parts with their comments. Parts with only blank lines between them are one.
     fn lines_of(&self, parts: &[Part]) -> Vec<(usize, usize)> {
         let mut joined: Vec<(usize, usize)> = Vec::new();
+        let text = self.cuts.text;
         for part in parts {
             let (start, end) = match part {
                 Part::Table(number) => {
@@ -346,21 +431,32 @@ impl<'tree, 'text> Left<'tree, 'text> {
                         None => continue,
                     }
                 }
+                // the only entry of a block can be on its line
+                Part::Line(line) if self.tree.is_hcl() && !self.has_own_line(line) => {
+                    let start = blanks_before(text, line.span.start as usize);
+                    joined.push((start, line.span.end as usize));
+                    continue;
+                }
                 Part::Line(line) => (
                     self.start_with_comments(line.span),
-                    next_line(self.cuts.text, line.span.end as usize),
+                    next_line(text, line.span.end as usize),
                 ),
             };
             match joined.last_mut() {
-                Some(last) if self.cuts.skip(last.1, &BLANKS) >= start => last.1 = end,
+                Some(last) if last.1 <= start && self.cuts.skip(last.1, &BLANKS) >= start => last.1 = end,
                 _ => joined.push((start, end)),
             }
         }
         joined
     }
 
+    fn has_own_line(&self, line: &Statement) -> bool {
+        let (text, end) = (self.cuts.text, line.span.end as usize);
+        is_first_on_line(text, line.span.start as usize) && !slice(text, end, line_end(text, end)).contains('}')
+    }
+
     /// Such a comment can also be a switched-off key, or be about something else.
-    fn note_below(&self, target: NodeId, parts: &[Part]) -> Option<Note> {
+    fn note_below(&self, path: &Path, parts: &[Part]) -> Option<Note> {
         let below = parts.iter().filter_map(|part| match part {
             Part::Table(number) => self.below(*number),
             Part::Line(_) => None,
@@ -371,9 +467,26 @@ impl<'tree, 'text> Left<'tree, 'text> {
             0 => String::new(),
             count => format!(" and {}", plural(count, "more line")),
         };
-        let (path, shown) = (path_of(self.tree, target), self.tree.raw(first.span).trim_end());
+        let shown = self.tree.raw(first.span).trim_end();
         let note = Note::new(format!("the comment below {path} goes with it: {shown}{more}"));
         Some(note.at(self.tree.place(first.span.start)))
+    }
+
+    /// The same without the empty lines that would be directly behind a `{` or in front of a `}` in HCL.
+    fn without_gaps(&self, start: usize, end: usize) -> (usize, usize) {
+        let (mut start, mut end) = self.without_double_gap(start, end);
+        if self.tree.is_hcl() {
+            let text = self.cuts.text;
+            let above = self.cuts.skip_back(start, &BLANKS);
+            let next = self.cuts.skip(end, &BLANKS);
+            if slice(text, 0, above).ends_with('{') {
+                end = end.max(line_start_of_text(text, next));
+            }
+            if slice(text, next, text.len()).starts_with('}') {
+                start = start.min(next_line(text, above));
+            }
+        }
+        (start, end)
     }
 
     /// Leaves one gap of empty lines where there would be two.

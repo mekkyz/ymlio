@@ -68,7 +68,7 @@ colon.yml:3: possible repair: put quotes around the whole value
   + 3 |   title: "...: ..."
 
   With this change the file can be read. Nothing was written, confq lint colon.yml --repair writes it.
-  Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line
+  Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line, confq lint colon.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -90,7 +90,7 @@ too-far.yml:3: possible repair: write 2 spaces before it
   + 3 |   ports: ["..."]
 
   With this change the file can be read. Nothing was written, confq lint too-far.yml --repair writes it.
-  Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it, confq lint too-far.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -112,7 +112,7 @@ missing.yml:2: possible repair: write a colon at the end of this line
   + 2 |   environment:
 
   With this change the file can be read. Nothing was written, confq lint missing.yml --repair writes it.
-  Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it, confq lint missing.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -140,8 +140,8 @@ too-short.yml:4: possible repair: write 4 spaces before it
   + 4 |     ports: ["..."]
 
   With this change the file can be read. Nothing was written, confq lint too-short.yml --repair writes it.
-  Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it
-  Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it, confq lint too-short.yml --repair=2 writes it
+  Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it, confq lint too-short.yml --repair=3 writes it
 
 1 finding in 1 file
 ```
@@ -194,8 +194,8 @@ no-dash.yml:3: possible repair: start it below the first letter after the dash
   + 3 |     run: ...
 
   With this change the file can be read. Nothing was written, confq lint no-dash.yml --repair writes it.
-  Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it
-  Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it, confq lint no-dash.yml --repair=2 writes it
+  Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it, confq lint no-dash.yml --repair=3 writes it
 
 1 finding in 1 file
 ```
@@ -247,7 +247,7 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
   + 3 |   ports:
 
   With this change the file can be read. Nothing was written, confq lint no-colon.yml --repair writes it.
-  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it
+  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it, confq lint no-colon.yml --repair=2 writes it
 
 1 finding in 1 file
 ```
@@ -277,7 +277,7 @@ bracket.yml:2: possible repair: write ] at the end of this line
   + 2 |   ports: ["..."]
 
   With this change the file can be read. Nothing was written, confq lint bracket.yml --repair writes it.
-  Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value
+  Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value, confq lint bracket.yml --repair=2 writes it
 
 1 finding in 1 file
 ```

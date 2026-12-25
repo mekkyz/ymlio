@@ -35,6 +35,8 @@ use crate::program::PROGRAM;
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
+use crate::second_opinion::SecondOpinion;
+use crate::settings::{self, Settings};
 use crate::template::{self, has_helm_action};
 use crate::text::{Lines, Span, shown_name};
 use crate::toml;
@@ -161,7 +163,7 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
-        if self.is_toml() {
+        if self.original.dialect().is_some() || self.settings().is_some() {
             let done = self.delete_in_documents(&[(document, path.clone())]);
             return done.map_err(|(_, problem)| problem);
         }
@@ -170,6 +172,11 @@ impl<'t> Editor<'t> {
 
     /// Deletes the entry on a line, also if its map has the same key twice. Lines and columns count from 1.
     pub fn delete_on_line(&mut self, line: usize, column: Option<usize>) -> Result<&mut Self> {
+        if let Some(settings) = self.settings() {
+            let delete = |text: &str, _, _: &Path| settings::delete_on_line(settings, text, line);
+            let done = self.step_in_lines(&[(0, Path::default())], delete);
+            return done.map_err(|(_, problem)| problem);
+        }
         self.step(|places| delete::delete_on_line(places, line, column))
     }
 
@@ -192,14 +199,19 @@ impl<'t> Editor<'t> {
         self.original.is_toml()
     }
 
+    pub(crate) fn settings(&self) -> Option<Settings> {
+        self.original.settings()
+    }
+
     /// For all changes that only know YAML and JSON.
-    pub(super) fn refuse_toml(&self) -> Result<()> {
-        let message = "this change is only possible in YAML and JSON, and this is TOML";
-        if self.is_toml() {
-            Err(Problem::new("only-yaml", message, ""))
-        } else {
-            Ok(())
-        }
+    pub(super) fn refuse_other_languages(&self) -> Result<()> {
+        let language = match (self.original.dialect(), self.settings()) {
+            (Some(dialect), _) => dialect.name(),
+            (None, Some(settings)) => settings.language(),
+            (None, None) => return Ok(()),
+        };
+        let message = format!("this change is only possible in YAML and JSON, and this is {language}");
+        Err(Problem::new("only-yaml", message, ""))
     }
 
     /// The same if a problem comes with the number of its document.
@@ -207,7 +219,7 @@ impl<'t> Editor<'t> {
         &mut self,
         change: impl FnOnce(&Places) -> InDocument<Done>,
     ) -> InDocument<&mut Self> {
-        self.refuse_toml().map_err(|problem| (0, problem))?;
+        self.refuse_other_languages().map_err(|problem| (0, problem))?;
         let tree = self.tree();
         let done = change(&Places::new(&tree).with_moves(&self.moves));
         let mut done = done.map_err(|(document, problem)| (document, self.moves.true_problem(problem)))?;
@@ -247,7 +259,7 @@ impl<'t> Editor<'t> {
     }
 
     /// One place after the other. After a problem, nothing is changed.
-    pub(crate) fn step_in_toml(
+    pub(crate) fn step_in_lines(
         &mut self,
         places: &[(usize, Path)],
         change: impl Fn(&str, usize, &Path) -> Result<Done>,
@@ -302,8 +314,17 @@ impl<'t> Editor<'t> {
 
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
-        if self.is_toml() {
-            return toml::finish(self.original.text(), self.text, self.checked, self.changes, self.notes);
+        if let Some(dialect) = self.original.dialect() {
+            let before = self.original.text();
+            return toml::finish(dialect, before, self.text, self.checked, self.changes, self.notes);
+        }
+        if self.settings().is_some() {
+            return Ok(Changed {
+                proof: Proof::known(self.checked, SecondOpinion::NotAsked),
+                text: self.text,
+                changes: self.changes,
+                notes: self.notes,
+            });
         }
         let (before, after) = (self.original, read_if_new(&self.text, self.original));
         self.check_lines(&after)?;
@@ -397,6 +418,8 @@ pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     match syntax {
         Syntax::Yaml | Syntax::Template => parse_with(text, options),
         Syntax::Toml => toml::parse_toml(text),
+        Syntax::Hcl(hcl) => toml::Dialect::Hcl(hcl).parse(text),
+        Syntax::Settings(settings) => settings::parse_settings(text, settings),
         Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
     }
 }

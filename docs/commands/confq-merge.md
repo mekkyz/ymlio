@@ -95,6 +95,12 @@ Take theirs there.
 
 How to show the open places.
 
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
+
 ### `--install`
 
 Let git merge YAML files with confq.

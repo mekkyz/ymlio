@@ -173,7 +173,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
         ),
         (
             vec!["get", "compose.yml:abc"],
-            vec!["abc is not a line of compose.yml", "such as compose.yml:14"],
+            vec!["abc is not a line of compose.yml", "such as compose.yml:10"],
         ),
         (
             vec!["get", "compose.yml:abc:14"],
@@ -240,7 +240,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec![
                 "PATH is missing",
                 "confq paths compose.yml lists them",
-                "compose.yml:14",
+                "compose.yml:10",
             ],
         ),
         (

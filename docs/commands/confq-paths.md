@@ -16,7 +16,7 @@ For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a termin
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].image`, `--without` `services[*].restart` leaves the services that have no restart.
 
-A `.toml` file is read as TOML, with the same paths.
+TOML, INI and HCL files work too, with the same paths. Of files that often have passwords, such as `.env` and `.npmrc`, only the names are listed.
 
 ## Examples
 
@@ -110,6 +110,12 @@ Only so many steps deep, with the number of entries of each map and list there.
 `--format <text|json>`
 
 How to show the values.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.
 
 ### `--document`
 

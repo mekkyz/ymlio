@@ -2,14 +2,14 @@
 
 use super::json_values::{Entries, answer_as_json};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files};
+use super::{Entry, Group, json_format, language, path_word, switch, wants_json, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
 use crate::output::{plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
-use confq_core::{Kind, NodeId, Path, Tree};
+use confq_core::{Kind, NodeId, Note, Path, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
@@ -19,8 +19,7 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
 file, but with the values of its aliases. '' is the whole file without the
-comments around it. Values from aliases and merge keys (<<) are found too.
-A .toml file is read as TOML.
+comments around it. Merge keys (<<) are followed. TOML, .env and INI work too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
@@ -59,7 +58,8 @@ fn define(command: Command) -> Command {
         .arg(yaml_files())
         .arg(path_word())
         .arg(switch("path", "Print the path and not the value").id("path-only"))
-        .arg(json_format("How to show the values"));
+        .arg(json_format("How to show the values"))
+        .arg(language());
     Choice::flags_for_questions(command)
 }
 
@@ -88,9 +88,15 @@ fn run(call: &Call) -> Result<Answer> {
         let tree = source.any_tree()?;
         let (document, path) = choice.one(call, source, &tree, &wanted)?;
         let wrong = |problem| choice.explain(call, source, &tree, &wanted, problem);
+        let say_doubts = |found: &[Answered]| {
+            let mut doubts = Doubts::default();
+            doubts.add(source.shown_name(), &tree, found);
+            doubts.say();
+        };
         if has_json {
             let found = tree.find(document, &path).map_err(wrong)?;
             let found = [Answered { document, path, found }];
+            say_doubts(&found);
             let mut entries = Entries::default();
             add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
             return Ok(entries.into_text());
@@ -98,6 +104,9 @@ fn run(call: &Call) -> Result<Answer> {
         if !call.has("path-only") {
             let shown = tree.get(document, &path).map_err(wrong)?;
             say_notes(source.shown_name(), &shown.notes);
+            if let Ok(found) = tree.find(document, &path) {
+                say_doubts(&[Answered { document, path, found }]);
+            }
             return Ok(with_line_break(shown.single.unwrap_or(shown.text)));
         }
         tree.find(document, &path).map_err(wrong)?;
@@ -114,6 +123,28 @@ fn run(call: &Call) -> Result<Answer> {
     })?;
     print_text(&answer)?;
     Ok(Answer::Fine)
+}
+
+/// Values of `.env` and INI files that programs read in different ways. One note is enough for all of them.
+#[derive(Default)]
+struct Doubts(Vec<(String, Note)>);
+
+impl Doubts {
+    fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) {
+        let notes = found.iter().filter_map(|one| tree.doubt(one.found.value));
+        self.0.extend(notes.map(|note| (file.to_string(), note)));
+    }
+
+    fn say(&self) {
+        match self.0.as_slice() {
+            [] => {}
+            [(file, note)] => say_notes(file, [note]),
+            several => say_note(format!(
+                "programs read {} of these values in different ways, get for a single one says why",
+                several.len()
+            )),
+        }
+    }
 }
 
 /// A single value without its quotes, a map or a list as it is in the file.
@@ -138,8 +169,11 @@ fn with_line_break(mut text: String) -> String {
 }
 
 fn print_several(call: &Call, question: &Question) -> Result<Answer> {
-    let (mut text, mut left_out) = (String::new(), LeftOut::default());
+    let (mut text, mut left_out, mut doubts) = (String::new(), LeftOut::default(), Doubts::default());
     let mut rest = question.ask(|file| {
+        if !call.has("path-only") {
+            doubts.add(file.name, file.tree, &file.found);
+        }
         if call.has("path-only") {
             text += &paths(file, question.is_folder);
             return Ok(());
@@ -172,6 +206,7 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
         }
         Ok(())
     })?;
+    doubts.say();
     print_text(&text)?;
     match left_out.first.take() {
         Some(failure) if text.is_empty() => rest.add(failure),

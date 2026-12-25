@@ -565,9 +565,9 @@ other files, half of a condition or a loop such as `# {% if debug %}` does not m
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For `Cargo.toml` and other TOML
-files, confq has [its own page](toml.md). `sed` changes only what you tell it to, but it does not know which `image:` belongs to which
-service.
+and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For [TOML files](toml.md) such as
+`Cargo.toml`, for [`.env` files](env.md), for [INI files](ini.md) and for [Terraform](terraform.md), confq has pages of their own. `sed`
+changes only what you tell it to, but it does not know which `image:` belongs to which service.
 
 In a script, the modules for [Python](python.md) and [JavaScript](javascript.md) change values in the same way as these commands.
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) for Python and [yaml](https://www.npmjs.com/package/yaml) for JavaScript keep the

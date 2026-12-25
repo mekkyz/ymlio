@@ -14,13 +14,15 @@ Comments, quotes, the order of keys and other layout do not count.
 
 With `--no-values`, only the paths are shown, as for the public log of a build server. The exit code is 1 if there is a difference.
 
-A `.toml` file is read as TOML, and a pipe is read like the other file.
+TOML, `.env` and INI work too, and a pipe is read like the other file. For `.env` files, only the names are shown, because the values are often passwords.
 
 `git diff` can use it too. Put a line such as `*.yml diff=confq` or `*.json diff=confq` into the file `.gitattributes` and run this once:
 
 ```text
 git config diff.confq.command 'confq diff --'
 ```
+
+It also compares `.tf`, `.tfvars` and `.hcl` files, the language of Terraform.
 
 ## Examples
 
@@ -103,3 +105,9 @@ Show only the paths and no value.
 `--format <text|json>`
 
 How to show the differences.
+
+### `--language`
+
+`--language <NAME>`
+
+What standard input is, such as toml or env.

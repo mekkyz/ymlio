@@ -18,8 +18,8 @@ use crate::places::{Choice, Wanted, document_names, with_quotes_for};
 use crate::writing::write_named;
 use confq_core::reader::Meaning;
 use confq_core::{
-    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
-    parse_only_json,
+    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_hcl_value, is_markdown_name,
+    is_toml_value, json, parse_only_json,
 };
 use language::Language;
 use request::{Request, Step, Task, Value, Way, What, has_half_character, parse_json};
@@ -155,7 +155,7 @@ impl Request {
         let Ok(old) = found else { return false };
         // a script often reads a whole map and gives all of it back
         if let Value::Several(json) = new {
-            return is_same(tree, old, json, self.language);
+            return is_same(tree, (old, &path), json, self.language);
         }
         if tree.node(old).kind != Kind::Scalar {
             return false;
@@ -166,6 +166,7 @@ impl Request {
                 // JavaScript cannot tell 1 from 1.0
                 new == old || self.language == Language::JavaScript && is_same_number(&new, &old)
             }),
+            Value::Text(_) if tree.is_hcl() => is_same(tree, (old, &path), &new.json(), self.language),
             Value::Text(text) => is_date(tree, old) && *text == tree.value(old),
             Value::Several(_) => false,
         }
@@ -202,18 +203,41 @@ impl Request {
         if way.creates_path {
             self.check_dots(call, source, &tree, &wanted)?;
         }
-        if let Some(Value::Text(text)) = value
-            && way.is_yaml
-            && tree.is_toml()
-            && !is_toml_value(text)
-        {
-            let message = format!("{}: the new value is not valid TOML", step.path);
-            return Err(because(message, "wrong-value"));
+        if let Some(Value::Text(text)) = value.filter(|_| way.is_yaml) {
+            let wrong = match () {
+                () if tree.is_toml() && !is_toml_value(text) => Some("TOML"),
+                () if tree.is_hcl() && !is_hcl_value(text) => Some("HCL"),
+                () => None,
+            };
+            if let Some(name) = wrong {
+                let message = format!("{}: the new value is not valid {name}", step.path);
+                return Err(because(message, "wrong-value"));
+            }
+        }
+        if let Some(settings) = tree.settings() {
+            // PORT=8080 is a text in every program
+            let is_text = match value {
+                Some(Value::Several(_)) => false,
+                Some(Value::Word(json)) => json != "null",
+                _ => !way.is_yaml,
+            };
+            if !is_text {
+                let message = format!("{}: {} holds only single texts", step.path, settings.language());
+                return Err(because(message, "wrong-value"));
+            }
         }
         let (work, read_as) = match value {
+            Some(Value::Word(json)) if tree.is_settings() => {
+                let value = json.clone();
+                (Work::Set { wanted, value }, ReadAs::Text)
+            }
             None => (Work::Delete { wanted }, ReadAs::Text),
+            Some(Value::Text(text)) if way.is_yaml => {
+                let value = text.clone();
+                (Work::Set { wanted, value }, ReadAs::Yaml)
+            }
             Some(Value::Text(text)) => {
-                let (value, read_as) = (text.clone(), if way.is_yaml { ReadAs::Yaml } else { ReadAs::Text });
+                let (value, read_as) = as_written(&tree, text)?;
                 (Work::Set { wanted, value }, read_as)
             }
             Some(_) if way.is_yaml => {
@@ -222,11 +246,7 @@ impl Request {
                 return Err(because(message, "wrong-value"));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
-                let written = tree.write_json(&parse_json(json));
-                let value = written.map_err(|problem| {
-                    let message = format!("{}: {}", step.path, problem.message);
-                    Problem { message, ..problem }
-                })?;
+                let value = written(&tree, &step.path, json)?;
                 (Work::Set { wanted, value }, ReadAs::Yaml)
             }
         };
@@ -240,6 +260,7 @@ impl Request {
             // the program shows a list of changes otherwise
             is_trial: true,
             has_json: false,
+            is_secret: false,
         };
         let mut changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new {
@@ -275,7 +296,7 @@ impl Request {
                 let text = json::string(&shown.text);
                 return Ok(format!("{{\"source\": {text}}}"));
             }
-            let value = value_as_json(&tree, tree.find(document, &path)?.value, self.language)?;
+            let value = value_as_json(&tree, tree.find(document, &path)?.value, &path, self.language)?;
             Ok(format!("{{\"value\": {value}}}"))
         });
         answer.map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))
@@ -295,7 +316,9 @@ impl Request {
             let is_open = tree.is_template()
                 && tree.node(found.value).is_collection()
                 && tree.get(document, &path).is_err_and(|problem| is_template(&problem));
-            let value = match value_as_json(&tree, found.value, self.language) {
+            let value = match value_as_json(&tree, found.value, &path, self.language) {
+                // only get shows a value of a .env file
+                Ok(_) if tree.hides_values() => "null".into(),
                 Ok(value) if !is_open => value,
                 Err(problem) if !is_template(&problem) => return Err(problem.into()),
                 // as for an action in a template
@@ -346,8 +369,27 @@ impl Request {
     }
 }
 
+/// The text of a new value for the editor. In TOML it stays JSON, because then confq chooses its form, and a date that comes back as a
+/// text stays a date.
+fn written(tree: &Tree, path: &str, json: &str) -> confq_core::Result<String> {
+    let text = tree.write_json(&parse_json(json)).map_err(|problem| {
+        let message = format!("{path}: {}", problem.message);
+        Problem { message, ..problem }
+    })?;
+    Ok(if tree.is_toml() { json.to_string() } else { text })
+}
+
 fn because(message: String, code: &'static str) -> Failure {
     Failure::new(message).because(Cause::of(code))
+}
+
+/// A text for the file. In HCL, `${var.size}` in it is an expression, because `get` gives one in this form.
+fn as_written(tree: &Tree, text: &str) -> confq_core::Result<(String, ReadAs)> {
+    if tree.is_hcl() && (text.contains("${") || text.contains("%{")) {
+        let written = tree.write_json(&parse_json(&json::string(text)))?;
+        return Ok((written, ReadAs::Yaml));
+    }
+    Ok((text.to_string(), ReadAs::Text))
 }
 
 /// A text such as a password would get another meaning behind `!ENV`.

@@ -10,15 +10,16 @@ use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, yaml_of};
+use crate::language::{is_toml_name, parse_named};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
-use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
+use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, settings_for, stored_name};
 use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, needs_language};
 use confq_core::text::{on_one_line, visible};
-use confq_core::{Advice, Note, Path, Step, Tree, is_toml_name, json, parse_named};
+use confq_core::{Advice, Note, Path, Settings, Step, Tree, json};
 use std::path::Path as Folder;
 
 /// How many notes of the same kind there are at most.
@@ -37,7 +38,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
-        let around = request.steps.iter().find_map(around_in_toml(word));
+        let around = request.steps.iter().find_map(example_condition(word));
         let condition = around.unwrap_or_else(|| "kind=Deployment".into());
         let command = call.with(&format!("--where {condition}"));
         return Err(Failure::wrong_use(message).tip(example(format!("such as {command}"))));
@@ -224,12 +225,17 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
     changing.prepare(count)
 }
 
-/// The table that gets a new key, for a pattern such as `*.toml`. TOML has no `kind` to choose files by.
-fn around_in_toml(word: &str) -> impl Fn(&Work) -> Option<String> {
-    let is_toml = is_toml_name(word);
+/// What `--where` can ask for, for a pattern such as `*.toml` or `.env*`. These files have no `kind` to choose them by.
+fn example_condition(word: &str) -> impl Fn(&Work) -> Option<String> {
+    let settings = settings_for(word);
+    let is_env = settings.is_some_and(Settings::is_env);
+    let has_tables = is_toml_name(word) || settings.is_some();
     move |work| {
+        if is_env {
+            return Some("HOST".into());
+        }
         let Work::Set { wanted, .. } = work else { return None };
-        let path: Path = wanted.address().filter(|_| is_toml)?.to_string().parse().ok()?;
+        let path: Path = wanted.address().filter(|_| has_tables)?.to_string().parse().ok()?;
         let around = path.split_last()?.0.to_string();
         (!around.is_empty()).then(|| shell_word(&around))
     }
@@ -268,7 +274,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         let address = first.parse().ok();
         let condition = address.and_then(|address| as_condition(call, first, &address));
         let failure = failure.tip(format!("check the path with '{PROGRAM} paths FILE'"));
-        let around = request.steps.iter().find_map(around_in_toml(word));
+        let around = request.steps.iter().find_map(example_condition(word));
         let adds_it = |around| {
             let command = call.with(&format!("--create --where {around}"));
             example(format!("{command} adds it to every file with {around}"))
@@ -308,18 +314,27 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
     similar.first().map(ToString::to_string)
 }
 
-/// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
-pub(super) fn say_changes(changes: &[FileChange]) {
-    let word = |value: &ChangedValue| match (&value.old, &value.new) {
+/// What happened to a value, without the value.
+fn without_values(value: &ChangedValue) -> String {
+    match (&value.old, &value.new) {
         _ if value.name.is_some() || value.to.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
         (None, None) => "sorted".into(),
         (None, _) => "new".into(),
         (Some(_), None) => "removed".into(),
-    };
+    }
+}
+
+/// The list for `--dry-run` with a `.env` file.
+pub(super) fn names(changes: &[FileChange]) -> String {
+    as_list(changes, |value| value.line.clone(), without_values)
+}
+
+/// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
+pub(super) fn say_changes(changes: &[FileChange]) {
     // the file is written, so whoever looks there finds the new lines
     let line = |value: &ChangedValue| value.line_after.as_ref().unwrap_or(&value.line).clone();
-    say_line(as_list(changes, line, word).trim_end_matches('\n'));
+    say_line(as_list(changes, line, without_values).trim_end_matches('\n'));
 }
 
 /// One line for each value, such as `k8s/shop.yml:12  spec.replicas  1 -> 3`.
@@ -335,7 +350,11 @@ fn as_list(
             (
                 format!("{place}:{}", line(value)),
                 value.path.to_string(),
-                what_changed(value),
+                if change.hides_values {
+                    without_values(value)
+                } else {
+                    what_changed(value)
+                },
             )
         })
         .collect::<Vec<_>>()

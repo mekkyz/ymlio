@@ -19,6 +19,9 @@ New here? Start with the [first steps](first-steps.md), or try it in the [playgr
 - [Include one YAML file in another](include.md): your program reads only one file, or has its own word for it
 - [Change a value and keep the comments](changing-values.md): one line should change, one key at every service, a name or the order
 - [Change values in TOML](toml.md): the same for `Cargo.toml` or `pyproject.toml`
+- [Change a value in .env and show no password](env.md): `sed` breaks on a `/`, and the output of a command ends in a log
+- [Change a value in an INI file](ini.md): the same for `app.ini`, `setup.cfg`, `.npmrc` and `.gitmodules`
+- [Change Terraform files](terraform.md): raise a version, or change one block among several equal ones
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
@@ -54,6 +57,7 @@ Every command with its flags, the same text as in `--help`.
 - [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
 - [Keys of the interactive view](view.md): you have opened a file with `confq FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
+- [What works in which format](formats.md): a table of all commands, and how to read TOML or `.env` from a pipe
 - [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of confq
 - [Links, permissions and stopped runs](files.md): a file is a link or read-only, or confq was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot

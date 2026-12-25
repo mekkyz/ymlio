@@ -4,14 +4,14 @@ use super::changes::{After, ChangedValue, Request, Work, change, finish};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::many::is_several;
 use super::one_file::FileChange;
-use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
+use super::{Entry, Group, dry_run, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
 use crate::places::{Choice, Named, Wanted, document_name, kind_and_name, refuse_files_as_paths};
 use clap::{Arg, ArgAction, Command};
 use confq_core::program::PROGRAM;
-use confq_core::{Editor, Note, Problem, SetOptions};
+use confq_core::{Editor, Note, Problem, SetOptions, Settings};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "delete",
@@ -20,15 +20,14 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Remove keys or items, every other line stays the same",
     text: "
 All entries are removed or none. If nothing is left in a map or a list, it
-becomes {} or []. A .toml file is read and written as TOML.
+becomes {} or []. A .toml file is read and written as TOML, .env and .ini work too.
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
 its column belong to it and stay. Comments after a blank line stay, but a
 blank line at the end of a text behind |+ or >+ is a part of the text.
 
-If a merge key (<<) brings the same key from another map, that value counts
-afterwards, and a note says so.
+A merge key (<<) can bring the same key from another map, then a note says so.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
 items, and 'a[*]' is every item. FILE can be a folder or a pattern in quotes,
@@ -65,7 +64,7 @@ fn define(command: Command) -> Command {
         )
         .arg(switch("whole", "Remove the whole document of --document"))
         .arg(dry_run("Show the changed lines, write nothing"));
-    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")));
+    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()));
     command.mut_args(|flag| match flag.get_id().as_str() {
         "document" => flag.action(ArgAction::Append),
         _ => flag,
@@ -104,6 +103,7 @@ fn run(call: &Call) -> Result<Answer> {
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
         has_json: wants_json_of_changes(call, &named.file)?,
+        is_secret: false,
     };
     change(call, &named.file, &request)
 }
@@ -133,8 +133,10 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
 
 fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool) -> Result<After> {
     let tree = source.any_tree()?;
-    if tree.is_toml() {
-        let message = "a TOML file has only one document, and that is the whole file";
+    if tree.is_toml() || tree.is_hcl() || tree.is_settings() {
+        let other = if tree.is_hcl() { "an HCL file" } else { "a TOML file" };
+        let language = tree.settings().map_or(other, Settings::language);
+        let message = format!("{language} has only one document, and that is the whole file");
         return Err(Failure::new(message).in_file(source.shown_name()));
     }
     let (number, path) = Choice::of_changes(call)?.one(call, source, &tree, &Wanted::path(call, "")?)?;
@@ -159,6 +161,7 @@ fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool
         before: source.text.clone(),
         yaml_end: source.yaml_end,
         after,
+        hides_values: false,
         values: vec![ChangedValue {
             document: number,
             line: String::new(),

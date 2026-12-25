@@ -2,6 +2,51 @@
 
 What changed for users of confq, the newest version first.
 
+## 1.6, not released yet
+
+### Added
+
+- `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` also work in the files of [Terraform and OpenTofu](docs/terraform.md), and in others
+  with the same language, HCL (`.tf`, `.tfvars`, `.hcl` and `.nomad`). `set` also adds names and blocks there, and gives a block new contents.
+- `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` also work in [`.env` files](docs/env.md) such as `.env.local`. Only the
+  value that you name changes. As such a file is full of passwords, only `get` shows a value: `paths` lists the names, and no message, no
+  `--dry-run` and no JSON of a change has a value in it.
+- A pattern such as `'**/.env*'` changes many `.env` files together. It leaves out files such as `.env.example`, and a note says so.
+- The same commands work in [INI files](docs/ini.md) such as `app.ini`, `setup.cfg` and `.npmrc`, with paths such as `server.port`, and in
+  `.conf`, `.cfg` and `.cnf` files that are INI. `set` stops where programs would read the new line in different ways. Of `.npmrc`, `.pypirc`
+  and others that often have a token in them, only `get` shows a value.
+- They work in `.gitconfig`, `.git/config` and [`.gitmodules`](docs/ini.md#files-of-git) too, with the names that `git config` has, such as
+  `remote.origin.url`.
+- The modules for Python and JavaScript read and change `.env`, INI and Terraform files too.
+- In a TOML file, `set` also takes a map or a list as JSON or YAML, such as `'{"version": "1.0", "features": ["derive"]}'`, and writes it in
+  the form that most files have. It gives a [whole table new contents](docs/toml.md#give-a-table-new-contents) too. What stays the same
+  keeps its lines and comments, so the `data` from `get --format json` can go straight back in. A dict from
+  [Python](docs/python.md#a-toml-file) and an object from [JavaScript](docs/javascript.md#a-toml-file) do the same for a whole table.
+- `confq lint FILE --repair=2` writes the second possible repair, and the message has the command for each one.
+- If you delete a service that is still in the `depends_on` of another one, a note says where. The same goes for jobs, networks and volumes.
+- With `--format json`, each change of a Kubernetes object has its kind and name in the field [`object`](docs/programs.md), such as
+  `Deployment/mail`.
+- `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
+  [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
+- `--language toml` says what comes through a pipe, as in `confq get - package.version --language toml < Cargo.toml`. It knows all formats, also
+  for `<(command)` in a shell. Without it, a note names the ones that fit ([more](docs/formats.md#standard-input)).
+- [One table](docs/formats.md) shows which command works in which format.
+
+### Changed
+
+- A line such as `PORT=80` that gets another value is counted as changed and no longer as one line added and one removed.
+- An empty `.env` file, or one with only comments, gets `PORT=80` from `set`. Before, it was `PORT: 80`, as in YAML
+  ([more](docs/stability.md)).
+- A list of JSON in place of a list in TOML keeps the lines of the items that stay. Before, all of it was written on one line, and its
+  comments were gone.
+- [Python](docs/python.md#a-toml-file) and [JavaScript](docs/javascript.md#a-toml-file) write a list, a dict or an object into a TOML file
+  as `set` writes JSON: the items that stay keep their lines, and a new table is `[tool.black]`. Before, a list lost its lines and comments,
+  and the table was `black = { ... }` below `[tool]`.
+- `combine -o settings.toml` has a note that the file becomes YAML, and so for each name that stands for another language. `--extend` says
+  what the file is if nothing can be added to it.
+- For TOML files, `set` names a new key as in YAML, and `lint` names the pattern that finds them in a folder.
+- For a mistyped file name, the tip now also knows TOML files, and `tsconfig.jsn` leads to `tsconfig.json` and not to `tsconfig.yml`.
+
 ## 1.5.0, 2026-12-25
 
 **ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.

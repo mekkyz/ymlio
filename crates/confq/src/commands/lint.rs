@@ -2,22 +2,25 @@
 
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::many::{is_several, say_without_yaml};
-use super::{Entry, Group, dry_run, repairs, switch};
-use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, safe_repair};
+use super::{Entry, Group, dry_run, option, repairs};
+use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, read, settle, shown_name};
+use crate::input::{
+    NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
+};
+use crate::language::{is_markdown_name, parse_named};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::is_markdown_pattern;
+use crate::search::{is_markdown_pattern, tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
 use confq_core::lint::{
-    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_in, notes_about, value_text,
+    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_in, notes_about, text_to_mark, value_text,
 };
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
 use confq_core::text::{self, on_one_line};
-use confq_core::{Json, Language, Note, is_markdown_name, parse_as, parse_named, parse_only_json};
+use confq_core::{Json, Language, Note, Settings, parse_as, parse_only_json};
 use std::collections::HashSet;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -30,16 +33,15 @@ If a file cannot be read, the line and the reason are shown, and for YAML and JS
 possible repair. It is a guess, so only --repair writes it, for one file and before
 it is checked. 'confq FILE' opens the file at the mistake, and the key r repairs it.
 
-In all other files it finds values that programs read differently than people:
-words such as no and on without quotes, versions such as 1.10 that become 1.1,
-numbers with a zero at the start, times that become numbers, keys that appear
-twice, aliases without an anchor and invisible characters. Each finding says
-what happens and how to fix it.
+It also finds values that programs read differently than people: words such as
+no and on without quotes, versions such as 1.10 that become 1.1, numbers with a
+zero at the start, times that become numbers, keys that appear twice, aliases
+without an anchor and invisible characters. Each finding says how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
-A pattern such as '**/*.json' or '**/*.toml' finds JSON or TOML files.
+A pattern such as '**/*.json' or '**/*.toml' finds other files. In Markdown, the
+YAML at the top is checked, and in .env or .ini, a name that is there twice is found.
 The exit code is 1 if something is found, so a build server can stop there.
-In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 
@@ -68,7 +70,12 @@ What is wrong without the template too, such as a merge conflict, is a finding."
 
 fn define(command: Command) -> Command {
     findings_arguments(command)
-        .arg(switch("repair", "Write the possible repair of a broken file"))
+        .arg(
+            option("repair", "NUMBER", "Write the possible repair, =2 for the second one")
+                .num_args(0..=1)
+                .require_equals(true)
+                .default_missing_value("1"),
+        )
         .arg(dry_run("With --repair: only show it, write nothing"))
 }
 
@@ -81,12 +88,12 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let format = format(call)?;
     let ignored = ignored::<Rule>(call)?;
-    if call.has("repair") {
+    if let Some(number) = call.value("repair") {
         match words.as_slice() {
             [name] if name != STANDARD_INPUT && !is_several(name) => {
                 // without a repair, the possible one is shown in any case
                 if !call.has("dry-run") {
-                    repair(call, name)?;
+                    repair(call, name, &number)?;
                 }
             }
             _ => {
@@ -108,7 +115,11 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(ONLY_BY_PATTERN));
+        let of_folder = |tip: fn(&str) -> Option<String>| words.iter().find_map(|word| tip(word)).unwrap_or_default();
+        return Err(Failure::new("there are no .yml or .yaml files to look at")
+            .tip(ONLY_BY_PATTERN)
+            .tip(of_folder(tip_for_toml))
+            .tip(of_folder(tip_for_hcl)));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();
@@ -143,7 +154,16 @@ fn run(call: &Call) -> Result<Answer> {
         let name = shown_name(name);
         let shown = on_one_line(name);
         let text = text::decode(yaml).ok();
-        let is_toml = language == Language::Toml && text.is_none_or(|text| language.parse(text).is_toml());
+        if language.is_yaml() {
+            note_language(place, text.unwrap_or_default());
+        }
+        let is_other = |text| {
+            let tree = language.parse(text);
+            tree.is_toml() || tree.is_hcl()
+        };
+        let is_other = matches!(language, Language::Toml | Language::Hcl(_)) && text.is_none_or(is_other);
+        let is_settings = |settings: Settings| text.is_none_or(|text| settings.can_read(text));
+        let is_settings = matches!(language, Language::Settings(settings) if is_settings(settings));
         let report = match lint_in(yaml, language, &ignored) {
             Ok(report) => report,
             Err(problem) => {
@@ -170,7 +190,7 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() && !is_toml {
+        if !lines.is_empty() && !is_other && !is_settings {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
@@ -178,7 +198,9 @@ fn run(call: &Call) -> Result<Answer> {
             });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
-        if format == Format::Text && is_person_reading() {
+        // a line of a file such as .env can have a password in it
+        let has_passwords = is_settings && language.has_passwords();
+        if format == Format::Text && is_person_reading() && !has_passwords {
             excerpts.push(with_excerpts(
                 &shown,
                 &report.findings,
@@ -188,7 +210,7 @@ fn run(call: &Call) -> Result<Answer> {
         let details = match text {
             Some(text) if format == Format::Json && !report.findings.is_empty() => {
                 let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
-                if is_toml {
+                if is_other || is_settings {
                     repairs::details(place, &language.parse(text), &report.findings)
                 } else if is_looked_for {
                     repairs::details_of_lint(place, &as_lint_reads(text, json), json, &report.findings)
@@ -200,7 +222,7 @@ fn run(call: &Call) -> Result<Answer> {
         };
         let mut findings = report.findings;
         if let Some(text) = text {
-            format.mark_lines(text, &mut findings);
+            format.mark_lines(&text_to_mark(text, language), &mut findings);
         }
         checked.push(Checked {
             name: name.replace('\\', "/"),
@@ -234,8 +256,13 @@ fn is_yaml(content: &[u8], json: Json, ignored: &[Rule]) -> bool {
     lint_as(content, json, ignored).is_ok_and(is_right)
 }
 
-/// Writes the best repair and shows it. The rest of the command looks at the file after that.
-fn repair(call: &Call, name: &str) -> Result<()> {
+/// Writes a repair and shows it. The rest of the command looks at the file after that.
+fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
+    let is_number = |number: &usize| *number > 0;
+    let number = number.parse().ok().filter(is_number).ok_or_else(|| {
+        let message = format!("--repair={number} is no number of a repair");
+        Failure::wrong_use(message).tip("--repair writes the first one, and --repair=2 the second one")
+    })?;
     settle(name)?;
     let mut source = Source::read(call, name)?;
     let language = language_of(name);
@@ -249,18 +276,37 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         };
         source = only_top;
     }
+    let unknown = match language {
+        Language::Settings(settings) if settings.can_read(&source.text) => Some(settings.language()),
+        Language::Hcl(_) if language.parse(&source.text).is_hcl() => Some("HCL"),
+        _ => None,
+    };
+    if let Some(language) = unknown {
+        say_note(format!(
+            "{name}: no repair is known for {language}, nothing was written"
+        ));
+        return Ok(());
+    }
     let tree = match language {
         Language::Toml => language.parse(&source.text),
-        Language::Yaml(json) => as_lint_reads(source.yaml(), json),
+        _ => as_lint_reads(source.yaml(), json),
     };
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());
     }
-    let (Some(best), Some(written)) = (safe_repair(&tree, json), explain_written(name, &tree)) else {
+    let mut choices = choices(&tree);
+    let is_known = !choices.is_empty();
+    if is_known && number > choices.len() {
+        let count = plural(choices.len(), "possible repair");
+        return Err(Failure::new(format!("only {count} known, nothing was written")).in_file(name));
+    }
+    let best = is_known.then(|| choices.swap_remove(number - 1));
+    let best = best.filter(|best| !is_conflict(&tree) && is_safe(&tree, best, json));
+    let (Some(best), Some(written)) = (best, explain_written(name, &tree, number - 1)) else {
         let reason = if is_conflict(&tree) {
             "one side of a merge conflict would be lost, so choose one yourself"
-        } else if !tree.repairs().is_empty() {
+        } else if is_known {
             "the possible repair could change a comment or leave a mistake"
         } else {
             "no repair is known"

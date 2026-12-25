@@ -9,13 +9,14 @@ use super::{Entry, Group, option, repairs};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
+use crate::language::is_markdown_name;
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
 use crate::search::is_markdown_pattern;
 use clap::{Command, ValueHint};
 use confq_core::lint::{Checked, Format, without_exceptions};
 use confq_core::schema::{Rule, defines_kinds};
 use confq_core::text::on_one_line;
-use confq_core::{Tree, is_markdown_name, parse};
+use confq_core::{Tree, parse};
 use std::path::Path;
 
 pub(super) const ENTRY: Entry = Entry {

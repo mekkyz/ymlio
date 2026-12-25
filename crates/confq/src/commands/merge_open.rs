@@ -5,7 +5,7 @@ use super::wants_json;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, language_of, read, refuse_toml_file};
+use crate::input::{STANDARD_INPUT, language_of, read, refuse_other_file};
 use crate::merging::{
     Choices, Outcome, Reading, Solved, State, Version, merge_with_choices, shown_place, state_of, unmerged_versions,
 };
@@ -31,7 +31,7 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     if file == STANDARD_INPUT {
         return Err(Failure::wrong_use("OURS is missing"));
     }
-    refuse_toml_file(file)?;
+    refuse_other_file(file)?;
     let has_json = wants_json(call)?;
     let choices = choices(call)?;
     let is_trial = call.has("dry-run");

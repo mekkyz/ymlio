@@ -7,7 +7,7 @@ use super::names::{Names, PathId, TextId, WHOLE_FILE};
 use super::numbering::Numbering;
 use confq_core::reader::{Form, read};
 use confq_core::text::{Lines, decode, line_start};
-use confq_core::{Json, Language, Problem, Result, Span};
+use confq_core::{Json, Language, Problem, Result, Settings, Span};
 use flat::{Care, Flat};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -100,6 +100,7 @@ impl Entry {
 pub(super) struct Snapshot {
     text: Rc<str>,
     is_toml: bool,
+    settings: Option<Settings>,
     lines: OnceCell<Lines>,
     entries: Vec<Entry>,
     /// The numbers of the entries directly below a place, in the order of the file.
@@ -131,14 +132,15 @@ impl Snapshot {
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
         let language = match Language::of_name(name) {
-            Language::Toml => Language::Toml,
+            Language::Settings(settings) => Language::Settings(settings.with_all_lists()),
             Language::Yaml(_) => Language::Yaml(reading.json),
+            other => other,
         };
         let tree = language.parse(&text).valid()?;
-        let is_toml = tree.is_toml();
+        let (is_toml, settings) = (tree.is_toml(), tree.settings());
         names.has_toml |= is_toml;
         let mut flat = Flat::new(&tree, names, reading);
-        if !is_toml {
+        if !is_toml && settings.is_none() {
             flat.find_variable_keys();
         }
         flat.read_documents(Care::Usual);
@@ -161,6 +163,7 @@ impl Snapshot {
         Ok(Snapshot {
             text: text.into(),
             is_toml,
+            settings,
             lines: OnceCell::new(),
             entries,
             inner: OnceCell::new(),
@@ -170,6 +173,10 @@ impl Snapshot {
             variable_keys,
             doubles,
         })
+    }
+
+    pub(super) fn hides_values(&self) -> bool {
+        self.settings.is_some_and(Settings::has_passwords)
     }
 
     /// With the numbers that its list entries have in the newer version.
@@ -185,6 +192,7 @@ impl Snapshot {
         Snapshot {
             text: Rc::clone(&self.text),
             is_toml: self.is_toml,
+            settings: self.settings,
             lines: self.lines.clone(),
             entries,
             inner: OnceCell::new(),
@@ -194,6 +202,10 @@ impl Snapshot {
             variable_keys: self.variable_keys.clone(),
             doubles: HashMap::new(),
         }
+    }
+
+    pub(super) fn settings(&self) -> Option<Settings> {
+        self.settings
     }
 
     /// The other entries with the name of this one.
@@ -344,7 +356,7 @@ pub(super) fn type_name<'names>(snapshot: &Snapshot, entry: &Entry, names: &'nam
         (Shape::List, _) => "seq",
         (Shape::Alias, _) => "alias",
         (Shape::Comment, _) => "comment",
-        (Shape::Single, _) if content.form == Form::Text => "str",
+        (Shape::Single, _) if content.form == Form::Text || snapshot.settings.is_some() => "str",
         (Shape::Single, _) if snapshot.is_toml => match content.form {
             Form::Boolean => "bool",
             Form::Integer => "int",

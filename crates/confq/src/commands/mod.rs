@@ -198,6 +198,12 @@ fn option(name: &'static str, value: &'static str, help: &'static str) -> Arg {
         .help(help)
 }
 
+/// What a pipe has in it.
+fn language() -> Arg {
+    option("language", "NAME", "What standard input is, such as toml or env")
+        .add(crate::command_line::completion::language_completer())
+}
+
 fn json_format(help: &'static str) -> Arg {
     option("format", "text|json", help)
 }

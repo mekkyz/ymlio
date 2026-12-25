@@ -1,13 +1,13 @@
 //! `confq merge`: two changed versions of a file into one, by hand or for git.
 
 use super::merge_open::{Listing, choices, run_unmerged};
-use super::{Entry, Group, dry_run, file_word, json_format, option, switch, wants_json};
+use super::{Entry, Group, dry_run, file_word, json_format, language, option, switch, wants_json};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_toml, shown_name};
+use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_other_languages, shown_name};
 use crate::merging::{
-    Choices, Merged, Outcome, Reading, Report, Scope, Solved, TOML, Version, file_with_lines, install, is_installed,
+    Choices, Merged, Outcome, Reading, Report, Scope, Solved, UNKNOWN, Version, file_with_lines, install, is_installed,
     merge_with_choices, show_changes, uninstall,
 };
 use crate::output::{plural, print_bytes, print_text, say, say_note, say_tip};
@@ -86,6 +86,7 @@ fn define(command: Command) -> Command {
                 .action(ArgAction::Append),
         )
         .arg(json_format("How to show the open places"))
+        .arg(language())
         .arg(switch("install", "Let git merge YAML files with confq"))
         .arg(switch("uninstall", "Let git merge them alone again"))
         .arg(switch("json", "With --install, JSON files too"))
@@ -141,11 +142,11 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("standard input is empty, so nothing was merged")
             .tip("look at the command in front of the |, it could have failed"));
     }
-    let is_toml = |(name, version): (&String, &Version)| {
-        std::str::from_utf8(&version.content).is_ok_and(|text| refuse_toml(name, text).is_err())
+    let is_unknown = |(name, version): (&String, &Version)| {
+        std::str::from_utf8(&version.content).is_ok_and(|text| refuse_other_languages(name, text).is_err())
     };
-    let reading = if names.iter().zip(&versions).any(is_toml) {
-        Reading::NotAtAll(TOML)
+    let reading = if names.iter().zip(&versions).any(is_unknown) {
+        Reading::NotAtAll(UNKNOWN)
     } else {
         reading_of(&names)
     };

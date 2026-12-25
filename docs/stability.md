@@ -68,6 +68,15 @@ the action any more, because GitHub does not lead an action to a new name. [Writ
 - A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
   before, no comment did. So `lint` can end with 0 and not 1.
 
+**Version 1.6 makes one exception**, for `.env`, INI and HCL
+- A file with a name such as `.env`, `.env.local`, `web.env`, `app.ini`, `setup.cfg` or `.gitconfig` is read as what it is, and so is a
+  `.conf`, `.cfg` or `.cnf` file that [is INI](ini.md#which-files-are-ini). If it is YAML with a map or a list, it is read as YAML as
+  before. An empty file, or one with only comments, is no YAML any more: `set .env PORT 80` writes `PORT=80` there. Before, it was
+  `PORT: 80`, which most programs cannot read in such a file.
+- `lint` can find something in a `.env` or INI file. Before, a file with `A=1` in it was a single text in YAML, and always fine.
+- A file that ends with `.tf`, `.tofu`, `.tfvars`, `.hcl` or `.nomad`, also with `.example` behind it, is read as
+  [HCL](terraform.md). If it is YAML with a map or a list, it is read as YAML as before.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
