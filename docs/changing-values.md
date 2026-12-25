@@ -248,6 +248,24 @@ note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
 
+### A new key with a typing mistake
+
+Most programs ignore a key that they do not know, so a typing mistake is only found when something does not work. If a new key is not one of
+Kubernetes, Kustomize, Compose, GitHub, GitLab or Helm, a note says so and names the one that was probably meant:
+
+```console
+$ confq set compose.yml services.db.restrat always
+note: compose.yml: services.db.restrat is a new key
+changed compose.yml (1 line added, 14 stay exactly as they are)
+note: compose.yml: line 15: Compose does not know services.db.restrat, did you mean restart
+$ confq rename compose.yml services.db.restrat restart
+changed compose.yml (1 line changed, 14 stay exactly as they are)
+```
+
+The key is written all the same, and the exit code is 0. `patch`, `rename` and `move` say it too. If the file
+[names its own schema](commands/confq-validate.md), the note is about that one. It is only about keys that this command has written.
+`confq validate` finds the old ones as well, and also values that do not fit.
+
 ## In KYAML
 
 `kubectl get -o kyaml` prints [KYAML](https://kubernetes.io/docs/reference/encodings/kyaml/), which is YAML with brackets and with double
@@ -391,7 +409,7 @@ chmod +x "$HOME/my-editor"
 -->
 ```console
 $ EDITOR=~/my-editor confq edit compose.yml services.db
-changed compose.yml (1 line changed, 13 stay exactly as they are)
+changed compose.yml (1 line changed, 14 stay exactly as they are)
 ```
 
 The editor is the one in `VISUAL` or `EDITOR`. Without both it is `editor`, `nano` or `vi`, and Notepad on Windows. VS Code needs `--wait`,
@@ -410,7 +428,7 @@ to edit it again. If somebody else changed `compose.yml` in the meantime, the fi
 
 ```console
 $ confq delete compose.yml services.web.deploy 'services.web.ports[1]'
-changed compose.yml (4 lines removed, 10 stay exactly as they are)
+changed compose.yml (4 lines removed, 11 stay exactly as they are)
 $ confq delete compose.yml services.web --dry-run
 --- compose.yml
 +++ compose.yml (changed)
@@ -425,7 +443,7 @@ $ confq delete compose.yml services.web --dry-run
    db:
      image: postgres:18.1
      user: shop
-dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
+dry run, nothing was written (5 lines removed, 6 stay exactly as they are)
 ```
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column

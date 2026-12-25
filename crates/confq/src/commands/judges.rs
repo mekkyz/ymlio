@@ -22,7 +22,8 @@ pub(crate) enum Judges<'t> {
     /// The schema behind `--schema`, with its name.
     Own(Schema<'t>, String),
     BuiltIn {
-        kinds: Kinds<'t>,
+        /// `None` if Kubernetes is not among them.
+        kinds: Option<Kinds<'t>>,
         others: Vec<(BuiltIn, Schema<'t>)>,
     },
 }
@@ -58,8 +59,9 @@ impl<'t> Judges<'t> {
         let others = others
             .into_iter()
             .map(|(schema, tree)| Ok((*schema, Schema::new(&[("", tree)], Draft::Seven)?)));
+        let kinds = Some(kinds).filter(|kinds| !kinds.is_empty());
         Ok(Judges::BuiltIn {
-            kinds: Kinds::new(&kinds)?,
+            kinds: kinds.map(|kinds| Kinds::new(&kinds)).transpose()?,
             others: others.collect::<Result<_>>()?,
         })
     }
@@ -115,6 +117,7 @@ impl<'t> Judges<'t> {
             add_unknown_names(*wanted, file.place, tree, &mut found);
             return Some(found);
         }
+        let kinds = kinds.as_ref()?;
         let documents = 0..tree.documents().len();
         let role = patches.role(file.place);
         let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document, role)).collect();
@@ -138,7 +141,7 @@ impl<'t> Judges<'t> {
     fn similar(&self, kind: &str) -> Option<String> {
         match self {
             Judges::Own(..) => None,
-            Judges::BuiltIn { kinds, .. } => kinds.similar(kind),
+            Judges::BuiltIn { kinds, .. } => kinds.as_ref()?.similar(kind),
         }
     }
 
@@ -148,7 +151,7 @@ impl<'t> Judges<'t> {
             Judges::Own(schema, _) => schema.notes(),
             Judges::BuiltIn { kinds, others } => {
                 let others = others.iter().flat_map(|(_, schema)| schema.notes());
-                kinds.notes().into_iter().chain(others).collect()
+                kinds.iter().flat_map(Kinds::notes).chain(others).collect()
             }
         }
     }
@@ -171,7 +174,7 @@ fn beside(file: &str, place: &str) -> String {
 }
 
 /// Helm reads `values.schema.json` next to `values.yaml`. Other files with values are only parts.
-fn schema_for_values(file: &str) -> Option<String> {
+pub(super) fn schema_for_values(file: &str) -> Option<String> {
     let is_values = Path::new(file)
         .file_name()
         .is_some_and(|name| name == "values.yaml" || name == "values.yml");
@@ -219,6 +222,12 @@ impl Remarks {
 
     pub(super) fn add_used(&mut self, name: &str) {
         self.used.insert((true, None, name.to_string()));
+    }
+
+    /// The schema behind `--schema`, or the one that the file has chosen.
+    pub(super) fn own_schema(&self) -> Option<&str> {
+        let own = self.used.iter().find(|(is_own, ..)| *is_own);
+        own.map(|(_, _, name)| name.as_str())
     }
 
     fn add_unread(&mut self, file: File, place: &str, unread: &Unread) {

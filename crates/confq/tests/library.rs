@@ -333,6 +333,31 @@ fn a_text_over_several_lines_keeps_them() {
 }
 
 #[test]
+fn a_note_names_a_new_key_that_the_program_does_not_know() {
+    let text = "kind: Service\napiVersion: v1\nspec:\n  type: ClusterIP\n";
+    let steps = [set("spec.prots", "[]"), set("spec.type", "\"NodePort\"")];
+    let answer = change(text, &steps, "");
+    assert_eq!(
+        answer.messages(),
+        [
+            "a.yml: spec.prots is a new key",
+            "a.yml: Service does not know spec.prots, did you mean ports",
+        ]
+    );
+    assert_eq!(answer.at("notes[1].line"), "5");
+    // a text can come from a stranger, so the schema that it names is not read
+    let place = Workplace::new(&[(
+        "schema.json",
+        r#"{"properties": {"hunter2": {}}, "additionalProperties": false}"#,
+    )]);
+    let text = string("# $schema: schema.json\nkind: Service\napiVersion: v1\n");
+    let step = set("hunter", "1");
+    let more = format!("\"steps\": [{step}], \"create\": true, \"parse\": false, \"change_type\": false");
+    let fields = format!("\"do\": \"change\", \"file\": \"a.yml\", \"text\": {text}, \"document\": null, {more}");
+    assert_eq!(ask(&place, &fields).messages(), ["a.yml: hunter is a new key"]);
+}
+
+#[test]
 fn a_markdown_page_has_its_yaml_at_the_top() {
     let page = "---\ntitle: Hello # one\ntags: [a]\n---\n# Hello\n\nport: {\n";
     let on_page = |task: &str, text: &str, more: &str| {

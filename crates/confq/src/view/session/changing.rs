@@ -1,6 +1,8 @@
 //! Changing values, entries and whole texts, and undoing changes.
 
 use super::{Done, Focus, Session, Tone};
+use crate::commands::new_keys::first_message;
+use crate::input::STANDARD_INPUT;
 use crate::view::area::{Area, Place, find_place};
 use crate::view::engine::{Action, Answer, Change, Question, Reading, different};
 use crate::view::outline::{EntryId, Holds, first_line};
@@ -46,7 +48,11 @@ impl Session {
         let chosen = self.here.map(|here| self.outline.entry(here).identity);
         self.engine.ask(Question::Change(change.clone()));
         let reading = self.read()?;
-        let Reading { outline, notes } = *reading;
+        let Reading {
+            outline,
+            notes,
+            changes,
+        } = *reading;
         let is_different = outline.text != self.outline.text;
         let old = std::mem::replace(&mut self.outline, outline);
         let done = done(&old.text, &self.outline.text, Some(change), chosen);
@@ -61,7 +67,15 @@ impl Session {
         if let Some(note) = notes.iter().find(|note| is_worth_saying(note)) {
             self.say(Tone::Information, note.to_string());
         }
+        self.unknown_key = self.first_unknown_key(&old.text, &changes);
         Ok(is_different)
+    }
+
+    /// What `set` says about a new key that the program behind the file does not know.
+    fn first_unknown_key(&self, before: &str, changes: &[confq_core::Change]) -> Option<String> {
+        let place = self.file.as_ref().map(|file| file.to_string_lossy());
+        let place = place.as_deref().unwrap_or(STANDARD_INPUT);
+        first_message(place, (before, &self.outline.text), changes)
     }
 
     fn remember(&mut self, done: Done) {
@@ -74,8 +88,9 @@ impl Session {
 
     /// Keeps a note that came with the change.
     fn say_done(&mut self, text: String) {
-        let text = match self.message.take() {
-            Some((_, note)) => format!("{text}. {note}"),
+        let unknown_key = self.unknown_key.take();
+        let text = match self.message.take().map(|(_, note)| note).or(unknown_key) {
+            Some(note) => format!("{text}. {note}"),
             None => text,
         };
         self.say(Tone::Good, text);

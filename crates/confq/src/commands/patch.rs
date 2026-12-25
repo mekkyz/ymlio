@@ -60,7 +60,7 @@ fn run(call: &Call) -> Result<Answer> {
     // a broken patch is explained like any other file
     drop(patch.tree()?);
     let (source, after) = Source::work_on(call, &name, |source| patched(call, source, &patch, &choice, has_json))?;
-    finish(&source, &after, call.has("dry-run"))
+    finish(call, &source, after, call.has("dry-run"))
 }
 
 fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice, has_json: bool) -> Result<After> {

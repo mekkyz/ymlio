@@ -4,6 +4,13 @@ What changed for users of confq, the newest version first.
 
 ## 1.7, not released yet
 
+### Added
+
+- If `set`, `patch`, `rename` or `move` writes a new key that Kubernetes, Compose, GitHub, GitLab, Helm, Kustomize or the schema of the file
+  does not know, a note says so and [names the one that was probably meant](docs/changing-values.md#a-new-key-with-a-typing-mistake). It is
+  only a note: the change, the output and the exit code are the same as without it. `--format json` has it in the field
+  [`notes`](docs/programs.md#json), the modules for Python and JavaScript have it in `doc.notes`, and `confq FILE` shows it too.
+
 ### Changed
 
 - A new text that starts with `---`, such as a Markdown page, keeps its lines like every other text. In 1.6, they were joined with blanks

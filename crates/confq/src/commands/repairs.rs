@@ -205,6 +205,18 @@ fn is_like_a_path(name: &str, path: &str) -> bool {
     name.contains(['[', ']', '"']) || name.starts_with('/') || name.contains('.') && first(name) == first(path)
 }
 
+/// The document and the path of each finding, `None` for a place that no path can name.
+pub(super) fn places_of<R: AnyRule>(tree: &Tree, findings: &[Finding<R>]) -> Vec<Option<(usize, Path)>> {
+    let mut places = Places::default();
+    let nodes = nodes_at(tree, findings).into_iter();
+    nodes
+        .map(|node| {
+            let place = places.place(tree, node?)?;
+            Some((place.document, place.path))
+        })
+        .collect()
+}
+
 /// Each line that goes, comes or changes.
 fn changed_lines(old: &str, new: &str) -> Vec<String> {
     let change = |what: &str, old: Option<usize>, new: Option<usize>| {

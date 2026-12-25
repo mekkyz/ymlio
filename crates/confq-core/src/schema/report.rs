@@ -43,6 +43,9 @@ pub enum Rule {
     UnknownName,
 }
 
+/// What to do about a key whose name has signs that the schema does not allow. It is no typing mistake.
+pub const WRONG_NAME: &str = "Its name needs another form.";
+
 impl Rule {
     /// All rules.
     pub const ALL: [Rule; 10] = [
@@ -259,7 +262,7 @@ impl Words<'_, '_, '_> {
                     shown(key),
                     self.name(around)
                 );
-                (Rule::UnknownKey, node, message, "Its name needs another form.".into())
+                (Rule::UnknownKey, node, message, WRONG_NAME.into())
             }
             Mistake::MissingKeys(keys) => return self.missing(node, keys),
             Mistake::MissingWith(key, others) => {

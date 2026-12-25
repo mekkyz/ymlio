@@ -5,8 +5,8 @@ use confq_core::lint::{Finding, Rule, check, lint_as};
 use confq_core::program::PROGRAM;
 use confq_core::why::{Why, why};
 use confq_core::{
-    Editor, Json, Note, PartFormat, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions,
-    Step, Tree, parse_as,
+    Changed, Editor, Json, Note, PartFormat, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy,
+    SplitOptions, Step, Tree, parse_as,
 };
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -103,6 +103,7 @@ pub(super) enum Question {
 pub(super) struct Reading {
     pub(super) outline: Outline,
     pub(super) notes: Vec<Note>,
+    pub(super) changes: Vec<confq_core::Change>,
 }
 
 pub(super) enum Answer {
@@ -161,13 +162,13 @@ fn careful<Value>(work: impl FnOnce() -> Result<Value>) -> Result<Value> {
 }
 
 enum Next {
-    Text(String, Vec<Note>),
+    Text(String, Vec<Note>, Vec<confq_core::Change>),
     End,
 }
 
 fn work(first: String, json: Json, questions: &Receiver<Question>, answers: &Sender<Answer>) {
     let mut text = first;
-    let mut notes = Vec::new();
+    let (mut notes, mut changes) = (Vec::new(), Vec::new());
     let mut open = VecDeque::new();
     loop {
         let tree = parse_as(&text, json);
@@ -176,13 +177,14 @@ fn work(first: String, json: Json, questions: &Receiver<Question>, answers: &Sen
             Box::new(Reading {
                 outline,
                 notes: std::mem::take(&mut notes),
+                changes: std::mem::take(&mut changes),
             })
         });
         if answers.send(Answer::Read(reading)).is_err() {
             return;
         }
         match serve(&tree, &mut open, questions, answers) {
-            Next::Text(new, new_notes) => (text, notes) = (new, new_notes),
+            Next::Text(new, new_notes, new_changes) => (text, notes, changes) = (new, new_notes, new_changes),
             Next::End => return,
         }
     }
@@ -219,9 +221,9 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
             continue;
         };
         let answer = match question {
-            Question::Read(text) => return Next::Text(text, Vec::new()),
+            Question::Read(text) => return Next::Text(text, Vec::new(), Vec::new()),
             Question::Change(change) => match careful(|| make(tree, &change)) {
-                Ok((text, notes)) => return Next::Text(text, notes),
+                Ok(changed) => return Next::Text(changed.text, changed.notes, changed.changes),
                 Err(problem) => Answer::Read(Err(problem)),
             },
             // only the newest one counts
@@ -293,11 +295,10 @@ pub(super) fn starts_of_double_keys(tree: &Tree) -> Vec<usize> {
 }
 
 /// With the proof and the second opinion.
-fn make(tree: &Tree, change: &Change) -> Result<(String, Vec<Note>)> {
+fn make(tree: &Tree, change: &Change) -> Result<Changed> {
     let mut editor = Editor::new(tree)?;
     change.make(&mut editor)?;
-    let changed = editor.finish()?;
-    Ok((changed.text, changed.notes))
+    editor.finish()
 }
 
 /// No path can name one of two equal keys, so this one gets another name first.

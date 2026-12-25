@@ -74,6 +74,19 @@ fn entries_are_added_to_maps_and_lists() {
 }
 
 #[test]
+fn a_new_key_that_the_program_does_not_know_gets_a_note() {
+    let text = "services:\n  web:\n    image: nginx\n";
+    let mut player = Player::with_file("compose.yml", text, (130, 24), Options::default());
+    player
+        .press("/web<enter>arestart: always<enter>")
+        .has("services.web.restart is new   u undoes it");
+    player
+        .press("/web<enter>aprots: []<enter>")
+        .has("services.web.prots is new. Compose does not know services.web.prots, did you mean ports");
+    assert!(player.text().ends_with("    prots: []\n"));
+}
+
+#[test]
 fn a_typed_comment_stays_with_the_new_entry() {
     for (typed, line) in [
         ("port: 80 # Ada needs it", "port: 80 # Ada needs it"),

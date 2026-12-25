@@ -20,7 +20,7 @@ impl Judges<'_> {
         let schema = others.iter().find(|(other, _)| *other == wanted);
         let found = match schema {
             Some((_, schema)) => schema.wanted(tree, value),
-            None => kinds.wanted(tree, value),
+            None => kinds.as_ref()?.wanted(tree, value),
         };
         Some((wanted, found?))
     }
@@ -31,7 +31,7 @@ impl Judges<'_> {
             return Vec::new();
         };
         match schema_for(file, tree) {
-            Some(BuiltIn::Kubernetes) => kinds.names_at(tree, node),
+            Some(BuiltIn::Kubernetes) => kinds.iter().flat_map(|kinds| kinds.names_at(tree, node)).collect(),
             Some(schema) => program_of(schema).map_or(Vec::new(), |program| names_at(tree, node, program)),
             None => Vec::new(),
         }

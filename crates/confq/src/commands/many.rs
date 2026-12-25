@@ -4,8 +4,10 @@ use super::again::Again;
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::generated::{is_generated, say_generated};
 use super::json_changes::Report;
+use super::new_keys::{self, NewKeys, UnknownKey};
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
+use super::schema_files::from_disk;
 use super::targets::needs_create;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
@@ -136,8 +138,15 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if !request.is_trial && !changes.is_empty() {
         write(&folder, &changes)?;
     }
+    let (mut new_keys, read) = (NewKeys::default(), from_disk(call));
+    let look = |change: &FileChange| {
+        let texts = (change.before.as_str(), change.after.text.as_str());
+        new_keys.look(Some(&read), &change.place, texts, &change.after.changes)
+    };
+    let unknown: Vec<UnknownKey> = changes.iter().flat_map(look).collect();
     if request.has_json {
         changes.iter().for_each(|change| report.add(change, request.is_trial));
+        report.add_unknown(&unknown);
         report.print(!request.is_trial && !changes.is_empty())?;
     } else if request.is_trial {
         print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
@@ -148,6 +157,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         count.say_left_out(request, word);
     }
     say(summary(&changes, &count, request, looked_at));
+    new_keys::say(&unknown);
     Ok(Answer::Fine)
 }
 

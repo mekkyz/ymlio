@@ -1,6 +1,7 @@
 //! What changed as JSON, for all commands that change values.
 
 use super::json_values::{self, without_pointer};
+use super::new_keys::UnknownKey;
 use super::one_file::{FileChange, is_same};
 use super::patched::patched;
 use super::{get, wants_json};
@@ -19,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Report {
     changes: Vec<String>,
     skipped: Vec<String>,
+    notes: Vec<String>,
 }
 
 /// True for `--format json`. Without `--dry-run`, the output for `-` is the new text already.
@@ -112,11 +114,20 @@ impl Report {
         ]));
     }
 
+    pub(super) fn add_unknown(&mut self, unknown: &[UnknownKey]) {
+        let notes = unknown.iter().map(|one| format!("    {}", one.as_json()));
+        self.notes.extend(notes);
+    }
+
     pub(super) fn print(&self, is_written: bool) -> Result<Answer> {
+        // the same output as in 1.0 without one
+        let notes = Some(&self.notes).filter(|notes| !notes.is_empty());
+        let notes = notes.map(|notes| format!(",\n  \"notes\": {}", list(notes)));
         let text = format!(
-            "{{\n  \"written\": {is_written},\n  \"changes\": {},\n  \"skipped\": {}\n}}\n",
+            "{{\n  \"written\": {is_written},\n  \"changes\": {},\n  \"skipped\": {}{}\n}}\n",
             list(&self.changes),
-            list(&self.skipped)
+            list(&self.skipped),
+            notes.unwrap_or_default()
         );
         print_bytes(text.as_bytes())?;
         Ok(Answer::Fine)

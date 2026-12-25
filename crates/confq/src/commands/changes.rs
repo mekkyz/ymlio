@@ -5,7 +5,9 @@ use super::generated::{is_generated, say_generated};
 use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
+use super::new_keys::{self, NewKeys};
 use super::one_file::Count;
+use super::schema_files::from_disk;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, language_of, refuse_other_languages, settle};
@@ -265,7 +267,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
             changing.leave()
         })
     })?;
-    finish(&source, &after, request.is_trial)
+    finish(call, &source, after, request.is_trial)
 }
 
 /// The new text of one file for the modules. The request is a trial, so nothing is written or listed.
@@ -307,19 +309,28 @@ impl After {
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
-pub(super) fn finish(source: &Source, after: &After, is_trial: bool) -> Result<Answer> {
+pub(super) fn finish(call: &Call, source: &Source, mut after: After, is_trial: bool) -> Result<Answer> {
     say_notes(source.shown_name(), &after.notes);
     source.note_change_below(&after.text);
     // a text that comes through a pipe is a copy
     if source.name != STANDARD_INPUT && after.text != source.text && is_generated(&source.text) {
         say_generated(&[source.shown_name().to_string()]);
     }
+    let unknown = || {
+        let texts = (source.text.as_str(), after.text.as_str());
+        NewKeys::default().look(Some(&from_disk(call)), &source.name, texts, &after.changes)
+    };
     let save = if after.hides_values { save_unseen } else { save };
-    if let Some(report) = &after.report {
+    if after.report.is_some() {
         if !is_trial {
             save(&source.name, &source.text, &after.text)?;
         }
-        return report.print(!is_trial && after.text != source.text);
+        let unknown = unknown();
+        let mut report = after.report.take().unwrap_or_default();
+        report.add_unknown(&unknown);
+        report.print(!is_trial && after.text != source.text)?;
+        new_keys::say(&unknown);
+        return Ok(Answer::Fine);
     }
     if is_trial && after.hides_values {
         print_bytes(after.names.as_bytes())?;
@@ -331,6 +342,7 @@ pub(super) fn finish(source: &Source, after: &After, is_trial: bool) -> Result<A
     } else {
         save(&source.name, &source.text, &after.text)?;
     }
+    new_keys::say(&unknown());
     Ok(Answer::Fine)
 }
 

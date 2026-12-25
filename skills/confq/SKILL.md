@@ -43,6 +43,8 @@ confq delete k8s/shop.yml --document Service/web --whole                        
   also `rename`, and in `.toml` also `sort`.
 - `-` as the file is standard input. If it is not YAML or JSON, say what it is: `confq get - package.version --language toml < Cargo.toml`.
 - In `.env`, `.npmrc` and others that often have a password, only `get` shows a value.
+- After a change, a note such as `Compose does not know services.db.restrat, did you mean restart` is about a key that you have just written.
+  Correct it.
 - `--dry-run` shows the change and writes nothing.
 - Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. The tip in the message often has the
   corrected command.
