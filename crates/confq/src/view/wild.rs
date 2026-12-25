@@ -181,8 +181,8 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     };
     let mut view = View::new(session, Theme::without_colours(), paper, options);
     view.draw().unwrap();
-    // these two are edited as a whole, and that can stay broken
-    let was_broken = view.session.outline.problem.is_some() || text.is_empty();
+    // a text without an entry is edited as a whole, and that can stay broken
+    let was_broken = view.session.outline.problem.is_some() || view.session.outline.entries.is_empty();
     let is_readable = |text: &str| parse(text).problems().is_empty() && parse(text).unknown_aliases().is_empty();
     let mut written = text.to_string();
     let mut bytes = Bytes(keys.iter());

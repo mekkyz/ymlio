@@ -205,8 +205,13 @@ pub fn judge_as(base: &str, ours: &str, theirs: &str, joined: &str, json: Json) 
     }
     check_length(texts)?;
     let tree = parse_as(joined, json);
-    if let Some(problem) = tree.problems().first() {
-        let line = problem.place.map_or(1, |place| place.line);
+    let first_mistake = |tree: &Tree| Some(tree.problems().first()?.place.map_or(1, |place| place.line));
+    if let Some(line) = first_mistake(&tree) {
+        for (text, name) in [(ours, NAMES[1]), (theirs, NAMES[2])] {
+            if let Some(line) = first_mistake(&parse_as(text, json)) {
+                return Err(refuse(format!("in {name}, line {line} cannot be read")));
+            }
+        }
         let mistake = format!("the result cannot be used: line {line} cannot be read");
         return Ok(Some(Finding::Mistake(mistake)));
     }

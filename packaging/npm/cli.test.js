@@ -224,8 +224,18 @@ test("a default for what is not there", () => {
 });
 
 test("wrong arguments, which JavaScript would ignore", () => {
-  for (const text of [undefined, null, 5, new URL("file:///a.yml"), [97]]) {
+  for (const text of [undefined, null, 5, new URL("file:///a.yml"), [97], "compose.yml", "../k8s/web 1.yaml", "C:\\a\\package.json"]) {
     assert.match(stops(TypeError, () => new confq.Config(text)).message, /confq\.open/);
+  }
+  for (const [text, value] of [
+    ["a.yml\n", "a.yml"],
+    [Buffer.from("a.yml"), "a.yml"],
+    ["- a.yml", ["a.yml"]],
+    ["file: a.yml", { file: "a.yml" }],
+    ["a: 1\n# see a.yml", { a: 1 }],
+    ["# see a.yml", null],
+  ]) {
+    assert.deepEqual(new confq.Config(text).get("", { default: null }), value);
   }
   write("a.yml", "a: 1\n");
   for (const wrong of [() => confq.open("a.yml", "utf8"), () => ["a.yml"].map(confq.open)]) {
@@ -429,7 +439,7 @@ test("what YAML cannot hold, or JavaScript has changed already", () => {
     [RangeError, { a: [-Infinity] }, /^an item of the value of a is NaN or Infinity/],
     [RangeError, 9007199254740993, /BigInt/],
     [RangeError, -1e21, /BigInt/],
-    [TypeError, new Date(), /^the new value is a Date, turn it into a string/],
+    [TypeError, new Date(), /^the new value is a Date, set with \{ parse: true \} writes a date from value\.toISOString\(\)$/],
     [TypeError, new Map([["a", "hunter2"]]), /is a Map/],
     [TypeError, Buffer.from("hunter2"), /is a Buffer/],
     [TypeError, new String("hunter2"), /is a String/],
@@ -444,6 +454,8 @@ test("what YAML cannot hold, or JavaScript has changed already", () => {
     assert.match(stops(kind, () => doc.set("a", value)).message, expected);
   }
   assert.equal(doc.text, "a: 1\n");
+  doc.set("a", new Date(0).toISOString(), { parse: true });
+  assert.equal(doc.text, "a: 1970-01-01T00:00:00.000Z\n");
 });
 
 test("every example of the page", () => {

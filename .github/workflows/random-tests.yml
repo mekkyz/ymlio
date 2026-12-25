@@ -1,0 +1,60 @@
+# Every night with new random texts. If one of them breaks something, the run is red and GitHub writes a mail about it.
+name: random tests
+
+on:
+  schedule:
+    - cron: "41 1 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: random-tests
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+defaults: { run: { shell: bash } }
+
+jobs:
+  # 15 targets, four at the same time, so this takes about 20 minutes and the build before it 8.
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - run: crates/fuzz.sh 300
+      # Each text goes into tests/found of its crate before the repair.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: found
+          path: |
+            crates/*/fuzz/artifacts
+            target/fuzz
+
+  # The tests that make everyday files. In test.yml they always make the same ones.
+  other-files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - name: With other files than yesterday
+        run: |
+          echo "On your computer: CONFQ_SEED=$CONFQ_SEED cargo test"
+          cargo test --locked --no-fail-fast --package confq-core --test found --test json --test json_parts --test random_texts
+          cargo test --locked --no-fail-fast --package confq --test markdown --test several_changes
+        env:
+          CONFQ_SEED: ${{ github.run_number }}

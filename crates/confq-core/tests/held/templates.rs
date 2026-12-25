@@ -4,7 +4,7 @@ use super::*;
 use confq_core::{Editor, ReadAs, SetOptions, SplitOptions, parse};
 
 /// All actions in order, found without the library. `None` if there is a broken one, as no program accepts that.
-fn actions(text: &str) -> Option<Vec<&str>> {
+pub(super) fn actions(text: &str) -> Option<Vec<&str>> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(start) = text[at..].find('{').map(|start| at + start) {
@@ -93,15 +93,19 @@ pub fn templates(input: &[u8]) {
         assert_eq!(editor.text(), text, "a refused step has changed something");
         return;
     }
-    let after = editor
-        .finish()
-        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
-        .text;
+    let after = match editor.finish() {
+        Ok(changed) => changed.text,
+        // only the end can tell that a merge key has no map any more
+        Err(problem) if problem.code == "merge-without-map" => return,
+        Err(problem) => panic!("{problem} in {text:?} with {value:?}"),
+    };
     let what = format!("{path} of\n{text:?}\nwith {value:?}\nbecame\n{after:?}");
     assert_eq!(actions(&after), before, "{what}");
     let node = tree.node(target.node);
     assert!(
-        !node.has_action || (how / 3) % 4 == 1,
+        !node.has_action
+            || (how / 3) % 4 == 1
+            || node.style == Style::Empty && writes_nothing(&text[node.span.end as usize..]),
         "code in a value was changed, {what}"
     );
     let after_tree = parse(&after);
@@ -110,6 +114,51 @@ pub fn templates(input: &[u8]) {
     if (how / 3) % 4 == 0 {
         changes::other_lines_stay(&tree, target.node, &after, &what);
     }
+}
+
+/// True if the actions up to the next entry only control what is there, such as `{% endif %}`.
+fn writes_nothing(text: &str) -> bool {
+    let rest = text.trim_start();
+    if rest.starts_with('#') {
+        return writes_nothing(rest.split_once('\n').map_or("", |(_, rest)| rest));
+    }
+    let (open, close) = match rest.get(..2) {
+        Some("{%") => ("{%", "%}"),
+        Some("{{") => ("{{", "}}"),
+        _ => return true,
+    };
+    let inside = &rest[2..];
+    let words = inside.trim_start_matches(['-', '+']).trim_start();
+    let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let word = &words[..words.find(|letter| !is_part(letter)).unwrap_or(words.len())];
+    let is_silent = match open {
+        "{%" => matches!(
+            word,
+            "if" | "elif"
+                | "else"
+                | "endif"
+                | "for"
+                | "endfor"
+                | "set"
+                | "endset"
+                | "macro"
+                | "endmacro"
+                | "with"
+                | "endwith"
+                | "import"
+                | "from"
+                | "raw"
+                | "endraw"
+        ),
+        _ => {
+            matches!(
+                word,
+                "if" | "else" | "end" | "range" | "with" | "define" | "break" | "continue"
+            ) || words.starts_with("/*")
+                || words.starts_with('$') && words.contains('=') && !words.contains("==")
+        }
+    };
+    is_silent && length(inside, open, close).is_some_and(|length| writes_nothing(&inside[length..]))
 }
 
 /// Every line of actions is still there after a change of the value.

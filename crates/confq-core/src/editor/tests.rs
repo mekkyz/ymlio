@@ -1953,6 +1953,11 @@ fn marks_of_a_document_do_not_go_behind_an_anchor() {
         ("--- # c\n5\n", "a: &x # c\n  5\nb: *x\n"),
         ("--- |\n  c\n", "a: &x |\n  c\nb: *x\n"),
         ("--- !t\nc: 5\n", "a: &x !t\n  c: 5\nb: *x\n"),
+        // a text can start with such a mark too
+        ("--- --- c\n", "a: &x --- c\nb: *x\n"),
+        ("# c\n--- ---c\n", "a: &x # c\n  ---c\nb: *x\n"),
+        ("# c\n--- --- c\n  d\n", "a: &x # c\n   --- c\n    d\nb: *x\n"),
+        ("# c\n--- ...", "a: &x # c\n   ...\nb: *x\n"),
     ] {
         assert_eq!(set("a: &x 1\nb: *x\n", "a", value, ReadAs::Yaml), expected, "{value:?}");
     }

@@ -33,6 +33,8 @@ What changed for users of confq, the newest version first.
   comments. Before, all of it was written on one line.
 - The instructions for agents say when not to use confq, how to delete an item by its value, and that `git diff` shows the passwords of a
   `.env` file.
+- In [Python](docs/python.md) and [JavaScript](docs/javascript.md), `confq.Config("compose.yml")` is an error that names `confq.open`. Before,
+  it read the name itself as a YAML text. The error for a date says how to write one.
 
 ### Fixed
 
@@ -50,6 +52,11 @@ What changed for users of confq, the newest version first.
 - The types of the [module for JavaScript](docs/javascript.md) promised four things that do not work. Now an editor marks them: `open` with
   an object that is no `URL`, `names.map(confq.open)`, `set` with `{ parse: true }` and a value that is no string, and `new ConfqError(text,
   { cause })`. The module itself works as before.
+- `confq merge` stopped with "the result cannot be used" if a `.json` file was no real JSON before either, such as a pattern with
+  `"id": @integer@`. Now it takes what git joined and says in one line that it did not check it, as in a YAML file with a mistake.
+- A message about a name such as `pipeline`, which has the word "line" in it, names its line too, as in `pipeline is a number (line 4)`.
+- `set` could lose the new text without a message, in all versions up to 1.6. This happened if the old value had an anchor, as in `a: &x 1`,
+  and the new one was a comment, then `---`, and then a text that starts with `---` or `...` itself. Only the comment was written.
 
 ## 1.6.0, 2026-12-25
 

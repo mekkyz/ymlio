@@ -362,12 +362,14 @@ fn write(entries: &[Entry], indent: usize, is_list: bool, text: &mut String) {
     }
 }
 
-/// What belongs to one entry: the comment directly above it, what stands on its line, and the lines of its value.
+/// What belongs to one entry: the comment directly above it, what stands on its line, the lines of its value, and the comment
+/// directly below it.
 #[derive(Clone, PartialEq, Debug)]
 struct Own {
     comment: Vec<String>,
     line: String,
     value: Vec<String>,
+    below: Vec<String>,
 }
 
 /// Each path with the lines above it that belong to nobody, and with its own.
@@ -376,7 +378,37 @@ type Facts = BTreeMap<Vec<String>, (Vec<String>, Own)>;
 fn fact(mut above: Vec<String>, line: String, value: Vec<String>) -> (Vec<String>, Own) {
     let is_other = |line: &String| line.is_empty() || line.starts_with(' ');
     let comment = above.split_off(above.iter().rposition(is_other).map_or(0, |last| last + 1));
-    (above, Own { comment, line, value })
+    let below = Vec::new();
+    (
+        above,
+        Own {
+            comment,
+            line,
+            value,
+            below,
+        },
+    )
+}
+
+/// Gives a comment that touches an entry to this one, if an empty line or its column divides it from the next entry.
+fn give_to_the_entry_above(all: &mut Facts, order: &[Vec<String>]) {
+    let column = |place: &[String]| (place.len() - 1) * 2;
+    for pair in order.windows(2) {
+        let (before, next) = (&pair[0], &pair[1]);
+        let last_line = column(before) + if all[before].1.value.is_empty() { 0 } else { 2 };
+        let above = &mut all.get_mut(next).unwrap().0;
+        let column_of = |line: &String| column(next) + line.len() - line.trim_start().len();
+        let is_own = |line: &&String| !line.is_empty() && column_of(line) >= last_line;
+        let count = above.iter().take_while(is_own).count();
+        let is_apart = above
+            .get(count)
+            .map_or_else(|| above.iter().all(|line| line.starts_with(' ')), String::is_empty);
+        if is_apart {
+            let below: Vec<_> = above.drain(..count).collect();
+            let space = " ".repeat(column(next));
+            all.get_mut(before).unwrap().1.below = below.iter().map(|line| format!("{space}{line}")).collect();
+        }
+    }
 }
 
 fn facts(entries: &[Entry], path: &[String], is_list: bool, all: &mut Facts, order: &mut Vec<Vec<String>>) {
@@ -447,6 +479,7 @@ fn read_facts(text: &str) -> Option<(Facts, Vec<Vec<String>>)> {
         old.is_none().then_some(())?;
         order.push(place);
     }
+    give_to_the_entry_above(&mut all, &order);
     above.is_empty().then_some((all, order))
 }
 
@@ -600,21 +633,46 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
     let known = [&base, ours, theirs].map(|entries| {
         let (mut all, mut order) = (Facts::new(), Vec::new());
         facts(entries, &[], false, &mut all, &mut order);
+        give_to_the_entry_above(&mut all, &order);
         (all, order)
     });
     for (text, known) in texts.iter().zip(&known) {
         assert_eq!(read_facts(text).as_ref(), Some(known), "the judge misreads {text}");
     }
-    let [(b, _), our_facts @ (o, our_order), their_facts @ (t, their_order)] = &known;
+    let [
+        (b, base_order),
+        our_facts @ (o, our_order),
+        their_facts @ (t, their_order),
+    ] = &known;
     let places: BTreeSet<_> = b.keys().chain(o.keys()).chain(t.keys()).collect();
     let mut wanted = Some(Facts::new());
     for place in places {
         let versions = [b, o, t].map(|all| all.get(place));
         let [b_above, o_above, t_above] = versions.map(|fact| fact.map(|(above, _)| above));
         let [b_own, o_own, t_own] = versions.map(|fact| fact.map(|(_, own)| own));
-        match (rule(b_above, o_above, t_above), rule(b_own, o_own, t_own)) {
+        // the comment above an item belongs to the item, and the one below its first line to its name
+        let owns = [b_own, o_own, t_own];
+        let own = if place.last().is_some_and(|name| name.starts_with("true ")) {
+            let [b, o, t] = owns.map(|own| own.map(|own| &own.comment));
+            let comment = rule(b, o, t);
+            let [b, o, t] = owns.map(|own| own.map(|own| &own.below));
+            match (comment, rule(b, o, t)) {
+                (Some(Some(comment)), Some(Some(below))) => Some(Some(Own {
+                    comment: comment.clone(),
+                    line: String::new(),
+                    value: Vec::new(),
+                    below: below.clone(),
+                })),
+                (Some(None), Some(None)) => Some(None),
+                _ => None,
+            }
+        } else {
+            let [b, o, t] = owns;
+            rule(b, o, t).map(Option::<&Own>::cloned)
+        };
+        match (rule(b_above, o_above, t_above), own) {
             (Some(Some(above)), Some(Some(own))) => {
-                let fact = (above.clone(), own.clone());
+                let fact = (above.clone(), own);
                 wanted
                     .iter_mut()
                     .for_each(|all| drop(all.insert(place.clone(), fact.clone())));
@@ -631,10 +689,14 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
             return false;
         };
         let (all, order) = &result;
-        let keeps = |side: &[Vec<String>]| shared(order, side) == shared(side, order);
+        // if only one side has moved something, its order counts
+        let has_moved = |side: &[Vec<String>]| shared(base_order, side) != shared(side, base_order);
+        let keeps = |side: &[Vec<String>], other: &[Vec<String>]| {
+            shared(order, side) == shared(side, order) || !has_moved(side) && has_moved(other)
+        };
         wanted.as_ref() == Some(all)
-            && keeps(our_order)
-            && keeps(their_order)
+            && keeps(our_order, their_order)
+            && keeps(their_order, our_order)
             && stays_in_its_part(b, our_facts, &result)
             && stays_in_its_part(b, their_facts, &result)
     };

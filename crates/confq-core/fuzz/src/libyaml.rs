@@ -2,7 +2,7 @@
 
 use crate::held::{Judge, LEAVE, Step, steps, yaml as read_yaml};
 use confq_core::reader::has_old_break;
-use confq_core::{Kind, Style, Tree};
+use confq_core::{Kind, NodeId, Style, Tree};
 use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use unsafe_libyaml as yaml;
@@ -142,9 +142,31 @@ pub fn has_other_rules(tree: &Tree) -> bool {
     has_remark || is_cut || is_disputed || has_tab || tree.text().contains("%00")
 }
 
+/// True for `[a, ? , ]`, an entry in brackets with `?` and an empty key. libyaml reads it, but not `[a, ? : b, ]`.
+fn has_question_mark_without_a_key(tree: &Tree) -> bool {
+    let is_empty = |key: NodeId| {
+        let node = tree.node(key);
+        node.style == Style::Empty && node.anchor.is_none() && node.tag.is_none()
+    };
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let mut all = roots.flat_map(|root| tree.below(root));
+    all.any(|entry| {
+        let is_in_list = tree
+            .parent(entry)
+            .is_some_and(|around| tree.node(around).kind == Kind::List);
+        is_in_list
+            && tree.node(entry).style == Style::Flow
+            && tree.raw(tree.node(entry).span).starts_with('?')
+            && tree.entries(entry).any(|(key, _)| is_empty(key))
+    })
+}
+
 pub const JUDGE: Judge = Judge {
     read,
-    has_other_rules: |text| has_old_break(text) || has_other_rules(&read_yaml(text)),
+    has_other_rules: |text| {
+        let tree = read_yaml(text);
+        has_old_break(text) || has_other_rules(&tree) || has_question_mark_without_a_key(&tree)
+    },
 };
 
 /// Hides the line breaks that only YAML 1.1 knows behind letters of the same length.
@@ -236,6 +258,29 @@ mod tests {
         assert_eq!(tree.problems(), []);
         assert!(difference(&tree).is_some());
         assert!(has_other_rules(&tree));
+    }
+
+    #[test]
+    fn a_question_mark_without_a_key_can_get_no_value_in_libyaml() {
+        for (old, new) in [
+            ("[a, ? , ]\n", "[a, ? : b , ]\n"),
+            ("[? : , ]\n", "[? : b , ]\n"),
+            ("a: [? # c\n , ]\n", "a: [? : b # c\n , ]\n"),
+        ] {
+            assert!(read(old).is_some() && read(new).is_none(), "{old:?}");
+            assert!((JUDGE.has_other_rules)(old), "{old:?}");
+        }
+        for (old, new) in [
+            ("[? a, ]\n", "[? a: b, ]\n"),
+            ("[? \"\", ]\n", "[? \"\": b, ]\n"),
+            ("[? &a , ]\n", "[? &a : b, ]\n"),
+            ("[{? }]\n", "[{? : b }]\n"),
+            ("{? , a: 1}\n", "{? : b , a: 1}\n"),
+            ("- ? \n", "- ? \n  : b\n"),
+        ] {
+            assert!(read(old).is_some() && read(new).is_some(), "{old:?}");
+            assert!(!(JUDGE.has_other_rules)(old), "{old:?}");
+        }
     }
 
     #[test]

@@ -1,0 +1,17 @@
+web:
+  image: web:1
+  port: 80=a b
+  v: 1
+  w: 1
+- name: z
+- n`me: b
+
+===
+web:
+  port: 80
+db:
+  image: db:2
+
+===#=
+db:
+  image: db:2

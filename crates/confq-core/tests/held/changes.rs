@@ -168,6 +168,16 @@ fn is_json(text: &str) -> bool {
     all.all(has_json_style)
 }
 
+/// `{"port": {{ port }}}` is a template of JSON. Nobody can tell where an action with an open quote ends, so it may be one too.
+fn may_be_json_template(text: &str) -> bool {
+    templates::actions(text).is_none_or(|actions| {
+        let without_actions = actions.iter().fold(text.to_string(), |text, action| {
+            text.replacen(action, if action.starts_with("{{") { "0" } else { "" }, 1)
+        });
+        is_json(&without_actions)
+    })
+}
+
 /// The same data with quotes around every word that YAML 1.2 reads as text.
 fn with_quotes(value: &Value) -> Value {
     let is_word = value.kind == Kind::Scalar
@@ -182,6 +192,12 @@ fn with_quotes(value: &Value) -> Value {
 }
 
 fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Option<Wanted> {
+    let with_normal_lines = value.replace("\r\n", "\n");
+    let value = if read_as == ReadAs::LikeBefore {
+        &with_normal_lines
+    } else {
+        value
+    };
     let as_text = text_data(value);
     if read_as == ReadAs::Text {
         return Some(Wanted { all: vec![as_text] });
@@ -201,14 +217,52 @@ fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: 
     });
     let mut all = match read_as {
         ReadAs::LikeBefore if old_is_text && !quoted => vec![as_text],
-        ReadAs::LikeBefore => vec![as_yaml?, as_text],
+        // a byte order mark in front of the value is no part of it
+        ReadAs::LikeBefore => vec![
+            as_yaml?,
+            as_text,
+            text_data(value.strip_prefix('\u{FEFF}').unwrap_or(value)),
+        ],
         _ => vec![as_yaml?],
     };
-    if is_json(text) {
+    if read_as == ReadAs::LikeBefore
+        && let Some(documents) = documents(judge, &with_quoted_actions(value))
+    {
+        all.extend(documents.first().map(Value::data));
+    }
+    if is_json(text) || may_be_json_template(text) {
         let read = read.iter().flatten().map(with_quotes);
         all.extend(read.map(|value| value.data()));
     }
     Some(Wanted { all })
+}
+
+/// confq writes `{{ x }}` in quotes, also in a larger value, but not if there is another one inside of it.
+fn with_quoted_actions(value: &str) -> String {
+    let tree = yaml(value);
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let actions = roots
+        .flat_map(|root| tree.below(root))
+        .filter(|id| tree.bare_action(*id).is_some());
+    let (mut written, mut at) = (String::new(), 0);
+    for span in actions.map(|id| tree.node(id).span.range()) {
+        if span.start < at {
+            return value.to_string();
+        }
+        let action = &value[span.clone()];
+        assert!(
+            action.starts_with("{{") && action.ends_with("}}"),
+            "{action:?} in {value:?}"
+        );
+        let is_usual = |letter: char| matches!(letter, ' '..='~') && !matches!(letter, '"' | '\\');
+        let letters = action.chars().map(|letter| match letter {
+            _ if is_usual(letter) => letter.to_string(),
+            _ => format!("\\U{:08X}", u32::from(letter)),
+        });
+        written += &format!("{}\"{}\"", &value[at..span.start], letters.collect::<String>());
+        at = span.end;
+    }
+    written + &value[at..]
 }
 
 fn can_read(judge: Judge, value: &str, read_as: ReadAs) -> bool {
@@ -274,7 +328,7 @@ fn parse_whole<'t>(after: &'t str, before: &str) -> Tree<'t> {
     tree
 }
 
-/// The new text. `None` if a merge key would lose its map, because that is refused only at the end.
+/// The new text. `None` if a merge key would lose its map or JSON its comment, because that is refused only at the end.
 fn finished(editor: Editor, text: &str, what: &str) -> Option<String> {
     match editor.finish() {
         Ok(changed) => {
@@ -284,7 +338,7 @@ fn finished(editor: Editor, text: &str, what: &str) -> Option<String> {
             assert!(is_kept, "another line break {what}, {:?}", changed.text);
             Some(changed.text)
         }
-        Err(problem) if problem.code == "merge-without-map" => None,
+        Err(problem) if matches!(problem.code, "merge-without-map" | "json-comment") => None,
         Err(problem) => panic!("{problem} {what}"),
     }
 }

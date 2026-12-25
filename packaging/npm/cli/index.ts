@@ -151,6 +151,9 @@ export class Config {
     if (typeof text !== "string" && !ArrayBuffer.isView(text)) {
       throw new TypeError("a text is a string or a Buffer, and confq.open reads a file");
     }
+    if (name === null && isName(text)) {
+      throw new TypeError('Config takes a text, and confq.open("compose.yml") reads a file');
+    }
     this.#name = name;
     this.#place = name && fullPath(name);
     this.#text = this.#saved = typeof text === "string" ? text : decode(text, name);
@@ -294,6 +297,11 @@ function decode(bytes: Uint8Array, name: string | null) {
   throw new ConfqError(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-valid");
 }
 
+/** True for `compose.yml`, which YAML would read as a text. With a line break behind it, it is one. */
+function isName(text: unknown) {
+  return typeof text === "string" && /^[^-#?&!\n][^\n]*\.(ya?ml|json|toml)$/.test(text) && !text.includes(": ");
+}
+
 function checkPath(path: Path) {
   const isKey = (key: unknown) => typeof key === "string" || Number.isSafeInteger(key);
   // every would jump over a hole in the array
@@ -344,6 +352,9 @@ function json(value: unknown, name = "the new value", parents: unknown[] = []): 
   }
   if (!isPlain(value)) {
     const type = typeof value === "object" ? (value as object).constructor?.name || "special object" : typeof value;
+    if (type === "Date") {
+      throw new TypeError(`${name} is a Date, set with { parse: true } writes a date from value.toISOString()`);
+    }
     throw new TypeError(`${name} is a ${type}, turn it into a string, number, boolean, array or plain object first`);
   }
   const entries = Object.entries(value);

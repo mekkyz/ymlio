@@ -154,8 +154,17 @@ class Document(Case):
         self.stops(confq.ConfqError, doc.get, "c.x", "y")
 
     def test_wrong_types_of_a_text_and_of_options(self):
-        for text in [None, 5, pathlib.Path("a.yml")]:
+        for text in [None, 5, pathlib.Path("a.yml"), "compose.yml", "../k8s/web 1.yaml", "C:\\a\\package.json"]:
             self.assertIn("confq.open", str(self.stops(TypeError, confq.Config, text)))
+        for text, value in [
+            ("a.yml\n", "a.yml"),
+            (b"a.yml", "a.yml"),
+            ("- a.yml", ["a.yml"]),
+            ("file: a.yml", {"file": "a.yml"}),
+            ("a: 1\n# see a.yml", {"a": 1}),
+            ("# see a.yml", None),
+        ]:
+            self.assertEqual(confq.Config(text).get("", None), value)
         doc = confq.Config("a: 1\n")
         self.assertIn("a str as YAML", str(self.stops(TypeError, doc.set, "a", 2, parse=True)))
         doc.set("b.c", 1, create=1)
@@ -377,6 +386,17 @@ class Values(Case):
             self.assertIn("datetime.date", str(self.stops(TypeError, doc.set, "a", datetime.date(2026, 1, 2))))
         run.assert_not_called()
 
+    def test_the_error_for_a_date_says_how_to_write_one(self):
+        doc = confq.Config("a: 1\n")
+        for value in [datetime.date(2026, 1, 2), datetime.datetime(2026, 1, 2, 3, 4)]:
+            message = str(self.stops(TypeError, doc.set, "a", value))
+            self.assertIn("set with parse=True writes a date from str(value)", message)
+            doc.set("a", str(value), parse=True)
+            self.assertEqual(doc.text, f"a: {value}\n")
+        # YAML 1.1 reads 12:30:00 as a number
+        for value in [datetime.time(12, 30), datetime.timedelta(1)]:
+            self.assertIn("turn it into a str", str(self.stops(TypeError, doc.set, "a", value)))
+
 
 class Problems(Case):
     def test_they_come_out_of_a_pool_of_processes(self):
@@ -559,8 +579,11 @@ class Wheels(Case):
                 self.assertEqual([line.split(",")[0] for line in record.splitlines()], names)
                 self.assertIn(f'VERSION = "{VERSION}"', wheel.read("confq/_program.py").decode())
 
-    @unittest.skipUnless(shutil.which("mypy"), "mypy is not installed")
     def test_the_types_are_complete(self):
+        if not shutil.which("mypy"):
+            # nobody would see in GitHub that it was left out
+            stop = self.fail if "GITHUB_ACTIONS" in os.environ else self.skipTest
+            stop("mypy is not installed")
         script = 'import confq\nenv = {"LANG": "C"}\ndoc = confq.open("a.yml")\ndoc.set("env", env)\ndoc.update("env", env)\n'
         files = [str(SITE / "confq"), str(self.write("script.py", script))]
         environment = {**os.environ, "MYPYPATH": str(SITE)}

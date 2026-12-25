@@ -1,4 +1,5 @@
 //! Runs <https://github.com/yaml/yaml-test-suite> if `YAML_TEST_SUITE` names its folder `src`.
+#![cfg(feature = "second-opinion")]
 #![allow(
     clippy::unwrap_used,
     clippy::string_slice,
@@ -8,6 +9,7 @@
 
 #[path = "../examples/locate/events.rs"]
 mod events;
+mod suite;
 
 use confq_core::{Options, parse, parse_with, second_opinion};
 use std::collections::HashMap;
@@ -82,15 +84,14 @@ fn cases(folder: PathBuf) -> Vec<Case> {
 
 #[test]
 fn the_official_test_suite() {
-    let Some(folder) = std::env::var_os("YAML_TEST_SUITE") else {
-        eprintln!("left out, because YAML_TEST_SUITE names no folder");
+    let Some(folder) = suite::folder("YAML_TEST_SUITE") else {
         return;
     };
     let strict = Options {
         is_strict: true,
         ..Options::default()
     };
-    let cases = cases(folder.into());
+    let cases = cases(folder);
     assert!(cases.len() >= 402, "only {} tests were found", cases.len());
     let (mut failed, mut only_strict) = (Vec::new(), Vec::new());
     for case in &cases {
