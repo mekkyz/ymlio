@@ -273,7 +273,9 @@ fn corrected(
     let mut steps: Vec<Typed> = Vec::new();
     let mut here: Vec<NodeId> = tree.roots().collect();
     for typed in &wrong.0 {
-        if *typed == Typed::Anywhere {
+        let is_list = |id: &NodeId| tree.resolve(*id).is_ok_and(|id| tree.node(id).kind == Kind::List);
+        let is_new_item = *typed == Typed::Step(Step::NewItem) && here.iter().any(is_list);
+        if *typed == Typed::Anywhere || is_new_item {
             steps.push(typed.clone());
             continue;
         }
@@ -325,12 +327,22 @@ pub fn from_other_tools(typed: &str) -> Option<Address> {
         Ok(index) if is_number(text) => Typed::Step(Step::Index(index)),
         _ => Typed::Step(Step::Key(text.to_string())),
     };
-    if typed.contains('/') {
+    let mut depth = 0_usize;
+    let mut has_slash = |letter: char| {
+        match letter {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && letter == '/'
+    };
+    if typed.contains(&mut has_slash) {
+        if typed.contains('[') {
+            // a slash would become a part of a key
+            return None;
+        }
         let parts: Vec<&str> = typed.trim_end_matches('/').split('/').collect();
-        let is_folder = parts.len() > 1
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && !part.contains(['.', '[', '"']));
+        let is_folder = parts.len() > 1 && parts.iter().all(|part| !part.is_empty() && !part.contains(['.', '"']));
         return is_folder.then(|| Address(parts.into_iter().map(step).collect()));
     }
     // yq can write a.b as a | .b, and any depth as ..
@@ -364,10 +376,16 @@ pub fn from_other_tools(typed: &str) -> Option<Address> {
                 // such as [name=web]
                 None => steps.extend(format!("[{text}]").parse::<Address>().ok()?.0),
             }
-            rest = after;
+            let without_mark = after.strip_prefix('?');
+            is_other |= without_mark.is_some();
+            rest = without_mark.unwrap_or(after);
             continue;
         }
         let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
+        // jq has a question mark behind a key that can be missing
+        let without_mark = key.strip_suffix('?');
+        is_other |= without_mark.is_some();
+        let key = without_mark.unwrap_or(key);
         if key.is_empty() || key != "*" && key.contains(['"', '\'', '*', '|', '(']) {
             return None;
         }
@@ -429,7 +447,7 @@ pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     let mut steps = Vec::new();
     while let Some(around) = tree.parent(id) {
         let step = match tree.entries(around).find(|(key, value)| *value == id || *key == id) {
-            Some((key, _)) => Step::Key(tree.value(key).into_owned()),
+            Some((key, _)) => Step::Key(tree.key_name(key).unwrap_or_default().into_owned()),
             None => Step::Index(tree.children(around).position(|item| item == id).unwrap_or_default()),
         };
         steps.push(step);
@@ -443,6 +461,10 @@ fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     for (depth, step) in wrong.iter().enumerate() {
         here = tree.resolve(here).ok()?;
+        if *step == Step::NewItem && tree.node(here).kind == Kind::List {
+            steps.push(step.clone());
+            break;
+        }
         if let Ok(found) = tree.child(here, step) {
             steps.push(step.clone());
             here = found.value;
@@ -482,8 +504,8 @@ pub(crate) fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
         for (key, value) in tree.entries(map) {
             if tree.is_merge_key(key) {
                 open.extend(tree.merged_maps(value));
-            } else if tree.node(key).kind == Kind::Scalar {
-                keys.push(tree.value(key).into_owned());
+            } else if let Some(name) = tree.key_name(key) {
+                keys.push(name.into_owned());
             }
         }
     }
@@ -665,8 +687,13 @@ mod tests {
             ("..image", "[**].image"),
             ("$..image", "[**].image"),
             (".. | .image", "[**].image"),
+            (".. | .image?", "[**].image"),
+            (".services[]?.image?", "services[*].image"),
+            (".services?.web", "services.web"),
             ("$.spec..containers[*].image", "spec[**].containers[*].image"),
             (".spec.containers[name=web].image", "spec.containers[name=web].image"),
+            ("types[\"@types/node\"]", "types.@types/node"),
+            ("jobs.*.steps[uses=a/b@v1].uses", "jobs[*].steps[uses=a/b@v1].uses"),
         ] {
             let found = from_other_tools(typed).map(|address| address.to_string());
             assert_eq!(found.as_deref(), Some(expected), "{typed}");
@@ -680,6 +707,11 @@ mod tests {
             "a[name=b].c",
             ".a | keys",
             "a//b",
+            "a/b[0]",
+            "/a/b[0]",
+            "jobs/build/steps[]/uses",
+            "a.steps[]/uses",
+            "services[\"side car\"]/image",
             "web-*",
             ".a.web-*",
             ".",

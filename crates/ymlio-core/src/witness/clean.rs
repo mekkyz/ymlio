@@ -1,7 +1,7 @@
 //! Looks for data and comments in a clean result of git that neither side wrote.
 
 use super::alike::{Lone, Look, Numbers, Pair, count_names, pairs};
-use super::data::{Data, DoubleKey, Key, NAMING_FIELDS, Title, twice};
+use super::data::{Data, DoubleKey, Key, NAMING_FIELDS, SECOND_NAMES, Title, twice};
 use super::read::LineKind;
 use super::tables::{Item, Names, Place, Tables, Text, is_comment};
 use super::{Doubt, allowed, count_each, each, rule};
@@ -574,6 +574,11 @@ impl<'data> Search<'data> {
                 (Err(None), _) => continue,
                 // two new ones can start alike
                 (Err(Some(name)), By::FirstEntry) if !b.items.contains_key(&name) => continue,
+                (Err(Some(name)), By::Field(_))
+                    if !b.items.contains_key(&name) && has_second_names(lists, by, &name) =>
+                {
+                    continue;
+                }
                 (Err(Some(name)), _) => {
                     let what = match by {
                         By::Field(field) => field,
@@ -1103,6 +1108,17 @@ fn name_by(one: &One, by: By) -> Option<String> {
         By::Field(field) => name_of(data, field).map(String::from),
         By::FirstEntry => data.known_by().map(|(key, value)| format!("{key}: {value}")),
         By::Title => data.title().map(|title| title.show()),
+    })
+}
+
+/// True if one more entry, such as the `mountPath`, tells all items of the result with this name apart.
+fn has_second_names(lists: &[List; 4], by: By, name: &String) -> bool {
+    let [.., r] = lists;
+    let same = r.items.iter().filter(|one| name_by(one, by).as_ref() == Some(name));
+    let same: Vec<_> = same.filter_map(|one| one.data).collect();
+    SECOND_NAMES.iter().any(|field| {
+        let seconds: Option<HashSet<_>> = same.iter().map(|data| name_of(data, field)).collect();
+        seconds.is_some_and(|seconds| seconds.len() == same.len())
     })
 }
 

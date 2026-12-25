@@ -213,7 +213,7 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
             is_unsure: is_old && code == 0,
         })),
         _ if is_binary => Ok(None),
-        _ => Err(git::explain(&output.stderr)),
+        _ => Err(git::explain(&output)),
     }
 }
 

@@ -173,6 +173,13 @@ impl Folder {
         Ok(accessat(&*folder, last, Access::WRITE_OK, AtFlags::empty())?)
     }
 
+    /// True if only the owner of a file can remove it from this folder.
+    pub(crate) fn protects_files(&self, name: &str) -> bool {
+        const STICKY: u32 = 0o1000;
+        let found = self.folder(name).and_then(|folder| Ok(fstat(&*folder)?));
+        found.is_ok_and(|found| number(found.st_mode) & STICKY != 0)
+    }
+
     /// Copies the extended attributes of an old file, on Linux also its access list. Gives back the ones that are lost.
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     pub(crate) fn copy_attributes(&self, name: &str, file: &File) -> Vec<String> {

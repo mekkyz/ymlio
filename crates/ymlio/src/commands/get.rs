@@ -9,7 +9,7 @@ use crate::input::Source;
 use crate::output::{plural, print_text, say_note};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
-use ymlio_core::{Kind, NodeId, Tree};
+use ymlio_core::{Kind, NodeId, Path, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
@@ -73,7 +73,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     if let Some(question) = Question::of(call, &named, true)? {
         return if has_json {
-            answer_as_json(&question, |entries, file| {
+            answer_as_json(&question, false, |entries, file| {
                 add_as_json(entries, file.name, file.tree, &file.found)
             })
         } else {
@@ -107,9 +107,15 @@ fn run(call: &Call) -> Result<Answer> {
         add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
         return entries.print();
     }
-    let shown = tree.get(document, &path).map_err(wrong)?;
-    print_text(&with_line_break(shown.single.unwrap_or(shown.text)))?;
+    let text = text_of(&tree, document, &path).map_err(wrong)?;
+    print_text(&with_line_break(text))?;
     Ok(Answer::Fine)
+}
+
+/// A single value without its quotes, a map or a list as it is in the file.
+pub(super) fn text_of(tree: &Tree, document: usize, path: &Path) -> ymlio_core::Result<String> {
+    let shown = tree.get(document, path)?;
+    Ok(shown.single.unwrap_or(shown.text))
 }
 
 /// Refuses the same values of a template as without JSON.
@@ -139,9 +145,9 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
             && !question.is_folder
             && question.address.count_stars() == 0
         {
-            let shown = file.tree.get(found.document, &found.path);
-            let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
-            text += &with_line_break(shown.single.unwrap_or(shown.text));
+            let value = text_of(file.tree, found.document, &found.path);
+            let value = value.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+            text += &with_line_break(value);
             return Ok(());
         }
         for found in &file.found {
@@ -221,9 +227,8 @@ fn paths(file: &Answers, is_folder: bool) -> String {
 fn one_line(file: &Answers, found: &Answered, value: NodeId, question: &Question) -> Result<String> {
     // a template can have an action there
     let text = if file.tree.is_template() {
-        let shown = file.tree.get(found.document, &found.path);
-        let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
-        shown.single.unwrap_or(shown.text)
+        let text = text_of(file.tree, found.document, &found.path);
+        text.map_err(|problem| Failure::from(problem).in_file(file.name))?
     } else {
         file.tree.value(value).into_owned()
     };

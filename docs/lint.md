@@ -269,6 +269,37 @@ image: "{{ image }}"
 
 With an action of Helm in this place, such as `{{ .Values.image }}`, the file is a [template](#templates).
 
+## list-in-text
+
+A line that is deeper than the dash of an item goes on with the text of this item, also if it starts with a dash. No program reports it,
+so here the container gets one variable with a strange value and not two:
+
+<!-- file: list-in-text.yml -->
+```yaml
+environment:
+  - USER=shop
+   - PORT=8080
+```
+
+```console
+$ ymlio lint list-in-text.yml
+list-in-text.yml:3:4: This is no new item, it is a part of the text on line 2, because its dash is deeper than the one above. Put the dash in the column of the one above, or write the text in quotes. (list-in-text)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/list-in-text.yml -->
+```yaml
+environment:
+  - USER=shop
+  - PORT=8080
+```
+
+Behind a key, such as `expr: a` with `- b` below it, it can be a formula, so ymlio says nothing there.
+
+If the dash belongs to the text, write the comment `# ymlio: ignore list-in-text` above the item. In the text, a comment would end it.
+
 ## invisible-character
 
 You cannot see these characters. They often come along when you copy from a web page or a chat, like the one between `ad` and `min` here:
@@ -293,9 +324,64 @@ user: admin
 
 Some languages and emoji need such characters, and there they are not reported.
 
+## extra-comma
+
+Plain JSON has no comma behind the last entry of a map or a list.
+
+<!-- file: extra-comma.json -->
+```json
+{"name": "shop", "files": ["dist",]}
+```
+
+```console
+$ ymlio lint extra-comma.json
+extra-comma.json:1:34: Plain JSON has no comma behind the last entry, so many programs refuse the file. Remove it. (extra-comma)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/extra-comma.json -->
+```json
+{"name": "shop", "files": ["dist"]}
+```
+
+It is not reported in files whose programs allow it, such as `tsconfig.json`, `.jsonc` and the ones in `.vscode`, and in other files with
+comments. In [`package.json`](#comment-in-json) it always is.
+
+## comment-in-json
+
+npm and Composer refuse to read `package.json`, `package-lock.json` and `composer.json` if there is a comment in them.
+
+<!-- file: package.json -->
+```json
+{
+  // the shop
+  "name": "shop"
+}
+```
+
+```console
+$ ymlio lint package.json
+package.json:2:3: npm and Composer refuse this file, because there is a comment in it. Remove the comment. (comment-in-json)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/package.json -->
+```json
+{
+  "name": "shop"
+}
+```
+
+In other JSON files comments are not reported.
+
 ## syntax
 
-The file is not valid YAML, so no program can read it. `lint` shows a possible repair with it:
+The file is not valid YAML, so no program can read it. A file that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML
+in it is reported too. `lint` shows a possible repair with it:
 
 <!-- file: syntax.yml -->
 ```yaml
@@ -309,7 +395,7 @@ syntax.yml:1: possible repair: write "Shop: the start page"
   - 1 | title: Shop: the start page
   + 1 | title: "Shop: the start page"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint syntax.yml --repair writes it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file
@@ -351,7 +437,8 @@ playbook.yml:6:12: Programs with YAML 1.1 read no as false, others read it as te
 
 `# ymlio: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. You need this form for a block of text (`|`
 or `>`), because there are no comments in it. You can add a reason after a second `#`, as in
-`# ymlio: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one.
+`# ymlio: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one, and for `list-in-text` above
+the item.
 
 `--ignore` turns a rule off for all files:
 

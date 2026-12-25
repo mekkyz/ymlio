@@ -13,6 +13,7 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: ymlio takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, ymlio puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-light.gif" width="620"></picture></p>
 
 ymlio splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
+[JSON files](https://ymlio.com/docs/json/) such as `tsconfig.json` work too, also with comments.
 
 ## Install
 
@@ -75,7 +76,8 @@ compose.yml:5:32: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in
 ## For scripts and AI agents
 
 Many messages about a mistake name the command that helps, `--dry-run` shows a change without writing it, and `--format json` prints values
-with their path and line. Without a terminal, only `ymlio edit` can ask something. [Exit codes and JSON](https://ymlio.com/docs/programs/)
+with their path and line. Without a terminal, only `ymlio edit` can ask something.
+[The page for scripts and agents](https://ymlio.com/docs/scripts-and-agents/)
 
 ```console
 $ ymlio set compose.yml services.wbe.image nginx:1.30

@@ -1,9 +1,12 @@
 //! `ymlio set`: change or add values.
 
 use super::changes::{Request, Work, change};
-use super::{Entry, Group, dry_run, switch, yaml_file};
-use crate::command_line::{Call, completion, shell_word};
+use super::image_tag::NewTag;
+use super::json_changes::wants_json_of_changes;
+use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
+use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
+use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use ymlio_core::suggest::from_other_tools;
@@ -27,21 +30,20 @@ new key that looks like a typo needs --create. [+] adds an item at the end of a
 list, [name=web] is the item with this name, [*] every entry of all documents.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and a list shows them. --create then needs --where or a
-[*]. Templates with lines such as '{{- if }}' are left out and named.
+in all files, or none, and a list shows them. A new key needs --create then,
+with --where or a [*]. Templates such as '{{- if }}' are left out and named.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries, such as single services. =80 finds 80 and \"80\", not 8080.
-
 With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
-  ymlio set compose.yml:7 postgres:18   # the value on line 7
+  ymlio set k8s.yml spec.replicas 3 --where spec.replicas=1   # if it is still 1
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
-  ymlio set compose.yml 'services[*].restart' always   # every service
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
+  ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag   # all images of shop
   ymlio set - metadata.name test < service.yml | kubectl apply -f -",
     define,
     run,
@@ -49,7 +51,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes,\n- is standard input"))
+        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes"))
         .arg(
             Arg::new("words")
                 .value_names(["PATH", "VALUE"])
@@ -60,11 +62,12 @@ fn define(command: Command) -> Command {
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch("yaml", "Read every VALUE as YAML, with its # comment"))
+        .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch(
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",
         ));
-    Choice::flags_for_changes(command)
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -102,6 +105,7 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     call.only_one("text", "yaml")?;
+    let steps = with_new_tag(call, steps)?;
     let read_as = match (call.has("text"), call.has("yaml")) {
         (true, _) => ReadAs::Text,
         (_, true) => ReadAs::Yaml,
@@ -115,8 +119,38 @@ fn run(call: &Call) -> Result<Answer> {
             creates_path: call.has("create"),
         },
         is_trial: call.has("dry-run"),
+        has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
+}
+
+fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
+    if !call.has("tag") {
+        steps.iter().filter(|work| is_pattern_for_images(work)).for_each(|_| {
+            say_note("a * in the name of an image is written as it is, only --tag reads it as any letters");
+        });
+        return Ok(steps);
+    }
+    for other in ["text", "yaml", "create"] {
+        if call.has(other) {
+            return Err(Failure::wrong_use(format!("use --tag or --{other}, not both")));
+        }
+    }
+    let [Work::Set { wanted, value }] = steps.as_slice() else {
+        return Err(Failure::wrong_use("--tag takes one PATH and one VALUE"));
+    };
+    let (wanted, tag) = (wanted.clone(), NewTag::read(value)?);
+    Ok(vec![Work::Tag { wanted, tag }])
+}
+
+/// Such as `ghcr.io/shop/*:2.1` for `[**].image`, where the flag was probably forgotten.
+fn is_pattern_for_images(work: &Work) -> bool {
+    let Work::Set { wanted, value } = work else {
+        return false;
+    };
+    let path = wanted.address().map(ToString::to_string).unwrap_or_default();
+    let is_image = path == "image" || path.ends_with(".image");
+    is_image && NewTag::read(value).is_ok_and(|tag| tag.name().contains('*'))
 }
 
 /// Helps somebody who writes `PATH=VALUE` as for other programs.
@@ -132,8 +166,8 @@ fn without_value(call: &Call, path: &str) -> Failure {
             let text = value.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
             let left = left.trim();
             let right = from_other_tools(left).map_or(left.to_string(), |right| right.to_string());
-            let command = call.corrected(path, &right);
-            failure.tip(format!("did you mean {command} {}", shell_word(text.unwrap_or(value))))
+            let command = call.corrected_with(path, &right, text.unwrap_or(value));
+            failure.tip(format!("did you mean {command}"))
         }
         None => failure,
     }

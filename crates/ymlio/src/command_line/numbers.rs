@@ -28,7 +28,7 @@ fn is_line_of_input(argument: &str) -> bool {
 }
 
 /// True for `-5`, `-.5`, `-.inf` and a list such as `- a`.
-fn is_value(argument: &str) -> bool {
+pub(super) fn is_value(argument: &str) -> bool {
     let Some(rest) = argument.strip_prefix('-') else {
         return false;
     };

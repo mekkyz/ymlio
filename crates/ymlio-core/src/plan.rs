@@ -1,12 +1,13 @@
 //! What a split would write.
 
+use crate::names::PartFormat;
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
 use crate::text::{Place, excerpt};
 use std::collections::{BTreeMap, HashMap};
 
-/// A part that is YAML on its own.
+/// A part that is YAML or JSON on its own.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Part {
     /// The source document, counted from 0.
@@ -39,7 +40,7 @@ pub struct PlannedFile {
     pub name: String,
     /// The content.
     pub part: Part,
-    /// `None` for YAML.
+    /// `None` for YAML and JSON.
     pub mark: Option<Mark>,
 }
 
@@ -56,6 +57,7 @@ pub(crate) struct Origin {
 /// What putting the files back needs to know about a plan.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Origins {
+    pub(crate) format: PartFormat,
     pub(crate) is_by_document: bool,
     pub(crate) pattern: Option<String>,
     /// The collection behind each folder. The empty name is the target folder itself.

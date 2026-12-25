@@ -4,12 +4,13 @@ use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places};
 use crate::lines::{
     blanks_before, count_breaks, count_spaces, is_blank_line, is_first_on_line, is_line_start, line_end,
-    line_start_of_text, lines, move_lines, move_right, next_line, skip_blanks, slice, spaces, without_break,
+    line_start_of_text, lines, move_lines, move_right, next_line, skip_blanks, slice, spaces, with_margin,
+    without_break,
 };
 use crate::problem::{Problem, Result};
 use crate::text::Span;
-use crate::tree::{Comment, Kind, NodeId, Style, Tree};
-use crate::write::{Braces, double_quoted, ending_of, in_braces, is_refused_in_brackets, parse_plain};
+use crate::tree::{Comment, Kind, NodeId, Style, Syntax, Tree};
+use crate::write::{Braces, double_quoted, ending_of, in_braces, is_refused_in_brackets, parse_value};
 use std::borrow::Cow;
 
 /// The ways to write a value into another text, from the nicest to the safest.
@@ -414,13 +415,18 @@ impl<'t> Put<'t> {
         let entry = self.places.entry_of(self.old);
         let is_in_brackets = entry.is_some_and(|entry| self.places.is_flow(entry.owner));
         let is_key = entry.is_some_and(|entry| entry.key == Some(self.old));
-        let edits = with_value(value, way, is_in_brackets || is_key, |value| match entry {
-            Some(_) if is_key => self.as_key(value),
-            Some(entry) if is_in_brackets => self.in_brackets(&entry, value),
-            _ if let Some(edits) = self.below_header(value) => Ok(edits),
-            Some(entry) => Ok(self.in_block(&entry, value)),
-            None => Ok(self.as_document(value)),
-        })?;
+        let edits = with_value(
+            (value, self.places.tree.syntax),
+            way,
+            is_in_brackets || is_key,
+            |value| match entry {
+                Some(_) if is_key => self.as_key(value),
+                Some(entry) if is_in_brackets => self.in_brackets(&entry, value),
+                _ if let Some(edits) = self.below_header(value) => Ok(edits),
+                Some(entry) => Ok(self.in_block(&entry, value)),
+                None => Ok(self.as_document(value)),
+            },
+        )?;
         Ok(edits.into_iter().map(|edit| self.with_old_blanks(edit)).collect())
     }
 
@@ -494,8 +500,13 @@ impl<'t> Put<'t> {
     fn in_brackets(&self, entry: &Entry, value: &Value) -> Result<Vec<Edit>> {
         let places = self.places;
         let text = text_in_brackets(value)?;
-        let columns = count_spaces(places.text, places.line_start(entry.start));
-        let text = move_right(&places.without_tabs(entry.owner, &text), columns, false);
+        let line = places.line_start(entry.start);
+        let text = places.without_tabs(entry.owner, &text);
+        let text = if places.tree.is_json() {
+            with_margin(&text, slice(places.text, line, skip_blanks(places.text, line)))
+        } else {
+            move_right(&text, count_spaces(places.text, line), false)
+        };
         let (start, end) = (places.start(self.old), places.end(self.old));
         let text = format!("{text}{}", places.comma_before_tab(entry.owner, &text, end));
         if !places.is_absent(self.old) {
@@ -739,12 +750,12 @@ impl<'t> Put<'t> {
 }
 
 pub(crate) fn with_value<Answer>(
-    value: &str,
+    (value, syntax): (&str, Syntax),
     way: Way,
     is_in_brackets: bool,
     then: impl FnOnce(&Value) -> Result<Answer>,
 ) -> Result<Answer> {
-    let tree = parse_plain(value);
+    let tree = parse_value(value, syntax);
     let places = Places::new(&tree);
     let given = Value::new(&places);
     match given.written(way, is_in_brackets) {
@@ -752,7 +763,7 @@ pub(crate) fn with_value<Answer>(
         None => Err(no_way()),
         Some(Cow::Borrowed(_)) => then(&given),
         Some(Cow::Owned(text)) => {
-            let tree: Tree = parse_plain(&text);
+            let tree: Tree = parse_value(&text, syntax);
             let places = Places::new(&tree);
             then(&Value::new(&places))
         }

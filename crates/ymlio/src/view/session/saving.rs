@@ -8,7 +8,7 @@ use crate::view::terminal::undisturbed;
 use crate::view::{again, plural_is};
 use std::path::Path as FilePath;
 use std::time::Duration;
-use ymlio_core::{Path, Problem, Result, Step, Tree, parse};
+use ymlio_core::{Path, Problem, Result, Step, Tree};
 
 const NOTHING_LOST: &str = "nothing is written, your changes are still here";
 
@@ -42,7 +42,10 @@ impl Session {
     /// A file that programs can read stays one.
     pub(crate) fn check_text(&self) -> Result<()> {
         let before = self.gone.as_ref().unwrap_or(&self.saved);
-        let checked = parse(&self.outline.text).check_after(&parse(before));
+        let checked = self
+            .outline
+            .read(&self.outline.text)
+            .check_after(&self.outline.read(before));
         checked.map_err(|problem| Problem {
             message: format!("this cannot be written, no program can read it: {}", problem.message),
             ..problem
@@ -237,7 +240,7 @@ impl Session {
             return Err("a change of the whole text cannot be repeated there".into());
         };
         let (place, is_changed_by_both) = {
-            let (old, new) = (parse(own), parse(&self.outline.text));
+            let (old, new) = (self.outline.read(own), self.outline.read(&self.outline.text));
             let place = again::place_in_new(&old, &new, change.document, &change.path);
             let value = |tree: &Tree, document: usize, path: &Path| {
                 let found = tree.find(document, path).ok()?;

@@ -1,16 +1,18 @@
 //! `ymlio lint`: values that programs read differently than people.
 
-use super::{Entry, Group, option};
-use crate::broken::{Broken, Row, explain};
+use super::many::is_several;
+use super::{Entry, Group, dry_run, option, switch};
+use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, read, shown_name};
+use crate::input::{STANDARD_INPUT, Source, json_of, read, settle, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
+use crate::writing::save;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, lint_as};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse};
+use ymlio_core::{Json, Problem, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -19,8 +21,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Find mistakes, and values that programs read differently than people",
     text: "
 If a file cannot be read, the line, the reason and a possible repair are shown.
-The repair is a guess, so it is not written here. 'ymlio FILE' opens the file at
-the mistake, and the key r makes the repair there.
+The repair is a guess, so only --repair writes it, for one file and before it is
+checked. 'ymlio FILE' opens the file at the mistake, and the key r repairs it.
 
 In all other files it finds values that programs read differently than people:
 words such as no and on without quotes, versions such as 1.10 that become 1.1,
@@ -29,6 +31,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
+A pattern such as '**/*.json' finds JSON files.
 The exit code is 1 if something is found, so a build server can stop there.
 
 A comment allows a value that is right as it is:
@@ -79,6 +82,8 @@ fn define(command: Command) -> Command {
             .action(ArgAction::Append)
             .value_delimiter(','),
         )
+        .arg(switch("repair", "Write the possible repair of a broken file"))
+        .arg(dry_run("With --repair: only show it, write nothing"))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -88,11 +93,27 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let format = format(call)?;
     let ignored = ignored(call)?;
+    if call.has("repair") {
+        match words.as_slice() {
+            [name] if name != STANDARD_INPUT && !is_several(name) => {
+                // without a repair, the possible one is shown in any case
+                if !call.has("dry-run") {
+                    repair(call, name)?;
+                }
+            }
+            _ => {
+                return Err(Failure::wrong_use(
+                    "--repair is for one file, so that you can look at the change",
+                ));
+            }
+        }
+    }
     let mut failures = Vec::new();
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at"));
+        return Err(Failure::new("there are no .yml or .yaml files to look at")
+            .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'"));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
@@ -104,8 +125,9 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        let json = json_of(name);
         let name = shown_name(name);
-        let report = match lint(&content, &ignored) {
+        let report = match lint_as(&content, json, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -127,7 +149,10 @@ fn run(call: &Call) -> Result<Answer> {
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.and_then(|text| {
+                let as_json = || (json != Json::Lines).then(|| explain(name, &parse_only_json(text)))?;
+                explain(name, &parse_named(name, text)).or_else(as_json)
+            });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {
@@ -152,6 +177,34 @@ fn run(call: &Call) -> Result<Answer> {
     say_explanations(broken);
     Failure::all(failures)?;
     Ok(say_summary(&checked, names.len() - templates.len()))
+}
+
+/// Writes the best repair and shows it. The rest of the command looks at the file after that.
+fn repair(call: &Call, name: &str) -> Result<()> {
+    settle(name)?;
+    let source = Source::read(call, name)?;
+    let json = json_of(name);
+    let tree = as_lint_reads(&source.text, json);
+    if tree.problems().is_empty() {
+        say_note(format!("{name} can be read, so there is nothing to repair"));
+        return Ok(());
+    }
+    let best = tree.repairs().into_iter().next();
+    let is_known = best.is_some();
+    let best = best.filter(|best| !is_conflict(&tree) && is_safe(&tree, best, json));
+    let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
+        let reason = if is_conflict(&tree) {
+            "one side of a merge conflict would be lost, so choose one yourself"
+        } else if is_known {
+            "the possible repair could change a comment or leave a mistake"
+        } else {
+            "no repair is known"
+        };
+        say_note(format!("{name}: {reason}, nothing was written"));
+        return Ok(());
+    };
+    say_explanations(vec![Some(written)]);
+    save(name, &source.text, &best.text)
 }
 
 fn format(call: &Call) -> Result<Format> {

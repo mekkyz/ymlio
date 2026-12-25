@@ -5,6 +5,7 @@ mod branches;
 mod characters;
 mod documents;
 mod flow;
+mod json;
 mod mistakes;
 mod recover;
 mod scalar;
@@ -12,9 +13,15 @@ pub(crate) mod template;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
-use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, TagPrefix, Token, TokenKind, Tree};
+use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
+pub use json::Json;
+pub(crate) use json::{
+    UNCLEAR, closed_comments, end_before, first_bracket, has_action, has_comments, is_commented, is_other_number,
+    masked, parse_json, parse_json_value, parse_part, without_comments,
+};
 use std::collections::HashMap;
 use std::sync::OnceLock;
+pub(crate) use template::without_actions;
 
 /// When `{{ }}`, `{% %}` and `{# #}` are read as template actions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -35,6 +42,8 @@ pub struct Options {
     pub is_strict: bool,
     /// When to read template actions.
     pub templates: Templates,
+    /// When to read JSON with comments.
+    pub json: Json,
     /// Stop after this many mistakes.
     pub most_problems: usize,
 }
@@ -44,6 +53,7 @@ impl Default for Options {
         Options {
             is_strict: false,
             templates: Templates::default(),
+            json: Json::default(),
             most_problems: 20,
         }
     }
@@ -54,12 +64,49 @@ pub fn parse(text: &str) -> Tree<'_> {
     parse_with(text, Options::default())
 }
 
+/// Parses the text of a file, whose name tells if it is JSON.
+pub fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
+    parse_as(text, Json::of_name(name))
+}
+
+/// Parses a text that can be JSON with comments.
+pub fn parse_as(text: &str, json: Json) -> Tree<'_> {
+    let options = Options {
+        json,
+        ..Options::default()
+    };
+    parse_with(text, options)
+}
+
+/// Parses a text that must be JSON, also if YAML could read it.
+pub fn parse_only_json(text: &str) -> Tree<'_> {
+    let options = Options {
+        json: Json::Expected,
+        ..Options::default()
+    };
+    parse_json(text, Syntax::Json, options)
+}
+
 /// Parses a text with options.
 pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
     if options.templates == Templates::Always {
         return parse_template(text, options);
     }
+    if options.json != Json::Never
+        && let Some(tree) = json::parse(text, options)
+    {
+        // some programs write a value on each line and call the file .json
+        let lines = (options.json == Json::Expected && !tree.problems.is_empty())
+            .then(|| json::parse_unnamed_lines(text, options));
+        return lines.flatten().unwrap_or(tree);
+    }
     let plain = Parser::new(text, options, Reading::Plain).parse();
+    if options.json == Json::IfClear
+        && !plain.problems.is_empty()
+        && let Some(tree) = json::parse_unnamed_lines(text, options)
+    {
+        return tree;
+    }
     if options.templates == Templates::Never || plain.problems.is_empty() || !template::has_marks(text) {
         return plain;
     }
@@ -93,6 +140,8 @@ enum Reading {
     Template,
     /// `{{ define }}` to `{{ end }}` is a single action, because its content is rendered elsewhere.
     WithoutDefinitions,
+    /// Each line is a document of its own.
+    Lines,
 }
 
 pub(crate) const MOST_REMARKS: usize = 100;
@@ -310,7 +359,7 @@ fn column(count: usize) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
-fn is_space(byte: Option<u8>) -> bool {
+pub(crate) fn is_space(byte: Option<u8>) -> bool {
     matches!(byte, None | Some(b' ' | b'\t' | b'\n' | b'\r'))
 }
 
@@ -325,7 +374,7 @@ fn is_flow_mark(byte: Option<u8>) -> bool {
 impl<'text> Parser<'text> {
     fn new(text: &'text str, options: Options, reading: Reading) -> Parser<'text> {
         let (actions, links) = match reading {
-            Reading::Plain => (Vec::new(), Vec::new()),
+            Reading::Plain | Reading::Lines => (Vec::new(), Vec::new()),
             Reading::Template => template::read(text),
             Reading::WithoutDefinitions => template::read_without_definitions(text),
         };
@@ -361,7 +410,11 @@ impl<'text> Parser<'text> {
 
     fn parse(mut self) -> Tree<'text> {
         if u32::try_from(self.text.len()).is_ok_and(|length| length < u32::MAX) {
-            self.run();
+            if self.reading == Reading::Lines {
+                self.run_lines();
+            } else {
+                self.run();
+            }
         } else {
             self.problems.push(Finding::new(
                 0,
@@ -385,11 +438,17 @@ impl<'text> Parser<'text> {
             documents: self.documents,
             problems,
             remarks,
-            is_template: self.reading != Reading::Plain,
+            syntax: match self.reading {
+                Reading::Plain => Syntax::Yaml,
+                Reading::Lines => Syntax::JsonLines,
+                Reading::Template | Reading::WithoutDefinitions => Syntax::Template,
+            },
+            json: self.options.json,
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
             large_maps: OnceLock::new(),
+            large_lists: OnceLock::new(),
         }
     }
 
@@ -406,6 +465,33 @@ impl<'text> Parser<'text> {
                 self.recover(*fault);
             }
         }
+    }
+
+    /// Every line is read as if the text ended there.
+    fn run_lines(&mut self) {
+        let text = self.text;
+        loop {
+            self.show(text, text.len());
+            let end = self.line_end(self.position);
+            if self.problems.len() >= self.options.most_problems {
+                self.take(TokenKind::Unread, text.len());
+                return;
+            }
+            self.show(text, end);
+            self.state = State::BetweenDocuments;
+            self.needs_start_mark = false;
+            self.run();
+            self.show(text, text.len());
+            if self.is_at_end(end) {
+                return;
+            }
+            self.take(TokenKind::Break, end + self.break_length(end));
+        }
+    }
+
+    fn show(&mut self, text: &'text str, end: usize) {
+        self.text = text.get(..end).unwrap_or(text);
+        self.bytes = self.text.as_bytes();
     }
 
     fn byte(&self, at: usize) -> Option<u8> {

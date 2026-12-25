@@ -137,11 +137,11 @@ fn a_file_that_json_cannot_hold_gives_an_error() {
     let json = ["--format", "json"];
     let run = |arguments: &[&str]| place.run(&[arguments, &json].concat());
     for path in ["x", "[*]"] {
-        run(&["get", "bad/b.yml", path]).expect(2, "", &[twice]);
-        run(&["get", "bad/c.yml", path]).expect(2, "", &["bad/c.yml"]);
+        run(&["get", "bad/b.yml", path]).says(2, &[twice]);
+        run(&["get", "bad/c.yml", path]).says(2, &["bad/c.yml"]);
     }
     place.write("bad/f.yaml", "x: &x {b: secret, b: secret}\ny: *x\n");
-    run(&["paths", "bad/f.yaml"]).expect(2, "", &["bad/f.yaml: the key \"b\" appears twice"]);
+    run(&["paths", "bad/f.yaml"]).says(2, &["bad/f.yaml: the key \"b\" appears twice"]);
     let ran = run(&["get", "bad", "x"]);
     ran.says(2, &[twice, "bad/c.yml", "bad/d.yml: the anchor x contains itself"]);
     ran.says(
@@ -150,7 +150,7 @@ fn a_file_that_json_cannot_hold_gives_an_error() {
     );
     assert!(!ran.messages.contains("secret"), "{}", ran.messages);
     assert_eq!(entries(&ran.output), ["bad/a.yml:1 x = map", "bad/e.yml:1 x = !A"]);
-    run(&["get", "--path", "compose.yml", "services"]).expect(2, "", &["--path is not needed with --format json"]);
+    run(&["get", "--path", "compose.yml", "services"]).says(2, &["--path is not needed with --format json"]);
     place
         .run(&["get", "compose.yml", "services", "--format", "jsn"])
         .expect(
@@ -179,6 +179,43 @@ fn get_refuses_the_same_values_of_a_template_as_without_json() {
     // Ansible needs quotes there, and YAML alone reads it as a map in a map
     let ran = place.run(&["get", "site.yml", "a", "--format", "json"]);
     assert_eq!(entries(&ran.output), ["site.yml:1 a = {{ name }}"]);
+}
+
+#[test]
+fn an_outline_has_the_number_of_entries() {
+    let text = "a: {}\nb: &x\n  - 1\n  - {c: 2, d: {e: 3}}\nf: *x\ng: {h: {i: 1}}\n";
+    let place = Workplace::new(&[("f.yml", text), ("k/f.yml", text)]);
+    for (arguments, expected) in [
+        (
+            vec!["f.yml", "--depth", "1"],
+            "a\t{}\nb\t[2 items]\nf\t*x\ng\t{1 key}\n",
+        ),
+        (vec!["f.yml", "b", "--depth", "1"], "b[0]\t1\nb[1]\t{2 keys}\n"),
+        (vec!["f.yml", "g[*]", "--depth=1"], "g.h.i\t1\n"),
+        (
+            vec!["k", "[*]", "--depth", "1"],
+            "k/f.yml:1\ta\t{}\nk/f.yml:3\tb[0]\t1\nk/f.yml:4\tb[1]\t{2 keys}\nk/f.yml:5\tf\t*x\nk/f.yml:6\tg.h\t{1 key}\n",
+        ),
+    ] {
+        place
+            .run(&[&["paths"], &arguments[..]].concat())
+            .expect(0, expected, &[]);
+    }
+    let all = place.run(&["paths", "f.yml"]).output;
+    assert_eq!(place.run(&["paths", "f.yml", "--depth", "9"]).output, all);
+    let json = place
+        .run(&["paths", "f.yml", "--depth", "1", "--format", "json"])
+        .output;
+    let ends = ["\"data\": {}}", "\"entries\": 2}", "\"entries\": 2}", "\"entries\": 1}"];
+    let lines = json.lines().filter(|line| line.contains("path")).zip(ends);
+    for (line, end) in lines {
+        assert!(line.trim_end_matches(',').ends_with(end), "{line}");
+    }
+    assert_eq!(read_json(&json).list().len(), 4);
+    for wrong in ["0", "-1", "two"] {
+        let ran = place.run(&["paths", "f.yml", "--depth", wrong]);
+        ran.expect(2, "", &["--depth is a number from 1"]);
+    }
 }
 
 #[test]
@@ -284,9 +321,8 @@ fn paths_with_json_shows_the_actions_of_a_template() {
     ];
     assert_eq!(entries(&ran.output), expected);
     let ran = place.run(&["paths", "b.yaml", "--format", "json"]);
-    ran.expect(
+    ran.says(
         2,
-        "",
         &["b.yaml: h: the template action {{- if .g }} on line 10 belongs to this value"],
     );
     assert!(!ran.messages.contains("secret"), "{}", ran.messages);

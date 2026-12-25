@@ -1,20 +1,24 @@
 # Exit codes, JSON and JSON Patch for scripts
 
-A script or an AI agent can read the answers of ymlio from its exit code and from JSON. For whole workflows see
-[GitHub Actions and pre-commit](github-actions.md).
+A script or an AI agent can read the answers of ymlio from its exit code and from JSON. The five commands
+for most changes are on [one page](scripts-and-agents.md), whole workflows in [GitHub Actions and pre-commit](github-actions.md).
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | fine. For `get`, `paths` and `delete` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
+| 0 | fine. For `get`, `paths`, `delete`, `rename` and `sort` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
 | 1 | a difference, a finding, a failed test of a patch, or a file from `ymlio merge` that somebody has to look at |
 | 2 | wrong use or an error, nothing was written |
 
 So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
-for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothing to change, but not if everything is right already. A key
-that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
-so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
+for `http_proxy`, or comes from a merge key. Without a star, `delete` gives 2 the second time, and so does a patch with `remove` or `move`.
+`rename` and `move` give 0 with a note if the entry has its new name or place already and the old one is gone.
+
+`set` ends with 2 if it finds nothing to change, but not if everything is right already. So a script can ask if the old value is still
+there, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1`. The second time this gives 2, and the error says that `spec.replicas`
+has the new value already. A key that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many,
+`set` just has a note, and so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
 `ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
@@ -80,6 +84,43 @@ exit code 0
 If `server.yml` cannot be read, ymlio ends with 2, and `set -e` stops the script there. Do not put a `!` in front of the call, because it
 also turns an error into a success.
 
+## Stop if a value is not right
+
+With `--dry-run`, `set` prints the lines that would change on standard output, and nothing if everything is right. So this script fails if a
+service has another `restart`, and writes nothing:
+
+<!-- file: check-value.sh -->
+```sh
+set -e
+found=$(ymlio set server.yml 'services[*].restart' unless-stopped --dry-run)
+test -z "$found" || { echo "$found"; exit 1; }
+```
+
+```console
+$ sh check-value.sh 2> /dev/null || echo "exit code $?"
+--- server.yml
++++ server.yml (changed)
+@@ -1,7 +1,7 @@
+ services:
+   web:
+     image: nginx:1.27
+-    restart: always
++    restart: unless-stopped
+   worker:
+     image: shop/worker:2.1
+-    restart: always
++    restart: unless-stopped
+exit code 1
+$ ymlio set server.yml 'services[*].restart' unless-stopped
+server.yml:4  services.web.restart     changed
+server.yml:7  services.worker.restart  changed
+changed server.yml (2 lines changed, 5 stay exactly as they are)
+$ sh check-value.sh 2> /dev/null && echo "exit code $?"
+exit code 0
+```
+
+With `--format json`, `changes` is `[]` then.
+
 ## Environment variables
 
 | Variable | What it does |
@@ -94,7 +135,7 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -104,9 +145,10 @@ $ ymlio get compose.yml 'services[*].image' --format json
 ]
 ```
 
-`get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
-a text over several lines is no error. `ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same
-entry, so `paths` shows the value behind an alias too.
+`get` and `paths` always print a list, also for one value, and `[]` if there is none. After an error, it is an object with `errors` instead,
+as below. With JSON, `get` leaves out no maps and no lists, and a text over several lines is no error.
+`ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value
+behind an alias too.
 
 With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
 
@@ -125,6 +167,7 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
+| `entries` | only with `paths --depth`, in place of `data`: the number of entries in a map or list that is not opened |
 
 | In the file | `value` | `data` |
 |---|---|---|
@@ -145,6 +188,60 @@ text, and not what the template makes of it. `get` refuses the same values as wi
 The exit code is 2 if JSON cannot hold the data: if a map in `data` has a key or a `<<` twice, if a value contains itself, or if all values
 from one file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the
 other files then, as it does if one cannot be read. `paths` lists both values of a key that is there twice.
+
+`set`, `delete`, `rename`, `move`, `sort` and `patch` print what they changed, here with the values, because it is a dry run:
+
+```console
+$ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always --dry-run --format json
+{
+  "written": false,
+  "changes": [
+    {"file": "compose.yml", "document": null, "path": "services.web.image", "change": "changed", "old": "nginx:1.27", "old_line": 3, "new": "nginx:1.29", "new_line": 3},
+    {"file": "compose.yml", "document": null, "path": "services.db.restart", "change": "added", "new": "always", "new_line": 7}
+  ],
+  "skipped": []
+}
+```
+
+| Field | What it is |
+|---|---|
+| `written` | true if a file was written. False after a dry run, and if everything was right already |
+| `changes` | what is different in the end, each value once, with `file`, `document` and `path` as for `get` |
+| `change` | `changed`, `added` or `removed` |
+| `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
+| `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
+| `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
+
+Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
+template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
+
+An entry with a new path, from `rename` or `move`, is one `removed` and one `added`. After `sort`, the map or the list is `changed`.
+
+For `patch`, `path` has the real position too, so a new item at `/ports/-` is `ports[2]`: for `removed` the position in the old file,
+otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
+`changed`. What a later operation removes again is not listed, and there are no lines and no values.
+
+After an error, `get`, `paths` and the commands that print what they changed print the errors in place of the list. Nothing was written then, unless only the
+list could not be printed, for example into a file on a full disk:
+
+```console
+$ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
+{
+  "errors": [
+    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "code": null, "tips": ["every entry is [*]: ymlio set compose.yml 'services[*].restart' always --format json"], "command": "ymlio set compose.yml 'services[*].restart' always --format json"}
+  ]
+}
+```
+
+`code` is `other-value` if the file has the key of a `--where`, or of a `test` in a patch, but with another value. Otherwise it is null, and
+other codes can come.
+
+`command` is your own command with all its flags and a correction, such as the right key or `--create`, for you to check. It is null if ymlio
+knows none. Any other command is only in `tips`: one that shows something, opens an editor, is an example for one of several documents, or
+writes in spite of a stop, such as with `--yaml` or `--text`. The words in `message` and `tips` can change with every version, the fields and
+the exit code do not.
+The same error stands on standard error, for a file that cannot be read also with a possible repair. If a list is on standard output already,
+such as for a folder with one broken file, the errors are only there. So are those of the other commands, as in 1.0.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 

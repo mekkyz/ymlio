@@ -195,17 +195,11 @@ documents that have this key, `--without spec.replicas` those that do not, and `
 
 ## Delete an object
 
-`ymlio delete` removes keys and items, but no whole document. Take the file apart, remove the part, and put the rest back:
+`ymlio delete` with `--document` and `--whole` removes the whole object and the comments in it:
 
 ```console
-$ ymlio split k8s.yml -o apart
-created apart/deployment-web.yml
-created apart/deployment-worker.yml
-created apart/service-web.yml
-the way back: ymlio combine apart --into k8s.yml
-$ rm apart/service-web.yml
-$ ymlio combine apart --into k8s.yml --delete
-removed: document 3 (line 15), because apart/service-web.yml is gone
+$ ymlio delete k8s.yml --document Service/web --whole
+note: k8s.yml: document 3, Service/web, is deleted
 changed k8s.yml (7 lines removed, 13 stay exactly as they are)
 ```
 

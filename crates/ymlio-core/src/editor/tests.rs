@@ -1915,3 +1915,278 @@ fn other_programs_read_the_same_text() {
         assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
     }
 }
+
+#[test]
+fn an_alias_stays_if_its_anchor_gets_the_same_value() {
+    let place = |path: &str| (0, path.parse::<Path>().unwrap());
+    for (text, steps, expected, kept) in [
+        (
+            "a: &x one # 1\nb: *x # 2\nc: *x\n",
+            vec![("a", "two"), ("b", "two")],
+            "a: &x two # 1\nb: *x # 2\nc: *x\n",
+            vec!["b"],
+        ),
+        (
+            "a: &x one\nb: *x\n",
+            vec![("b", "two"), ("a", "two")],
+            "a: &x two\nb: *x\n",
+            vec!["b"],
+        ),
+        (
+            "a: &x 'one'\nb: *x\nc: [*x, *x]\n",
+            vec![("a", "3.10"), ("b", "3.10"), ("c[1]", "3.10")],
+            "a: &x '3.10'\nb: *x\nc: [*x, *x]\n",
+            vec!["b", "c[1]"],
+        ),
+        // also over several lines
+        (
+            "a: &x one\nb: # 1\n\n  # 2\n  *x # 3\nl:\n  -\n    *x\n",
+            vec![("b", "two"), ("a", "two"), ("l[0]", "two")],
+            "a: &x two\nb: # 1\n\n  # 2\n  *x # 3\nl:\n  -\n    *x\n",
+            vec!["b", "l[0]"],
+        ),
+        // each alias has its own anchor
+        (
+            "a: &x one\nb: *x\nc: &x one\nd: *x\n",
+            vec![("d", "two"), ("b", "two"), ("c", "two")],
+            "a: &x one\nb: two\nc: &x two\nd: *x\n",
+            vec!["d"],
+        ),
+        (
+            "a: &x one\nb: 1\nc: *x\nd: &y 1\ne: *y\n",
+            vec![("c", "two"), ("b", "&x 2"), ("a", "two"), ("e", "2"), ("d", "2")],
+            "a: &x two\nb: &x 2\nc: two\nd: &y 2\ne: *y\n",
+            vec!["e"],
+        ),
+        ("a: &x one\nb: *x\n", vec![("b", "one")], "a: &x one\nb: one\n", vec![]),
+        (
+            "a: &x one\nb: *x\n",
+            vec![("a", "two"), ("b", "three")],
+            "a: &x two\nb: three\n",
+            vec![],
+        ),
+        (
+            "a: &x 1\nb: *x\n",
+            vec![("a", "2"), ("b", "'2'")],
+            "a: &x 2\nb: '2'\n",
+            vec![],
+        ),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        for (path, value) in &steps {
+            editor
+                .set(0, &path.parse().unwrap(), value, SetOptions::default())
+                .unwrap();
+        }
+        let kept: Vec<_> = kept.into_iter().map(place).collect();
+        assert_eq!(editor.keep_aliases(), kept, "{text:?} {steps:?}");
+        let changed = editor.finish().unwrap();
+        assert_eq!(changed.text, expected);
+        assert_eq!(changed.changes.len(), steps.len() - kept.len());
+    }
+}
+
+fn without_document(text: &str, number: usize) -> Result<Changed> {
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.delete_document(number)?;
+    editor.finish()
+}
+
+#[test]
+fn an_alias_goes_if_it_would_not_have_the_wanted_value() {
+    let as_yaml = SetOptions {
+        read_as: ReadAs::Yaml,
+        creates_path: false,
+    };
+    let near = "a: &x one\nb: 1\nc: *x\n";
+    let both = "a: &x one\nc: *x\n";
+    for (text, steps, expected) in [
+        // another anchor of this name comes between the two
+        (
+            near,
+            vec![("c", "two"), ("b", "&x 2"), ("a", "two")],
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            near,
+            vec![("a", "two"), ("c", "two"), ("b", "&x 2")],
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            "a: &x one\nm:\n  k: 1\nc: *x\n",
+            vec![("a", "two"), ("c", "two"), ("m.new", "&x 2")],
+            "a: &x two\nm:\n  k: 1\n  new: &x 2\nc: two\n",
+        ),
+        // without x, only the first anchor is there
+        (
+            "d: &x uno\n{{- if .x }}\na: &x one\n{{- end }}\nc: *x\n",
+            vec![("a", "two"), ("c", "two")],
+            "d: &x uno\n{{- if .x }}\na: &x two\n{{- end }}\nc: two\n",
+        ),
+        // many programs read only one of them as false
+        (both, vec![("a", "no"), ("c", "'no'")], "a: &x no\nc: 'no'\n"),
+        (both, vec![("a", "two"), ("c", "&y two")], "a: &x two\nc: &y two\n"),
+        (
+            both,
+            vec![("a", "two"), ("c", "two # new")],
+            "a: &x two\nc: two # new\n",
+        ),
+        (both, vec![("a", "two"), ("c", "two"), ("a", "3")], "a: &x 3\nc: two\n"),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        for (path, value) in &steps {
+            editor.set(0, &path.parse().unwrap(), value, as_yaml).unwrap();
+        }
+        assert_eq!(editor.keep_aliases(), [], "{steps:?}");
+        let changed = editor.finish().unwrap();
+        assert_eq!(changed.text, expected);
+        assert_eq!(changed.changes.len(), steps.len());
+    }
+    let tree = parse(near);
+    let mut editor = Editor::new(&tree).unwrap();
+    let set = [(0, "a".parse().unwrap()), (0, "c".parse().unwrap())];
+    editor.set_in_documents(&set, "two", as_yaml).unwrap();
+    editor.delete(0, &"b".parse().unwrap()).unwrap();
+    assert_eq!(editor.keep_aliases(), [], "the steps cannot be made again");
+    assert_eq!(editor.text(), "a: &x two\nc: two\n");
+}
+
+#[test]
+fn a_whole_document_is_deleted() {
+    let text = "# top\na: 1\n---\n# two\nb: 2\n---\nc: 3\n";
+    let delete = |text: &str, number| without_document(text, number).map(|changed| changed.text);
+    assert_eq!(delete(text, 1).unwrap(), "# top\na: 1\n---\nc: 3\n");
+    assert_eq!(delete(text, 2).unwrap(), "# top\na: 1\n---\n# two\nb: 2\n");
+    for (text, expected) in [
+        ("# lic\n\n# one\na: 1 # x\n---\nb: 2\n", "# lic\n\n---\nb: 2\n"),
+        ("# top\na: 1\n---\nb: 2\n", "# top\n---\nb: 2\n"),
+        (
+            "# lic\n---\n# one\na: 1\n---\n# two\nb: 2\n",
+            "# lic\n---\n# two\nb: 2\n",
+        ),
+        ("a: 1\n---\nb: 2\n", "b: 2\n"),
+        ("%YAML 1.2\n---\na: 1\n---\nb: 2\n", "---\nb: 2\n"),
+        ("# lic\r\n\r\na: 1\r\n---\r\nb: 2", "# lic\r\n\r\n---\r\nb: 2"),
+    ] {
+        assert_eq!(delete(text, 0).unwrap(), expected, "{text:?}");
+    }
+    assert_eq!(delete("a: 1\n", 0).unwrap_err().code, "only-document");
+    let template = "{{- if .x }}\na: 1\n---\nb: 2\n{{- end }}\n";
+    let tree = crate::parse_with(
+        template,
+        crate::Options {
+            templates: crate::Templates::Always,
+            ..crate::Options::default()
+        },
+    );
+    let mut editor = Editor::new(&tree).unwrap();
+    assert_eq!(editor.delete_document(0).unwrap_err().code, "template-action");
+}
+
+#[test]
+fn no_line_is_added_for_a_deleted_document() {
+    for (text, number, expected) in [
+        (
+            "a: |+\n  x\n\n---\nb: 1\n...\n---\nc: 1\n",
+            1,
+            "a: |+\n  x\n\n---\nc: 1\n",
+        ),
+        ("a: 1\n---\nb: 1\n...\n---\nc: 1\n", 1, "a: 1\n---\nc: 1\n"),
+        (
+            "a: 1\r\n---\r\nb: 1\r\n... # b\r\n---\r\nc: 1",
+            1,
+            "a: 1\r\n---\r\nc: 1",
+        ),
+        ("a: 1\n...\n---\nb: 2", 1, "a: 1\n...\n"),
+        ("a: 1\n...\n---\nb: 2\n---\nc: 3", 1, "a: 1\n...\n---\nc: 3"),
+        ("\u{FEFF}a: 1\n---\nb: 2\n", 0, "\u{FEFF}b: 2\n"),
+        ("\u{FEFF}a: 1\n---\nb: 2\n", 1, "\u{FEFF}a: 1\n"),
+        ("a: 1\n---\n\n\nb: 2\n", 0, "\n\nb: 2\n"),
+        // the ... stays if the text above would get the empty line, or two documents would be one
+        (
+            "a: |+\n  x\n\n---\nb: 1\n...\n\n---\nc: 1\n",
+            1,
+            "a: |+\n  x\n\n...\n\n---\nc: 1\n",
+        ),
+        (
+            "a: |\n  x\n---\nb: 1\n...\n\n---\nc: 1\n",
+            1,
+            "a: |\n  x\n\n---\nc: 1\n",
+        ),
+        ("a: 1\n---\nb: 1\n...\nc: 1\n", 1, "a: 1\n...\nc: 1\n"),
+    ] {
+        assert_eq!(without_document(text, number).unwrap().text, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_comment_at_the_top_stays_without_the_first_document() {
+    const STAYS: &str = "the comment at the top stays, because it can be about the whole file";
+    const GOES: &str = "this comment goes too, because it was in the document: # ";
+    for (text, expected, note) in [
+        ("---\n# lic\n\na: 1\n---\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        ("--- # lic\n\na: 1\n---\nb: 2\n", "--- # lic\n\nb: 2\n", ""),
+        // the first --- goes if the second one has to stay
+        ("---\n# lic\n\na: 1\n--- # b\nb: 2\n", "# lic\n\n--- # b\nb: 2\n", ""),
+        ("--- # lic\n\na: 1\n--- # b\nb: 2\n", "# lic\n\n--- # b\nb: 2\n", ""),
+        (
+            "---\n# lic\n\na: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# lic\n\n%YAML 1.2\n---\nb: 2\n",
+            "",
+        ),
+        ("---\n# lic\n\na: 1\n...\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        ("# lic\n\n%YAML 1.2\n---\na: 1\n---\nb: 2\n", "# lic\n\n---\nb: 2\n", ""),
+        ("%YAML 1.2\n---\n# lic\n\na: 1\n---\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        (
+            "# lic\n\n---\na: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# lic\n\n%YAML 1.2\n---\nb: 2\n",
+            "",
+        ),
+        ("# lic\n\na: 1\n...\nb: 2\n", "# lic\n\nb: 2\n", ""),
+        ("# lic\n\n# a\na: 1\n...\nb: 2\n", "# lic\n\nb: 2\n", ""),
+        ("---\n# lic\na: 1\n---\n# b\nb: 2\n", "---\n# lic\n# b\nb: 2\n", STAYS),
+        ("---\n# lic\n---\nb: 2\n", "---\n# lic\nb: 2\n", STAYS),
+        (
+            "# lic\n\n# a\n---\na: 1\n---\nb: 2\n",
+            "# lic\n\n---\nb: 2\n",
+            &format!("{GOES}a"),
+        ),
+        (
+            "# lic\n\n---\n# a\n\n---\nb: 2\n",
+            "# lic\n\n---\nb: 2\n",
+            &format!("{GOES}a"),
+        ),
+        (
+            "%YAML 1.2 # lic\n---\na: 1\n---\nb: 2\n",
+            "---\nb: 2\n",
+            &format!("{GOES}lic"),
+        ),
+        (
+            "--- !!map\n# lic\n\na: 1\n---\nb: 2\n",
+            "---\nb: 2\n",
+            &format!("{GOES}lic"),
+        ),
+    ] {
+        let changed = without_document(text, 0).unwrap();
+        let notes: Vec<_> = changed.notes.iter().map(|note| note.message.as_str()).collect();
+        assert_eq!(
+            (changed.text.as_str(), notes.concat().as_str()),
+            (expected, note),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_note_for_each_of_many_aliases_is_fast() {
+    let start = std::time::Instant::now();
+    let text = format!("a: &x 1\nl:\n{}", "  - *x\n".repeat(20_000));
+    let changed = set_with(&text, "a", "2", SetOptions::default()).unwrap();
+    assert_eq!(changed.text, text.replace('1', "2"));
+    assert_eq!(changed.notes.len(), 20_000);
+    assert_eq!(changed.notes.last().unwrap().place.unwrap().line, 20_002);
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}

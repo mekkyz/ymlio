@@ -22,9 +22,9 @@ key: {__IMPORT: name}  copies this file, which has to be below the folder
                        of FILE
 ```
 
-Everything is checked before the first file is written. Files with other content are only overwritten with `--force`, and no file is ever deleted. With `-o`, a note names the old parts that have no entry any more. With one name after `--only`, the part is also printed.
+Everything is checked before the first file is written. Files with other content are only overwritten with `--force`, and no file is ever deleted. With `-o`, a note names old parts without an entry. With `--only` `NAME`, the part is also printed.
 
-`ymlio combine DIR --into FILE` puts changed parts back, `ymlio check FILE DIR` tells whether both still fit. Both need the same `--at`, `--by` and `--name`.
+`ymlio combine DIR --into FILE` puts changed parts back, `ymlio check FILE DIR` tells whether both still fit. Both need the same `--at`, `--by`, `--name` and `--json`.
 
 ## Examples
 
@@ -119,7 +119,34 @@ $ cat config/notes.txt
 call the bakery
 ```
 
-The guides show the whole way there and back, for [a Compose file](../way-back.md) and for [a Kubernetes manifest](../documents.md).
+A JSON file gives `.json` files with `--json`, and each of them has the comments of its key:
+
+<!-- file: tsconfig.json -->
+```json
+{
+  // what the browsers get
+  "compilerOptions": {
+    "target": "es5", // old browsers
+    "strict": true
+  },
+  "include": ["src/**/*"]
+}
+```
+
+```console
+$ ymlio split tsconfig.json -o parts --json
+created parts/compilerOptions.json
+created parts/include.json
+the way back: ymlio combine parts --into tsconfig.json --json
+$ cat parts/compilerOptions.json
+// what the browsers get
+{
+  "target": "es5", // old browsers
+  "strict": true
+}
+```
+
+The guides show the whole way there and back, for [a Compose file](../way-back.md), [a Kubernetes manifest](../documents.md) and [a JSON file](../json.md#one-file-for-each-key).
 
 ## Flags
 
@@ -152,6 +179,10 @@ What becomes a file, default: document if there are several, key if there is one
 `--name <PATTERN>`
 
 The names of the files, such as `{namespace}/{kind}-{name}.yml`.
+
+### `--json`
+
+The parts of a JSON file are `.json` files, with `//` too.
 
 ### `--allow-outside`
 

@@ -72,6 +72,8 @@ impl fmt::Display for Place {
 #[derive(Clone, Debug)]
 pub struct Lines {
     starts: Vec<u32>,
+    /// Then the characters of a very long line need not be counted.
+    is_ascii: bool,
 }
 
 impl Lines {
@@ -84,12 +86,25 @@ impl Lines {
                 starts.push(offset(at + 1));
             }
         }
-        Lines { starts }
+        Lines {
+            starts,
+            is_ascii: text.is_ascii(),
+        }
     }
 
     /// The line of an offset, counted from 1.
     pub fn line(&self, at: usize) -> usize {
         self.starts.partition_point(|start| *start as usize <= at).max(1)
+    }
+
+    /// The first line break of the same text, or `\n` without one.
+    pub(crate) fn first_break<'text>(&self, text: &'text str) -> &'text str {
+        let Some(end) = self.starts.get(1).map(|start| *start as usize) else {
+            return "\n";
+        };
+        let line = text.get(..end).unwrap_or_default();
+        let length = if line.ends_with("\r\n") { 2 } else { 1 };
+        line.get(end - length..).unwrap_or("\n")
     }
 
     /// The place of an offset in the same text.
@@ -102,10 +117,15 @@ impl Lines {
             start = BYTE_ORDER_MARK.len();
         }
         let before = text.as_bytes().get(start..at).unwrap_or_default();
+        let characters = if self.is_ascii {
+            before.len()
+        } else {
+            before.iter().filter(|byte| **byte & 0xC0 != 0x80).count()
+        };
         Place {
             offset: at,
             line,
-            column: 1 + before.iter().filter(|byte| **byte & 0xC0 != 0x80).count(),
+            column: 1 + characters,
         }
     }
 

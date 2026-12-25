@@ -4,10 +4,11 @@ Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a f
 has a whole language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
 
 When yq writes a file, most blank lines are gone and the indentation can change. ymlio leaves every other line as it is. It is not the
-only one: [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
+only one: [edikt](https://github.com/jhheider/edikt), [fig](https://github.com/diaryx-org/fig),
+[stury](https://github.com/filip-41/stury), [yaml-rt](https://github.com/hdevalke/yaml-rt),
 [yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr) also change only the value,
 [yq-keep](https://github.com/Jwrede/yq-keep) does that for every expression of yq, and yq itself can do it together with sed. For large
-files, yaml-rt is three to four times as fast as ymlio, and yq with sed about twice as fast.
+files, stury and yaml-rt are several times as fast as ymlio, and yq with sed about twice as fast.
 
 ## Change one value
 
@@ -94,21 +95,44 @@ any. Each gets `-new` at its end, so only its last line has to change.
 80 files with a block text and 40 with a long text, each with one document. 5 of the long texts stand on several lines.
 <!-- end of numbers -->
 
-yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools only
-get the text and choose the way of writing themselves. ymlio keeps the way that is there.
+yaml-rt, yerba and fig get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools
+only get the text and choose the way of writing themselves. ymlio keeps the way that is there.
 
 yqr refuses a block text if one of its lines starts with a space. edikt cannot change a long text over several lines in its place.
 
+## JSON with comments
+
+Real `tsconfig.json` files and settings of VS Code, all of them with comments, one value in each, and counted as above:
+
+<!-- numbers: json, written by comparison/compare.py -->
+The table comes with the first run after the release of ymlio 1.3. Older versions of ymlio do not know comments in JSON.
+<!-- end of numbers -->
+
+- **yq, jq and dasel** refuse a JSON file with a comment.
+- **edikt, fig and stury** change only the value too. If you use one of them already, you do not need ymlio for this.
+- **fig and stury** read a `.json` file as JSON without comments, so they need `--lang jsonc` and `--from jsonc`. If there is a comma
+  behind the last entry, fig needs `--lang json5`. edikt and ymlio see it themselves.
+
 ## Where the other tools are better
 
-- **Rename a key**: yq, yqr, yaml-rt and yerba have a command for it, and the last three change only this line. ymlio has none, you do it
-  in an editor with `ymlio edit`.
-- **yq**: conditions, regular expressions, calculating, sorting, merging, and JSON, XML, TOML, CSV and more. It is also older and much
-  more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
-  its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
+ymlio only knows YAML and JSON, and no XML, TOML, INI or CSV. It converts nothing, except that `get --format json` prints a value of a YAML
+file as JSON. It has no language for expressions: `--where` can ask if a value is there or if it is a certain one, but ymlio cannot
+calculate, compare numbers or put maps together. It has no command for comments either, so you change them in an editor. For all of that,
+take one of these:
+
+- **yq**: conditions, regular expressions, calculating, sorting, merging, and converting between YAML, JSON, XML, TOML, CSV and more. It is
+  also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project
+  uses yq, its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
-- **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL, `.env` files and JSON with comments. It converts between them,
+- **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and `.env` files. It converts between them,
   has conditions, calculates, and changes and adds comments. It needs less memory than ymlio for small files.
+- **fig**: changes a value like ymlio, also in JSON5, TOML, INI, `.env` and plist files. It adds and changes comments, and converts between
+  these kinds with the comments. For files with thousands of lines it is faster than ymlio, and it needs less memory. It refuses YAML files
+  with several documents, and here it also refused the two very large ones with one document.
+- **stury**: changes one value or many like ymlio. It asks with the language of jq, SQL, JSONPath and others, also in TOML, XML, HTML, CSV,
+  Parquet and Excel files, and converts between them. It changes comments, merges three versions of a file like `ymlio merge`, and chooses
+  one of several documents by its content. For files with thousands of lines it is several times as fast as ymlio. It needs more memory
+  than ymlio for small files and much less for very large ones.
 - **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about three
   times as fast as ymlio, and for very large ones even more. It also needs less memory.
 - **yerba**: changes one value or many like ymlio. It has conditions, sorts lists and keys, and can enforce one kind of quotes. With
@@ -116,8 +140,8 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
   changes the value in every document that has the path and cannot choose one, and it refuses files with more than 250,000 keys, values,
   maps and lists.
-- **yqr, yerba and yaml-rt** also check a file against a JSON Schema. yaml-rt takes only draft 2020-12 and refuses older ones, such as the
-  schema for GitHub workflows. yerba checks only the first document.
+- **yqr, yerba, yaml-rt and stury** also check a file against a JSON Schema. yaml-rt takes only draft 2020-12 and refuses older ones, such
+  as the schema for GitHub workflows. yerba checks only the first document.
 - **ruamel.yaml**: every change that you can write in Python.
 - **yq (Python)**: the language of jq, also for XML and TOML.
 - **dasel**: one way of asking for YAML, JSON, TOML, XML, CSV and more, and it converts between them. It chooses one of several
@@ -392,9 +416,10 @@ kubectl-slice -f f.yml -o parts
   count.
 - **ymlio** prints `services.web`, and sed makes `web` of it.
 - **yq writes for sed**: this is wrong for a service with an anchor or in `{ }`, and a comment behind the old value is lost.
-- **yqr** is not in the last task. It adds a key in one place at a time, so it needs one start for each service.
+- **yqr and fig** are not in the last task. They add a key in one place at a time, so they need one start for each service. fig is not in
+  the question before it either, because it has no conditions.
 - **The first three tasks** only have tools that write several files by themselves. The others were not tried there.
-- **-**: not measured.
+- **-**: not measured, or nothing to count.
 
 ## How it was measured
 
@@ -405,17 +430,21 @@ This comparison is made by the project of ymlio. If a tool is not used well here
   ansible and home-assistant-config, in the order of their stars on 2026-12-22. Left out are archived ones, those without an MIT,
   Apache, BSD or similar licence, those with fewer than 10 files of the kind, one that is too large for the list of files on GitHub,
   and those that ymlio was tested with before. This was done once and is not a part of the script, and there is no list of those left out.
-- **Files**: 40 of each kind and at most 20 from one repository. So they come from only 17 repositories, two or three for each kind, and
+- **YAML files**: 40 of each kind and at most 20 from one repository. So they come from only 17 repositories, two or three for each kind, and
   all 40 OpenAPI files are test files of two projects. They have at least 20 lines, PyYAML can read them, and they are in no folder such as
   `testdata` or `vendor`. A checksum picks them, not a person. [The list](../comparison/files.json) has every file with its commit. Only
   the three very large ones, which are there for the times of the complete run, are chosen by hand.
+- **JSON files**: the repositories of the most popular packages on npm with the keyword `typescript` on 2026-12-25, 553 on GitHub, with a
+  licence as above. This list was made once too. The checksum picks at most two files of a kind from each, with at least 10 lines and at
+  least one comment. After 55 repositories there were 40 `tsconfig.json`, also with names such as `tsconfig.base.json`. All 553 together
+  have only 28 `.vscode/settings.json` that fit.
 - **Values**: the checksum also picks the value. In the first table it is a whole number or a text of at most 100 characters without
   a line break. Block texts and long texts have their own table. Left out are values that an alias repeats in another place, values
   below a key that is no text, such as `200` or `on`, and templates with `{{ }}` outside of quotes.
 - **The change**: a text gets `-new` at its end, a number gets 1 more. So no new value needs quotes that the old one did not need. Other
   new values are not measured.
 - **Data right**: PyYAML reads the file before and after, once by the rules of YAML 1.1 and once by those of YAML 1.2. The order of
-  keys does not count, and an alias counts as the value that it stands for.
+  keys does not count, and an alias counts as the value that it stands for. JSON with comments is read by a small reader in the script.
 - **Other lines**: the lines that are gone and the lines that are new, without those of the value. The larger of the two numbers
   counts.
 - **Times**: from the start of the program to its end, with the file already in memory. For ruamel.yaml and yq (Python) this includes
@@ -427,7 +456,8 @@ This comparison is made by the project of ymlio. If a tool is not used well here
 - **Memory**: that of the largest single program. Programs that run at the same time need more together, such as yq with diff and
   patch, or yq (Python) with the jq that it starts.
 - **Not measured**: Windows, macOS, files with Windows line ends, deleting and renaming keys, adding keys other than `restart`, and other
-  tools, such as [yamlpath](https://pypi.org/project/yamlpath/) and the Rust library [yamlpatch](https://crates.io/crates/yamlpatch).
+  tools, such as [yamlpath](https://pypi.org/project/yamlpath/), the Rust library [yamlpatch](https://crates.io/crates/yamlpatch) and, for
+  JSON with comments, the JavaScript library [jsonc-parser](https://www.npmjs.com/package/jsonc-parser).
 
 [All versions and checksums](../comparison/tools.json)
 
@@ -444,6 +474,7 @@ python3.12 comparison/compare.py --write-page target/comparison/results.json
 ```
 
 The last line writes the numbers into `docs/comparison.md`. `target/comparison/results.json` has the command and the result for every
-file. `--choose --seed TEXT` picks other files and values from the same repositories, and the next run measures them.
+file. `--choose --seed TEXT` picks other files and values from the same repositories, and the next run measures them. With
+`--with ymlio=target/release/ymlio` you measure a program of your own, but its numbers never go into the page.
 
 Without `python3.12`, [uv](https://docs.astral.sh/uv/) can get it: `uv run --no-project --python 3.12 comparison/compare.py`.

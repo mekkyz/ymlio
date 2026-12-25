@@ -3,7 +3,7 @@
 use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
-use crate::input::decode;
+use crate::input::{decode, is_known_name};
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name, parse};
+use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, parse_named};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -57,7 +57,7 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
 
 /// All commands, and `ymlio FILE` with its flags.
 fn command_with_file() -> clap::Command {
-    let is_wanted = |place: &std::path::Path| place.to_str().is_some_and(is_yaml_name);
+    let is_wanted = |place: &std::path::Path| place.to_str().is_some_and(is_known_name);
     let flag = |name: &'static str, help: &'static str| Arg::new(name).long(name).help(help);
     command()
         .arg(
@@ -151,8 +151,9 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
         .skip(1)
         .filter(|word| !word.starts_with('-'))
         .find(is_small)?;
-    let content = read_content(std::path::Path::new(&Named::read(name).file)).ok()?;
-    let tree = parse(decode(name, &content).ok()?);
+    let file = Named::read(name).file;
+    let content = read_content(std::path::Path::new(&file)).ok()?;
+    let tree = parse_named(&file, decode(name, &content).ok()?);
     Some(with_file(&tree))
 }
 
@@ -266,11 +267,10 @@ fn children(tree: &Tree, above: &str) -> Vec<(String, NodeId)> {
         let mut add = |step: Step, value: NodeId| found.push((typed_form(&path.join(step).to_string()), value));
         match tree.node(value).kind {
             Kind::Map => {
-                for (key, value) in tree
-                    .entries(value)
-                    .filter(|(key, _)| tree.node(*key).kind == Kind::Scalar)
-                {
-                    add(Step::Key(tree.value(key).into_owned()), value);
+                for (key, value) in tree.entries(value) {
+                    if let Some(name) = tree.key_name(key) {
+                        add(Step::Key(name.into_owned()), value);
+                    }
                 }
             }
             Kind::List => tree
@@ -300,7 +300,7 @@ mod tests {
     const COMPOSE: &str = "name: shop\nservices:\n  web:\n    image: nginx\n    ports: [80, 443]\n  worker: {image: x}\n\"a.b\": {c: 1}\n";
 
     fn completed(word: &str) -> Vec<String> {
-        let tree = parse(COMPOSE);
+        let tree = ymlio_core::parse(COMPOSE);
         let found = paths_for(&tree, word);
         found
             .iter()
