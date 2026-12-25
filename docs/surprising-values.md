@@ -3,7 +3,7 @@
 Without quotes, a YAML value gets its type from how it looks: `3.10` becomes a number and `no` becomes false. Quotes make it a string.
 
 As a number, 3.10 is the same as 3.1. `no` is false for some programs and a string for others, because they follow different versions of
-YAML. That is how the country code of Norway turns into false, which people call the Norway problem. ymlio says "text" for a string, as in
+YAML. That is how the country code of Norway turns into false, which people call the Norway problem. confq says "text" for a string, as in
 the flag `--text`.
 
 <!-- file: settings.yml -->
@@ -14,16 +14,16 @@ zip: 01234
 ports: ["80:80", 22:22]
 ```
 
-`ymlio why` shows what programs make of a value:
+`confq why` shows what programs make of a value:
 
 ```console
-$ ymlio why settings.yml country
+$ confq why settings.yml country
 country: no
   line 1, column 10
   YAML 1.1 (PyYAML, Ansible, Ruby): false
   YAML 1.2 (npm yaml): the text "no"
   Write "no" in quotes if it is a text, or false if it is a switch.
-$ ymlio why settings.yml python-version
+$ confq why settings.yml python-version
 python-version: 3.10
   line 2, column 17
   every program: the number 3.1
@@ -55,10 +55,10 @@ A line `%YAML 1.2` at the top of the file does not help: PyYAML ignores it, and 
 
 ## Find and repair it
 
-`ymlio lint` finds such values in a file or in a whole folder:
+`confq lint` finds such values in a file or in a whole folder:
 
 ```console
-$ ymlio lint settings.yml
+$ confq lint settings.yml
 settings.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
 settings.yml:2:17: This is read as a number, so 3.10 becomes 3.1. Write "3.10" in quotes if it is a version or a name. (lost-zero)
 settings.yml:3:6: Programs with YAML 1.1 read 01234 as the octal number 668, others as 1234. Write "01234" in quotes if it is a text, or without the zero if it is a number. (leading-zero)
@@ -69,24 +69,24 @@ settings.yml:4:18: Programs with YAML 1.1 read 22:22 as a number, such as 1342. 
 Write a text in quotes, and a switch as `true` or `false`. Then all programs read the same. `--text` writes the quotes for you:
 
 ```console
-$ ymlio set settings.yml country no python-version 3.10 zip 01234 'ports[1]' 22:22 --text
+$ confq set settings.yml country no python-version 3.10 zip 01234 'ports[1]' 22:22 --text
 changed settings.yml (4 lines changed)
 $ cat settings.yml
 country: "no"
 python-version: "3.10"
 zip: "01234"
 ports: ["80:80", "22:22"]
-$ ymlio lint settings.yml
+$ confq lint settings.yml
 no findings in 1 file
 ```
 
-If a value was a text before, `ymlio set` [keeps it a text](changing-values.md#a-text-stays-a-text) without `--text`.
+If a value was a text before, `confq set` [keeps it a text](changing-values.md#a-text-stays-a-text) without `--text`.
 
 There are more traps than the ones on this page, for example large numbers and a `#` in a colour. [The rules of lint](lint.md) has all of
 them, and says what is not reported. If a value such as `become: yes` is what you want, [allow it with a comment](lint.md#exceptions).
 
 [yamllint](https://yamllint.readthedocs.io) finds `no` too, and `01234` if you turn on its rule `octal-values`. It also checks the style of
-your files. [What ymlio, yamllint and ryl are for](yamllint-and-ryl.md) has the differences.
+your files. [What confq, yamllint and ryl are for](yamllint-and-ryl.md) has the differences.
 
 ## When a text needs quotes
 
@@ -116,8 +116,8 @@ data:
   DEBUG: {{ .Values.debug | quote }}
 ```
 
-`true` and `8080` are correct YAML, and only Kubernetes wants a text there, so `ymlio lint` does not report them.
-[kubeconform](https://github.com/yannh/kubeconform) finds them before the cluster does.
+`true` and `8080` are correct YAML, and only Kubernetes wants a text there, so `confq lint` does not report them.
+[`confq validate`](commands/confq-validate.md) finds them before the cluster does.
 
 ## Merge keys
 
@@ -132,7 +132,7 @@ web:
 ```
 
 ```console
-$ ymlio why shop.yml web.restart
+$ confq why shop.yml web.restart
 web.restart: always
   line 1, column 23
   most programs: the text "always"
@@ -153,7 +153,7 @@ With the option `YAML11_SCHEMA` in js-yaml 5 and `merge: true` in `yaml`, these 
 
 - For several maps, write one `<<` with a list, such as `<<: [*a, *b]`. If both have the same key, the first one counts in most programs.
   PyYAML 6.0.4, goccy/go-yaml 1.19.2, and yq 4.55.1 without `--yaml-fix-merge-anchor-to-spec` take the last one.
-- `ymlio lint` [finds two `<<`](lint.md#duplicate-key), and `ymlio get` reads them like js-yaml 4.
+- `confq lint` [finds two `<<`](lint.md#duplicate-key), and `confq get` reads them like js-yaml 4.
 - Write `<<` above the other keys of the map. In Ruby and Helm, it wins over a key above it.
 
 ---

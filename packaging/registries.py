@@ -11,10 +11,12 @@ import sys
 import tarfile
 import zipfile
 
-NAME = "ymlio"
+NAME = "confq"
+OLD_NAME = "ymlio"  # before version 1.4
+PYPI_NAME = "confq-cli"  # PyPI does not allow confq
 DESCRIPTION = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
-HOMEPAGE = "https://ymlio.com"
-REPOSITORY = "https://github.com/mekkyz/ymlio"
+HOMEPAGE = "https://confq.dev"
+REPOSITORY = "https://github.com/mekkyz/confq"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # The schemas and the crates inside the program have their own licences.
 LICENSE = "MIT AND Apache-2.0"
@@ -78,7 +80,6 @@ def npm(version, programs, output):
         write(folder / binary, data, 0o755)
         for path, source in LICENSE_FILES.items():
             write(folder / path, source.read_bytes())
-    # npm refuses the name "ymlio", it is too similar to another one
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
     npm_package(
@@ -86,27 +87,46 @@ def npm(version, programs, output):
         version,
         DESCRIPTION,
         ["bin"],
-        bin={NAME: f"bin/{NAME}.js"},
+        # npx only starts a package with two commands if both are the same file
+        bin=dict.fromkeys((NAME, OLD_NAME), f"bin/{NAME}.js"),
         engines={"node": ">=18"},
         keywords=["yaml", "split", "combine", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
     write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)
     write(main / "README.md", (ROOT / "README.md").read_bytes())
+    old = output / "old-cli"
+    npm_package(
+        old,
+        version,
+        f"The new name is @{NAME}/cli, which this package installs",
+        ["bin"],
+        name=f"@{OLD_NAME}/cli",
+        bin=dict.fromkeys((OLD_NAME, NAME), f"bin/{OLD_NAME}.js"),
+        engines={"node": ">=18"},
+        dependencies={f"@{NAME}/cli": version},
+    )
+    write(old / "bin" / f"{OLD_NAME}.js", f'#!/usr/bin/env node\nrequire("@{NAME}/cli/bin/{NAME}.js");\n', 0o755)
+    write(old / "README.md", (ROOT / "README.md").read_bytes())
 
 
-def wheel(version, target, binary, data, output):
+def wheel(name, version, target, binary, data, output):
+    """Both names have both commands, because pip removes the files of an old version after it has installed what it needs."""
     tags = TARGETS[target][2]
-    info = f"{NAME}-{version}.dist-info"
+    start = f"{name.replace('-', '_')}-{version}"
+    info = f"{start}.dist-info"
     wheel_tags = "".join(f"Tag: py3-none-{tag}\n" for tag in tags.split("."))
     licenses = "".join(f"License-File: {path}\n" for path in LICENSE_FILES)
     metadata = (
-        f"Metadata-Version: 2.4\nName: {NAME}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
+        f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
         f"License-Expression: {LICENSE}\n{licenses}Requires-Python: >=3.8\n"
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
-        (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
+        *(
+            (f"{start}.data/scripts/{binary.replace(NAME, command)}", data, 0o755)
+            for command in (NAME, OLD_NAME)
+        ),
         (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),
         *((f"{info}/licenses/{path}", source.read_bytes(), 0o644) for path, source in LICENSE_FILES.items()),
@@ -117,7 +137,7 @@ def wheel(version, target, binary, data, output):
         record += f"{path},sha256={digest},{len(content)}\n"
     files.append((f"{info}/RECORD", f"{record}{info}/RECORD,,\n".encode(), 0o644))
     output.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output / f"{NAME}-{version}-py3-none-{tags}.whl", "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(output / f"{start}-py3-none-{tags}.whl", "w", zipfile.ZIP_DEFLATED) as archive:
         for path, content, mode in files:
             entry = zipfile.ZipInfo(path, (1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
@@ -135,7 +155,8 @@ def main():
     programs = {target: program(folder, version, target) for target in TARGETS}
     npm(version, programs, output / "npm")
     for target, (binary, data) in programs.items():
-        wheel(version, target, binary, data, output / "pypi")
+        for name in (PYPI_NAME, OLD_NAME):
+            wheel(name, version, target, binary, data, output / "pypi")
 
 
 if __name__ == "__main__":

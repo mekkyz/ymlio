@@ -1,6 +1,6 @@
 # Exit codes, JSON and JSON Patch for scripts
 
-A script or an AI agent can read the answers of ymlio from its exit code and from JSON. The five commands
+A script or an AI agent can read the answers of confq from its exit code and from JSON. The five commands
 for most changes are on [one page](scripts-and-agents.md), whole workflows in [GitHub Actions and pre-commit](github-actions.md).
 
 ## Exit codes
@@ -8,24 +8,24 @@ for most changes are on [one page](scripts-and-agents.md), whole workflows in [G
 | Code | Meaning |
 |---|---|
 | 0 | fine. For `get`, `paths`, `delete`, `rename` and `sort` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
-| 1 | a difference, a finding, a failed test of a patch, or a file from `ymlio merge` that somebody has to look at |
+| 1 | a difference, a finding, a failed test of a patch, or a file from `confq merge` that somebody has to look at |
 | 2 | wrong use or an error, nothing was written |
 
-So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
+So `confq delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
 for `http_proxy`, or comes from a merge key. Without a star, `delete` gives 2 the second time, and so does a patch with `remove` or `move`.
 `rename` and `move` give 0 with a note if the entry has its new name or place already and the old one is gone.
 
 `set` ends with 2 if it finds nothing to change, but not if everything is right already. So a script can ask if the old value is still
-there, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1`. The second time this gives 2, and the error says that `spec.replicas`
+there, as in `confq set k8s spec.replicas 3 --where spec.replicas=1`. The second time this gives 2, and the error says that `spec.replicas`
 has the new value already. A key that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many,
 `set` just has a note, and so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
-`ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
+`confq merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
-`ymlio lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
+`confq lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
 
-Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `ymlio edit` can ask
+Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `confq edit` can ask
 something: whether you want to edit again, if the text is not valid YAML. With `< /dev/null` it does not wait for an answer.
 
 <!-- file: compose.yml -->
@@ -39,13 +39,13 @@ services:
 ```
 
 ```console
-$ ymlio get compose.yml services.db.image 2> /dev/null
+$ confq get compose.yml services.db.image 2> /dev/null
 postgres:17
-$ ymlio compose.yml | cut -f 1
+$ confq compose.yml | cut -f 1
 services.web.image
 services.web.environment.DEBUG
 services.db.image
-$ ymlio lint compose.yml > /dev/null 2>&1 || echo "exit code $?"
+$ confq lint compose.yml > /dev/null 2>&1 || echo "exit code $?"
 exit code 1
 ```
 
@@ -67,7 +67,7 @@ services:
 <!-- file: check-restart.sh -->
 ```sh
 set -e
-found=$(ymlio get --path server.yml 'services[*]' --without 'services[*].restart')
+found=$(confq get --path server.yml 'services[*]' --without 'services[*].restart')
 test -z "$found" || { echo "no restart: $found"; exit 1; }
 ```
 
@@ -75,7 +75,7 @@ test -z "$found" || { echo "no restart: $found"; exit 1; }
 $ sh check-restart.sh || echo "exit code $?"
 no restart: services.worker
 exit code 1
-$ ymlio set server.yml services.worker.restart always
+$ confq set server.yml services.worker.restart always
 note: server.yml: services.worker.restart is a new key
 changed server.yml (1 line added, 6 stay exactly as they are)
 $ sh check-restart.sh && echo "exit code $?"
@@ -83,7 +83,7 @@ note: server.yml: nothing found, 2 entries looked at
 exit code 0
 ```
 
-If `server.yml` cannot be read, ymlio ends with 2, and `set -e` stops the script there. Do not put a `!` in front of the call, because it
+If `server.yml` cannot be read, confq ends with 2, and `set -e` stops the script there. Do not put a `!` in front of the call, because it
 also turns an error into a success.
 
 ## Stop if a value is not right
@@ -94,7 +94,7 @@ service has another `restart`, and writes nothing:
 <!-- file: check-value.sh -->
 ```sh
 set -e
-found=$(ymlio set server.yml 'services[*].restart' unless-stopped --dry-run)
+found=$(confq set server.yml 'services[*].restart' unless-stopped --dry-run)
 test -z "$found" || { echo "$found"; exit 1; }
 ```
 
@@ -113,7 +113,7 @@ $ sh check-value.sh 2> /dev/null || echo "exit code $?"
 -    restart: always
 +    restart: unless-stopped
 exit code 1
-$ ymlio set server.yml 'services[*].restart' unless-stopped
+$ confq set server.yml 'services[*].restart' unless-stopped
 server.yml:4  services.web.restart     changed
 server.yml:7  services.worker.restart  changed
 changed server.yml (2 lines changed, 5 stay exactly as they are)
@@ -127,12 +127,12 @@ With `--format json`, `changes` is `[]` then.
 
 | Variable | What it does |
 |---|---|
-| `VISUAL`, `EDITOR` | the editor for `ymlio edit`, `VISUAL` counts first |
+| `VISUAL`, `EDITOR` | the editor for `confq edit`, `VISUAL` counts first |
 | `NO_COLOR` | no colours |
-| `CI` | no colours, and `ymlio compose.yml` prints paths |
+| `CI` | no colours, and `confq compose.yml` prints paths |
 | `TERM=dumb` | no colours, and the interactive view works line by line |
-| `YMLIO_PLAIN` | the interactive view works line by line |
-| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](files.md#if-a-run-is-stopped) |
+| `CONFQ_PLAIN` | the interactive view works line by line |
+| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of confq](files.md#if-a-run-is-stopped) |
 | `TMPDIR` | the folder for the text that is open in your editor |
 
 ## JSON
@@ -141,7 +141,7 @@ With `--format json`, `changes` is `[]` then.
 `validate` and `log`.
 
 ```console
-$ ymlio get compose.yml 'services[*].image' --format json
+$ confq get compose.yml 'services[*].image' --format json
 [
   {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "data": "nginx:1.27"},
   {"file": "compose.yml", "document": null, "path": "services.db.image", "line": 6, "type": "str", "value": "postgres:17", "data": "postgres:17"}
@@ -150,16 +150,16 @@ $ ymlio get compose.yml 'services[*].image' --format json
 
 `get` and `paths` always print a list, also for one value, and `[]` if there is none. After an error, it is an object with `errors` instead,
 as below. With JSON, `get` leaves out no maps and no lists, and a text over several lines is no error.
-`ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value
+`confq get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value
 behind an alias too.
 
 With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
 
 <!-- not run: needs jq -->
 ```sh
-ymlio get compose.yml 'services[*].image' --format json | jq -r '.[].data'          # nginx:1.27 and postgres:17
-ymlio get compose.yml services --format json | jq '.[0].data | keys'                # ["db", "web"]
-ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'        # each image with its file
+confq get compose.yml 'services[*].image' --format json | jq -r '.[].data'          # nginx:1.27 and postgres:17
+confq get compose.yml services --format json | jq '.[0].data | keys'                # ["db", "web"]
+confq get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'        # each image with its file
 ```
 
 | Field | What it is |
@@ -182,7 +182,7 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `!Ref web` | `"web"` | `"web"` |
 | `{{ name }}` | the text | the text |
 
-For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
+For a version, take `value`, because many programs make 1.1 of the number 1.10. `confq why` shows what programs with YAML 1.1 read. If a
 map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.
 
 In a template of Helm or Jinja, `paths --format json` lists what is written in the file, with an action such as `{{ .Values.image }}` as a
@@ -195,7 +195,7 @@ other files then, as it does if one cannot be read. `paths` lists both values of
 `set`, `delete`, `rename`, `move`, `sort` and `patch` print what they changed, here with the values, because it is a dry run:
 
 ```console
-$ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always --dry-run --format json
+$ confq set compose.yml services.web.image nginx:1.29 services.db.restart always --dry-run --format json
 {
   "written": false,
   "changes": [
@@ -228,10 +228,10 @@ After an error, `get`, `paths` and the commands that print what they changed pri
 list could not be printed, for example into a file on a full disk:
 
 ```console
-$ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
+$ confq set compose.yml 'services.*.restart' always --format json 2> /dev/null
 {
   "errors": [
-    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "code": null, "tips": ["every entry is [*]: ymlio set compose.yml 'services[*].restart' always --format json"], "command": "ymlio set compose.yml 'services[*].restart' always --format json"}
+    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "code": null, "tips": ["every entry is [*]: confq set compose.yml 'services[*].restart' always --format json"], "command": "confq set compose.yml 'services[*].restart' always --format json"}
   ]
 }
 ```
@@ -239,7 +239,7 @@ $ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
 `code` is `other-value` if the file has the key of a `--where`, or of a `test` in a patch, but with another value. Otherwise it is null, and
 other codes can come.
 
-`command` is your own command with all its flags and a correction, such as the right key or `--create`, for you to check. It is null if ymlio
+`command` is your own command with all its flags and a correction, such as the right key or `--create`, for you to check. It is null if confq
 knows none. Any other command is only in `tips`: one that shows something, opens an editor, is an example for one of several documents, or
 writes in spite of a stop, such as with `--yaml` or `--text`. The words in `message` and `tips` can change with every version, the fields and
 the exit code do not.
@@ -252,7 +252,7 @@ For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml
 -->
 ```console
-$ ymlio diff compose.yml new.yml --format json
+$ confq diff compose.yml new.yml --format json
 {
   "complete": true,
   "differences": [
@@ -263,16 +263,16 @@ $ ymlio diff compose.yml new.yml --format json
 
 `change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also
 `document`. `old` and `new` have at most 60 characters. A longer text is cut around the first difference, with `…` where something is missing,
-so read the whole value with `ymlio get`. After 1000 differences the list stops and `complete` is false.
+so read the whole value with `confq get`. After 1000 differences the list stops and `complete` is false.
 
 ```console
-$ ymlio split compose.yml --at services -o services
+$ confq split compose.yml --at services -o services
 created services/web.yml
 created services/db.yml
-the way back: ymlio combine services --into compose.yml --at services
-$ ymlio set services/web.yml image nginx:1.29
+the way back: confq combine services --into compose.yml --at services
+$ confq set services/web.yml image nginx:1.29
 changed services/web.yml (1 line changed, 1 stays exactly as it is)
-$ ymlio check compose.yml services --at services --format json 2> /dev/null
+$ confq check compose.yml services --at services --format json 2> /dev/null
 {
   "fits": false,
   "parts": 2,
@@ -292,7 +292,7 @@ $ ymlio check compose.yml services --at services --format json 2> /dev/null
 plain text has `line` in place of `differences`.
 
 ```console
-$ ymlio split compose.yml --dry-run --format json
+$ confq split compose.yml --dry-run --format json
 {
   "files": [
     {
@@ -309,7 +309,7 @@ $ ymlio split compose.yml --dry-run --format json
 `action` is `create`, `overwrite` or `unchanged`.
 
 ```console
-$ ymlio lint compose.yml --format json 2> /dev/null
+$ confq lint compose.yml --format json 2> /dev/null
 [
   {
     "file": "compose.yml",
@@ -332,7 +332,7 @@ export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0100' GIT_COMMITTER_DATE='2026-12-0
 git commit -q -m 'start the shop'
 -->
 ```console
-$ ymlio log compose.yml services.web.image --format json
+$ confq log compose.yml services.web.image --format json
 {
   "file": "compose.yml",
   "document": null,
@@ -375,7 +375,7 @@ Lines and columns start at 1. A minor version can add fields, so ignore the ones
 
 ## JSON Patch
 
-`ymlio patch` applies all operations of a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) or none. The patch can be JSON or YAML:
+`confq patch` applies all operations of a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) or none. The patch can be JSON or YAML:
 
 <!-- file: patch.yml -->
 ```yaml
@@ -385,9 +385,9 @@ Lines and columns start at 1. A minor version can add fields, so ignore the ones
 ```
 
 ```console
-$ ymlio patch compose.yml patch.yml
+$ confq patch compose.yml patch.yml
 changed compose.yml (1 line changed, 1 removed, 4 stay exactly as they are)
-$ ymlio get compose.yml /services/web
+$ confq get compose.yml /services/web
 image: nginx:1.29
 ```
 

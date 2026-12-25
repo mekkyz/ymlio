@@ -1,4 +1,4 @@
-# What may come into ymlio from other people. Checked with: cargo deny check
+# What may come into confq from other people. Checked with: cargo deny check
 [graph]
 all-features = true
 targets = [

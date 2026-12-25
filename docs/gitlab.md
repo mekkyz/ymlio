@@ -1,18 +1,18 @@
 # Check and change YAML files in GitLab
 
-A job with ymlio finds broken files and values that programs read differently, and the merge request shows which findings are new.
+A job with confq finds broken files and values that programs read differently, and the merge request shows which findings are new.
 
 Add this to `.gitlab-ci.yml`:
 
 <!-- file: .gitlab-ci.yml -->
 ```yaml
 lint-yaml:
-  image: ghcr.io/mekkyz/ymlio:1.3.0-alpine
+  image: ghcr.io/mekkyz/confq:1.3.0-alpine
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
-    - ymlio lint --format gitlab --exclude vendor,node_modules . > gl-code-quality-report.json
+    - confq lint --format gitlab --exclude vendor,node_modules . > gl-code-quality-report.json
   artifacts:
     reports:
       codequality: gl-code-quality-report.json
@@ -22,10 +22,10 @@ lint-yaml:
 - It fails if there is a finding. If your files still have old ones, add `allow_failure: {exit_codes: 1}`. A file that cannot be opened
   gives 2 and still stops the pipeline.
 - Start it at the top of the repository, because GitLab wants the paths from there. `--ignore boolean-word` turns a [rule](lint.md) off.
-- If your runner cannot load images from `ghcr.io`, take `image: python:3-alpine` and `before_script: [pip install ymlio==1.3.0]`.
+- If your runner cannot load images from `ghcr.io`, take `image: python:3-alpine` and `before_script: [pip install confq-cli==1.3.0]`.
 
-For Kubernetes, Compose or your own schema, a second job with `ymlio validate --format gitlab k8s > gl-code-quality-report.json` finds
-[keys and values that do not fit](commands/ymlio-validate.md).
+For Kubernetes, Compose or your own schema, a second job with `confq validate --format gitlab k8s > gl-code-quality-report.json` finds
+[keys and values that do not fit](commands/confq-validate.md).
 
 GitLab shows the list in every tier, and the marks beside the changed lines only in Ultimate.
 
@@ -37,15 +37,15 @@ pipeline" or from the pipeline that has built the image:
 <!-- file: .gitlab-ci.yml -->
 ```yaml
 new-image:
-  image: ghcr.io/mekkyz/ymlio:1.3.0-alpine
+  image: ghcr.io/mekkyz/confq:1.3.0-alpine
   rules:
     - if: $TAG
   before_script:
     - apk add --no-cache git
-    - git config user.name ymlio
-    - git config user.email ymlio@example.org
+    - git config user.name confq
+    - git config user.email confq@example.org
   script:
-    - ymlio set compose.yml services.web.image "ghcr.io/shop/web:$TAG"
+    - confq set compose.yml services.web.image "ghcr.io/shop/web:$TAG"
     - git diff --quiet || git commit -am "web $TAG"
     - git push "$CI_REPOSITORY_URL" "HEAD:$CI_COMMIT_BRANCH"
 ```
@@ -59,14 +59,14 @@ push starts no pipeline. If one has to start, push with a
 
 ## Merge without a needless conflict
 
-git has a conflict if two branches change lines next to each other. [`ymlio merge`](merge.md) looks at the entries and takes both changes.
+git has a conflict if two branches change lines next to each other. [`confq merge`](merge.md) looks at the entries and takes both changes.
 The merge button of GitLab does not use it, but this job does. It gets a button in the merge request and takes the target branch over into
 yours:
 
 <!-- file: .gitlab-ci.yml -->
 ```yaml
 merge-yaml:
-  image: ghcr.io/mekkyz/ymlio:1.3.0-alpine
+  image: ghcr.io/mekkyz/confq:1.3.0-alpine
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual
@@ -75,10 +75,10 @@ merge-yaml:
     GIT_DEPTH: "0" # git needs the commit that both branches come from
   before_script:
     - apk add --no-cache git
-    - git config user.name ymlio
-    - git config user.email ymlio@example.org
+    - git config user.name confq
+    - git config user.email confq@example.org
   script:
-    - ymlio merge --install
+    - confq merge --install
     - git fetch "$CI_REPOSITORY_URL" "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
     - git merge FETCH_HEAD -m "Merge $CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
     - git push "$CI_REPOSITORY_URL" "HEAD:$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"

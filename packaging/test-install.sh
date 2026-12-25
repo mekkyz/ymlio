@@ -12,9 +12,9 @@ trap 'if [ -n "$server" ]; then kill $server; fi; rm -rf "$work"' EXIT
 release=$work/site/good/download/v1.0.0
 mkdir -p "$release" "$work/site/good/latest" "$work/fake"
 for target in linux-x86_64 linux-aarch64 darwin-x86_64 darwin-aarch64 windows-x86_64 windows-aarch64; do
-  name=ymlio-1.0.0-$target
+  name=confq-1.0.0-$target
   mkdir "$work/$name"
-  case $target in windows-*) program=ymlio.exe ;; *) program=ymlio ;; esac
+  case $target in windows-*) program=confq.exe ;; *) program=confq ;; esac
   # the long line makes the file so large that half of it can be missing
   printf '#!/bin/sh\necho %s\n# %s\n' "$target" "$(head -c 60000 /dev/urandom | base64 -w 0)" > "$work/$name/$program"
   case $target in
@@ -23,6 +23,12 @@ for target in linux-x86_64 linux-aarch64 darwin-x86_64 darwin-aarch64 windows-x8
   esac
 done
 (cd "$release" && sha256sum -- * > "$work/checksums.txt" && mv "$work/checksums.txt" .)
+# a release from before the new name
+older=$work/site/good/download/v0.9.0
+mkdir "$older" "$work/ymlio-0.9.0-linux-x86_64"
+printf '#!/bin/sh\necho older\n' > "$work/ymlio-0.9.0-linux-x86_64/ymlio"
+tar -czf "$older/ymlio-0.9.0-linux-x86_64.tar.gz" -C "$work" ymlio-0.9.0-linux-x86_64
+(cd "$older" && sha256sum ./*.gz | sed 's, \./, ,' > checksums.txt)
 ln -s ../download/v1.0.0 "$work/site/good/latest/download"
 cp -RL "$work/site/good" "$work/site/changed"
 find "$work/site/changed" -name '*linux-x86_64.tar.gz' -exec sh -c 'printf x >> "$1"' sh {} \;
@@ -70,11 +76,11 @@ try() { # EXIT_CODE EXPECTED_WORDS TEXT SITE SHELL [VARIABLE=VALUE]...
   rm -rf "$work/temporary"
   mkdir -p "$home" "$work/temporary"
   # shellcheck disable=SC2086 # "busybox sh" is two words
-  env -i HOME="$home" PATH="$system/usr/bin:/bin" TMPDIR="$work/temporary" YMLIO_RELEASES="$address/$site" "$@" \
+  env -i HOME="$home" PATH="$system/usr/bin:/bin" TMPDIR="$work/temporary" CONFQ_RELEASES="$address/$site" "$@" \
     $shell < "$script" > "$work/log" 2>&1 || code=$?
   if [ "$code" != "$wanted" ] || ! grep -qF -- "$words" "$work/log"; then
     problem "$text: exit code $code"
-  elif [ -n "$(ls -A "$work/temporary")" ] || [ -e "$home/.local/bin/.ymlio.new" ]; then
+  elif [ -n "$(ls -A "$work/temporary")" ] || [ -e "$home/.local/bin/.confq.new" ]; then
     problem "$text: something is left behind"
   else
     fine "$text"
@@ -96,16 +102,23 @@ pretend Linux x86_64
 for shell in sh bash "busybox sh"; do
   command -v "${shell%% *}" > /dev/null || continue
   rm -rf "$home"
-  try 0 "ymlio 1.0.0 is now in" "new, with $shell" good "$shell"
+  try 0 "confq 1.0.0 is now in" "new, with $shell" good "$shell"
+  installed linux-x86_64 "$home/.local/bin/confq"
   installed linux-x86_64 "$home/.local/bin/ymlio"
 done
-try 0 "ymlio 1.0.0 is now in" "again, over the old one" good sh
-try 0 "with space/ymlio" "a certain version and folder" good sh YMLIO_VERSION=v1.0.0 "YMLIO_FOLDER=$home/with space"
-installed linux-x86_64 "$home/with space/ymlio"
-try 1 "could not load" "a version that does not exist" good sh YMLIO_VERSION=9.9.9
+try 0 "confq 1.0.0 is now in" "again, over the old one" good sh
+try 0 "with space/confq" "a certain version and folder" good sh CONFQ_VERSION=v1.0.0 "CONFQ_FOLDER=$home/with space"
+installed linux-x86_64 "$home/with space/confq"
+rm -rf "$home"
+try 0 "ymlio 0.9.0 is now in" "an older version, with the older variables" good sh YMLIO_VERSION=0.9.0 "YMLIO_FOLDER=$home/older"
+installed older "$home/older/ymlio"
+if [ -e "$home/older/confq" ]; then problem "an older version has the new name"; else fine "  and it has only its own name"; fi
+try 0 "confq 1.0.0 is now in" "the new version over the older one" good sh "CONFQ_FOLDER=$home/older" YMLIO_FOLDER=/nowhere
+installed linux-x86_64 "$home/older/ymlio"
+try 1 "could not load" "a version that does not exist" good sh CONFQ_VERSION=9.9.9
 
 rm -rf "$home"
-try 1 "the checksum of ymlio-1.0.0-linux-x86_64.tar.gz is wrong" "a changed file" changed sh
+try 1 "the checksum of confq-1.0.0-linux-x86_64.tar.gz is wrong" "a changed file" changed sh
 nothing
 try 1 "could not load" "a download that breaks off" broken sh
 nothing
@@ -113,21 +126,22 @@ nothing
 size=$(wc -c < "$script")
 for part in 1 2 3; do
   head -c $((size * part / 4)) "$script" > "$work/part.sh"
-  env -i HOME="$home" PATH=/usr/bin:/bin YMLIO_RELEASES="$address/good" sh < "$work/part.sh" > "$work/log" 2>&1 || true
+  env -i HOME="$home" PATH=/usr/bin:/bin CONFQ_RELEASES="$address/good" sh < "$work/part.sh" > "$work/log" 2>&1 || true
   if [ -e "$home/.local" ]; then problem "$part of 4 parts of the script"; else fine "$part of 4 parts of the script do nothing"; fi
 done
 
 for pair in "Linux aarch64 linux-aarch64" "Darwin arm64 darwin-aarch64" "Darwin x86_64 darwin-x86_64" "MINGW64_NT-10.0 x86_64 windows-x86_64"; do
   read -r name processor target <<< "$pair"
   pretend "$name" "$processor"
-  try 0 "ymlio 1.0.0 is now in" "as $name $processor" good sh
-  case $target in windows-*) program=ymlio.exe ;; *) program=ymlio ;; esac
+  try 0 "confq 1.0.0 is now in" "as $name $processor" good sh
+  case $target in windows-*) program=confq.exe ;; *) program=confq ;; esac
   installed "$target" "$home/.local/bin/$program"
+  installed "$target" "$home/.local/bin/${program/confq/ymlio}"
 done
 pretend Linux x86_64
-mkdir -p "$home/.local/bin/ymlio"
+mkdir -p "$home/.local/bin/confq"
 try 1 "is a folder" "a folder in the place of the program" good sh
-[ -z "$(ls -A "$home/.local/bin/ymlio")" ] || problem "something was put into that folder"
+[ -z "$(ls -A "$home/.local/bin/confq")" ] || problem "something was put into that folder"
 
 # a server with https that sends everybody on to http
 if command -v openssl > /dev/null; then
@@ -160,7 +174,7 @@ PYTHON
   for _ in $(seq 100); do [ -s "$work/tls-port" ] && break; sleep 0.1; done
   secure=https://localhost:$(cat "$work/tls-port")/good
   pretend Linux x86_64
-  try 1 "could not load" "https that leads to http, with curl" good sh "YMLIO_RELEASES=$secure" "CURL_CA_BUNDLE=$work/cert.pem"
+  try 1 "could not load" "https that leads to http, with curl" good sh "CONFQ_RELEASES=$secure" "CURL_CA_BUNDLE=$work/cert.pem"
   nothing
   if command -v wget > /dev/null; then
     # the same tools without curl
@@ -169,9 +183,9 @@ PYTHON
     rm "$work/tools/curl"
     printf 'ca_certificate = %s\n' "$work/cert.pem" > "$work/wgetrc"
     try 1 "leads to an address without https" "https that leads to http, with wget" good sh \
-      "PATH=$work/fake:$work/tools" "YMLIO_RELEASES=$secure" "WGETRC=$work/wgetrc"
+      "PATH=$work/fake:$work/tools" "CONFQ_RELEASES=$secure" "WGETRC=$work/wgetrc"
     nothing
-    try 0 "ymlio 1.0.0 is now in" "with wget" good sh "PATH=$work/fake:$work/tools"
+    try 0 "confq 1.0.0 is now in" "with wget" good sh "PATH=$work/fake:$work/tools"
   fi
 fi
 pretend FreeBSD amd64

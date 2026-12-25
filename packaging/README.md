@@ -6,13 +6,13 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
+   `CONFQ_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
    `pyproject.toml`, from which pre-commit takes it. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
-   [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
+   [release a version](https://github.com/mekkyz/confq/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
    the tag and starts the release. Pushing a tag such as `v1.2.3` yourself does the same.
-4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new ymlio into
+4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new confq into
    [tools.json](../comparison/tools.json): the version, the address, the checksum and the path in `program`. Start the workflow
    [comparison](../.github/workflows/comparison.yml), and then put the numbers of its `results.json` into the page:
 
@@ -23,29 +23,36 @@ python3.12 comparison/compare.py --write-page results.json
 
 If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
+## The old name of the repository
+
+Nobody may ever make a new repository with the name `mekkyz/ymlio`. It would switch off all redirects: links, clones, downloads, pre-commit and
+the install script of older versions.
+
 ## Places
 
 A release always appears on GitHub. The repository variable `PUBLISH_TO` names the other places, such as `crates npm pypi homebrew`:
 
 | Word | Place | What it needs |
 |---|---|---|
-| `crates` | crates.io | "trusted publishing" for both crates, done |
+| `crates` | crates.io | "trusted publishing" for `confq-core`, `confq` and `ymlio` |
 | `npm` | npm | the permission [below](#npm) |
-| `pypi` | PyPI | a "pending publisher" with `mekkyz/ymlio`, `release.yml` and the environment `release`, done |
+| `pypi` | PyPI | a publisher with `mekkyz/confq`, `release.yml` and the environment `release`, for `confq-cli` and `ymlio` |
 | `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
 | `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
-| `image` | the [container images](#container-images) on GitHub | make it public once, under "Packages". This cannot be undone |
+| `image` | the [container images](#container-images) on GitHub | the word has to be there before the first tag, because no release has built images so far. After it, make both `confq` and `ymlio` public once, under "Packages". This cannot be undone |
 
 Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
 
 For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
-`manifests/m/mekkyz/ymlio/VERSION`, for each version.
+`manifests/m/mekkyz/confq/VERSION`, for each version. `winget/ymlio` belongs into `manifests/m/mekkyz/ymlio/VERSION`.
 
 ## npm
 
-The organisation `ymlio` on npm has seven packages: `@ymlio/cli` and one for each system. The main package is not called `ymlio`, because
-npm refuses a name that is too similar to another one.
+The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system. `@ymlio/cli` only needs `@confq/cli`, for people
+who installed it before version 1.4.
+
+The permission needs a package that exists, so a new one gets a small first version by hand.
 
 npm drops the permission for `release.yml` if nothing is published within two days. So give it right before a release. This needs
 npm 11.15 or newer and asks for the second factor:
@@ -53,16 +60,27 @@ npm 11.15 or newer and asks for the second factor:
 <!-- not run: changes the packages on npm -->
 ```sh
 npm login
-for name in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
-  npm trust github "@ymlio/$name" --repo mekkyz/ymlio --file release.yml --env release --allow-publish --yes
+for name in @confq/{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64,win32-arm64,cli} @ymlio/cli; do
+  npm trust github "$name" --repo mekkyz/confq --file release.yml --env release --allow-publish --yes
 done
 ```
 
 After the first release that used it, the permission stays.
 
+## The packages with the name from before version 1.4
+
+An update of `ymlio` has to bring confq, so these come out with each 1.x:
+
+- crates.io: `ymlio` starts the crate `confq`. [crate.py](old-names/crate.py) writes it.
+- PyPI: the package is `confq-cli`, because PyPI does not allow `confq`. `ymlio` has the same programs and does not need it. pip removes the
+  old files after it has installed what a package needs, and pipx and uv only show the commands of the package itself.
+- npm: `@ymlio/cli` needs `@confq/cli`.
+- Homebrew: `formula_renames.json` moves an installed ymlio. Scoop and winget have the same files under both names.
+- `ghcr.io/mekkyz/ymlio` has an image of its own, because people copy `/ymlio` out of it.
+
 ## Make the built-in schemas again
 
-`ymlio validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
+`confq validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
 of Kubernetes, change them there and in the name in `built_in.rs`:
 
 <!-- not run: needs the internet -->
@@ -71,7 +89,7 @@ python3 packaging/schemas.py
 ```
 
 The schemas have the Apache License 2.0. Its text and the names of the projects are in
-[crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+[crates/confq/schemas](../crates/confq/schemas), and every package with the program brings both files.
 
 ## The licences of the crates
 
@@ -106,7 +124,7 @@ The recording of the interactive view is a real session. [agg](https://github.co
 <!-- not run: needs agg -->
 ```sh
 cargo build --release
-python3 packaging/record-view.py target/release/ymlio target/view.cast
+python3 packaging/record-view.py target/release/confq target/view.cast
 agg --font-family "DejaVu Sans Mono" --font-size 28 --last-frame-duration 1.2 target/view.cast docs/pictures/view.gif
 ```
 

@@ -3,7 +3,7 @@
 ```sh
 sudo curl -fsSLo /etc/apt/sources.list.d/mekkyz.sources https://mekkyz.github.io/apt/mekkyz.sources
 sudo apt update
-sudo apt install ymlio
+sudo apt install confq
 ```
 
 The release of a tool writes its version into `tools/NAME`, and this push starts the workflow. It downloads the packages from the

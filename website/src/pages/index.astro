@@ -25,7 +25,7 @@ const description = "Take a big YAML file apart and put it back, change a value,
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
-  name: "ymlio",
+  name: "confq",
   description,
   url: address,
   image: `${address}preview.png`,
@@ -33,8 +33,8 @@ const facts = {
   operatingSystem: "Linux, macOS, Windows",
   softwareVersion: version,
   license: "https://opensource.org/license/mit",
-  downloadUrl: "https://github.com/mekkyz/ymlio/releases/latest",
-  sameAs: "https://github.com/mekkyz/ymlio",
+  downloadUrl: "https://github.com/mekkyz/confq/releases/latest",
+  sameAs: "https://github.com/mekkyz/confq",
   isAccessibleForFree: true,
   offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
   author: { "@type": "Person", name: "Mostafa Mekky", url: "https://github.com/mekkyz" },
@@ -51,7 +51,7 @@ const facts = {
     editUrl: false,
     pagefind: false,
     head: [
-      { tag: "title", content: "ymlio: split, change and repair big YAML files" },
+      { tag: "title", content: "confq: split, change and repair big YAML files" },
       { tag: "meta", attrs: { property: "og:type", content: "website" } },
       { tag: "script", attrs: { type: "application/ld+json" }, content: JSON.stringify(facts) },
     ],
@@ -60,10 +60,10 @@ const facts = {
   <section class="live">
     <h2 id="try">Try it right here</h2>
     <p>
-      This is ymlio itself, in your browser. <span class="wide">Change the part on the right and look at the file on the left. </span>Nothing is sent.{" "}
+      This is confq itself, in your browser. <span class="wide">Change the part on the right and look at the file on the left. </span>Nothing is sent.{" "}
       <a href={`${base}playground/`}>Open it with your own file</a>
     </p>
-    <div class="frame not-content"><iframe data-address={`${base}playground/`} title="ymlio in your browser"></iframe></div>
+    <div class="frame not-content"><iframe data-address={`${base}playground/`} title="confq in your browser"></iframe></div>
   </section>
 
   <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /></section>
@@ -75,7 +75,7 @@ const facts = {
     <div>
       <h2 id="safe">Is it safe?</h2>
       <Safety />
-      <p><a href="https://github.com/mekkyz/ymlio/tree/real-files/real-files">How these files were tested</a></p>
+      <p><a href="https://github.com/mekkyz/confq/tree/real-files/real-files">How these files were tested</a></p>
     </div>
   </section>
 
@@ -98,7 +98,7 @@ const facts = {
       <figcaption>
         <button type="button" hidden>Play</button>
         <span id="recording-text">
-          <code>ymlio compose.yml</code>: look around, change a value, look at the changed line, save. No sound.
+          <code>confq compose.yml</code>: look around, change a value, look at the changed line, save. No sound.
         </span>
       </figcaption>
     </figure>
@@ -119,11 +119,12 @@ const facts = {
   </section>
 
   <footer class="end">
-    <span>ymlio {version}, free and open source</span>
+    <span>confq {version}, free and open source</span>
+    <a href={`${base}docs/coming-from-ymlio/`}>confq was called ymlio until version 1.3</a>
     <a href={`${base}docs/`}>Docs</a>
     <a href={`${base}docs/changelog/`}>Changelog</a>
-    <a href="https://github.com/mekkyz/ymlio">GitHub</a>
-    <a href="https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/mekkyz/confq">GitHub</a>
+    <a href="https://github.com/mekkyz/confq/blob/main/CONTRIBUTING.md">Contribute</a>
     <a href="https://github.com/sponsors/mekkyz">Sponsor</a>
   </footer>
 </StarlightPage>

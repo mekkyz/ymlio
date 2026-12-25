@@ -224,9 +224,9 @@ class Choice(unittest.TestCase):
 
 
 class Commands(unittest.TestCase):
-    def test_only_a_text_is_given_to_ymlio_as_a_text(self):
+    def test_only_a_text_is_given_to_confq_as_a_text(self):
         for text, has_flag in (("a: one\n", True), ("a: 1\n", False)):
-            self.assertEqual("--text" in compare.change_commands(case(text), "2")["ymlio"][0], has_flag)
+            self.assertEqual("--text" in compare.change_commands(case(text), "2")["confq"][0], has_flag)
 
     def test_yerba_has_a_star_for_a_key_with_a_dot(self):
         self.assertEqual(compare.selector(("a", 1, "b.c", "d")), "a[1].*.d")
@@ -289,7 +289,7 @@ class OneOfSeveralDocuments(unittest.TestCase):
 
 
 class StandIns(unittest.TestCase):
-    """Small scripts take the place of the programs. Every tool is judged in the same way, ymlio too."""
+    """Small scripts take the place of the programs. Every tool is judged in the same way, confq too."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -312,11 +312,11 @@ class Tools(StandIns):
     text = "# top\na: one\n\nb: [1, 2]\n"
     case = compare.Case("file.yml", "compose", text.encode(), 1, 0, ("a",), "one", True, (1,), "one", "", (2, 0))
 
-    def judge(self, script, tool="ymlio", program=None):
+    def judge(self, script, tool="confq", program=None):
         self.write_program(program or tool, script)
         return {row["task"]: row for row in compare.change_task(self.case) if row["tool"] == tool}
 
-    def test_a_careful_ymlio(self):
+    def test_a_careful_confq(self):
         found = self.judge('sed -i "s/^a: .*/a: $6/" f.yml')
         self.assertEqual(
             {task: (row["result"], row["other lines"]) for task, row in found.items()},
@@ -324,14 +324,14 @@ class Tools(StandIns):
         )
         self.assertTrue(found["same"]["same bytes"])
 
-    def test_a_careless_ymlio(self):
+    def test_a_careless_confq(self):
         found = self.judge('printf "a: %s\\nb:\\n  - 1\\n  - 2\\n" "$6" > f.yml')
         self.assertEqual(found["change"]["result"], "right")
         self.assertEqual((found["change"]["other lines"], found["change"]["comments lost"], found["change"]["blank lines lost"]), (3, 1, 1))
         self.assertFalse(found["same"]["same bytes"])
         self.assertEqual(found["again"]["other lines"], 0)
 
-    def test_an_ymlio_that_changes_something_else(self):
+    def test_an_confq_that_changes_something_else(self):
         self.assertEqual(self.judge('sed -i "s/one/$6/; s/2/3/" f.yml')["change"]["result"], "wrong")
 
     def test_a_program_that_reads_its_input(self):
@@ -404,8 +404,8 @@ class Tools(StandIns):
         on_one_line = "printf 'a: 1\nb: \"one\\\\ntwo-new\"\nc: 2\n' > f.yml"
         for script, only_the_last_line in (("sed -i 's/two/two-new/' f.yml", True), (on_one_line, False)):
             with self.subTest(script):
-                self.write_program("ymlio", script)
-                (row,) = (row for row in compare.examine(text) if row["tool"] == "ymlio")
+                self.write_program("confq", script)
+                (row,) = (row for row in compare.examine(text) if row["tool"] == "confq")
                 self.assertEqual((row["task"], row["result"], row["other lines"], row["lines of the text"]), ("long", "right", 0, 3))
                 self.assertEqual(row["only the last line"], only_the_last_line)
 
@@ -417,8 +417,8 @@ class Tools(StandIns):
                 (row,) = (row for row in compare.examine(text) if row["tool"] == "yqr")
                 self.assertEqual((row["result"], row.get("other lines")), ("right", other_lines))
 
-    def test_ymlio_joins_the_lines_of_a_text(self):
-        """What ymlio 1.0.0 did with: ymlio set f.yml a "one two"."""
+    def test_confq_joins_the_lines_of_a_text(self):
+        """What confq 1.0.0 did with: confq set f.yml a "one two"."""
         found = counted("a: one\n  two # c\n", "a: one two # c\n")
         self.assertEqual((found["other lines"], found["same bytes"], found["comments lost"]), (2, False, 0))
 
@@ -432,8 +432,8 @@ class Tools(StandIns):
             ("sed -i 's/two/new/' f.yml", ("wrong", 0, None)),
         ):
             with self.subTest(script):
-                self.write_program("ymlio", script)
-                (row,) = (row for row in compare.examine(text) if row["tool"] == "ymlio")
+                self.write_program("confq", script)
+                (row,) = (row for row in compare.examine(text) if row["tool"] == "confq")
                 self.assertEqual((row["task"], row["result"], row["other lines"], row.get("only the last line")), ("block", *result))
 
     def test_reading(self):
@@ -444,14 +444,14 @@ class Tools(StandIns):
             ("echo one; exit 1", "refused"),
         ):
             with self.subTest(script):
-                self.write_program("ymlio", script)
-                self.assertEqual({row["tool"]: row["result"] for row in compare.read_task(self.case)}["ymlio"], result)
+                self.write_program("confq", script)
+                self.assertEqual({row["tool"]: row["result"] for row in compare.read_task(self.case)}["confq"], result)
 
 
 class JsonTools(StandIns):
     case = compare.make_case("settings", "a/b", ".vscode/settings.json", b'{\n  // x\n  "a": "one"\n}\n', "a")
 
-    def judge(self, script, tool="ymlio"):
+    def judge(self, script, tool="confq"):
         self.write_program(tool, script)
         return next(row for row in compare.examine(self.case) if row["tool"] == tool)
 
@@ -488,7 +488,7 @@ class Tasks(StandIns):
             ("exit 1", ("refused", None, 1)),
         ):
             with self.subTest(script):
-                self.assertEqual(self.result("ymlio", script, compare.back_task(self.compose, "services", compare.SERVICES_TO_PARTS)), result)
+                self.assertEqual(self.result("confq", script, compare.back_task(self.compose, "services", compare.SERVICES_TO_PARTS)), result)
 
     def test_the_best_way_of_several_counts(self):
         script = "[[ $1 != -s ]] && { [[ $* == *I4*-c* ]] && cp f.yml new || grep . f.yml > new; cp new f.yml; }"
@@ -504,14 +504,14 @@ class Tasks(StandIns):
             ("exit 1", ("refused", None, 1)),
         ):
             with self.subTest(script):
-                self.assertEqual(self.result("ymlio", script, compare.objects_task(self.objects)), result)
+                self.assertEqual(self.result("confq", script, compare.objects_task(self.objects)), result)
 
     def test_the_question(self):
         rows = lambda text: (row for row in compare.list_tasks(text) if row["task"] == "question")
         self.assertEqual(self.result("yq", "echo web", rows(self.compose)), ("right", None, 1))
         self.assertEqual(self.result("yq", "echo web; echo db", rows(self.compose)), ("wrong", None, 1))
         self.assertEqual(self.result("yaml-rt", """echo '"/services/web": {}'""", rows(self.compose)), ("right", None, 2))
-        self.assertEqual(self.result("ymlio", "echo services.web", rows(self.compose)), ("right", None, 2))
+        self.assertEqual(self.result("confq", "echo services.web", rows(self.compose)), ("right", None, 2))
         self.assertEqual(self.result("yq", "echo a warning >&2; echo web", rows(self.compose)), ("right", None, 1))
         nobody = case("services:\n  a:\n    restart: x\n")
         self.assertEqual(self.result("yq", "echo no >&2; exit 1", rows(nobody)), ("wrong", None, 1))
@@ -527,7 +527,7 @@ class Tasks(StandIns):
         ):
             with self.subTest(script):
                 rows = (row for row in compare.list_tasks(self.compose) if row["task"] == "every service")
-                self.assertEqual(self.result("ymlio", only + script, rows), result)
+                self.assertEqual(self.result("confq", only + script, rows), result)
 
     def test_examine_does_all_tasks_of_a_kind(self):
         tasks = lambda case: set(row["task"] for row in compare.examine(case)) - {"change", "same", "again", "read"}
@@ -537,18 +537,18 @@ class Tasks(StandIns):
 
 class Times(StandIns):
     def test_time_and_memory(self):
-        self.write_program("ymlio", '[[ $1 == get ]] && exit 1; sleep 0.2; sed -i "s/^a: .*/a: $6/" f.yml')
+        self.write_program("confq", '[[ $1 == get ]] && exit 1; sleep 0.2; sed -i "s/^a: .*/a: $6/" f.yml')
         self.write_program("edikt", "sed -i 's/one/two/' f.yml")
         rows, written = compare.measure(Tools.case, 3, 20)
         found = {(row["task"], row["tool"]): row for row in rows}
-        row = found["change", "ymlio"]
+        row = found["change", "confq"]
         self.assertEqual((len(row["seconds"]), len(row["computing"]), len(row["megabytes"])), (3, 3, 1))
         self.assertGreaterEqual(min(row["seconds"]), 0.2)
         self.assertLess(max(row["computing"]), 0.2)
         self.assertTrue(0.5 < row["megabytes"][0] < 50, row["megabytes"])
-        self.assertEqual((found["read", "ymlio"]["result"], found["change", "yqr"]["result"]), ("refused", "refused"))
+        self.assertEqual((found["read", "confq"]["result"], found["change", "yqr"]["result"]), ("refused", "refused"))
         self.assertEqual(len(found["bash", "bash alone"]["seconds"]), 3)
-        self.assertEqual([compare.check(Tools.case, written[tool]) for tool in ("ymlio", "edikt")], ["right", "wrong"])
+        self.assertEqual([compare.check(Tools.case, written[tool]) for tool in ("confq", "edikt")], ["right", "wrong"])
 
     def test_the_way_that_breaks_large_files_is_not_timed(self):
         commands = compare.change_commands(Tools.case, "one-new")
@@ -611,15 +611,15 @@ class Start(unittest.TestCase):
 
     def test_another_program_in_place_of_a_tool(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(compare, "OUTPUT", pathlib.Path(folder)):
-            with mock.patch.object(compare, "TOOLS", {"ymlio": {"program": "ymlio"}}), mock.patch.object(compare, "PYTHON_PROGRAMS", {}):
-                compare.install({"ymlio": pathlib.Path("/bin/true")})
-            self.assertEqual(pathlib.Path(folder, "programs/ymlio").readlink(), pathlib.Path("/bin/true"))
+            with mock.patch.object(compare, "TOOLS", {"confq": {"program": "confq"}}), mock.patch.object(compare, "PYTHON_PROGRAMS", {}):
+                compare.install({"confq": pathlib.Path("/bin/true")})
+            self.assertEqual(pathlib.Path(folder, "programs/confq").readlink(), pathlib.Path("/bin/true"))
         with mock.patch.object(sys, "argv", ["compare.py", "--with", "nobody=/bin/true"]), self.assertRaises(SystemExit) as stop:
             compare.main()
         self.assertEqual(stop.exception.code, "there is no tool with the name nobody")
         with self.assertRaises(SystemExit) as stop:
-            compare.write_page({"run": {"versions": {"ymlio": "another program", "yq": "4"}}})
-        self.assertIn("not for the page, because ymlio is not", stop.exception.code)
+            compare.write_page({"run": {"versions": {"confq": "another program", "yq": "4"}}})
+        self.assertIn("not for the page, because confq is not", stop.exception.code)
 
     def test_another_python(self):
         script = str(compare.HERE / "compare.py")
@@ -680,10 +680,10 @@ class Tables(unittest.TestCase):
         return [line[2:-2].split(" | ") for line in table.splitlines()[2:]]
 
     def test_the_best_tool_comes_first(self):
-        rows = [self.row("ymlio", **{"other lines": 7, "comments lost": 1}), self.row("other"), self.row("ymlio", result="refused")]
-        other, ymlio = self.cells(compare.change_table(rows))
+        rows = [self.row("confq", **{"other lines": 7, "comments lost": 1}), self.row("other"), self.row("confq", result="refused")]
+        other, confq = self.cells(compare.change_table(rows))
         self.assertEqual(other, ["other", "1 of 1", "1 of 1", "-", "0 of 1"])
-        self.assertEqual(ymlio, ["ymlio", "1 of 2", "0 of 2", "-", "1 of 2"])
+        self.assertEqual(confq, ["confq", "1 of 2", "0 of 2", "-", "1 of 2"])
 
     def test_files_without_comments_and_blank_lines_do_not_count(self):
         rows = [self.row("x", comments=0), self.row("x", **{"comments moved": 1, "blank lines": 3, "blank lines lost": 1})]
@@ -708,18 +708,18 @@ class Tables(unittest.TestCase):
         self.assertEqual(y, ["y", "cannot choose one", "0 of 0", "-"])
 
     def test_tasks(self):
-        rows = [self.row("ymlio", task="every service", programs=9), self.row("a", task="every service", programs=1)]
+        rows = [self.row("confq", task="every service", programs=9), self.row("a", task="every service", programs=1)]
         rows += [self.row("b", task="every service", programs=number, **{"other lines": 3}) for number in (2, 3)]
-        rows += [self.row("ymlio", task="question", result="cannot"), self.row("a", task="question", programs=1)]
+        rows += [self.row("confq", task="question", result="cannot"), self.row("a", task="question", programs=1)]
         name, question = compare.TASKS["every service"], compare.TASKS["question"]
         self.assertEqual(
             self.cells(compare.task_table(rows)),
             [
                 [question, "a", "1 of 1", "-", "1"],
-                ["", "ymlio", "no command for it", "-", "-"],
+                ["", "confq", "no command for it", "-", "-"],
                 [name, "b", "2 of 2", "0 of 2", "2 to 3"],
                 ["", "a", "1 of 1", "1 of 1", "1"],
-                ["", "ymlio", "1 of 1", "1 of 1", "9"],
+                ["", "confq", "1 of 1", "1 of 1", "9"],
             ],
         )
 
@@ -728,22 +728,22 @@ class Tables(unittest.TestCase):
         return {**found, "megabytes": [megabytes], **more}
 
     def test_times(self):
-        rows = [self.speed("ymlio", [0.02, 0.01, 0.09], 2), self.speed("a", [0.01], 3), self.speed("b", [1.5], 1, check="wrong")]
+        rows = [self.speed("confq", [0.02, 0.01, 0.09], 2), self.speed("a", [0.01], 3), self.speed("b", [1.5], 1, check="wrong")]
         rows += [self.speed("c", [], 0, result="over 9 s"), self.speed("bash alone", [0.005], 1, task="bash")]
         times, line, used = compare.speed_tables(rows, quiet=True, is_complete=True)
         self.assertEqual(
             self.cells(times),
-            [["a", "10 ms (one run)"], ["ymlio", "20 ms (10 ms to 90 ms)"], ["b", "1.5 s (one run), wrong"], ["c", "over 9 s"]],
+            [["a", "10 ms (one run)"], ["confq", "20 ms (10 ms to 90 ms)"], ["b", "1.5 s (one run), wrong"], ["c", "over 9 s"]],
         )
         self.assertIn("1,234 lines", times)
         self.assertIn("5.0 ms", line)
-        self.assertEqual(self.cells(used)[1], ["ymlio", "20 ms, 2.0 MB"])
+        self.assertEqual(self.cells(used)[1], ["confq", "20 ms, 2.0 MB"])
 
     def test_a_busy_computer_gives_no_times(self):
-        rows = [self.speed("ymlio", [0.02], 2), self.speed("a", [0.03], 1), self.speed("bash alone", [0.005], 1, task="bash")]
+        rows = [self.speed("confq", [0.02], 2), self.speed("a", [0.03], 1), self.speed("bash alone", [0.005], 1, task="bash")]
         text = "\n".join(compare.speed_tables(rows, quiet=False, is_complete=False))
         self.assertNotRegex(text, r"\d m?s\b")
-        self.assertEqual(self.cells(text.partition("\n\n")[2]), [["a", "1.0 MB"], ["ymlio", "2.0 MB"]])
+        self.assertEqual(self.cells(text.partition("\n\n")[2]), [["a", "1.0 MB"], ["confq", "2.0 MB"]])
         self.assertIn("The complete run has them.", text)
         self.assertNotIn("complete run", "\n".join(compare.speed_tables(rows, quiet=False, is_complete=True)))
 
@@ -758,10 +758,10 @@ class Tables(unittest.TestCase):
                 **{"left out": ["y"], "processors used by others": [0.1, 5]},
             },
             "rows": [
-                self.row("ymlio"),
-                *(self.row("ymlio", file=name, task="long", **{"lines of the text": size}) for name, size in (("x", 1), ("y", 3))),
+                self.row("confq"),
+                *(self.row("confq", file=name, task="long", **{"lines of the text": size}) for name, size in (("x", 1), ("y", 3))),
             ],
-            "speed": [self.speed("ymlio", [0.02], 2), self.speed("bash alone", [0.005], 1, task="bash")],
+            "speed": [self.speed("confq", [0.02], 2), self.speed("bash alone", [0.005], 1, task="bash")],
         }
         with tempfile.TemporaryDirectory() as folder:
             page = pathlib.Path(folder, "page.md")
@@ -773,7 +773,7 @@ class Tables(unittest.TestCase):
             compare.write_page(results, page)
             once = page.read_text()
             compare.write_page(results, page)
-            self.assertIn("| ymlio | 1 of 1 |", once)
+            self.assertIn("| confq | 1 of 1 |", once)
             self.assertIn("1 of the 2 files are left out", once)
             self.assertIn("0 files with a block text and 2 with a long text, each with one document. 1 of the long texts", once)
             self.assertNotIn("20 ms", once)

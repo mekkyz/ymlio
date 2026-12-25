@@ -21,7 +21,7 @@ LICENCES = {
     "BSL-1.0": "Boost Software License - Version 1.0",
 }
 START = """\
-The program ymlio has the work of other people inside. This file names the crates and the parts that come from the compilers, with their
+The program confq has the work of other people inside. This file names the crates and the parts that come from the compilers, with their
 owners and licences. Some of them are only in the program for one system.
 """
 
@@ -37,7 +37,9 @@ def one_line(text):
 def crates():
     """What cargo builds into the program for the systems of a release."""
     systems = re.findall(r"^      - (\w+-\w+-[\w-]+)$", (ROOT / ".goreleaser.yaml").read_text(), re.MULTILINE)
-    tree = ["cargo", "tree", "--locked", "--package=ymlio", "--edges=normal,no-proc-macro", "--prefix=none", "--format={p}"]
+    if len(systems) != 6:
+        sys.exit(f"this script finds {len(systems)} systems in .goreleaser.yaml, and a release has 6")
+    tree = ["cargo", "tree", "--locked", "--package=confq", "--edges=normal,no-proc-macro", "--prefix=none", "--format={p}"]
     inside = {tuple(line.split()[:2]) for line in said(*tree, *(f"--target={system}" for system in systems)).splitlines()}
     known = json.loads(said("cargo", "metadata", "--locked", "--format-version=1"))["packages"]
     # the ones without a source are our own

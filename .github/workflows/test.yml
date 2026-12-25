@@ -58,13 +58,13 @@ jobs:
       - run: cargo doc --locked --workspace --no-deps
         env: { RUSTDOCFLAGS: -D warnings }
       - name: The library without its second parser
-        run: cargo test --locked --package ymlio-core --no-default-features
+        run: cargo test --locked --package confq-core --no-default-features
       - name: The library for browsers
-        run: cargo build --locked --package ymlio-core --target wasm32-unknown-unknown
+        run: cargo build --locked --package confq-core --target wasm32-unknown-unknown
       - name: The fuzz targets compile
-        run: cargo check --locked --manifest-path crates/ymlio-core/fuzz/Cargo.toml --all-targets
+        run: cargo check --locked --manifest-path crates/confq-core/fuzz/Cargo.toml --all-targets
       - name: What libyaml is known to read differently
-        run: cargo test --locked --manifest-path crates/ymlio-core/fuzz/Cargo.toml --lib
+        run: cargo test --locked --manifest-path crates/confq-core/fuzz/Cargo.toml --lib
       - name: The oldest supported Rust
         run: |
           oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
@@ -85,7 +85,7 @@ jobs:
       - run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --target wasm32-unknown-unknown
       - run: playground/build.sh
-      - run: cargo build --locked --package ymlio
+      - run: cargo build --locked --package confq
       - run: npm ci --prefix playground --ignore-scripts
       - run: npm ci --prefix website --ignore-scripts
       - name: The website, where a dead link is an error
@@ -96,13 +96,13 @@ jobs:
         run: npm test --prefix playground
         env:
           SITE: ${{ github.workspace }}/website/dist
-          YMLIO: ${{ github.workspace }}/target/debug/ymlio
+          CONFQ: ${{ github.workspace }}/target/debug/confq
       - name: The website also works below a folder of a domain
         run: |
           npm run build --prefix website -- --outDir "$SITE"
           node --test --test-skip-pattern=axe website/tests/*.test.js
         env:
-          ADDRESS: https://example.org/ymlio/
+          ADDRESS: https://example.org/confq/
           SITE: ${{ runner.temp }}/website
 
   packages:
@@ -123,12 +123,13 @@ jobs:
       - name: Both container images, and a job in the one with a shell
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --no-self-update
-          cargo build --locked --package ymlio --target x86_64-unknown-linux-musl
-          mkdir -p target/image/linux/amd64/schemas
-          cp target/x86_64-unknown-linux-musl/debug/ymlio LICENSE target/image/linux/amd64
-          cp crates/ymlio/schemas/LICENSE crates/ymlio/schemas/NOTICE target/image/linux/amd64/schemas
+          cargo build --locked --package confq --target x86_64-unknown-linux-musl
+          mkdir -p target/image/linux/amd64/schemas target/image/old
+          ln -sfn confq target/image/old/ymlio
+          cp target/x86_64-unknown-linux-musl/debug/confq LICENSE target/image/linux/amd64
+          cp crates/confq/schemas/LICENSE crates/confq/schemas/NOTICE target/image/linux/amd64/schemas
           python3 packaging/licences.py target/image/linux/amd64/THIRD-PARTY-LICENSES
-          python3 packaging/licences.py --check target/image/linux/amd64/ymlio target/image/linux/amd64/THIRD-PARTY-LICENSES
+          python3 packaging/licences.py --check target/image/linux/amd64/confq target/image/linux/amd64/THIRD-PARTY-LICENSES
           packaging/test-image.sh target/image
       - name: The counting of the comparison with other tools
         run: python3 comparison/test_compare.py

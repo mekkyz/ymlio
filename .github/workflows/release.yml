@@ -35,7 +35,7 @@ jobs:
       - name: The tag and Cargo.toml must name the same version
         run: |
           grep -qx "version = \"${VERSION_TAG#v}\"" Cargo.toml
-          grep -qx "ymlio-core = { path = \"crates/ymlio-core\", version = \"${VERSION_TAG#v}\" }" Cargo.toml
+          grep -qx "confq-core = { path = \"crates/confq-core\", version = \"${VERSION_TAG#v}\" }" Cargo.toml
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with: { version: 0.17.1, use-cache: false }
@@ -111,11 +111,16 @@ jobs:
         id: login
       - run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-          for crate in ymlio-core ymlio; do
-            known=$(curl -fsS "https://index.crates.io/ym/li/$crate" || true)
+          for crate in confq-core confq; do
+            known=$(curl -fsS "https://index.crates.io/co/nf/$crate" || true)
             case $known in *"\"vers\":\"${VERSION_TAG#v}\""*) echo "$crate is already there"; continue ;; esac
             cargo publish --locked --package "$crate"
           done
+          # the crate with the old name, which only starts the new one
+          known=$(curl -fsS https://index.crates.io/ym/li/ymlio || true)
+          case $known in *"\"vers\":\"${VERSION_TAG#v}\""*) echo "ymlio is already there"; exit ;; esac
+          python3 packaging/old-names/crate.py "${VERSION_TAG#v}" "$RUNNER_TEMP/ymlio"
+          cargo publish --manifest-path "$RUNNER_TEMP/ymlio/Cargo.toml"
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.login.outputs.token }}
 
@@ -148,9 +153,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, package-manager-cache: false }
       - run: tar -xf files/registries.tar
-      # The main package comes last, because it needs the others.
+      # The main package comes behind the others, because it needs them. The one with the old name needs the main one.
       - run: |
-          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
+          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli old-cli; do
             name=$(node -p "require('./registries/npm/$folder/package.json').name")
             known=$(npm view "$name@${VERSION_TAG#v}" version 2>/dev/null || true)
             if [ -n "$known" ]; then echo "$name is already there"; continue; fi
@@ -178,14 +183,24 @@ jobs:
       - run: |
           for pair in amd64:x86_64 arm64:aarch64; do
             mkdir -p "image/linux/${pair%:*}"
-            tar -xzf files/ymlio-*-linux-"${pair#*:}".tar.gz -C "image/linux/${pair%:*}" --strip-components=1
+            tar -xzf files/confq-*-linux-"${pair#*:}".tar.gz -C "image/linux/${pair%:*}" --strip-components=1
           done
+          mkdir image/old
+          ln -s confq image/old/ymlio
           echo "VERSION=${VERSION_TAG#v}" >> "$GITHUB_ENV"
       - run: packaging/test-image.sh image
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: image
           file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: "ghcr.io/mekkyz/confq:${{ env.VERSION }}\nghcr.io/mekkyz/confq:latest"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: image
+          file: Dockerfile
+          target: old
           platforms: linux/amd64,linux/arm64
           push: true
           tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}\nghcr.io/mekkyz/ymlio:latest"
@@ -196,7 +211,11 @@ jobs:
           target: alpine
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}-alpine\nghcr.io/mekkyz/ymlio:alpine"
+          tags: |
+            ghcr.io/mekkyz/confq:${{ env.VERSION }}-alpine
+            ghcr.io/mekkyz/confq:alpine
+            ghcr.io/mekkyz/ymlio:${{ env.VERSION }}-alpine
+            ghcr.io/mekkyz/ymlio:alpine
 
   github:
     needs: [sign, crates, pypi, npm, image]

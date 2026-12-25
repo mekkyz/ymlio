@@ -1,6 +1,6 @@
 # How to write a path
 
-To tell ymlio which value you mean, write the keys that lead to it, with a dot between them.
+To tell confq which value you mean, write the keys that lead to it, with a dot between them.
 
 <!-- file: shop.yml -->
 ```yaml
@@ -21,9 +21,9 @@ containers:
 ```
 
 ```console
-$ ymlio get shop.yml web.image
+$ confq get shop.yml web.image
 nginx:1.27
-$ ymlio get shop.yml 'containers[name=log].image'
+$ confq get shop.yml 'containers[name=log].image'
 fluent-bit:3.1
 ```
 
@@ -43,7 +43,7 @@ All commands take the same forms:
 | `containers[+]` | a new item at the end, only for `set` |
 | `''` | the whole document |
 
-You can use any key in front of the `=`, but only one item may have this value. If two have it, ymlio stops and names the position of the
+You can use any key in front of the `=`, but only one item may have this value. If two have it, confq stops and names the position of the
 first one.
 
 Put a path with brackets in single quotes, because shells such as zsh give `[ ]` a meaning of their own. In `cmd.exe`, use double quotes.
@@ -56,10 +56,10 @@ If a file has several documents, `--document` says in which one the path is:
 `[*]` is every entry of a map or a list. `[**]` is any depth, and a key has to follow it:
 
 ```console
-$ ymlio get shop.yml 'containers[*].name'
+$ confq get shop.yml 'containers[*].name'
 web
 log
-$ ymlio paths shop.yml '[**].image'
+$ confq paths shop.yml '[**].image'
 web.image	nginx:1.27
 containers[0].image	nginx:1.27
 containers[1].image	fluent-bit:3.1
@@ -69,9 +69,9 @@ containers[1].image	fluent-bit:3.1
 has several documents, it is about all of them. `--where` keeps the entries in which a condition is true, and `--without` the others:
 
 ```console
-$ ymlio get --path shop.yml 'containers[*]' --where 'containers[*].image=nginx:1.27'
+$ confq get --path shop.yml 'containers[*]' --where 'containers[*].image=nginx:1.27'
 containers[0]
-$ ymlio get --path shop.yml 'containers[*]' --without 'containers[*].image=nginx:1.27'
+$ confq get --path shop.yml 'containers[*]' --without 'containers[*].image=nginx:1.27'
 containers[1]
 ```
 
@@ -93,8 +93,8 @@ If you give several conditions, all of them must be true. If the key of a condit
 `paths` name the whole path to it in a note. `set` stops then, and `delete` stops if the condition is a `--without`.
 
 `get` prints one line for each single value. Maps and lists between them are left out, and a note says how many. In a folder with Helm
-charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them. A text over several
-lines stops `get`, because you could not tell the values apart. `ymlio paths` shows it in one line, with `\n` for each line break.
+charts, for example, some `image` keys have a map with `repository` and `tag`. `confq paths` lists what is in them. A text over several
+lines stops `get`, because you could not tell the values apart. `confq paths` shows it in one line, with `\n` for each line break.
 
 In a path that starts with a `/`, a `*` is always a normal key.
 
@@ -104,16 +104,16 @@ In a path that starts with a `/`, a `*` is always a normal key.
 from removing them:
 
 ```console
-$ ymlio get shop.yml '"database.yml".production.host'
+$ confq get shop.yml '"database.yml".production.host'
 db.example.org
-$ ymlio get shop.yml /database.yml/production/host
+$ confq get shop.yml /database.yml/production/host
 db.example.org
 ```
 
 The second form needs no quotes. It starts with a `/`, has a `/` between the keys, and a dot is a letter like any other. In `cmd.exe` and
 PowerShell it is the easier one, because quotes inside of quotes are hard to write there.
 
-Git Bash on Windows takes such a path for a folder and changes `/web/image` before ymlio sees it. There, use the form with dots, or write
+Git Bash on Windows takes such a path for a folder and changes `/web/image` before confq sees it. There, use the form with dots, or write
 `MSYS_NO_PATHCONV=1` before the command.
 
 This form is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901). If a key has a `/` in it, write `~1` for it, and `~0` for a `~`.
@@ -127,32 +127,32 @@ paths:
 ```
 
 ```console
-$ ymlio get openapi.yml /paths/~1users/get/summary
+$ confq get openapi.yml /paths/~1users/get/summary
 List all users
-$ ymlio get openapi.yml paths./users.get.summary
+$ confq get openapi.yml paths./users.get.summary
 List all users
 ```
 
 ## A line instead of a path
 
-Other programs name the place of a mistake as `compose.yml:14`. You can give ymlio the same instead of a file and a path. `get --path`
+Other programs name the place of a mistake as `compose.yml:14`. You can give confq the same instead of a file and a path. `get --path`
 shows which path leads there:
 
 ```console
-$ ymlio get shop.yml:5
+$ confq get shop.yml:5
 nginx:1.27
-$ ymlio get --path shop.yml:5
+$ confq get --path shop.yml:5
 web.image
 ```
 
 If a line has two values, add the column:
 
 ```console
-$ ymlio get shop.yml:6
+$ confq get shop.yml:6
 error: shop.yml: line 6 has 2 values: web.ports[0] (column 11), web.ports[1] (column 22)
 
-  tip: ymlio get shop.yml:6:11 takes the first one
-$ ymlio get shop.yml:6:23
+  tip: confq get shop.yml:6:11 takes the first one
+$ confq get shop.yml:6:23
 8443:443
 ```
 
@@ -164,10 +164,10 @@ For standard input it is `-:5`.
 
 ## Find a path
 
-`ymlio paths` lists every value with its path, so you can search in it:
+`confq paths` lists every value with its path, so you can search in it:
 
 ```console
-$ ymlio paths shop.yml | grep nginx
+$ confq paths shop.yml | grep nginx
 web.image	nginx:1.27
 containers[0].image	nginx:1.27
 ```
@@ -177,7 +177,7 @@ tab key completes the keys of the file while you type.
 
 ## If you know yq
 
-| In yq | In ymlio |
+| In yq | In confq |
 |---|---|
 | `.spec.replicas` | `spec.replicas` |
 | `.ports[0]` | `ports[0]` |
@@ -188,8 +188,8 @@ tab key completes the keys of the file while you type.
 | `.["database.yml"].production` | `'"database.yml".production'` or `/database.yml/production` |
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
-ymlio has paths and conditions, and no language. A second `--where` means "and". For "or", larger and smaller, parts of a text, a new value
+confq has paths and conditions, and no language. A second `--where` means "and". For "or", larger and smaller, parts of a text, a new value
 made from the old one, or two values side by side, use [yq](https://github.com/mikefarah/yq). `[-1]` for the last item does not exist
 either.
 
-Conditions compare texts, so `privileged=true` does not find `yes`. `ymlio lint` finds [such words](lint.md#boolean-word).
+Conditions compare texts, so `privileged=true` does not find `yes`. `confq lint` finds [such words](lint.md#boolean-word).

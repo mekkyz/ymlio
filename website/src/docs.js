@@ -3,10 +3,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import settings from "../package.json" with { type: "json" };
 
-const github = "https://github.com/mekkyz/ymlio";
-const raw = "https://raw.githubusercontent.com/mekkyz/ymlio/main";
+const github = "https://github.com/mekkyz/confq";
+const raw = "https://raw.githubusercontent.com/mekkyz/confq/main";
 const overview = "docs/README.md";
-const allCommands = "docs/commands/ymlio.md";
+const allCommands = "docs/commands/confq.md";
 const isCommand = (file) => file.startsWith("docs/commands/") && file !== allCommands;
 
 /** The file for a page, seen from the root of the repository. */
@@ -15,14 +15,14 @@ export const files = (root) => {
   return ["CHANGELOG.md", ...inFolder("docs/"), ...inFolder("docs/commands/")];
 };
 
-/** docs/way-back.md is at docs/way-back, and docs/commands/ymlio-split.md at docs/commands/split. */
+/** docs/way-back.md is at docs/way-back, and docs/commands/confq-split.md at docs/commands/split. */
 export const idOf = (file) =>
   file === "CHANGELOG.md"
     ? "docs/changelog"
     : file
         .replace(/\.md$/, "")
-        .replace("commands/ymlio-", "commands/")
-        .replace(/\/(README|ymlio)$/, "");
+        .replace("commands/confq-", "commands/")
+        .replace(/\/(README|confq)$/, "");
 
 /** Changes the text and leaves the blocks of code as they are. */
 const outsideOfCode = (markdown, change) =>

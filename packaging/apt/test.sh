@@ -85,16 +85,16 @@ if grep -q "^W:" "$work/last.log"; then
   bad "update warns"
   cat "$work/last.log"
 fi
-expect yes "install" apt_as_root install ymlio
-expect yes "the program starts" "$work/root/usr/bin/ymlio" --version
-expect yes "completion for bash is there" test -s "$work/root/usr/share/bash-completion/completions/ymlio"
-expect yes "completion for zsh is there" test -s "$work/root/usr/share/zsh/vendor-completions/_ymlio"
-expect yes "completion for fish is there" test -s "$work/root/usr/share/fish/vendor_completions.d/ymlio.fish"
-expect yes "the manual page can be read" man --warnings -E UTF-8 -l "$work/root/usr/share/man/man1/ymlio.1.gz"
+expect yes "install" apt_as_root install confq
+expect yes "the program starts" "$work/root/usr/bin/confq" --version
+expect yes "completion for bash is there" test -s "$work/root/usr/share/bash-completion/completions/confq"
+expect yes "completion for zsh is there" test -s "$work/root/usr/share/zsh/vendor-completions/_confq"
+expect yes "completion for fish is there" test -s "$work/root/usr/share/fish/vendor_completions.d/confq.fish"
+expect yes "the manual page can be read" man --warnings -E UTF-8 -l "$work/root/usr/share/man/man1/confq.1.gz"
 
 arm64_package() {
   cd "$work" || return
-  apt -o APT::Architecture=arm64 download ymlio:arm64 && dpkg-deb -f ymlio_*_arm64.deb Architecture | grep -qx arm64
+  apt -o APT::Architecture=arm64 download confq:arm64 && dpkg-deb -f confq_*_arm64.deb Architecture | grep -qx arm64
 }
 apt -o APT::Architecture=arm64 -o APT::Architectures::=arm64 update > "$work/last.log" 2>&1
 expect yes "arm64 finds its package" arm64_package
@@ -107,17 +107,17 @@ for file in "$packages"/*.deb; do
   architecture=$(dpkg-deb -f "$file" Architecture)
   dpkg-deb -R "$file" "$work/unpacked"
   sed -i 's/^Version:.*/Version: 99.0.0/' "$work/unpacked/DEBIAN/control"
-  fakeroot dpkg-deb -b "$work/unpacked" "$newer/ymlio_99.0.0_$architecture.deb" > /dev/null
+  fakeroot dpkg-deb -b "$work/unpacked" "$newer/confq_99.0.0_$architecture.deb" > /dev/null
   rm -rf "$work/unpacked"
 done
 build "$newer" "$key"
-installed_version() { dpkg-query --admindir="$work/root/var/lib/dpkg" -W ymlio | grep -q "$1"; }
+installed_version() { dpkg-query --admindir="$work/root/var/lib/dpkg" -W confq | grep -q "$1"; }
 expect yes "update sees the new version" update
 expect yes "upgrade" apt_as_root upgrade
 expect yes "99.0.0 is installed" installed_version 99.0.0
-expect yes "an old version can still be installed" apt_as_root --allow-downgrades install ymlio=1.0.0
-expect yes "remove" apt_as_root purge ymlio
-expect no "no program is left" test -e "$work/root/usr/bin/ymlio"
+expect yes "an old version can still be installed" apt_as_root --allow-downgrades install confq=1.0.0
+expect yes "remove" apt_as_root purge confq
+expect no "no program is left" test -e "$work/root/usr/bin/confq"
 
 # attacks
 restore() {
@@ -136,7 +136,7 @@ restore
 update > /dev/null 2>&1
 package=$work/site/apt/pool/$(basename "$packages"/*_amd64.deb)
 printf x | dd of="$package" bs=1 seek=5000 conv=notrunc 2> /dev/null
-expect no "a changed package is refused" apt_as_root install ymlio
+expect no "a changed package is refused" apt_as_root install confq
 
 restore
 build "$packages" "$other_key"

@@ -1,6 +1,6 @@
 # Update an image tag in YAML from a script or GitHub Actions
 
-`ymlio set` writes the new tag of an image into your manifests and leaves every other line alone, with its comments.
+`confq set` writes the new tag of an image into your manifests and leaves every other line alone, with its comments.
 
 In a Compose file it is one line:
 
@@ -13,7 +13,7 @@ services:
 ```
 
 ```console
-$ ymlio set compose.yml services.web.image ghcr.io/shop/web:1.10.0
+$ confq set compose.yml services.web.image ghcr.io/shop/web:1.10.0
 changed compose.yml (1 line changed, 3 stay exactly as they are)
 $ grep image compose.yml
     image: ghcr.io/shop/web:1.10.0 # set by the release
@@ -40,7 +40,7 @@ spec:
 So you pick one by its name. The quotes around the path keep your shell away from the brackets:
 
 ```console
-$ ymlio set k8s/web/deployment.yaml 'spec.template.spec.containers[name=web].image' ghcr.io/shop/web:1.10.0
+$ confq set k8s/web/deployment.yaml 'spec.template.spec.containers[name=web].image' ghcr.io/shop/web:1.10.0
 changed k8s/web/deployment.yaml (1 line changed, 11 stay exactly as they are)
 $ tail -n 5 k8s/web/deployment.yaml
       containers:
@@ -94,12 +94,12 @@ spec:
 Y
 -->
 ```console
-$ ymlio set k8s '[**].containers[name=log].image' fluent/fluent-bit:3.1.9
+$ confq set k8s '[**].containers[name=log].image' fluent/fluent-bit:3.1.9
 k8s/cart/all.yaml:12        spec.template.spec.containers[1].image                   changed
 k8s/report.yaml:13          spec.jobTemplate.spec.template.spec.containers[0].image  changed
 k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image                   changed
 3 values in 3 files changed
-$ ymlio get k8s '[**].image' | sort -u
+$ confq get k8s '[**].image' | sort -u
 fluent/fluent-bit:3.1.9
 ghcr.io/shop/cart:2.0.3
 ghcr.io/shop/web:1.10.0
@@ -111,7 +111,7 @@ again with `initContainers` in place of `containers`.
 To see where a version is used, ask with `--path`:
 
 ```console
-$ ymlio get --path k8s '[**].image' --where '[**].image=fluent/fluent-bit:3.1.9'
+$ confq get --path k8s '[**].image' --where '[**].image=fluent/fluent-bit:3.1.9'
 k8s/cart/all.yaml:12	spec.template.spec.containers[1].image
 k8s/report.yaml:13	spec.jobTemplate.spec.template.spec.containers[0].image
 k8s/web/deployment.yaml:12	spec.template.spec.containers[1].image
@@ -126,11 +126,11 @@ If all your images get the same new tag, `--tag` keeps the name of each one. `*`
 images of others alone:
 
 ```console
-$ ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1.0' --tag
+$ confq set k8s '[**].image' 'ghcr.io/shop/*:2.1.0' --tag
 k8s/cart/all.yaml:10        spec.template.spec.containers[0].image  changed
 k8s/web/deployment.yaml:10  spec.template.spec.containers[0].image  changed
 2 values in 2 files changed
-$ ymlio get k8s '[**].image' | sort -u
+$ confq get k8s '[**].image' | sort -u
 fluent/fluent-bit:3.1.9
 ghcr.io/shop/cart:2.1.0
 ghcr.io/shop/web:2.1.0
@@ -167,14 +167,14 @@ appVersion: "1.9"
 ```
 
 ```console
-$ ymlio set chart/values.yaml image.tag 1.10
+$ confq set chart/values.yaml image.tag 1.10
 note: chart/values.yaml: line 3: the old value is a text, so 1.10 is written as a text too, use --yaml if it is something else
 changed chart/values.yaml (1 line changed, 2 stay exactly as they are)
 $ cat chart/values.yaml
 image:
   repository: ghcr.io/shop/web
   tag: "1.10" # set by the release
-$ ymlio set chart/Chart.yaml version 0.5.0 appVersion 1.10
+$ confq set chart/Chart.yaml version 0.5.0 appVersion 1.10
 note: chart/Chart.yaml: line 4: the old value is a text, so 1.10 is written as a text too, use --yaml if it is something else
 changed chart/Chart.yaml (2 lines changed, 2 stay exactly as they are)
 ```
@@ -189,7 +189,7 @@ images:
 ```
 
 ```console
-$ ymlio set kustomization.yaml 'images[name=ghcr.io/shop/web].newTag' 1.10
+$ confq set kustomization.yaml 'images[name=ghcr.io/shop/web].newTag' 1.10
 note: kustomization.yaml: line 3: the old value is a text, so 1.10 is written as a text too, use --yaml if it is something else
 changed kustomization.yaml (1 line changed, 2 stay exactly as they are)
 ```
@@ -209,17 +209,17 @@ list yet. But it writes the whole file anew, so comments can get lost or move to
 If the script knows the new version but not the name of the image, `--tag` with a `*` as the name keeps it:
 
 ```console
-$ ymlio set compose.yml services.web.image '*:1.11.0' --tag
+$ confq set compose.yml services.web.image '*:1.11.0' --tag
 compose.yml:3  services.web.image  changed
 changed compose.yml (1 line changed, 3 stay exactly as they are)
-$ ymlio get compose.yml services.web.image
+$ confq get compose.yml services.web.image
 ghcr.io/shop/web:1.11.0
 ```
 
 ## A whole workflow
 
 You start this one by hand, or your build starts it with `gh workflow run` when the image is ready. It writes the version into the
-manifests and pushes a commit. The step `mekkyz/ymlio` only installs the program here:
+manifests and pushes a commit. The step `mekkyz/confq` only installs the program here:
 
 <!-- file: .github/workflows/new-version.yml -->
 ```yaml
@@ -236,11 +236,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.3.0
+      - uses: mekkyz/confq@v1.3.0
       - env:
           VERSION: ${{ inputs.version }}
         run: |
-          ymlio set k8s 'spec.template.spec.containers[name=web].image' "ghcr.io/shop/web:$VERSION"
+          confq set k8s 'spec.template.spec.containers[name=web].image' "ghcr.io/shop/web:$VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git diff --quiet || { git commit --all --message "web $VERSION" && git push; }
@@ -264,7 +264,7 @@ If the last key of the path is missing, `set` adds it. A wrong path can then loo
 `image.tag`:
 
 ```console
-$ ymlio set chart/values.yaml imageTag 1.10.0 && echo "exit code $?"
+$ confq set chart/values.yaml imageTag 1.10.0 && echo "exit code $?"
 note: chart/values.yaml: imageTag is a new key
 changed chart/values.yaml (1 line added, 3 stay exactly as they are)
 exit code 0
@@ -278,7 +278,7 @@ imageTag: 1.10.0
 So give the script the same path once more with `--where`. Then `set` changes only what is there, and stops if somebody renames the key:
 
 ```console
-$ ymlio set chart/values.yaml image.version 1.10.0 --where image.version || echo "exit code $?"
+$ confq set chart/values.yaml image.version 1.10.0 --where image.version || echo "exit code $?"
 error: chart/values.yaml: no document has image.version
 exit code 2
 ```

@@ -1,9 +1,9 @@
 # The playground
 
-<https://ymlio.com/playground/> shows a YAML file on the left and one of its parts on the right. Change the part, and only these lines of the
+<https://confq.dev/playground/> shows a YAML file on the left and one of its parts on the right. Change the part, and only these lines of the
 file change. The page also marks traps and repairs broken files.
 
-The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address. A copied
+The library of confq runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address. A copied
 link has the text behind its `#`, a part of the address that stays in the browser. Words that were there before are not in the link. The open
 files stay in the tab until somebody closes it.
 
@@ -25,11 +25,11 @@ A visitor downloads about 420 KB, nearly all of it the wasm file. The page takes
 ## Test it
 
 This needs Node.js 22.12 or newer, Chrome and Firefox. `CHROME` names a browser other than `/usr/bin/google-chrome`, `FIREFOX` another
-one than `/usr/bin/firefox`. With `YMLIO`, the tests also run the commands from the page with the real program. With
+one than `/usr/bin/firefox`. With `CONFQ`, the tests also run the commands from the page with the real program. With
 `SITE=$PWD/website/dist`, they open the page in the built website:
 
 <!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
 npm ci --prefix playground
-YMLIO=$PWD/target/debug/ymlio npm test --prefix playground
+CONFQ=$PWD/target/debug/confq npm test --prefix playground
 ```

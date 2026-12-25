@@ -93,10 +93,10 @@ lines are gone for good, but with [`git blame --ignore-rev`](log.md#after-a-comm
 
 ## Use a tool that does not write the file again
 
-ymlio replaces only the characters of the value:
+confq replaces only the characters of the value:
 
 ```console
-$ ymlio set compose.yml services.db.image postgres:18
+$ confq set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 9 stay exactly as they are)
 $ cat compose.yml
 # The shop
