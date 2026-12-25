@@ -5,8 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Library } from "../library.js";
-import { folder } from "./browser.js";
+import { folder, script } from "./browser.js";
+
+const { Library } = await script("library.js");
 
 const { CONFQ } = process.env;
 

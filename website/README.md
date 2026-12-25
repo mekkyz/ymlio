@@ -14,6 +14,8 @@ made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.b
 - The search index is made while building and searched in the browser.
 - The font is [Source Sans 3](https://github.com/adobe-fonts/source-sans), one file of 29 KB in `public/fonts` with its licence. Code has the
   font of the reader's system.
+- The scripts are TypeScript, which Astro reads as it is. Only `ec.config.mjs` is JavaScript, because the tool for the blocks of code looks for
+  this name. It passes on `src/code-blocks.ts`.
 
 ## Build it
 
@@ -21,6 +23,7 @@ This needs Node.js 22.23.4 or newer, and Rust for the [playground](../playground
 
 <!-- not run: needs Node.js and loads its packages -->
 ```sh
+npm ci --prefix playground --ignore-scripts
 playground/build.sh
 npm ci --prefix website --ignore-scripts
 npm run build --prefix website
@@ -34,9 +37,10 @@ The tests use the browser and the axe-core of the playground, and Firefox. `FIRE
 
 <!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
-npm ci --prefix playground
 npm test --prefix website
 ```
+
+The first step checks the types. `npm run check --prefix website` does only that, in a few seconds and without a browser.
 
 Each pull request runs these tests ([test.yml](../.github/workflows/test.yml)), and every push to `main` puts the site online
 ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has to be the source under "Pages" in the settings of the

@@ -1,12 +1,13 @@
 ---
 import { Code, TabItem, Tabs } from "@astrojs/starlight/components";
 import { getEntry } from "astro:content";
+import { found } from "../found.ts";
 import FilePicture from "./FilePicture.astro";
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
-const { body } = await getEntry("docs", "docs/installation");
-const line = (start) => body.match(new RegExp(`^${start} .*$`, "m"))?.[0] ?? body.match(new RegExp(`^.*${start}.*$`, "m"))[0];
-const ways = [
+const body = (await getEntry("docs", "docs/installation"))?.body ?? "";
+const line = (start: string) => body.match(new RegExp(`^${start} .*$`, "m"))?.[0] ?? found(body, new RegExp(`^.*${start}.*$`, "m"));
+const ways: [label: string, command: string][] = [
   ["Linux, macOS", line("curl")],
   ["Homebrew", line("brew install")],
   ["Windows", line("scoop bucket add") + "\n" + line("scoop install")],

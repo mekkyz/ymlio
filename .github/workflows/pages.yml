@@ -30,6 +30,7 @@ jobs:
         with: { node-version: 24, package-manager-cache: false }
       - run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --target wasm32-unknown-unknown
+      - run: npm ci --prefix playground --ignore-scripts
       - run: playground/build.sh
       - run: npm ci --prefix website --ignore-scripts
       - name: The website, where a dead link is an error

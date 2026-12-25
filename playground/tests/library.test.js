@@ -4,9 +4,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
-import { Library } from "../library.js";
-import { pack, unpack } from "../link.js";
-import { folder } from "./browser.js";
+import { folder, script } from "./browser.js";
+
+const { Library } = await script("library.js");
+const { pack, unpack } = await script("link.js");
 
 const library = await Library.from(await readFile(join(folder, "confq.wasm")));
 const example = (name) => readFile(join(folder, "examples", `${name}.yml`), "utf8");
@@ -81,7 +82,7 @@ test("the worker starts a new library after a crash", async () => {
     return start(bytes);
   };
   Object.assign(globalThis, { onmessage: null, postMessage: (answer) => answers.push(answer) });
-  await import("../worker.js");
+  await script("worker.js");
   const ask = (kind, ...texts) => globalThis.onmessage({ data: { id: answers.length, kind, texts } });
   await ask("start", await readFile(join(folder, "confq.wasm")));
   await ask("nothing");

@@ -40,6 +40,9 @@ What changed for users of confq, the newest version first.
 - The note about a deleted package that `[features]` still names has the number that the item has after the change, as in `features.x[0]`.
 - `merge` no longer asks for a look at a right result, with exit code 1, if comments stand at the top, one side deletes the first entry and
   the other side sorts the keys.
+- The types of the [module for JavaScript](docs/javascript.md) promised four things that do not work. Now an editor marks them: `open` with
+  an object that is no `URL`, `names.map(confq.open)`, `set` with `{ parse: true }` and a value that is no string, and `new ConfqError(text,
+  { cause })`. The module itself works as before.
 
 ## 1.6.0, 2026-12-25
 

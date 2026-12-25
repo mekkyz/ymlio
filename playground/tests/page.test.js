@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { deflateRawSync } from "node:zlib";
-import { pack, unpack } from "../link.js";
-import { axe, folder, launch, open, serve, servePage } from "./browser.js";
+import { axe, folder, launch, open, script, serve, servePage } from "./browser.js";
+
+const { pack, unpack } = await script("link.js");
 
 const server = await servePage();
 after(() => server.stop());
@@ -1143,6 +1144,40 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       await stop();
       server.stop();
       await rm(copy, { recursive: true });
+    }
+  });
+
+  page("the two numbers can be clicked while the next file is read", async (tab) => {
+    await tab.evaluate(() => {
+      const list = document.querySelector("#file select");
+      list.value = [...list.options].find((one) => one.textContent === "kubernetes.yml").value;
+      list.dispatchEvent(new Event("change", { bubbles: true }));
+      document.querySelector("#changes").click();
+      document.querySelector("#traps").click();
+    });
+    await untilPart(tab, "configmap-shop.yml");
+  });
+
+  test("a link that comes before the first file is opened after it", async () => {
+    const { browser, stop } = await launch();
+    try {
+      for (const [link, expected, notice] of [[linkOf({ name: "a.yml", text: "a: 1\n" }), "a: 1\n", ""], ["damaged", /^name: shop/, "This link is not complete. Ask for it again."]]) {
+        const tab = await browser.newPage();
+        const mistakes = [];
+        tab.on("pageerror", (error) => mistakes.push(String(error)));
+        await tab.setRequestInterception(true);
+        let held;
+        tab.on("request", (request) => (request.url().endsWith("compose.yml") ? (held = request) : request.continue()));
+        await tab.goto(server.address, { waitUntil: "domcontentloaded" });
+        await until(tab, async () => Boolean(held), true);
+        await tab.evaluate((link) => (location.hash = link), link);
+        await held.continue();
+        await untilValue(tab, "whole", expected);
+        await untilText(tab, "#notice", notice);
+        assert.deepEqual(mistakes, []);
+      }
+    } finally {
+      await stop();
     }
   });
 

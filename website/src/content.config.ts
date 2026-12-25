@@ -1,18 +1,21 @@
 import { docsSchema, i18nSchema } from "@astrojs/starlight/schema";
+import type { Loader } from "astro/loaders";
 import { defineCollection } from "astro:content";
-import { pages, partsOfReadme } from "./docs.js";
-import { withWholeWords } from "./flags.js";
+import { pages, partsOfReadme } from "./docs.ts";
+import { withWholeWords } from "./flags.ts";
 
 const code = /(?<=<code [^<>]*>)[^<]+(?=<\/code>)/g;
 
+type Rendered = Awaited<ReturnType<Parameters<Loader["load"]>[0]["renderMarkdown"]>>;
+
 /** A long path in a table breaks before its next part, and an expression after a bracket. */
-const inParts = (text) => {
+const inParts = (text: string) => {
   const parts = text.length > 20 ? text.split(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])|(?<=\()(?=\w)/) : [];
   return parts.length > 1 ? parts.map(withWholeWords).join("<wbr>") : text;
 };
 
 /** Short commands stay on one line. */
-const withBreaks = (rendered) => ({
+const withBreaks = (rendered: Rendered): Rendered => ({
   ...rendered,
   html: rendered.html
     .replace(/<td>.*?<\/td>/gs, (cell) => cell.replace(code, inParts))
@@ -20,13 +23,13 @@ const withBreaks = (rendered) => ({
     .replace(code, (text) => withWholeWords(text)),
 });
 
-const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
+const siteOf = ({ site, base }: { site?: string | undefined; base: string }) => new URL(base.replace(/\/?$/, "/"), site).href;
 
 /** Code beside code, as in a comparison of two libraries. */
-const isOnlyCode = (table) => /<td><code[^<>]*>[^<]*<\/code><\/td>\s*<td><code[^<>]*>[^<]*<\/code><\/td>/.test(table.replaceAll("<wbr>", ""));
+const isOnlyCode = (table: string) => /<td><code[^<>]*>[^<]*<\/code><\/td>\s*<td><code[^<>]*>[^<]*<\/code><\/td>/.test(table.replaceAll("<wbr>", ""));
 
 /** A table with many columns or only code scrolls on phones, also with the keys, and its numbers stay on one line. */
-const withWideTables = (rendered) => ({
+const withWideTables = (rendered: Rendered): Rendered => ({
   ...rendered,
   html: rendered.html.replace(/<table>.*?<\/table>/gs, (table) =>
     table.split("<th>").length > 4 || isOnlyCode(table)
@@ -35,7 +38,7 @@ const withWideTables = (rendered) => ({
   ),
 });
 
-const docs = {
+const docs: Loader = {
   name: "docs",
   load: async ({ config, store, parseData, renderMarkdown, watcher, logger }) => {
     const root = new URL("../", config.root);
@@ -57,18 +60,20 @@ const docs = {
           body: plain,
           filePath: `../${file}`,
           rendered,
-          assetImports: rendered.metadata.imagePaths,
+          assetImports: rendered.metadata?.imagePaths ?? [],
         });
       }
     };
     await load();
-    const isPage = (path) => path.endsWith(".md");
+    const isPage = (path: string) => path.endsWith(".md");
     watcher?.add(new URL("docs", root).pathname);
-    watcher?.on("change", (path) => isPage(path) && load().catch(({ message }) => logger.error(message)));
+    watcher?.on("change", (path) => {
+      if (isPage(path)) load().catch(({ message }) => logger.error(message));
+    });
   },
 };
 
-const readme = {
+const readme: Loader = {
   name: "readme",
   load: async ({ config, store, renderMarkdown }) => {
     const root = new URL("../", config.root);
@@ -83,7 +88,12 @@ const words = {
   "tableOfContents.overview": "Top",
   "page.editLink": "Edit this page on GitHub",
 };
-const i18n = { name: "i18n", load: async ({ store }) => store.set({ id: "en", data: words }) };
+const i18n: Loader = {
+  name: "i18n",
+  load: async ({ store }) => {
+    store.set({ id: "en", data: words });
+  },
+};
 
 export const collections = {
   docs: defineCollection({ loader: docs, schema: docsSchema() }),

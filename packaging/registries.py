@@ -7,8 +7,10 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 NAME = "confq"
@@ -71,6 +73,20 @@ def npm_package(folder, version, description, files, **fields):
     write(folder / "LICENSE", (ROOT / "LICENSE").read_bytes())
 
 
+def compile_module(output):
+    """Makes the scripts and the types for npm out of TypeScript."""
+    source = ROOT / "packaging" / "npm"
+    compiler = source / "node_modules" / "typescript" / "bin" / "tsc"
+    if not compiler.exists():
+        sys.exit("TypeScript is missing. Run this first: npm ci --prefix packaging/npm --ignore-scripts")
+    subprocess.run(["node", str(compiler), "--project", str(source), "--outDir", str(output)], check=True, stdout=sys.stderr)
+    # The compiler writes two lines too many. With the first one, webpack looks for a default that is not there. With the
+    # second one, nothing that a test puts in the place of a Config fits.
+    for name, line in (("index.js", 'Object.defineProperty(exports, "__esModule", { value: true });\n'), ("index.d.ts", "    #private;\n")):
+        before, after = (output / name).read_bytes().split(line.encode())
+        write(output / name, before + after)
+
+
 def npm(version, programs, output):
     for target, (binary, data) in programs.items():
         system, processor, _ = TARGETS[target]
@@ -82,7 +98,6 @@ def npm(version, programs, output):
             write(folder / path, source.read_bytes())
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
-    source = ROOT / "packaging" / "npm" / main.name
     files = ["bin/confq.js", "index.d.ts", "index.js", "program.js"]
     npm_package(
         main,
@@ -103,8 +118,11 @@ def npm(version, programs, output):
         keywords=["yaml", "json", "toml", "config", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
-    for name in files:
-        write(main / name, (source / name).read_bytes(), 0o755 if name.startswith("bin") else 0o644)
+    with tempfile.TemporaryDirectory() as folder:
+        source = pathlib.Path(folder)
+        compile_module(source)
+        for name in files:
+            write(main / name, (source / name).read_bytes(), 0o755 if name.startswith("bin") else 0o644)
     write(main / "README.md", (ROOT / "README.md").read_bytes())
     old = output / "old-cli"
     npm_package(

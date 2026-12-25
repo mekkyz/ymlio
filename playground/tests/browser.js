@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
+import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const require = createRequire(import.meta.url);
@@ -13,6 +14,8 @@ const { SITE } = process.env;
 
 /** The folder that build.sh has filled, or its copy in a built website. */
 export const folder = SITE ? join(SITE, "playground") : new URL("../dist", import.meta.url).pathname;
+/** Loads a script of the page, as build.sh has made it from TypeScript. */
+export const script = (name) => import(pathToFileURL(join(folder, name)).href);
 export const axe = () => readFile(process.env.AXE ?? require.resolve("axe-core/axe.min.js"), "utf8");
 
 const types = {

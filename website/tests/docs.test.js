@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { idOf, menu, pages } from "../src/docs.js";
-import { deadLinks } from "../src/finish.js";
+import { idOf, menu, pages } from "../src/docs.ts";
+import { deadLinks } from "../src/finish.ts";
 
 const site = "https://example.org/confq/";
 const good = {

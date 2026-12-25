@@ -1,12 +1,80 @@
 // Changes values in YAML, TOML and JSON files and leaves every other byte as it is.
-"use strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath, type URL } from "node:url";
+import { find, missing } from "./program.ts";
 
-const { spawnSync } = require("node:child_process");
-const { readFileSync } = require("node:fs");
-const { isAbsolute, resolve } = require("node:path");
-const { fileURLToPath } = require("node:url");
-const { version } = require("./package.json");
-const { find, missing } = require("./program.js");
+/** A string is always a text in the file, also "3.10" or "no". An object with an interface fits as `{ ...it }`. */
+export type Value = string | number | bigint | boolean | null | readonly Value[] | { readonly [key: string]: Value };
+
+/** A string such as `services.web.ports[0]`, or an array of keys such as `["services", name, "ports", 0]`. */
+export type Path = string | readonly (string | number)[];
+
+/** One of several documents in a text: its number, counted from 1, or `kind/name`. */
+export interface InDocument {
+  document?: number | string | null;
+}
+
+export interface GetOptions extends InDocument {
+  /** The answer if the path is not there. Without it, that is an error. */
+  default?: unknown;
+}
+
+export interface AssignOptions extends InDocument {
+  /** Allows a text in place of a number, and a single value in place of a whole list or object. */
+  changeType?: boolean;
+  /** Also adds the keys on the way. */
+  create?: boolean;
+}
+
+export interface SetOptions extends AssignOptions {
+  /** Reads the value as YAML, or as TOML in a TOML file. */
+  parse?: boolean;
+}
+
+/** A value and where it is. */
+export interface Entry {
+  path: string;
+  // any here and in get, as in JSON.parse, because only the script knows what the file holds
+  value: any;
+  line: number;
+  /** Works as `document` in the options too. */
+  document: string;
+}
+
+/** Something to know about a change that was made. */
+export interface Note {
+  message: string;
+  line: number | null;
+}
+
+/** The word for a kind of problem. It stays when a message changes. */
+export type Code =
+  | "alias"
+  | "file-changed"
+  | "missing"
+  | "no-file"
+  | "no-program"
+  | "not-possible"
+  | "not-written"
+  | "not-valid"
+  | "other-type"
+  | "several-places"
+  | "template"
+  | "wrong-path"
+  | "wrong-value";
+
+/** What `URL` has, so that these types also work without the ones of Node.js or of a browser. */
+export interface FileUrl {
+  readonly href: string;
+  readonly protocol: string;
+  readonly origin: string;
+  readonly hostname: string;
+  readonly pathname: string;
+}
+
+const { version } = require("./package.json") as { version: string };
 
 const OPTIONS = {
   get: ["default", "document"],
@@ -17,8 +85,21 @@ const OPTIONS = {
   delete: ["document"],
 };
 
-class ConfqError extends Error {
-  constructor(message, line = null, code = "not-possible") {
+interface Answer {
+  text: string;
+  notes: Note[];
+  value: unknown;
+  source: string;
+  entries: Entry[];
+}
+
+/** Something is wrong, and nothing was changed. */
+export class ConfqError extends Error {
+  /** The place in the text. */
+  readonly line: number | null;
+  readonly code: Code;
+
+  constructor(message?: string, line: number | null = null, code: Code = "not-possible") {
     super(message);
     this.line = line;
     this.code = code;
@@ -26,15 +107,23 @@ class ConfqError extends Error {
 }
 ConfqError.prototype.name = "ConfqError";
 
-class MissingError extends ConfqError {}
+/** The path leads to nothing. */
+export class MissingError extends ConfqError {}
 MissingError.prototype.name = "MissingError";
 
-function open(file, ...others) {
+/**
+ * Reads a YAML, JSON or TOML file by its name or a `file:` URL. It stays as it is until `save`.
+ *
+ *     const doc = confq.open("compose.yml");
+ *     doc.set("services.web.image", "nginx:1.29");
+ *     doc.save();
+ */
+export function open(file: string | FileUrl, ...others: never[]): Config {
   if (others.length > 0) {
     throw new TypeError("open takes only a file and no options, in map write (file) => confq.open(file)");
   }
-  const name = typeof file === "string" ? file : fileURLToPath(file);
-  let content;
+  const name = typeof file === "string" ? file : fileURLToPath(file as URL);
+  let content: Buffer;
   try {
     content = readFileSync(name);
   } catch (error) {
@@ -45,14 +134,19 @@ function open(file, ...others) {
   return new Config(content, name);
 }
 
-class Config {
-  #name;
-  #place;
-  #text;
-  #saved;
+/** The text of a YAML, TOML or JSON file. A text without a file is read as YAML or JSON. */
+export class Config {
+  readonly #name: string | null;
+  readonly #place: string | null;
+  #text: string;
+  #saved: string;
 
-  // only open gives a name
-  constructor(text, name = null) {
+  notes: Note[] = [];
+
+  constructor(text: string | Uint8Array);
+  /** @internal Only `open` gives a name. */
+  constructor(text: string | Uint8Array, name: string | null);
+  constructor(text: string | Uint8Array, name: string | null = null) {
     // Jest can have another Uint8Array, so instanceof does not help
     if (typeof text !== "string" && !ArrayBuffer.isView(text)) {
       throw new TypeError("a text is a string or a Buffer, and confq.open reads a file");
@@ -60,20 +154,21 @@ class Config {
     this.#name = name;
     this.#place = name && fullPath(name);
     this.#text = this.#saved = typeof text === "string" ? text : decode(text, name);
-    this.notes = [];
     this.#change([], {});
   }
 
-  get text() {
+  /** The whole text with all changes. */
+  get text(): string {
     return this.#text;
   }
 
-  /** So that String(doc) is not "[object Object]". */
-  toString() {
+  /** The same as `text`. */
+  toString(): string {
     return this.#text;
   }
 
-  get(path, options) {
+  /** The value at the path, a list and a map as a copy. A whole number above 2^53 is a `bigint`. */
+  get(path: Path, options?: GetOptions): any {
     const { document, ...more } = checkOptions("get", options);
     try {
       return withNumbers(this.#ask("get", document, { path: checkPath(path) }).value);
@@ -83,18 +178,23 @@ class Config {
     }
   }
 
-  source(path, options) {
+  /** The value as it is written in the file, such as 1.10 for the number 1.1, and a text with its quotes. */
+  source(path: Path, options?: InDocument): string {
     const { document } = checkOptions("source", options);
     return this.#ask("source", document, { path: checkPath(path) }).source;
   }
 
-  paths(path = "", options) {
+  /** All single values at the path and below it. */
+  paths(path: Path = "", options?: InDocument): Entry[] {
     const { document } = checkOptions("paths", options);
     const { entries } = this.#ask("paths", document, { path: checkPath(path) });
     return entries.map((entry) => ({ ...entry, value: withNumbers(entry.value) }));
   }
 
-  set(path, value, options) {
+  /** Changes a value or adds a key. With `{ parse: true }` the value is a string. */
+  set(path: Path, value: Value, options?: SetOptions & { parse?: false }): void;
+  set(path: Path, value: string, options: SetOptions): void;
+  set(path: Path, value: Value, options?: SetOptions): void {
     const chosen = checkOptions("set", options);
     if (chosen.parse && typeof value !== "string") {
       throw new TypeError('{ parse: true } reads a string as YAML, such as "[a, 1]"');
@@ -102,7 +202,11 @@ class Config {
     this.#change([`{"set": ${JSON.stringify(checkPath(path))}, "value": ${json(value)}}`], chosen);
   }
 
-  assign(path, values, options) {
+  /**
+   * Gives several keys of a map their values, like `Object.assign`, all of them or none. What is the same already stays as
+   * it is written, and other keys stay too.
+   */
+  assign(path: Path, values: { readonly [key: string]: Value }, options?: AssignOptions): void {
     if (!isPlain(values) || Array.isArray(values)) {
       throw new TypeError('assign takes a path and an object, such as doc.assign("services.web", { replicas: 4 })');
     }
@@ -110,11 +214,13 @@ class Config {
     this.#change([`{"update": ${JSON.stringify(checkPath(path))}, "values": ${json(values)}}`], chosen);
   }
 
-  delete(path, options) {
+  /** Removes a key or an item, with its comments. */
+  delete(path: Path, options?: InDocument): void {
     this.#change([`{"delete": ${JSON.stringify(checkPath(path))}}`], checkOptions("delete", options));
   }
 
-  save(...others) {
+  /** Writes the file. It is a `ConfqError` if somebody else has written another text there since `open`. */
+  save(...others: never[]): void {
     if (others.length > 0) {
       throw new TypeError("save writes only the file that was opened, so write doc.text yourself to another one");
     }
@@ -126,12 +232,12 @@ class Config {
     this.notes.push(...answer.notes);
   }
 
-  #ask(task, document, fields) {
+  #ask(task: string, document: InDocument["document"], fields: object) {
     const chosen = document === undefined || document === null ? null : String(document);
     return ask({ do: task, file: this.#name, text: this.#text, document: chosen, ...fields });
   }
 
-  #change(steps, { document, changeType, create, parse }) {
+  #change(steps: string[], { document, changeType, create, parse }: SetOptions) {
     const ways = { change_type: Boolean(changeType), create: Boolean(create), parse: Boolean(parse) };
     const answer = this.#ask("change", document, { steps, ...ways });
     this.#text = answer.text;
@@ -140,12 +246,12 @@ class Config {
 }
 
 /** The answer to one request. An error in it is thrown. */
-function ask(request) {
+function ask(request: object): Answer {
   const program = find();
   if (!program) throw new ConfqError(missing, null, "no-program");
   // each step is JSON already
   const fields = Object.entries({ version, language: "javascript", ...request }).map(
-    ([name, value]) => `"${name}": ${name === "steps" ? `[${value}]` : JSON.stringify(value)}`,
+    ([name, value]: [string, unknown]) => `"${name}": ${name === "steps" ? `[${value}]` : JSON.stringify(value)}`,
   );
   const ran = spawnSync(program, ["--library"], {
     input: `{${fields.join(", ")}}`,
@@ -154,12 +260,12 @@ function ask(request) {
   });
   if (ran.status !== 0) {
     const said = String(ran.stderr ?? "").replace("error: ", "").split("\n")[0];
-    const why = said || ran.signal || ran.error?.code || `exit code ${ran.status}`;
+    const why = said || ran.signal || (ran.error as NodeJS.ErrnoException | undefined)?.code || `exit code ${ran.status}`;
     throw new ConfqError(`the program ${program} did not answer: ${why}`, null, "no-program");
   }
-  let answer;
+  let answer: Answer & { error?: { message: string; line: number | null; code: Code } };
   try {
-    answer = JSON.parse(ran.stdout);
+    answer = JSON.parse(String(ran.stdout));
   } catch {
     // the error of JSON.parse would show a part of the file
     throw new ConfqError(`the program ${program} did not answer with JSON`, null, "no-program");
@@ -172,13 +278,13 @@ function ask(request) {
 }
 
 /** Where to save, also if the script changes its folder before. */
-function fullPath(name) {
+function fullPath(name: string) {
   if (process.platform === "win32") return resolve(name);
   // resolve would take away the dots behind a link
   return isAbsolute(name) ? name : `${process.cwd()}/${name}`;
 }
 
-function decode(bytes, name) {
+function decode(bytes: Uint8Array, name: string | null) {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const text = buffer.toString();
   const again = Buffer.from(text);
@@ -188,8 +294,8 @@ function decode(bytes, name) {
   throw new ConfqError(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-valid");
 }
 
-function checkPath(path) {
-  const isKey = (key) => typeof key === "string" || Number.isSafeInteger(key);
+function checkPath(path: Path) {
+  const isKey = (key: unknown) => typeof key === "string" || Number.isSafeInteger(key);
   // every would jump over a hole in the array
   if (typeof path === "string" || (Array.isArray(path) && Array.from(path).every(isKey))) return path;
   throw new TypeError(
@@ -198,13 +304,13 @@ function checkPath(path) {
 }
 
 /** JavaScript would say nothing about a typo in an option. */
-function checkOptions(method, options = {}) {
+function checkOptions<Options extends object>(method: keyof typeof OPTIONS, options: Options = {} as Options) {
   const names = OPTIONS[method];
   if (isPlain(options) && Object.keys(options).every((name) => names.includes(name))) return options;
   throw new TypeError(`${method} takes only options with these names: ${names.join(", ")}, such as { document: 2 }`);
 }
 
-function isPlain(value) {
+function isPlain(value: unknown): value is object {
   if (value === null || typeof value !== "object") return false;
   const prototype = Object.getPrototypeOf(value);
   // Object.prototype can be the one of another context, as in Jest
@@ -212,7 +318,7 @@ function isPlain(value) {
 }
 
 /** JSON.stringify would leave out undefined, turn a Date into a text and round a large number. */
-function json(value, name = "the new value", parents = []) {
+function json(value: unknown, name = "the new value", parents: unknown[] = []): string {
   switch (typeof value) {
     case "string":
       return JSON.stringify(value);
@@ -237,7 +343,7 @@ function json(value, name = "the new value", parents = []) {
     return `[${Array.from(value, (item) => json(item, `an item of ${name}`, inside)).join(", ")}]`;
   }
   if (!isPlain(value)) {
-    const type = typeof value === "object" ? value.constructor?.name || "special object" : typeof value;
+    const type = typeof value === "object" ? (value as object).constructor?.name || "special object" : typeof value;
     throw new TypeError(`${name} is a ${type}, turn it into a string, number, boolean, array or plain object first`);
   }
   const entries = Object.entries(value);
@@ -245,7 +351,7 @@ function json(value, name = "the new value", parents = []) {
 }
 
 /** The program writes a number that JSON.parse would refuse or round as a text behind a zero character. */
-function withNumbers(value) {
+function withNumbers(value: unknown): unknown {
   if (typeof value === "string" && value.startsWith("\0")) {
     const text = value.slice(1);
     if (text.startsWith("\0")) return text;
@@ -253,9 +359,10 @@ function withNumbers(value) {
   }
   if (Array.isArray(value)) return value.map((item) => withNumbers(item));
   if (value !== null && typeof value === "object") {
-    for (const [key, item] of Object.entries(value)) value[key] = withNumbers(item);
+    for (const [key, item] of Object.entries(value)) (value as Record<string, unknown>)[key] = withNumbers(item);
   }
   return value;
 }
 
+// this alone reaches require, so that import confq from "@confq/cli" works too
 module.exports = { Config, MissingError, ConfqError, open };

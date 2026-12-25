@@ -66,7 +66,9 @@ jobs:
       - run: python packaging/python/test_confq.py
       - name: The module for JavaScript
         if: ${{ !cancelled() }}
-        run: node --test packaging/npm/cli.test.js
+        run: |
+          npm ci --prefix packaging/npm --ignore-scripts
+          node --test packaging/npm/cli.test.js
 
   rules:
     runs-on: ubuntu-24.04
@@ -110,9 +112,9 @@ jobs:
         with: { node-version: 24, package-manager-cache: false }
       - run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --target wasm32-unknown-unknown
+      - run: npm ci --prefix playground --ignore-scripts
       - run: playground/build.sh
       - run: cargo build --locked --package confq
-      - run: npm ci --prefix playground --ignore-scripts
       - run: npm ci --prefix website --ignore-scripts
       - name: The website, where a dead link is an error
         run: npm run build --prefix website

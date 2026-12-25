@@ -1,7 +1,9 @@
 // The colours of playground/page.css for the blocks of code.
-const theme = (name, type, palette) => {
+type Palette = Record<"back" | "letters" | "faint" | "key" | "text" | "number" | "word" | "alias" | "comment", string>;
+
+const theme = (name: string, type: "light" | "dark", palette: Palette) => {
   const { back, letters, faint, key, text, number, word, alias, comment } = palette;
-  const colour = (foreground, scope, fontStyle) => ({ scope, settings: { foreground, fontStyle } });
+  const colour = (foreground: string, scope: string[], fontStyle?: string) => ({ scope, settings: { foreground, fontStyle } });
   return {
     name,
     type,

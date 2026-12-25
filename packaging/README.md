@@ -83,6 +83,17 @@ They have no packages of their own: `import confq` is in the package on PyPI, an
 other name and no other permission. [registries.py](registries.py) puts them into the packages with the version of the program, and
 [start-test.sh](start-test.sh) changes a file with both on every system before anything is public.
 
+The one for JavaScript is TypeScript. `registries.py` makes `index.js` and `index.d.ts` out of `npm/cli/index.ts`, so they always fit each
+other, and it stops if a type is wrong. It needs Node.js 18 or newer and the compiler. This loads it, and tries the module with the program
+in `target/debug`:
+
+<!-- not run: needs Node.js and loads its packages -->
+```sh
+cargo build
+npm ci --prefix packaging/npm --ignore-scripts
+node --test packaging/npm/cli.test.js
+```
+
 The job `modules` of [test.yml](../.github/workflows/test.yml) runs all their tests on Linux, macOS and Windows, with the oldest versions of
 Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too. `ymlio` on PyPI has
 no module, because it never had one.

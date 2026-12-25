@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "module": "Node18",
+    "rewriteRelativeImportExtensions": true,
+    "newLine": "lf",
+    "rootDir": "cli",
+    "outDir": "dist",
+    "declaration": true,
+    "noEmitOnError": true,
+    "stripInternal": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["cli"]
+}

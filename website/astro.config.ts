@@ -3,8 +3,8 @@ import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import { defineConfig, passthroughImageService } from "astro/config";
 import settings from "./package.json" with { type: "json" };
-import { menu } from "./src/docs.js";
-import { finish } from "./src/finish.js";
+import { menu } from "./src/docs.ts";
+import { finish } from "./src/finish.ts";
 
 // the only setting for the address of the site; ADDRESS is for a build that tries another one
 const address = new URL(process.env.ADDRESS ?? settings.homepage);
