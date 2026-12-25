@@ -1,10 +1,10 @@
 name: confq
-description: Finds values in YAML files that programs read differently than people
-branding: { icon: scissors, color: blue }
+description: Finds mistakes in YAML, JSON and TOML files, and values that programs read differently than people
+branding: { icon: check-circle, color: blue }
 
 inputs:
   files:
-    description: Files and folders to check, also patterns such as k8s/**/*.yml, separated by spaces. Patterns leave out hidden folders. A dot means all .yml and .yaml files. Empty means that confq is only installed.
+    description: Files and folders to check, also patterns such as k8s/**/*.yml, separated by spaces. Patterns leave out hidden folders. A dot means all .yml and .yaml files, and patterns such as **/*.json and **/*.toml find others. Empty means that confq is only installed.
     default: ""
   exclude:
     description: Names of files and folders to leave out, separated by commas, such as vendor,node_modules.

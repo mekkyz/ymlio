@@ -1,6 +1,6 @@
 # The playground
 
-<https://confq.dev/playground/> shows a YAML file on the left and one of its parts on the right. Change the part, and only these lines of the
+<https://confq.dev/playground/> shows a YAML or JSON file on the left and one of its parts on the right. Change the part, and only these lines of the
 file change. The page also marks traps and repairs broken files.
 
 The library of confq runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address. A copied
@@ -20,7 +20,7 @@ playground/build.sh
 python3 -m http.server --directory playground/dist
 ```
 
-A visitor downloads about 420 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
+A visitor downloads about 500 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
 
 ## Test it
 

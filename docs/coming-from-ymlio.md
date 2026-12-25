@@ -9,7 +9,7 @@ GitHub leads links, clones and downloads from `mekkyz/ymlio` to `mekkyz/confq`, 
 `uses: mekkyz/ymlio@v1.3.0` ends with the error `repository not found` now. Write the new name, and the old versions work there too:
 
 ```yaml
-- uses: mekkyz/confq@v1.4.0
+- uses: mekkyz/confq@v1.5.0
 ```
 
 `git grep mekkyz/ymlio@` finds the places.

@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/confq@v1.4.0
+      - uses: mekkyz/confq@v1.5.0
         with:
           files: .
           exclude: vendor,node_modules
@@ -22,6 +22,7 @@ jobs:
 
 - `files: .` checks all `.yml` and `.yaml` files. You can also name several files and folders with spaces between them. Patterns such as
   `**/*.yml` leave out hidden folders like `.github`, and `.` does not.
+- JSON and TOML files need a pattern, as in `files: . **/*.json **/*.toml`. If a pattern finds no file, the run stops.
 - `ignore: boolean-word` turns a [rule](lint.md) off, and `version` chooses another version of confq.
 - In a template of Helm or Jinja, most things are only [notes](lint.md#templates). They are shown at the lines too, but do not stop the run.
 - Without `files`, the action only installs confq for the next steps, for example to [update an image version](image-versions.md).
@@ -55,7 +56,7 @@ service needs a key such as `restart`, [a script of three lines](programs.md#sto
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
 
 ```yaml
-      - uses: mekkyz/confq@v1.4.0
+      - uses: mekkyz/confq@v1.5.0
       - run: confq check compose.yml services --at services --no-values
 ```
 
@@ -78,7 +79,7 @@ exit code 1
 
 ## Before a commit
 
-The shortest way is a small hook of git, as [at the end of the first split](first-steps.md#let-git-watch-over-it). Everybody has to make it
+The shortest way is a small hook of git, as [at the end of the first steps](first-steps.md#let-git-watch-over-it). Everybody has to make it
 on their own computer.
 
 If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`. pre-commit gets confq from
@@ -88,7 +89,7 @@ If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-
 ```yaml
 repos:
   - repo: https://github.com/mekkyz/confq
-    rev: v1.4.0
+    rev: v1.5.0
     hooks:
       - id: confq-lint
       - id: confq-check

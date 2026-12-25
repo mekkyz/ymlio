@@ -1190,6 +1190,12 @@ fn an_error_stops_all_steps_and_a_broken_text_is_only_named() {
         &format!("\"do\": \"get\", \"path\": \"a\", {fields}"),
     );
     nameless.fails("this is not valid YAML (line 2)", "2", false);
+    let fields = "\"file\": \"a.json\", \"document\": null, \"text\": \"{\\\"a\\\": 1,, \\\"b\\\": 2}\"";
+    let json = ask(
+        &Workplace::new(&[]),
+        &format!("\"do\": \"get\", \"path\": \"a\", {fields}"),
+    );
+    json.fails("a.json: this is not valid JSON (line 1)", "1", false);
 }
 
 #[test]

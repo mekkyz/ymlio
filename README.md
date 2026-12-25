@@ -20,7 +20,7 @@ change, it writes nothing. It is made for people, scripts and AI agents.
 - **Find mistakes**: a broken file with [a possible repair](https://confq.dev/docs/problems/),
   [values that programs read differently](https://confq.dev/docs/surprising-values/), and
   [keys that Kubernetes, Compose or GitHub do not know](https://confq.dev/docs/commands/validate/).
-- **Take a big YAML file apart** into small files, and [put it back](https://confq.dev/docs/way-back/).
+- **Take a big YAML or JSON file apart** into small files, and [put it back](https://confq.dev/docs/way-back/).
 - **Merge YAML and JSON in git** [entry by entry](https://confq.dev/docs/merge/), so two changes next to each other are no conflict.
 - **Use it where you work**: in the terminal, [in an editor](https://confq.dev/docs/editors/), from [Python](https://confq.dev/docs/python/) or
   [JavaScript](https://confq.dev/docs/javascript/), and [in GitHub Actions](https://confq.dev/docs/github-actions/).

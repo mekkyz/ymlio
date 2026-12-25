@@ -28,7 +28,7 @@ const sentence = ({ message, hint }) => {
   return /^\S*[./]\S/.test(words) ? words : words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-const whole = new Editor(byId("whole"), "Paste your YAML here, or drop a file.\nIt stays in your browser.");
+const whole = new Editor(byId("whole"), "Paste your YAML or JSON here, or drop a file.\nIt stays in your browser.");
 const part = new Editor(byId("part"));
 
 /** Every file of this visit: its name, its text, and the text that it is compared with. */
@@ -490,6 +490,7 @@ const tooLarge = (name, size) => `${name} has ${(size / 1e6).toFixed(1)} MB, and
 
 const takeFile = async (given) => {
   if (given.size > largest) return notify(tooLarge(given.name, given.size));
+  if (/\.toml$/i.test(given.name)) return notify(`${given.name} is TOML, and this page takes only YAML and JSON. The program can change TOML files.`);
   let text;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await given.arrayBuffer());

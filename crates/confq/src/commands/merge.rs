@@ -5,9 +5,9 @@ use super::{Entry, Group, dry_run, file_word, json_format, option, switch, wants
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, shown_name};
+use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_toml, shown_name};
 use crate::merging::{
-    Choices, Merged, Outcome, Reading, Report, Scope, Solved, Version, file_with_lines, install, is_installed,
+    Choices, Merged, Outcome, Reading, Report, Scope, Solved, TOML, Version, file_with_lines, install, is_installed,
     merge_with_choices, show_changes, uninstall,
 };
 use crate::output::{plural, print_bytes, print_text, say, say_note, say_tip};
@@ -141,10 +141,18 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("standard input is empty, so nothing was merged")
             .tip("look at the command in front of the |, it could have failed"));
     }
+    let is_toml = |(name, version): (&String, &Version)| {
+        std::str::from_utf8(&version.content).is_ok_and(|text| refuse_toml(name, text).is_err())
+    };
+    let reading = if names.iter().zip(&versions).any(is_toml) {
+        Reading::NotAtAll(TOML)
+    } else {
+        reading_of(&names)
+    };
     // a copy for git would stay if a signal ended the program
     let has_copies = versions.iter().any(|version| version.file.is_none());
     let stop = has_copies.then(|| listen(STOPPING));
-    let solved = merge_with_choices(&versions, None, reading_of(&names), &choices)?;
+    let solved = merge_with_choices(&versions, None, reading, &choices)?;
     if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
         return Err(Failure::new("stopped"));
     }
@@ -167,7 +175,7 @@ fn run(call: &Call) -> Result<Answer> {
     if has_json {
         let json = match reading_of(&names) {
             Reading::As(json) => json,
-            Reading::NotAtAll => Json::Never,
+            Reading::NotAtAll(_) => Json::Never,
         };
         let listing = Listing::new(name, &versions, json, &solved);
         print_text(&listing.as_json(written.is_some(), is_trial))?;

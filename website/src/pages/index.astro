@@ -22,7 +22,7 @@ const Mistakes = await part("Find and repair mistakes");
 const Safety = await part("Is it safe?");
 
 const sentence = "Change YAML, JSON and TOML files without touching anything else in them.";
-const description = "Change values in YAML, JSON and TOML files, find mistakes, and take big files apart. Comments and layout stay. For people, scripts and AI agents.";
+const description = "Change values in YAML, JSON and TOML files, find mistakes, and take big YAML and JSON files apart. Comments and layout stay. For people, scripts and AI agents.";
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -62,7 +62,7 @@ const facts = {
     <h2 id="try">Try it right here</h2>
     <p>
       This is confq itself, in your browser. <span class="wide">Change the part on the right and look at the file on the left. </span>Nothing is sent.{" "}
-      <a href={`${base}playground/`}>Open it with your own YAML file</a>
+      <a href={`${base}playground/`}>Open it with your own YAML or JSON file</a>
     </p>
     <div class="frame not-content"><iframe data-address={`${base}playground/`} title="confq in your browser"></iframe></div>
   </section>
@@ -114,8 +114,8 @@ const facts = {
       <li><a href={`${base}docs/json/`}>A JSON file with comments, such as tsconfig.json</a></li>
       <li><a href={`${base}docs/toml/`}>A TOML file such as Cargo.toml, where some commands do not work yet</a></li>
       <li><a href={`${base}docs/image-versions/`}>A script that has to update an image version</a></li>
-      <li><a href={`${base}docs/scripts-and-agents/`}>A script or an AI agent that has to change YAML</a></li>
-      <li><a href={`${base}docs/github-actions/`}>A repository that should not take broken YAML</a></li>
+      <li><a href={`${base}docs/scripts-and-agents/`}>A script or an AI agent that has to change config files</a></li>
+      <li><a href={`${base}docs/github-actions/`}>A repository that should not take broken config files</a></li>
       <li><a href={`${base}docs/merge/`}>A git conflict in a YAML or JSON file</a></li>
       <li><a href={`${base}docs/problems/`}>A message such as "mapping values are not allowed here"</a></li>
     </ul>
@@ -133,7 +133,7 @@ const facts = {
 </StarlightPage>
 
 <script>
-  // the playground weighs 420 KB, so it comes when somebody can see it
+  // the playground weighs 500 KB, so it comes when somebody can see it
   const live = document.querySelector(".live iframe") as HTMLIFrameElement;
   new IntersectionObserver(([entry], observer) => {
     if (!entry.isIntersecting) return;

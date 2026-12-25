@@ -1,6 +1,6 @@
 # confq combine
 
-Put files together into one YAML file.
+Put parts back into their file, or files together into one YAML file.
 
 ```text
 confq combine DIR --into FILE [OPTIONS]

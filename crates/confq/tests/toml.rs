@@ -153,11 +153,22 @@ fn three_toml_files_are_merged_by_their_lines_as_before() {
     ];
     let place = Workplace::new(&files);
     let ran = place.run(&["merge", "base.toml", "ours.toml", "theirs.toml"]);
-    ran.says(0, &["git joined the lines, and confq could not check them"]);
+    ran.says(
+        0,
+        &["git joined the lines, and confq could not check them: this is TOML, and merge does not know it yet\n"],
+    );
     assert_eq!(ran.output, "[a]\nx = 2\ny = 1\nz = 2\n");
     let ran = place.run(&["merge", "base.toml", "ours.toml", "other.toml"]);
-    ran.says(1, &["a conflict is left"]);
+    ran.says(
+        1,
+        &["a conflict is left: this is TOML, and merge does not know it yet\n"],
+    );
     assert!(ran.output.contains("<<<<<<<"), "{}", ran.output);
+    for (word, tip) in [("insert", "confq set base.toml"), ("view", "confq paths base.toml")] {
+        place
+            .run(&[word, "base.toml"])
+            .says(2, &[&format!("did you mean {tip}\n")]);
+    }
 }
 
 #[test]
@@ -297,6 +308,24 @@ fn the_flags_of_version_1_3_work_or_say_why_not() {
     let repair = place.run(&["lint", "broken.toml", "--repair"]);
     repair.says(1, &["broken.toml: no repair is known, nothing was written"]);
     assert_eq!(place.read("broken.toml"), "a = [\n");
+}
+
+/// Below a comment, `[server` looks like the start of a list in YAML.
+#[test]
+fn a_broken_toml_file_is_never_repaired_as_yaml() {
+    for text in [
+        "# x\n[server\nport = 80\n",
+        "\n[server\nport = 80\n",
+        "# x\na = [1, 2\n",
+        "# x\nname\n",
+    ] {
+        let place = Workplace::new(&[("x.toml", text)]);
+        let repair = place.run(&["lint", "x.toml", "--repair"]);
+        repair.says(1, &["x.toml: no repair is known, nothing was written"]);
+        assert_eq!(place.read("x.toml"), text);
+        let plain = place.run(&["lint", "x.toml"]);
+        assert!(!plain.output.contains("repair:") && !plain.messages.contains("repair:"));
+    }
 }
 
 #[test]

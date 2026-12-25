@@ -354,8 +354,8 @@ Before a file is written, the new text is read twice, by confq and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands, such as `split` and
-  `edit`, and the interactive view say so and change nothing.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands,
+  such as `split` and `edit`, and the interactive view say so and change nothing.
   Only `merge` with three files joins their lines as git does, and says that it could not check them.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.

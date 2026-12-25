@@ -84,7 +84,7 @@ fn command_with_file() -> clap::Command {
         .arg(
             Arg::new("file")
                 .add(ArgValueCompleter::new(PathCompleter::file().filter(is_wanted)))
-                .help("A YAML file to look around in"),
+                .help("A file to look around in"),
         )
         .arg(flag("plain", "Questions and answers line by line").action(ArgAction::SetTrue))
         .arg(flag("no-mouse", "Leave the mouse to the terminal").action(ArgAction::SetTrue))

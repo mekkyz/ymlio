@@ -19,7 +19,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. A file with a name that ends with .toml is TOML.
+All changes are made or none. In a .toml file, VALUE is TOML, such as '{ a = 1 }'.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
@@ -51,7 +51,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes"))
+        .arg(yaml_file().help("The file, a folder or a pattern in quotes"))
         .arg(
             Arg::new("words")
                 .value_names(["PATH", "VALUE"])
@@ -63,7 +63,7 @@ fn define(command: Command) -> Command {
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch(
             "yaml",
-            "Read every VALUE as YAML, with its # comment,\nor as TOML in a .toml file",
+            "Read VALUE as YAML, or as TOML in a .toml file,\nwith its # comment",
         ))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch(

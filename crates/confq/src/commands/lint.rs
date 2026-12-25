@@ -26,9 +26,9 @@ pub(super) const ENTRY: Entry = Entry {
     line: "mistakes, and values that programs read differently than people",
     summary: "Find mistakes, and values that programs read differently than people",
     text: "
-If a file cannot be read, the line, the reason and a possible repair are shown.
-The repair is a guess, so only --repair writes it, for one file and before it is
-checked. 'confq FILE' opens the file at the mistake, and the key r repairs it.
+If a file cannot be read, the line and the reason are shown, and for YAML and JSON a
+possible repair. It is a guess, so only --repair writes it, for one file and before
+it is checked. 'confq FILE' opens the file at the mistake, and the key r repairs it.
 
 In all other files it finds values that programs read differently than people:
 words such as no and on without quotes, versions such as 1.10 that become 1.1,
@@ -45,6 +45,7 @@ A comment allows a value that is right as it is:
 
   # confq: ignore boolean-word        beside a line or above it: allowed there
   # confq: ignore file boolean-word   anywhere: allowed in the whole file
+  // confq: ignore duplicate-key     the same in a JSON file
 
 Templates (Helm, Jinja) only become YAML when they run, so not everything in them
 is checked. Notes name the first line that is probably a mistake, values such as
