@@ -22,6 +22,15 @@ same files and the programs have started on Linux, macOS and Windows.
 python3.12 comparison/compare.py --write-page results.json
 ```
 
+   If `confq merge` changed, write the new confq into [merges.json](../comparison/merges.json) too, and measure
+   [the merges](../docs/merge.md#confq-or-mergiraf) again on a computer that does nothing else:
+
+<!-- not run: downloads the files and builds Mergiraf -->
+```sh
+python3.12 comparison/merge.py
+python3.12 comparison/merge.py --write-page target/comparison/merges/results.json
+```
+
 If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
 ## The old name of the repository

@@ -1555,17 +1555,21 @@ def blocks(results):
 END_MARK = "<!-- end of numbers -->"
 
 
-def start_mark(name):
-    return f"<!-- numbers: {name}, written by comparison/compare.py -->\n"
+def start_mark(name, script="compare.py"):
+    return f"<!-- numbers: {name}, written by comparison/{script} -->\n"
 
 
 def write_page(results, page=PAGE):
-    """Puts the numbers between the marks. Everything else on the page stays."""
     if own := [name for name, version in results["run"].get("versions", {}).items() if version == "another program"]:
         sys.exit(f"these numbers are not for the page, because {', '.join(own)} is not the program of tools.json")
+    write_blocks(blocks(results), page)
+
+
+def write_blocks(found, page, script="compare.py"):
+    """Puts the numbers between the marks. Everything else on the page stays."""
     text = page.read_text(encoding="utf-8")
-    for name, block in blocks(results).items():
-        before, start, rest = text.partition(start_mark(name))
+    for name, block in found.items():
+        before, start, rest = text.partition(start_mark(name, script))
         _, end, behind = rest.partition(END_MARK)
         if not end:
             sys.exit(f"{page}: the marks for the numbers of {name} are missing")
