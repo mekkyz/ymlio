@@ -14,11 +14,12 @@ use super::review::Review;
 use super::session::{Focus, Misfit, Saved, Session, Tone};
 use super::terminal::{LateAnswer, Screen, Surface};
 use super::theme::Theme;
+use crate::editor::file_name;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui_core::terminal::Frame;
 use std::io;
 use std::time::{Duration, Instant};
-use ymlio_core::{Problem, ReadAs, Result};
+use ymlio_core::{Path, Problem, ReadAs, Result};
 
 const SMALLEST: (u16, u16) = (40, 8);
 
@@ -551,7 +552,7 @@ impl<S: Surface> View<S> {
     }
 
     fn is_text(&self, entry: EntryId) -> bool {
-        self.session.outline.entry(entry).holds == Holds::Text && self.session.trap(entry).is_none()
+        self.session.outline.entry(entry).holds == Holds::Text && !self.session.needs_quotes(entry)
     }
 
     // ---- new entries
@@ -687,12 +688,15 @@ impl<S: Surface> View<S> {
     }
 
     fn edit_outside(&mut self, edited: Edited) {
-        let (text, line) = match &edited {
-            Edited::Part(_, text) => (text.clone(), 1),
-            Edited::Whole => (self.session.outline.text.clone(), self.session.line + 1),
+        let is_json = self.session.outline.is_json;
+        let (name, given, line) = match &edited {
+            Edited::Part(target, text) => (file_name(&target.path, is_json), text.clone(), 1),
+            Edited::Whole => {
+                let text = self.session.outline.text.clone();
+                (file_name(&Path::default(), is_json), text, self.session.line + 1)
+            }
         };
-        let given = text;
-        let (text, problem) = match self.surface.edit(&given, line) {
+        let (text, problem) = match self.surface.edit(&name, &given, line) {
             Ok(edited) => edited,
             Err(problem) => return self.session.say_problem(&problem),
         };

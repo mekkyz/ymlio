@@ -57,6 +57,8 @@ pub(super) struct Trap {
     pub(super) entry: EntryId,
     pub(super) message: String,
     pub(super) fix: String,
+    /// False if the trap is about the key, a comma or the shape of a text.
+    needs_quotes: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -350,14 +352,22 @@ impl Session {
     }
 
     fn traps_of(&self, findings: Vec<Finding>) -> Vec<Trap> {
-        // the mistake itself is shown in another way
-        let traps = findings.into_iter().filter(|finding| finding.rule != Rule::Syntax);
-        let trap = |finding: Finding| Trap {
-            start: finding.place.offset,
-            end: finding.end.offset,
-            entry: self.outline.at_place(finding.place.offset).unwrap_or_default(),
-            message: finding.message,
-            fix: finding.fix,
+        // the mistake itself is shown in another way, but not YAML in a JSON file, because ymlio can read that
+        let has_mistake = self.outline.problem.is_some();
+        let is_shown = |finding: &Finding| finding.rule != Rule::Syntax || !has_mistake;
+        let traps = findings.into_iter().filter(is_shown);
+        let trap = |finding: Finding| {
+            let start = finding.place.offset;
+            let id = self.outline.at_place(start).unwrap_or_default();
+            let entry = self.outline.entry(id);
+            Trap {
+                start,
+                end: finding.end.offset,
+                entry: id,
+                message: finding.message,
+                fix: finding.fix,
+                needs_quotes: can_have_quotes(finding.rule) && (entry.outer_start..entry.value.end).contains(&start),
+            }
         };
         traps.map(trap).collect()
     }
@@ -460,6 +470,12 @@ impl Session {
         self.traps.iter().find(|trap| trap.entry == entry)
     }
 
+    /// True if quotes around the value help against a trap.
+    pub(super) fn needs_quotes(&self, entry: EntryId) -> bool {
+        let mut traps = self.traps.iter().filter(|trap| trap.entry == entry);
+        traps.any(|trap| trap.needs_quotes)
+    }
+
     /// The sign of the first changed line between two lines.
     pub(super) fn mark(&self, first: usize, last: usize) -> Option<char> {
         let marks = &self.difference.marks;
@@ -470,6 +486,13 @@ impl Session {
     pub(super) fn file(&self) -> Option<&FilePath> {
         self.file.as_deref()
     }
+}
+
+/// The other traps stay with quotes around the value.
+fn can_have_quotes(rule: Rule) -> bool {
+    use Rule::{Base60, BooleanWord, LeadingZero, LostZero, NumberOrText, RoundedNumber, Syntax};
+    let is_about_words = matches!(rule, BooleanWord | LostZero | LeadingZero | Base60 | NumberOrText);
+    is_about_words || matches!(rule, RoundedNumber | Syntax)
 }
 
 pub(super) fn with_hint(problem: &Problem) -> String {

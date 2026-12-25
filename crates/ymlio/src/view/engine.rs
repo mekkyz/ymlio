@@ -262,11 +262,18 @@ pub(super) fn starts_of_double_keys(tree: &Tree) -> Vec<usize> {
     if tree.is_template() {
         return Vec::new();
     }
-    let keys = tree
+    // below a mistake, two maps can look like one
+    let sure = tree.problems().first().map_or(tree.text().len(), |problem| {
+        problem.place.map_or(0, |place| place.offset)
+    });
+    let start = |key| tree.node(key).span.range().start;
+    let double = tree
         .double_keys()
         .into_iter()
-        .flat_map(|double| [double.first, double.second]);
-    keys.map(|key| tree.node(key).span.range().start).collect()
+        .filter(|double| start(double.second) < sure);
+    double
+        .flat_map(|double| [start(double.first), start(double.second)])
+        .collect()
 }
 
 /// With the proof and the second opinion.

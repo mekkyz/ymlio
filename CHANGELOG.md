@@ -2,7 +2,7 @@
 
 What changed for users of ymlio, the newest version first.
 
-## 1.3, not released yet
+## 1.3.0, 2026-12-25
 
 The most important changes:
 
@@ -53,6 +53,10 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
   or `operator` tells them apart.
 - If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
   time, the error says so. The exit code is still 2.
+- The interactive view marks YAML in a `.json` file as `lint` does, and names a number that JSON does not have, such as `007`. A comma behind
+  a new entry is no part of its value there.
+- In a file with a mistake, the view no longer reports equal keys below it, because they can be in two maps. It offers quotes only where
+  they help.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
@@ -65,6 +69,12 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
   with `//` there stops.
 - `delete` in JSON with comments that has a name such as `x.yml` could switch on an entry that was in a comment. Now it stops.
 - An alias as a key, such as `*x : 1`, has the name behind it. Before, `set` did not find this key and added a second one.
+- `edit` in a JSON file took entries that were pasted without their brackets, such as `"a": 1,` and `"b": 2` on two lines, as YAML and wrote
+  the text `"1,"`. Now it says what is missing. If only a comment is left of the first of several documents, it says that too.
+- The interactive view could show a command that deletes other items, such as `ymlio delete l.yml 'l[0]' 'l[0]'` for the first two of a
+  list. Now there is one command for each if a single one would not write the same file.
+- In the view, a wide letter such as a Chinese one at the edge hid the `…` of a line that does not fit.
+- In a file with several documents, the command that the view shows for an entry names the document. Before, `ymlio get` refused it.
 - `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
 - `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
   `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.

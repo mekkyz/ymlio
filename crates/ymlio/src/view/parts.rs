@@ -442,7 +442,11 @@ impl<S: Surface> View<S> {
         let can_be_named = matches!(&parts.problem, Some(problem) if CAN_BE_NAMED.contains(&problem.code));
         match &parts.problem {
             Some(problem) if parts.plan.is_none() && !can_be_named => {
-                let problem = problem.clone();
+                let mut problem = problem.clone();
+                if problem.code == "json-comments" {
+                    let file = shell_word(&self.session.name);
+                    problem.hint = format!("ymlio split {file} --json makes .json files");
+                }
                 self.session.say_problem(&problem);
             }
             _ => self.mode = Mode::Parts(Box::new(parts)),
