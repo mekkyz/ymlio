@@ -2,7 +2,7 @@
 
 What changed for users of confq, the newest version first.
 
-## 1.7, not released yet
+## 1.7.0, 2026-12-25
 
 confq now also changes Terraform, `.env` and INI files, and a new text over several lines keeps them. This and more was made for
 [1.6.0](#160-not-published), which was not published. An AI agent gets the instructions for confq with one command, and notes tell it about
