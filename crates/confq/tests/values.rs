@@ -75,6 +75,30 @@ fn get_takes_paths_lines_and_names_of_items() {
 }
 
 #[test]
+fn a_file_without_a_value_says_so() {
+    let place = Workplace::new(&[("empty.yml", "\u{FEFF}\n"), ("notes.yml", "# only this\n")]);
+    for (file, message) in [
+        ("empty.yml", "error: empty.yml: the file is empty\n"),
+        ("notes.yml", "error: notes.yml: the file has no keys and no values\n"),
+    ] {
+        for arguments in [
+            vec!["get", file, "a"],
+            vec!["delete", file, "a"],
+            vec!["get", file, "a", "--document", "1"],
+            vec!["get", file, "a", "--document", "2"],
+            vec!["get", file, "a", "--document", "Service/web"],
+        ] {
+            let ran = place.run(&arguments);
+            assert_eq!(
+                (ran.code, ran.output.as_str(), ran.messages.as_str()),
+                (2, "", message),
+                "{arguments:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_file_with_a_number_in_its_name_wins() {
     let place = Workplace::new(&[("odd:2", "a: 1\nb: 2\n"), ("odd", "c: 3\n")]);
     place.run(&["get", "odd:2", "a"]).expect(0, "1\n", &[]);
@@ -457,6 +481,12 @@ fn several_paths_are_deleted_in_the_order_of_version_1_0() {
             "jobs[*].cmd jobs[*].args",
             "jobs:\n  a: {}\n\n      # old\n",
         ),
+        // no order keeps this comment
+        (
+            "cmd: |\n  run\nargs: 1\nenv: 2\n\n  # old\n",
+            "args env",
+            "cmd: |\n  run\n",
+        ),
     ] {
         place
             .run_with(
@@ -707,7 +737,7 @@ fn a_star_needs_an_anchor_or_quotes() {
     ];
     let place = Workplace::new(&files);
     let before = place.all();
-    let no_anchor = "the alias \"*.example.com\" has no anchor before it\n\n  tip: ";
+    let no_anchor = "the alias \"*...\" has no anchor before it\n\n  tip: ";
     let host = "*.example.com";
     for (arguments, start) in [
         (vec!["a.yml", "host", host], "a.yml: host cannot be added: "),
@@ -840,7 +870,7 @@ fn broken_files_name_their_line() {
         &[
             "error: broken.yml:2: ",
             "\n\n  possible repair: ",
-            "\n  + 2 | b: \"c: d\"\n",
+            "\n  + 2 | b: \"...: ...\"\n",
             "Nothing was written, confq lint broken.yml --repair writes it.\n",
         ],
     );

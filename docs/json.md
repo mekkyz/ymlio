@@ -206,8 +206,8 @@ there twice, a number that JavaScript [rounds](lint.md#rounded-number), [a comma
 $ confq lint package.json
 package.json:3:3: This is not valid JSON: a comma is missing before this. Add it. (syntax)
 package.json:3: possible repair: write a comma behind the entry above
-  - 2 |   "name": "shop"
-  + 2 |   "name": "shop",
+  - 2 |   "name": "..."
+  + 2 |   "name": "...",
 
   With this change the file can be read. Nothing was written, confq lint package.json --repair writes it.
 
@@ -216,14 +216,19 @@ package.json:3: possible repair: write a comma behind the entry above
 
 `// confq: ignore duplicate-key` allows a finding, as [in YAML](lint.md#exceptions).
 
+## After a merge of two branches
+
+`confq merge` [solves conflicts in JSON files](merge.md#json-files), with the commas and comments. After `confq merge --install --json`, git
+does it by itself.
+
 ## What does not work
 
 - `split`, `check` and `combine --into` refuse JSON with comments without `--json`, because the parts would be YAML files.
-- `combine` without `--into` makes only YAML files, and the interactive view takes a file apart only into YAML files.
+- `combine` without `--into` makes only YAML files.
 - `split` cannot take a file with JSON Lines apart.
 - `move` cannot put an entry into empty brackets with a comment in them.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text. A change
   that would hit such a comment stops.
-- `confq merge` does not look into JSON with comments. It gives the result of git and says so.
+- `confq merge` needs [each entry on a line of its own](merge.md#json-files). Otherwise the conflict of git stays.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.

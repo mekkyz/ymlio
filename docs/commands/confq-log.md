@@ -11,6 +11,8 @@ Lists the commits that changed the value at `PATH`, or the values below it, the 
 
 Without `PATH`, each value of the file is listed with its last change. A value that was removed is not in this list. With `''` as `PATH`, every change of the whole file is listed.
 
+A `.toml` file is read as TOML. If it was a YAML file before, its older versions are read as YAML.
+
 The history is read with the program git. Nothing is changed.
 
 ## Examples
@@ -49,6 +51,23 @@ $ confq log compose.yml
 2026-01-12  9b9feb00  Ada  services.db.image               postgres:17  the shop
 ```
 
+For a TOML file, this shows which versions were changed:
+
+<!-- run
+commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
+printf '[package]\nname = "shop"\n\n[dependencies]\nrand = "0.8"\nserde = "1.0"\n' > Cargo.toml
+git add -A && commit Ada 2026-04-01 "use Rust"
+printf '[package]\nname = "shop"\n\n[dependencies]\nrand = "0.9"\nserde = "1.0"\n' > Cargo.toml
+git add -A && commit Sam 2026-04-20 "new random numbers"
+-->
+```console
+$ confq log Cargo.toml dependencies
+2026-04-20  d5b24e6e  Sam  new random numbers
+  changed  dependencies.rand  "0.8" -> "0.9"
+2026-04-01  2f299987  Ada  use Rust
+  added    dependencies  a map with 2 values
+```
+
 `--since` takes a date or a text such as `yesterday`. With `''` you also see values that were removed:
 
 <!-- not run: the answer depends on the day -->
@@ -83,6 +102,10 @@ Show the lines of each change.
 ### `--comments`
 
 List commits that only changed a comment too.
+
+### `--no-values`
+
+Show only the paths and no value.
 
 ### `--format`
 

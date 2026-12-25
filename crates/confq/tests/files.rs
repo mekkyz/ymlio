@@ -580,6 +580,60 @@ fn nothing_outside_is_read_or_written() {
     assert_eq!(place.read("out/a.txt"), "secret");
 }
 
+/// Others can often read the log of a build server.
+#[test]
+fn without_values_only_the_paths_are_shown() {
+    let old = "a: hunter2\nb: [hunter2, x]\ngone: hunter2\nm: {k: hunter2}\n";
+    let new = "a: hunter3\nb: [x, hunter2]\nm: {k: 'hunter3', l: hunter2}\nnew: hunter2\n";
+    let place = Workplace::new(&[
+        ("old.yml", old),
+        ("new.yml", new),
+        ("broken.yml", "a: \"hunter2\n"),
+        ("parts/a.yml", "hunter3\n"),
+        ("parts/b.yml", "[x, hunter2]\n"),
+        ("parts/gone.yml", "hunter2\n"),
+        ("parts/m.yml", "{k: hunter3}\n"),
+    ]);
+    let lines = "~ a\n> b[0] is now at [1]\n- gone\n~ m.k\n+ m.l\n+ new\n";
+    place
+        .run(&["diff", "old.yml", "new.yml", "--no-values"])
+        .expect(1, lines, &[]);
+    let lines = "parts/a.yml: ~ the whole document\nparts/b.yml: > [0] is now at [1]\nparts/m.yml: ~ k\n";
+    let ran = place.run(&["check", "old.yml", "parts", "--no-values"]);
+    ran.expect(1, lines, &["3 of 4 parts are missing or different"]);
+    let hash = "1".repeat(40);
+    for file in ["new.yml", "broken.yml"] {
+        let git = [
+            "diff",
+            "--no-values",
+            "--",
+            "x.yml",
+            "old.yml",
+            &hash,
+            "100644",
+            file,
+            &hash,
+            "100644",
+        ];
+        let ran = place.run(&git);
+        assert!(
+            !(ran.output.clone() + &ran.messages).contains("hunter"),
+            "{}",
+            ran.output
+        );
+        ran.says(0, &[]);
+    }
+    for command in [&["diff", "old.yml", "new.yml"][..], &["check", "old.yml", "parts"]] {
+        let ran = place.run(&[command, &["--no-values", "--format", "json"]].concat());
+        assert!(
+            ran.output.contains("\"old_line\": 1") && !ran.output.contains("hunter"),
+            "{}",
+            ran.output
+        );
+        assert!(place.run(command).output.contains("hunter"));
+    }
+}
+
 #[test]
 fn answers_for_programs_are_json() {
     let place = Workplace::new(&[
@@ -766,7 +820,7 @@ fn lint_says_each_cause_once() {
     ]);
     let tab = place.run(&["lint", "tab.yml"]);
     let finding = "tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)\n";
-    let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: 1\n  - 3 | \tc: 2\n  + 2 |   b: 1\n  + 3 |   c: 2\n\n  \
+    let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: ...\n  - 3 | \tc: ...\n  + 2 |   b: ...\n  + 3 |   c: ...\n\n  \
                   With this change the file can be read. Nothing was written, confq lint tab.yml --repair writes it.\n\n1 finding in 1 file\n";
     tab.expect(1, finding, &[]);
     assert_eq!(tab.messages, repair);
@@ -780,7 +834,7 @@ fn lint_says_each_cause_once() {
     assert!(dash.output.starts_with("dash.yml:3:"), "{}", dash.output);
     dash.says(
         1,
-        &["dash.yml:2: a space is missing after the dash of \"-name: web\"\n  possible repair: "],
+        &["dash.yml:2: a space is missing after the dash of \"-name: ...\"\n  possible repair: "],
     );
     assert!(!dash.messages.contains("Reading stopped"), "{}", dash.messages);
     for format in ["json", "sarif", "github"] {
@@ -858,8 +912,8 @@ fn lint_writes_a_repair_only_if_somebody_asks() {
     ran.says(
         1,
         &[
-            "  - 2 | to:mail\n",
-            "  + 2 | to: mail\n",
+            "  - 2 | to:...\n",
+            "  + 2 | to: ...\n",
             "A repair is a guess",
             "changed a.yml (2 lines changed",
         ],
@@ -884,7 +938,8 @@ fn lint_says_in_a_note_that_a_list_is_one_text() {
     let place = Workplace::new(&[("a.yml", "ports:\n  -\"443:443\"\n  -\"80:80\"\n"), ("b.yml", "b: 1\n")]);
     let ran = place.run(&["lint", "a.yml", "b.yml"]);
     ran.expect(0, "", &[]);
-    let note = "note: a.yml: line 2: a space is missing after the dash of \"-\"443:443\"\", so this is a text and not a list\n";
+    let note =
+        "note: a.yml: line 2: a space is missing after the dash of \"-\"...\"\", so this is a text and not a list\n";
     assert_eq!(ran.messages, format!("{note}no findings in 2 files\n"));
     place
         .run(&["lint", "a.yml", "--format", "json"])
@@ -897,7 +952,7 @@ fn lint_says_in_a_note_that_a_list_is_one_text() {
 fn git_shows_differences_in_meaning() {
     use std::process::Command;
     let place = Workplace::new(&[
-        (".gitattributes", "*.yml diff=confq\n"),
+        (".gitattributes", "*.yml diff=confq\n*.toml diff=confq\n"),
         ("a.yml", "a: 1\nb: 2\n"),
         ("b.yml", "x: 1\n"),
         ("-h.yml", "x: 1\n"),
@@ -949,6 +1004,14 @@ fn git_shows_differences_in_meaning() {
         "confq diff a.yml\n--- a.yml\n+++ a.yml (changed)\n@@ -1,3 +1,3 @@\n {{ if .x }}\n-a: 6\n+a: 7\n {{ end }}\n\
          confq diff b.yml\n--- b.yml\n+++ b.yml (changed)\n@@ -1,1 +1,1 @@\n-\"x\": 1\n+\"x\": [\n"
     );
+    git(&["reset", "-q", "--hard"]);
+    let comment = "# the same long line in both files, so that git sees a new name\n";
+    place.write("b.yml", &format!("{comment}x: 1\n"));
+    git(&["commit", "-qam", "third"]);
+    git(&["mv", "b.yml", "b.toml"]);
+    place.write("b.toml", &format!("{comment}x = 2\n"));
+    git(&["add", "."]);
+    assert_eq!(git(&["diff", "--cached", "-M"]), "confq diff b.yml\n~ x: 1 -> 2\n");
 }
 
 /// The name of the temporary file would lead nowhere, because git removes it.

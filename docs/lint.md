@@ -65,7 +65,7 @@ zip: 01234
 
 ```console
 $ confq lint leading-zero.yml
-leading-zero.yml:1:6: Programs with YAML 1.1 read 01234 as the octal number 668, others as 1234. Write "01234" in quotes if it is a text, or without the zero if it is a number. (leading-zero)
+leading-zero.yml:1:6: Programs with YAML 1.1 read this as an octal number, others as a decimal one. Write it in quotes if it is a text, or without the zero if it is a number. (leading-zero)
 1 finding in 1 file
 ```
 
@@ -117,8 +117,8 @@ limit: 1e3
 
 ```console
 $ confq lint number-or-text.yml
-number-or-text.yml:1:7: Programs with YAML 1.1 read 1_000 as the number 1000, others read it as text. Write "1_000" in quotes if it is a text, or 1000 if it is a number. (number-or-text)
-number-or-text.yml:2:8: Programs with YAML 1.2 read 1e3 as the number 1000, others read it as text. Write "1e3" in quotes if it is a text, or 1.0e+3 if it is a number. (number-or-text)
+number-or-text.yml:1:7: Programs with YAML 1.1 read this as a number, others read it as text. Write it in quotes if it is a text, or with normal digits if it is a number. (number-or-text)
+number-or-text.yml:2:8: Programs with YAML 1.2 read this as a number, others read it as text. Write it in quotes if it is a text, or with a point and a sign, such as 1.0e+3, if it is a number. (number-or-text)
 2 findings in 1 file
 ```
 
@@ -141,7 +141,7 @@ account: 12345678901234567890
 
 ```console
 $ confq lint rounded-number.yml
-rounded-number.yml:1:10: JavaScript and other programs that round large numbers read 12345678901234567890 as 12345678901234567000. Write "12345678901234567890" in quotes if it is an id. (rounded-number)
+rounded-number.yml:1:10: JavaScript and other programs that round large numbers read another number here. Write it in quotes if it is an id. (rounded-number)
 1 finding in 1 file
 ```
 
@@ -165,7 +165,7 @@ background: #ff8800
 
 ```console
 $ confq lint lost-color.yml
-lost-color.yml:1:13: The # starts a comment, so this value is empty and #ff8800 is lost. Write "#ff8800" in quotes. (lost-color)
+lost-color.yml:1:13: The # starts a comment, so this value is empty and the color is lost. Write the color in quotes, together with its #. (lost-color)
 1 finding in 1 file
 ```
 
@@ -234,7 +234,7 @@ host: *.example.com
 
 ```console
 $ confq lint unknown-alias.yml
-unknown-alias.yml:1:7: There is no anchor &.example.com above *.example.com in this document, so the file cannot be read. Put &.example.com in front of the value to repeat, or write '*.example.com' in quotes if it is a text. (unknown-alias)
+unknown-alias.yml:1:7: There is no anchor with this name above this alias with a star in this document, so the file cannot be read. Put the anchor in front of the value to repeat, or write it in quotes if it is a text. (unknown-alias)
 1 finding in 1 file
 ```
 
@@ -390,10 +390,10 @@ title: Shop: the start page
 
 ```console
 $ confq lint syntax.yml
-syntax.yml:1:12: This is not valid YAML: "Shop: the start page" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Shop: the start page". (syntax)
-syntax.yml:1: possible repair: write "Shop: the start page"
-  - 1 | title: Shop: the start page
-  + 1 | title: "Shop: the start page"
+syntax.yml:1:12: This is not valid YAML: this value has a colon with a space, so it looks like a second key. Put the whole value in double quotes. (syntax)
+syntax.yml:1: possible repair: put quotes around the whole value
+  - 1 | title: ...: ...
+  + 1 | title: "...: ..."
 
   With this change the file can be read. Nothing was written, confq lint syntax.yml --repair writes it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
@@ -435,8 +435,8 @@ playbook.yml:6:12: Programs with YAML 1.1 read no as false, others read it as te
 1 finding in 1 file
 ```
 
-`# confq: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. You need this form for a block of text (`|`
-or `>`), because there are no comments in it. You can add a reason after a second `#`, as in
+`# confq: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. In a text over several lines there are no
+comments, so one beside its `|` or `>`, or above its first line, counts for the whole text. You can add a reason after a second `#`, as in
 `# confq: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one, and for `list-in-text` above
 the item. The rules of [validate](commands/confq-validate.md) can stand in the same comment.
 

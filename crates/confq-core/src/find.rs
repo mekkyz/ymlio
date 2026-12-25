@@ -5,7 +5,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
 use crate::template::{check_collection, unreadable_definition};
-use crate::text::{MOST_SHOWN, excerpt, listed};
+use crate::text::{MOST_SHOWN, listed, shown_alias};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -32,11 +32,25 @@ pub struct Found {
 }
 
 impl Tree<'_> {
+    /// For a text without any document.
+    pub(crate) fn nothing_there(&self) -> Problem {
+        let is_blank = self.text().trim_start_matches('\u{FEFF}').trim().is_empty();
+        let message = if is_blank {
+            "the file is empty"
+        } else {
+            "the file has no keys and no values"
+        };
+        Problem::new("no-such-document", message, "")
+    }
+
     /// Resolves a path in a document, counted from 0. Aliases and merge keys are followed.
     pub fn find(&self, document: usize, path: &Path) -> Result<Found> {
         let Some(root) = self.documents().get(document).and_then(|document| document.root) else {
             if let Some(problem) = unreadable_definition(self).filter(|_| self.documents().is_empty()) {
                 return Err(problem);
+            }
+            if self.documents().is_empty() {
+                return Err(self.nothing_there());
             }
             let message = format!(
                 "there is no document {}, the text has {}",
@@ -103,7 +117,7 @@ impl Tree<'_> {
         self.anchors().target(id).ok_or_else(|| {
             let message = format!(
                 "the alias {} has no anchor before it",
-                excerpt(self.raw(self.node(id).span))
+                shown_alias(self.raw(self.node(id).span))
             );
             Problem::new("unknown-alias", message, "check the name").at(self.place_of(id))
         })

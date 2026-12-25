@@ -4,16 +4,20 @@ use crate::anchors::Unreadable;
 use crate::change::Edit;
 use crate::editor::read_again;
 use crate::entries::{Places, is_gap};
+use crate::layout::shown_comment;
 use crate::layout::{Layout, check_order};
 use crate::lines::{count_breaks, line_end, lines};
 use crate::parser::template::find_actions;
 use crate::problem::{Problem, Result};
 use crate::proof::{difference, mistake};
 use crate::tabs::words_before_tabs;
-use crate::text::{Span, excerpt};
+use crate::text::{Span, excerpt, shown_name, shown_value};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+
+/// The end of a problem with an alias.
+pub(crate) const OTHER_ALIAS: &str = "would get another value";
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Source<'a> {
@@ -258,10 +262,13 @@ impl<'a> Expected<'a> {
             .find(|(index, text)| found.get(*index) != Some(*text));
         let is_lost = |text: &&Cow<str>| count(&expected, text) > count(&found, text);
         let message = match lost.map(|(_, text)| text).filter(|text| is_lost(text)) {
-            Some(text) => format!("the comment {} would be lost", excerpt(text)),
+            Some(text) => format!("the comment {} would be lost", shown_comment(text)),
             None => {
                 let new = found.iter().find(|text| count(&found, text) > count(&expected, text));
-                format!("the comment {} would be new", excerpt(new.map_or("", |text| text)))
+                format!(
+                    "the comment {} would be new",
+                    shown_comment(new.map_or("", |text| text))
+                )
             }
         };
         Err(Problem::new("other-comment", message, mistake()))
@@ -295,7 +302,7 @@ impl<'a> Expected<'a> {
             .last()
             .filter(|_| words.len() > words_before_tabs(places.tree).len())
         {
-            let word = excerpt(tree.raw(tree.node(*word).span));
+            let word = shown_value(tree.raw(tree.node(*word).span));
             let message = format!("after {word} many programs refuse the tab on the next line");
             return Err(Problem::new(
                 "tab-in-brackets",
@@ -766,8 +773,8 @@ impl<'a> Comparison<'a, '_, '_> {
         }
         if tree.node(node).kind == Kind::Alias {
             if !self.leads_to_same(source, new) {
-                let name = tree.alias(node);
-                let problem = wrong(format!("the alias *{name} would get another value"));
+                let name = shown_name(tree.alias(node));
+                let problem = wrong(format!("the alias *{name} {OTHER_ALIAS}"));
                 return match self.after.anchors().target(new) {
                     None => problem,
                     Some(_) => problem.map_err(|problem| Problem {

@@ -14,7 +14,7 @@ import zipfile
 NAME = "confq"
 OLD_NAME = "ymlio"  # before version 1.4
 PYPI_NAME = "confq-cli"  # PyPI does not allow confq
-DESCRIPTION = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
+DESCRIPTION = "Change YAML, JSON and TOML files without touching anything else in them"
 HOMEPAGE = "https://confq.dev"
 REPOSITORY = "https://github.com/mekkyz/confq"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -82,18 +82,29 @@ def npm(version, programs, output):
             write(folder / path, source.read_bytes())
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
+    source = ROOT / "packaging" / "npm" / main.name
+    files = ["bin/confq.js", "index.d.ts", "index.js", "program.js"]
     npm_package(
         main,
         version,
         DESCRIPTION,
-        ["bin"],
+        files,
+        main="index.js",
+        types="index.d.ts",
+        # only these can be loaded, so that a later version can move the other files and add more names
+        exports={
+            ".": {"types": "./index.d.ts", "default": "./index.js"},
+            f"./bin/{NAME}.js": f"./bin/{NAME}.js",
+            "./package.json": "./package.json",
+        },
         # npx only starts a package with two commands if both are the same file
         bin=dict.fromkeys((NAME, OLD_NAME), f"bin/{NAME}.js"),
         engines={"node": ">=18"},
         keywords=["yaml", "split", "combine", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
-    write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)
+    for name in files:
+        write(main / name, (source / name).read_bytes(), 0o755 if name.startswith("bin") else 0o644)
     write(main / "README.md", (ROOT / "README.md").read_bytes())
     old = output / "old-cli"
     npm_package(
@@ -110,6 +121,13 @@ def npm(version, programs, output):
     write(old / "README.md", (ROOT / "README.md").read_bytes())
 
 
+def module(version):
+    """The Python module, which asks only a program with the same version."""
+    for name in ("__init__.py", "_program.py", "py.typed"):
+        content = (ROOT / "packaging" / "python" / NAME / name).read_bytes()
+        yield f"{NAME}/{name}", content.replace(b'VERSION = "0.0.0"', f'VERSION = "{version}"'.encode()), 0o644
+
+
 def wheel(name, version, target, binary, data, output):
     """Both names have both commands, because pip removes the files of an old version after it has installed what it needs."""
     tags = TARGETS[target][2]
@@ -124,6 +142,8 @@ def wheel(name, version, target, binary, data, output):
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
+        # the package with the old name never had a module
+        *(module(version) if name == PYPI_NAME else ()),
         *(
             (f"{start}.data/scripts/{binary.replace(NAME, command)}", data, 0o755)
             for command in (NAME, OLD_NAME)

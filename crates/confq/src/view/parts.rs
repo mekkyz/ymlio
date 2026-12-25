@@ -15,7 +15,7 @@ use crate::command_line::shell_word;
 use crate::files::{self, Action, Planned};
 use crate::output::plural;
 use confq_core::program::PROGRAM;
-use confq_core::{Plan, Problem, Result, parse};
+use confq_core::{Plan, Problem, Result, parse_named};
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::Path as Folder;
 use std::time::Duration;
@@ -84,7 +84,7 @@ impl Parts {
     }
 
     fn flags(&self) -> String {
-        let mut flags = String::new();
+        let mut flags = String::from(if self.wish.is_json { " --json" } else { "" });
         if let Some(at) = &self.wish.at {
             flags.push_str(&format!(" --at {}", shell_word(&at.to_string())));
         }
@@ -158,7 +158,7 @@ impl Parts {
             .map(|(file, text)| Part {
                 name: file.name.clone(),
                 action: file.action,
-                outline: Outline::new(&parse(text)),
+                outline: Outline::new(&parse_named(&file.name, text)),
             })
             .collect();
     }
@@ -248,6 +248,8 @@ impl Parts {
         let mut cursor = None;
         let usual_names = if self.wish.by_document {
             "from kind and name, or such as {namespace}/{name}.yml"
+        } else if self.wish.is_json {
+            "from the keys, or such as {key}-part.json"
         } else {
             "from the keys, or such as {key}-part.yml"
         };
@@ -379,6 +381,10 @@ fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
             "take apart what the template produces",
         ));
     }
+    if session.is_top_of_page {
+        let message = "the YAML at the top of a Markdown file stays in one piece";
+        return Err(Problem::new("markdown", message, ""));
+    }
     let file = Folder::new(&session.name);
     let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     if outline.has_several_documents() {
@@ -411,6 +417,7 @@ fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
     };
     let wish = SplitWish {
         at,
+        is_json: outline.is_json,
         ..SplitWish::default()
     };
     Ok((wish, what, folder))
@@ -443,11 +450,7 @@ impl<S: Surface> View<S> {
         let can_be_named = matches!(&parts.problem, Some(problem) if CAN_BE_NAMED.contains(&problem.code));
         match &parts.problem {
             Some(problem) if parts.plan.is_none() && !can_be_named => {
-                let mut problem = problem.clone();
-                if problem.code == "json-comments" {
-                    let file = shell_word(&self.session.name);
-                    problem.hint = format!("{PROGRAM} split {file} --json makes .json files");
-                }
+                let problem = problem.clone();
                 self.session.say_problem(&problem);
             }
             _ => self.mode = Mode::Parts(Box::new(parts)),

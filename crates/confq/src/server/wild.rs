@@ -9,18 +9,20 @@
 )]
 
 use super::message::{Field, parse};
+use super::schemas::Fit;
 use super::{Server, State};
 use confq_core::json::string;
-use confq_core::lint::{Finding, Rule, lint_all};
+use confq_core::lint::{AnyRule, Finding, lint_all};
 use confq_core::text::break_length;
 use confq_core::{Json, parse_as};
 
-const FILES: [(&str, Json); 5] = [
-    ("file:///t.yml", Json::Never),
+const FILES: [(&str, Json); 6] = [
+    ("file:///compose.yml", Json::Never),
     ("file:///t.json", Json::Expected),
     ("file:///tsconfig.json", Json::WithComments),
     ("file:///package.json", Json::Plain),
     ("file:///t.jsonl", Json::Lines),
+    ("file:///t.toml", Json::Never),
 ];
 /// Lines with a finding that are asked for offers.
 const MOST_LINES: usize = 6;
@@ -62,7 +64,9 @@ fn play(server: &mut Server, (uri, json): (&str, Json), version: i64, text: &str
         let (start, end) = range(text, finding.get("range").unwrap());
         assert!(start <= end, "{text:?}");
     }
-    let report = lint_all(text.as_bytes(), json, &[]);
+    let mut findings = of_lint(text, json);
+    let open = server.texts.get(uri).unwrap().as_ref().unwrap();
+    findings.extend(of_validate(open.fit.as_ref().unwrap()));
     for (line, content) in text.lines().enumerate().take(MOST_LINES) {
         for character in 0..content.len().min(30) {
             let place = format!(r#"{{"line":{line},"character":{character}}}"#);
@@ -73,9 +77,23 @@ fn play(server: &mut Server, (uri, json): (&str, Json), version: i64, text: &str
                 let (start, end) = range(text, Field::of(&answer).unwrap().get("range").unwrap());
                 assert!(start < end, "{text:?}");
             }
+            let answer = server.answer("1", "textDocument/completion", Field::of(&question).unwrap());
+            let answer = parse(&answer).expect("an answer can be read");
+            for offer in Field::of(&answer)
+                .unwrap()
+                .get("result")
+                .unwrap()
+                .items()
+                .into_iter()
+                .take(3)
+            {
+                let (start, end) = range(text, offer.get("textEdit.range").unwrap());
+                assert!(start <= end, "{text:?}");
+            }
         }
     }
-    let mut lines: Vec<_> = report.findings.iter().map(|finding| finding.place.line).collect();
+    findings.sort_by_key(|finding| finding.line);
+    let mut lines: Vec<_> = findings.iter().map(|finding| finding.line).collect();
     lines.dedup();
     for line in lines.into_iter().take(MOST_LINES) {
         let place = format!(r#"{{"line":{},"character":0}}"#, line - 1);
@@ -84,12 +102,54 @@ fn play(server: &mut Server, (uri, json): (&str, Json), version: i64, text: &str
         );
         let question = parse(&question).unwrap();
         for action in server.actions(Field::of(&question).unwrap()).unwrap_or_default() {
-            check((text, json), version, line, &report.findings, &action);
+            let compare = |text: &str| of_validate(&server.schemas.check(uri, text, json)).collect();
+            check((text, json), version, line, (&findings, &compare), &action);
         }
     }
 }
 
-fn check((text, json): (&str, Json), version: i64, line: usize, findings: &[Finding], action: &str) {
+/// A finding of lint or of validate.
+struct Found {
+    rule: &'static str,
+    line: usize,
+    offset: usize,
+    is_of_lint: bool,
+    is_error: bool,
+    message: String,
+}
+
+/// What validate finds in another text.
+type Compare<'c> = &'c dyn Fn(&str) -> Vec<Found>;
+
+impl Found {
+    fn of<Rule: AnyRule>(finding: &Finding<Rule>, is_of_lint: bool) -> Found {
+        Found {
+            rule: finding.rule.name(),
+            line: finding.place.line,
+            offset: finding.place.offset,
+            is_of_lint,
+            is_error: finding.rule.is_error(),
+            message: finding.message.clone(),
+        }
+    }
+}
+
+fn of_lint(text: &str, json: Json) -> Vec<Found> {
+    let findings = lint_all(text.as_bytes(), json, &[]).findings;
+    findings.iter().map(|finding| Found::of(finding, true)).collect()
+}
+
+fn of_validate(fit: &Fit) -> impl Iterator<Item = Found> {
+    fit.findings.iter().map(|finding| Found::of(finding, false))
+}
+
+fn check(
+    (text, json): (&str, Json),
+    version: i64,
+    line: usize,
+    (findings, compare): (&[Found], Compare),
+    action: &str,
+) {
     let action = parse(action).expect("an offer can be read");
     let action = Field::of(&action).unwrap();
     let title = action.get("title").unwrap().text().unwrap();
@@ -101,9 +161,9 @@ fn check((text, json): (&str, Json), version: i64, line: usize, findings: &[Find
     let mut changed = text.to_string();
     changed.replace_range(start..end, &new);
     assert_ne!(changed, text, "{title}");
-    let after = lint_all(changed.as_bytes(), json, &[]);
+    let mut after = of_lint(&changed, json);
     if title.starts_with("Possible repair") {
-        let is_broken = after.findings.iter().any(|finding| finding.rule == Rule::Syntax);
+        let is_broken = after.iter().any(|finding| finding.rule == "syntax");
         assert!(!is_broken, "{title}: {text:?} {changed:?}");
         let comments = |text: &str| parse_as(text, json).comments().count();
         assert!(
@@ -112,11 +172,50 @@ fn check((text, json): (&str, Json), version: i64, line: usize, findings: &[Find
         );
         return;
     }
-    let on_line = |findings: &[Finding]| findings.iter().filter(|finding| finding.place.line == line).count();
-    if title.starts_with("Allow ") {
-        let gone = findings.len() - after.findings.len();
+    let solved = action.get("diagnostics").unwrap().items();
+    let rule = solved.first().and_then(|solved| solved.get("code")?.text()).unwrap();
+    let is_of_lint = findings
+        .iter()
+        .any(|finding| finding.rule == rule && finding.is_of_lint);
+    if !is_of_lint {
+        after.extend(compare(&changed));
+    }
+    let lint = |findings: &[Found]| findings.iter().filter(|finding| finding.is_of_lint).count();
+    let is_about_keys = ["Add ", "Move "].iter().any(|start| title.starts_with(start)) || title.contains(", so ");
+    if is_about_keys && !is_of_lint {
+        // an empty value has a finding of its own
+        let is_read = parse_as(&changed, json).problems().is_empty();
         assert!(
-            gone > 0 && on_line(&after.findings) + gone == on_line(findings),
+            is_read && lint(&after) <= lint(findings),
+            "{title}: {text:?} {changed:?}"
+        );
+        return;
+    }
+    if title.starts_with("Write ") && !is_of_lint {
+        // the right name can lead to more findings, because its value is compared now
+        let (at, _) = range(text, solved[0].get("range").unwrap());
+        let is_same = |finding: &Found| finding.rule == rule && finding.offset == at;
+        assert!(
+            findings.iter().any(is_same) && !after.iter().any(is_same),
+            "{title}: {text:?} {changed:?}"
+        );
+        assert!(lint(&after) <= lint(findings), "{title}: {text:?} {changed:?}");
+        return;
+    }
+    let (findings, after): (Vec<&Found>, Vec<&Found>) = {
+        // another value can fit its schema or not
+        let same = |finding: &&Found| finding.is_of_lint == is_of_lint;
+        (
+            findings.iter().filter(same).collect(),
+            after.iter().filter(same).collect(),
+        )
+    };
+    let on_line = |findings: &[&Found]| findings.iter().filter(|finding| finding.line == line).count();
+    if title.starts_with("Allow ") {
+        let gone = findings.len() - after.len();
+        let is_in_a_text = title.contains(" in this text ");
+        assert!(
+            gone > 0 && (is_in_a_text || on_line(&after) + gone == on_line(&findings)),
             "{title}: {text:?}"
         );
         assert!(
@@ -126,20 +225,19 @@ fn check((text, json): (&str, Json), version: i64, line: usize, findings: &[Find
         return;
     }
     let is_about_a_character = title.contains("the invisible character U+");
-    let first_error = |findings: &[Finding]| {
-        let is_error = |finding: &&Finding| finding.rule == Rule::Syntax || finding.message.starts_with("The control");
-        findings.iter().find(is_error).map(|finding| finding.place.offset)
+    let first_error = |findings: &[&Found]| {
+        let mut errors = findings
+            .iter()
+            .filter(|finding| finding.rule == "syntax" || finding.message.starts_with("The control"));
+        errors.next().map(|finding| finding.offset)
     };
-    if is_about_a_character && let Some(first) = first_error(findings) {
-        let is_further = first_error(&after.findings).is_none_or(|at| at + 4 > first);
+    if is_about_a_character && let Some(first) = first_error(&findings) {
+        let is_further = first_error(&after).is_none_or(|at| at + 4 > first);
         assert!(is_further, "{title}: {text:?} {changed:?}");
         return;
     }
-    let errors = |findings: &[Finding]| findings.iter().filter(|finding| finding.rule.is_error()).count();
-    assert!(
-        errors(&after.findings) <= errors(findings),
-        "{title}: {text:?} {changed:?}"
-    );
+    let errors = |findings: &[&Found]| findings.iter().filter(|finding| finding.is_error).count();
+    assert!(errors(&after) <= errors(&findings), "{title}: {text:?} {changed:?}");
     let is_as_said = if title.contains(" in quotes") {
         new.contains(['"', '\''])
     } else if is_about_a_character {
@@ -151,12 +249,8 @@ fn check((text, json): (&str, Json), version: i64, line: usize, findings: &[Find
     };
     assert!(is_as_said, "{title}: {text:?} {changed:?}");
     // the finding that is gone is the only difference
-    assert_eq!(
-        after.findings.len() + 1,
-        findings.len(),
-        "{title}: {text:?} {changed:?}"
-    );
-    assert_eq!(on_line(&after.findings) + 1, on_line(findings), "{title}: {text:?}");
+    assert_eq!(after.len() + 1, findings.len(), "{title}: {text:?} {changed:?}");
+    assert_eq!(on_line(&after) + 1, on_line(&findings), "{title}: {text:?}");
     let other_lines = |text: &str| -> Vec<String> {
         let lines = text.lines().enumerate();
         lines
@@ -206,13 +300,25 @@ fn offset(text: &str, line: usize, character: usize) -> usize {
 mod tests {
     use super::play_input;
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Each text has a server of its own, so they need not wait for each other.
+    fn play_all<Text: Sync>(texts: &[Text], play: impl Fn(&Text) + Sync) {
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some(text) = texts.get(next.fetch_add(1, Ordering::Relaxed)) {
+                play(text);
+            }
+        };
+        std::thread::scope(|scope| (0..4).for_each(|_| drop(scope.spawn(work))));
+    }
 
     /// The texts that once broke the library or the server.
     #[test]
     fn offers_help_in_every_difficult_text() {
         let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/found/server");
         let mut folders = vec![tests, Path::new(env!("CARGO_MANIFEST_DIR")).join("../confq-core/tests")];
-        let mut count = 0;
+        let mut texts = Vec::new();
         while let Some(folder) = folders.pop() {
             for file in std::fs::read_dir(folder).unwrap() {
                 let path = file.unwrap().path();
@@ -222,18 +328,21 @@ mod tests {
                 }
                 let content = std::fs::read(&path).unwrap();
                 if content.len() < 20_000 && path.extension().is_none_or(|end| end != "rs") {
-                    println!("{}", path.display());
-                    play_input(&content);
-                    count += 1;
+                    texts.push((path, content));
                 }
             }
         }
+        play_all(&texts, |(path, content)| {
+            println!("{}", path.display());
+            play_input(content);
+        });
+        let count = texts.len();
         assert!(count > 50, "{count}");
     }
 
     #[test]
     fn offers_help_in_small_texts() {
-        for text in [
+        let texts = [
             "a: no\n",
             "a: \u{202e}*\u{200b}x\nb:\n  no\n",
             "a: \u{200b}# x\nb: [x, \u{200b}]\nc: \u{200b}|\n",
@@ -265,9 +374,22 @@ mod tests {
             "{\n  \"a\": 1\n  \"b\": \"http://x\" // no\n}\n",
             "{\"a\": \"x // y, \"b\": 12345678901234567890, \"a\": \"\u{200b}\"}\n",
             "{\"a\": 1 /* x, \"b\": 2}\n",
+            "[a]\nb = 1.10\nb = \"\u{200b}\u{1f389}\" # x\r\n[a.\"\u{e4}\"]\nc = [no\n",
             "{\"a\": 1}\n{\"a\": 1,}\n{\"a\": 'x'}\n",
-        ] {
-            play_input(text.as_bytes());
-        }
+            "services:\n  web: {imgae: x, prots: [80], restart: alwyas, depends_on: [dbb]}\n  db: {image: no}\n",
+            "services:\n  web:\n    'imgae' : x # why\n    image: y\n    depends_on:\n      dbb: {condition: service_healty}\n  db: {}\n",
+            "services:\r\n  web:\r\n    volumes: [\"daat:/x\", 'daat:/y' , daat:/z]\r\nvolumes: {data: }\r\n",
+            "apiVersion: v1\nkind: Pdo\nmetadata: {nmae: x} # confq: ignore lost-zero\n---\napiVesion: v1\nkind: Pod\nmetadata: {}\n",
+            "apiVersion: apps/v1\nkind: Deployment\nspec:\n  ? replcias\n  : 1\n  \"tempalte\": &x {spce: 1}\n  z: *x\n",
+            "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"spce\": {\"containres\": []}, \"x\": 1}\n",
+            "services:\n  web:\n    build:\n      context: .\n      restart: x\n      # why\n      tty: true\n  db:\n  image: |\n   y\n  ports: [\n80]\n",
+            "services:\r\n  web:\r\n    build: {context: ., restart: no}\r\n    healthcheck:\r\n      restart: no\r\n\r\n      test: x\r\n",
+            "on: push\njobs:\n  a:\n    steps:\n    - run: x\n      needs: b\n  b: {}\n",
+            "apiVersion: v1\nkind: Pod\nmetadata: {name: x}\nspec: {containers: [{image: x}, {}]}\n",
+            "a: \"x\n  \u{200b}\"\nb: >-\n  \u{200b}\n\n  \u{202e}\n- c\n",
+            "- a\n  - b\u{200b}\n- c: x\n    y\u{200b}\n  d: 'z\n\n  \u{200b}'\n",
+            "{{- if .Values.a }}\napiVersion: v1\nkind: Pod\nspce: {{ .Values.b }}\nspec: {restartPolicy: Alway}\n{{- end }}\n",
+        ];
+        play_all(&texts, |text| play_input(text.as_bytes()));
     }
 }

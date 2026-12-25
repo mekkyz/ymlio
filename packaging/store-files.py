@@ -8,7 +8,7 @@ import sys
 
 HOMEPAGE = "https://confq.dev"
 REPOSITORY = "https://github.com/mekkyz/confq"
-DESCRIPTION = "Takes big YAML files apart and puts them together again"
+DESCRIPTION = "Change YAML, JSON and TOML files without touching anything else in them"
 
 FORMULA = """\
 class Confq < Formula

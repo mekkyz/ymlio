@@ -5,6 +5,7 @@ mod data;
 mod show;
 
 pub use data::Data;
+pub(crate) use data::decimal;
 
 use crate::path::{Path, Step};
 use crate::text::{Place, visible};
@@ -63,9 +64,14 @@ pub struct Difference {
     pub what: What,
 }
 
-impl fmt::Display for Difference {
-    /// One line: `~` changed, `+` added, `-` removed, `>` moved.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Difference {
+    /// The line without the values, for a public log. A value could be a password.
+    pub fn without_values(&self) -> String {
+        self.line(false)
+    }
+
+    /// `~` changed, `+` added, `-` removed, `>` moved.
+    fn line(&self, has_values: bool) -> String {
         let path = &self.shown_path;
         let name = self.document_name.as_ref().map(|name| format!(" ({})", visible(name)));
         let document = |number: usize| format!("document {}{}", number + 1, name.as_deref().unwrap_or_default());
@@ -75,15 +81,30 @@ impl fmt::Display for Difference {
             (Some(number), "") => document(number),
             (Some(number), path) => format!("{}, {path}", document(number)),
         };
-        match &self.what {
-            What::Changed { old, new } => write!(formatter, "~ {place}: {} -> {}", old.text, new.text),
-            What::Added(value) => write!(formatter, "+ {place}: {}", value.text),
-            What::Removed(value) => write!(formatter, "- {place}: {}", value.text),
-            What::Moved { to, value } if path.is_empty() => {
-                write!(formatter, "> {place}: {} is now document {}", value.text, to + 1)
+        let value = |shown: &Shown| {
+            if has_values {
+                format!(": {}", shown.text)
+            } else {
+                String::new()
             }
-            What::Moved { to, value } => write!(formatter, "> {place}: {} is now at [{to}]", value.text),
+        };
+        match &self.what {
+            What::Changed { old, new } if has_values => format!("~ {place}{} -> {}", value(old), new.text),
+            What::Changed { .. } => format!("~ {place}"),
+            What::Added(new) => format!("+ {place}{}", value(new)),
+            What::Removed(old) => format!("- {place}{}", value(old)),
+            What::Moved { to, value: old } if path.is_empty() => {
+                format!("> {place}{} is now document {}", value(old), to + 1)
+            }
+            What::Moved { to, value: old } => format!("> {place}{} is now at [{to}]", value(old)),
         }
+    }
+}
+
+impl fmt::Display for Difference {
+    /// One line: `~` changed, `+` added, `-` removed, `>` moved.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.line(true))
     }
 }
 

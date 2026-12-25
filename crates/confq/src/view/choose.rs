@@ -74,9 +74,7 @@ fn files_within(start: &Path, longest: Duration) -> Vec<PathBuf> {
 
 pub(super) fn start_page(files: &[PathBuf]) -> String {
     const MOST_SHOWN: usize = 8;
-    let mut page = format!(
-        "{PROGRAM} takes YAML files apart and puts them together again.\nWhat you do not touch stays as it is.\n\n"
-    );
+    let mut page = format!("{PROGRAM} changes YAML, JSON and TOML files without touching anything else in them.\n\n");
     if files.is_empty() {
         page.push_str("There is no YAML file in this folder or below it.\n\n");
     } else {

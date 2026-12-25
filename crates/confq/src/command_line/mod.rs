@@ -9,7 +9,7 @@ mod shells;
 
 pub(crate) use call::{Call, command_in, corrected, example, shell_word, suggested};
 
-use crate::commands::{self, ALL, Entry, look};
+use crate::commands::{self, ALL, Entry, library, look};
 use crate::failure::{Answer, Failure, Result};
 use crate::output::{has_printed, print_bytes};
 use crate::view::Options;
@@ -68,6 +68,7 @@ fn start(arguments: Vec<String>) -> Result<Answer> {
         "help" => help::show(arguments.get(1..).unwrap_or_default()),
         "-h" | "--help" => help::show(&[]),
         "-V" | "--version" => start(vec!["version".into()]),
+        "--library" => library::answer(arguments.get(1..).unwrap_or_default()),
         _ => look::file(arguments),
     }
 }
@@ -88,12 +89,18 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
     (entry.run)(&Call::new(entry.name, arguments, matches.clone()))
 }
 
+/// A call without any words, for functions that need one for their tips.
+pub(crate) fn empty_call(entry: &Entry) -> Call {
+    let matches = definition(entry).try_get_matches_from([entry.name]);
+    Call::new(entry.name, Vec::new(), matches.unwrap_or_default())
+}
+
 pub(crate) fn command() -> Command {
     let root = Command::new("confq")
         .disable_help_subcommand(true)
         .subcommand_required(true)
         .args_override_self(true)
-        .about("Take big YAML files apart and put them together again");
+        .about("Change YAML, JSON and TOML files without touching anything else in them");
     ALL.iter().fold(root, |root, entry| root.subcommand(definition(entry)))
 }
 

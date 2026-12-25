@@ -15,7 +15,8 @@ mod merges;
 #[path = "held/merging.rs"]
 mod merging;
 
-use confq_core::three_way::{Finding, Side, judge, merge, prove};
+use confq_core::Json;
+use confq_core::three_way::{Finding, Side, judge, judge_as, merge, merge_as, merge_with, open_places, prove};
 use merges::Answer;
 use merging::{Known, known_changes};
 
@@ -175,6 +176,13 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "n: 1\na: 1\nb: 1\n",
             "a: 1\nb: 2\n",
             "a: 1\nn: 1\nb: 2\n",
+            "another order",
+        ),
+        (
+            "- name: a\n  v: 1\n- name: b\n",
+            "- name: b\n- name: a\n  v: 1\n",
+            "- name: a\n  v: 2\n- name: b\n",
+            "- name: b\n- name: a\n  v: 2\n",
             "another order",
         ),
         // a comment that belongs to both neighbours
@@ -350,7 +358,7 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "? [a]\n: 2\nb: 2\n",
             "is no plain word",
         ),
-        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "all line breaks"),
+        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "the line breaks"),
         ("a: [\n", "a: 1\n", "a: 2\n", "a: 1\n", "cannot be read"),
     ] {
         let found = doubt(base, ours, theirs, result);
@@ -567,6 +575,655 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
             "a: {{ x }}\nb: 1\n"
         )
         .is_err()
+    );
+}
+
+const PACKAGE: &str = r#"{
+  "name": "shop",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "react": "18.0.0",
+    "zod": "3.1.0"
+  }
+}
+"#;
+
+/// The text with each of these changes.
+fn with(text: &str, changes: &[(&str, &str)]) -> String {
+    changes.iter().fold(text.to_string(), |text, (old, new)| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replace(old, new)
+    })
+}
+
+#[test]
+fn json_gets_the_changes_of_both_sides_and_its_commas() {
+    let settings = "// for all\n{\n  \"a\": 1, // one\n  \"b\": [\n    \"x\" /* last */\n  ]\n}\n";
+    let mixed = "{\n  \"paths\": {\n    \"a\": 1,\n  },\n  \"types\": [\n    \"x\"\n  ]\n}\n";
+    let with_commas = "[\n  {\n    \"name\": \"a\",\n    \"v\": 1,\n  },\n]\n";
+    for (base, ours, theirs, result) in [
+        (
+            PACKAGE,
+            &[("\"3.1.0\"", "\"3.1.0\",\n    \"zoo\": \"1.0.0\"")][..],
+            &[("\"3.1.0\"", "\"3.2.0\"")][..],
+            &[("\"3.1.0\"", "\"3.2.0\",\n    \"zoo\": \"1.0.0\"")][..],
+        ),
+        (
+            PACKAGE,
+            &[(",\n    \"zod\": \"3.1.0\"", "")],
+            &[("18.0.0", "19.0.0")],
+            &[(",\n    \"zod\": \"3.1.0\"", ""), ("18.0.0", "19.0.0")],
+        ),
+        (
+            PACKAGE,
+            &[
+                ("\"tsc\"", "\"tsc\",\n    \"test\": \"jest\""),
+                ("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"files\": [\n    \"a\"\n  ]"),
+            ],
+            &[("\"tsc\"\n  }", "\"tsc -b\"\n  },\n  \"type\": \"module\"")],
+            &[
+                (
+                    "\"tsc\"\n  }",
+                    "\"tsc -b\",\n    \"test\": \"jest\"\n  },\n  \"type\": \"module\"",
+                ),
+                ("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"files\": [\n    \"a\"\n  ]"),
+            ],
+        ),
+        (
+            settings,
+            &[("1, // one", "2, // two")],
+            &[(
+                "\"x\" /* last */\n  ]",
+                "\"x\" /* last */\n  ],\n  /* new */\n  \"c\": {} // none",
+            )],
+            &[
+                ("1, // one", "2, // two"),
+                (
+                    "\"x\" /* last */\n  ]",
+                    "\"x\" /* last */\n  ],\n  /* new */\n  \"c\": {} // none",
+                ),
+            ],
+        ),
+        // a comma behind the last entry in only one of the maps, and a side that adds more of them
+        (
+            mixed,
+            &[("\"a\": 1,", "\"a\": 1,\n    \"b\": 1,"), ("  ]\n}", "  ],\n}")],
+            &[("\"a\": 1,", "\"a\": 2,"), ("\"x\"", "\"x\",\n    \"y\"")],
+            &[
+                ("\"a\": 1,", "\"a\": 2,\n    \"b\": 1,"),
+                ("\"x\"\n  ]", "\"x\",\n    \"y\"\n  ],"),
+            ],
+        ),
+        (
+            with_commas,
+            &[("\"v\": 1,", "\"v\": 2,")],
+            &[(
+                "\"v\": 1,\n  },",
+                "\"v\": 1,\n    \"w\": 1,\n  },\n  {\n    \"name\": \"b\",\n  },",
+            )],
+            &[(
+                "\"v\": 1,\n  },",
+                "\"v\": 2,\n    \"w\": 1,\n  },\n  {\n    \"name\": \"b\",\n  },",
+            )],
+        ),
+    ] {
+        for (old, new) in [("\n", "\n"), ("\n", "\r\n"), ("  ", "\t"), ("  ", "    ")] {
+            let text = |changes| with(base, changes).replace(old, new);
+            let (ours, theirs, result) = (text(ours), text(theirs), text(result));
+            for (one, other) in [(&ours, &theirs), (&theirs, &ours)] {
+                let merged = merge_as(&text(&[]), one, other, Json::WithComments).unwrap();
+                assert_eq!(merged.text, result);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_key_in_json_can_have_another_neighbour() {
+    let ours = with(PACKAGE, &[("\"3.1.0\"", "\"3.1.0\",\n    \"zoo\": \"1\"")]);
+    let theirs = with(PACKAGE, &[("\"zod\": \"3.1.0\"", "\"yup\": \"1\"")]);
+    let result = with(
+        PACKAGE,
+        &[("\"zod\": \"3.1.0\"", "\"yup\": \"1\",\n    \"zoo\": \"1\"")],
+    );
+    assert_eq!(merge_as(PACKAGE, &ours, &theirs, Json::Plain).unwrap().text, result);
+    // a comment can belong to several entries
+    let line = ("    \"react\"", "    // for the page\n    \"react\"");
+    let [base, ours, theirs] = [PACKAGE, &ours, &theirs].map(|text| with(text, &[line]));
+    let problem = merge_as(&base, &ours, &theirs, Json::WithComments).unwrap_err();
+    assert_eq!(problem.message, "the entry beside dependencies.zoo is replaced");
+}
+
+/// The sorted text, or the reason, and what is said about the order.
+fn sorted(base: &str, ours: &str, theirs: &str) -> (String, Vec<String>) {
+    let merged = match merge(base, ours, theirs) {
+        Ok(merged) => merged,
+        Err(problem) => return (problem.message, Vec::new()),
+    };
+    let orders = merged.changes.iter().filter(|change| change.place.contains("order"));
+    let orders = orders.map(|change| format!("{} {:?}", change.place, change.by));
+    (merged.text, orders.collect())
+}
+
+#[test]
+fn another_order_of_keys_is_taken_from_the_side_that_changed_it() {
+    let base = "c: 1\na: 1\nb: 1\n";
+    for (base, ours, theirs, result, note) in [
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "c: 2\na: 1\nb: 1\n",
+            "a: 1\nb: 1\nc: 2\n",
+            "the order in the file Ours",
+        ),
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 1\nb: 2\nc: 1\n",
+            "a: 1\nb: 2\nc: 1\n",
+            "the order in the file Both",
+        ),
+        // a new entry stays below its neighbour, and an old one goes
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "c: 1\nn: 1\nb: 1\n",
+            "b: 1\nc: 1\nn: 1\n",
+            "the order in the file Ours",
+        ),
+        (
+            "p:\n  b: 1\n  a: 1\nq:\n  d: 1 # d\n  c: 1\n",
+            "p:\n  a: 1\n  b: 1\nq:\n  d: 1 # d\n  c: 1\n",
+            "p:\n  b: 2\n  a: 1\nq:\n  c: 1\n  d: 1 # d\n",
+            "p:\n  a: 1\n  b: 2\nq:\n  c: 1\n  d: 1 # d\n",
+            "the order in p Ours, the order in q Theirs",
+        ),
+        (
+            "- name: x\n  b: 1\n  a: 1\n- name: y\n  b: 1\n",
+            "- name: x\n  a: 1\n  b: 1\n- name: y\n  b: 1\n",
+            "- name: x\n  b: 2\n  a: 1\n- name: y\n  b: 2\n",
+            "- name: x\n  a: 1\n  b: 2\n- name: y\n  b: 2\n",
+            "the order in [name=x] Ours",
+        ),
+        (
+            "a: 1\nb: 1\n---\nc: 1\nd: 1\n",
+            "b: 1\na: 1\n---\nc: 1\nd: 1\n",
+            "a: 2\nb: 1\n---\nc: 1\nd: 1\n",
+            "it has several documents without a kind and a name of their own",
+            "",
+        ),
+        // both sides chose another order
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "b: 1\na: 1\nc: 2\n",
+            "one side has another order",
+            "",
+        ),
+        // the message has the line of the file
+        (
+            base,
+            "a: 1\nb: 3\nc: 1\n",
+            "c: 1\na: 1\nb: 2\n",
+            "both sides changed b (line 3 of the base)",
+            "",
+        ),
+        // the entry with the new place has a new name on the other side
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "x: 1\nb: 1\nc: 1\n",
+            "b: 1\nc: 1\na: 1\n",
+            "one side has another order",
+            "",
+        ),
+        // in a list, the order means something
+        (
+            "- name: a\n  v: 1\n- name: b\n  v: 1\n",
+            "- name: b\n  v: 1\n- name: a\n  v: 1\n",
+            "- name: a\n  v: 2\n- name: b\n  v: 1\n",
+            "one side has another order",
+            "",
+        ),
+        // the first key stands behind the dash
+        (
+            "- name: x\n  b: 1\n",
+            "- b: 1\n  name: x\n",
+            "- name: x\n  b: 2\n",
+            "one side has another order",
+            "",
+        ),
+        // the comment is about both entries below it
+        (
+            "# pair\nb: 1\na: 1\n\nz: 1\n",
+            "# pair\na: 1\nb: 1\n\nz: 1\n",
+            "# pair\nb: 1\nn: 1\na: 1\n\nz: 1\n",
+            "n would be in another part of its block",
+            "",
+        ),
+        // an alias has to stay below its anchor
+        (
+            "a: &x 1\nb: 1\nc: 1\n",
+            "b: 1\nc: 1\na: &x 1\n",
+            "a: &x 1\nb: *x\nc: 1\n",
+            "the changes of both sides do not fit together",
+            "",
+        ),
+    ] {
+        for (one, other) in [(ours, theirs), (theirs, ours)] {
+            let (text, orders) = sorted(base, one, other);
+            assert_eq!(text, result);
+            let note = if one == ours {
+                note.to_string()
+            } else {
+                note.replace("Ours", "_")
+                    .replace("Theirs", "Ours")
+                    .replace('_', "Theirs")
+            };
+            assert_eq!(orders.join(", "), note);
+        }
+    }
+}
+
+#[test]
+fn sorted_json_gets_the_other_change_and_its_commas() {
+    let sorted = with(
+        PACKAGE,
+        &[(
+            "    \"react\": \"18.0.0\",\n    \"zod\": \"3.1.0\"\n",
+            "    \"zod\": \"3.1.0\",\n    \"react\": \"18.0.0\"\n",
+        )],
+    );
+    let theirs = with(
+        PACKAGE,
+        &[("18.0.0", "19.0.0"), ("\"3.1.0\"", "\"3.1.0\",\n    \"zoo\": \"1\"")],
+    );
+    let result = with(
+        &sorted,
+        &[("18.0.0", "19.0.0"), ("\"3.1.0\",", "\"3.1.0\",\n    \"zoo\": \"1\",")],
+    );
+    // one side also lost the last line break
+    for (sorted, result) in [
+        (sorted.as_str(), result.as_str()),
+        (sorted.trim_end(), result.trim_end()),
+    ] {
+        let merged = merge_as(PACKAGE, sorted, &theirs, Json::Plain).unwrap();
+        assert_eq!(merged.text, result);
+        assert_eq!(merged.changes[0].place, "the order in dependencies");
+    }
+}
+
+#[test]
+fn another_key_can_come_first() {
+    let base = "{\n  \"r\": 1,\n  \"i\": 2\n}\n";
+    let sorted = "{\n  \"i\": 2,\n  \"r\": 1\n}\n";
+    for start in ["", "// head\n"] {
+        let [base, sorted] = [base, sorted].map(|text| format!("{start}{text}"));
+        let theirs = with(&base, &[("1,", "3,")]);
+        let merged = merge_as(&base, &sorted, &theirs, Json::Expected).unwrap();
+        assert_eq!(merged.text, with(&sorted, &[("1", "3")]));
+        let places: Vec<_> = merged.changes.iter().map(|change| &*change.place).collect();
+        assert_eq!(places, ["the order in the file", "r"]);
+    }
+    for start in ["---\n", "%YAML 1.2\n--- # all\n", "# head\n\n---\n# all\n\n"] {
+        let [base, sorted, theirs, result] = [
+            "r: 1 # r\ni: 2\n",
+            "i: 2\nr: 1 # r\n",
+            "r: 3 # r\ni: 2\n",
+            "i: 2\nr: 3 # r\n",
+        ]
+        .map(|text| format!("{start}{text}"));
+        assert_eq!(merged(&base, &sorted, &theirs), result);
+        assert_eq!(merged(&base, &theirs, &sorted), result);
+    }
+    // the start and the first entry are two places
+    assert_eq!(
+        merged("---\na: 1\n", "--- # c\na: 1\n", "---\na: 2\n"),
+        "--- # c\na: 2\n"
+    );
+    let found = merge("---\na: 1\n", "--- # c\na: 1\n", "---\na: 1\nb: 1\n").unwrap();
+    assert_eq!(found.changes[0].place, "the start of the file");
+}
+
+#[test]
+fn line_breaks_and_the_byte_order_mark_come_from_the_side_that_changed_them() {
+    let base = "a: 1\nb: 1\n";
+    let theirs = "a: 1\nb: 2\n";
+    for (ours, result) in [
+        ("a: 2\r\nb: 1\r\n", "a: 2\r\nb: 2\r\n"),
+        ("a: 2\nb: 1", "a: 2\nb: 2"),
+        ("\u{FEFF}a: 2\nb: 1\n", "\u{FEFF}a: 2\nb: 2\n"),
+    ] {
+        assert_eq!(merged(base, ours, theirs), result);
+        assert_eq!(merged(base, theirs, ours), result);
+    }
+}
+
+#[test]
+fn json_that_does_not_fit_is_refused_with_its_lines() {
+    let one = "{\n  \"a\": 1\n}\n";
+    for (base, ours, theirs, reason) in [
+        (
+            PACKAGE,
+            with(PACKAGE, &[("18.0.0", "s3cret")]),
+            with(PACKAGE, &[("18.0.0", "18.2.0")]),
+            "both sides changed dependencies.react (line 7 of the base)",
+        ),
+        (
+            one,
+            "{\"a\": 1, \"s3cret\": 1}\n".into(),
+            one.replace('1', "2"),
+            "ours does not have a line of its own for each entry",
+        ),
+        (
+            one,
+            "{\n  /* one */ \"a\": 1\n}\n".into(),
+            one.replace('1', "2"),
+            "line 2 of ours has a comment, a blank or a line break at an unusual place",
+        ),
+        (
+            one,
+            "{\n  \"a\": 1,\n  \"b\": {\n  }\n}\n".into(),
+            one.replace('1', "2"),
+            "line 4 of ours has a comment, a blank or a line break at an unusual place",
+        ),
+        (one, "{}\n".into(), one.replace('1', "2"), "ours has no entries"),
+        (
+            one,
+            one.replace("  ", "    "),
+            one.replace('1', "2"),
+            "one side changed the indentation",
+        ),
+        (
+            one,
+            "{\n  \"a\": 1\n  \"b\": \"s3cret\"\n}\n".into(),
+            one.replace('1', "2"),
+            "ours has a mistake in line 3",
+        ),
+        (
+            one,
+            "{\n  \"a\": 1,\n  \"b\": 1\n}\n".into(),
+            "{\n  \"b\": 2,\n  \"a\": 1\n}\n".into(),
+            "both sides added the key b, so it would be there twice",
+        ),
+    ] {
+        let problem = merge_as(base, &ours, &theirs, Json::Expected).unwrap_err();
+        assert_eq!(problem.message, reason);
+    }
+}
+
+#[test]
+fn json_that_git_joined_is_looked_at() {
+    // with a comment, nothing of it can be read as YAML
+    let package = with(PACKAGE, &[("\"tsc\"", "\"tsc\" // for the page")]);
+    let found =
+        |ours: &str, theirs: &str, joined: &str| match judge_as(&package, ours, theirs, joined, Json::WithComments) {
+            Ok(None) => "fine".to_string(),
+            Ok(Some(Finding::Mistake(mistake))) => mistake,
+            other => panic!("{other:?}"),
+        };
+    let ours = with(&package, &[("  \"name\"", "  \"type\": \"module\",\n  \"name\"")]);
+    let theirs = with(
+        &package,
+        &[("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"type\": \"commonjs\"")],
+    );
+    let joined = with(
+        &ours,
+        &[("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"type\": \"commonjs\"")],
+    );
+    assert_eq!(
+        found(&ours, &theirs, &joined),
+        "the key type is there twice (lines 2 and 11)"
+    );
+    let theirs = with(&package, &[("tsc", "tsc -b")]);
+    let joined = with(&ours, &[("tsc", "tsc -b")]);
+    assert_eq!(found(&ours, &theirs, &joined), "fine");
+    for (old, new, mistake) in [
+        (
+            "18.0.0\",",
+            "18.0.0\"",
+            "the result cannot be used: line 9 cannot be read",
+        ),
+        (
+            "3.1.0\"",
+            "3.1.0\",",
+            "in line 9 there is a comma behind the last entry",
+        ),
+    ] {
+        assert_eq!(found(&ours, &theirs, &with(&joined, &[(old, new)])), mistake);
+    }
+}
+
+#[test]
+fn a_comment_behind_a_bracket_stays_there() {
+    let base = "{
+  \"a\": {
+    \"x\": 1,
+    \"y\": 1
+  }, // end of a
+  \"b\": [
+    1
+  ] /* end of b */
+} // end
+";
+    for (ours, theirs, result) in [
+        // each one gets a new last entry
+        (
+            with(base, &[("\"y\": 1", "\"y\": 1,\n    \"z\": 1")]),
+            with(base, &[("] /* end of b */", "], /* end of b */\n  \"c\": 1")]),
+            with(
+                base,
+                &[
+                    ("\"y\": 1", "\"y\": 1,\n    \"z\": 1"),
+                    ("] /* end of b */", "], /* end of b */\n  \"c\": 1"),
+                ],
+            ),
+        ),
+        (
+            with(base, &[("end of a", "a ends")]),
+            with(base, &[("} // end\n", "} // the end\n"), ("\"x\": 1", "\"x\": 2")]),
+            with(base, &[("end of a", "a ends"), ("} // end\n", "} // the end\n"), ("\"x\": 1", "\"x\": 2")]),
+        ),
+        // it moves and goes with its entry
+        (
+            "{\n  \"b\": [\n    1\n  ], /* end of b */\n  \"a\": {\n    \"x\": 1,\n    \"y\": 1\n  } // end of a\n} // end\n".into(),
+            with(base, &[("    \"x\": 1,\n", "")]),
+            "{\n  \"b\": [\n    1\n  ], /* end of b */\n  \"a\": {\n    \"y\": 1\n  } // end of a\n} // end\n".into(),
+        ),
+        (
+            with(base, &[("  \"a\": {\n    \"x\": 1,\n    \"y\": 1\n  }, // end of a\n", "")]),
+            with(base, &[("    1\n", "    1, // l\n")]),
+            "{\n  \"b\": [\n    1, // l\n  ] /* end of b */\n} // end\n".into(),
+        ),
+    ] {
+        for (ours, theirs) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = merge_as(base, ours, theirs, Json::WithComments).unwrap();
+            assert_eq!(merged.text, result);
+            let found = judge_as(base, ours, theirs, &result, Json::WithComments);
+            assert_eq!(found, Ok(None));
+        }
+    }
+}
+
+#[test]
+fn json_in_another_form_is_judged_by_its_data() {
+    // the comment above the first key of `b` would belong to it in YAML
+    let base = "{
+  \"a\": 1, /* one */ \"b\": {
+    \"c\": 1, \"d\": 1
+  },
+  \"e\": 1
+}
+";
+    let ours = with(base, &[("\"c\": 1, ", "")]);
+    let theirs = with(base, &[("\"e\": 1", "\"e\": 2")]);
+    let judged = |joined: &str| judge_as(base, &ours, &theirs, joined, Json::WithComments).unwrap();
+    let joined = with(&ours, &[("\"e\": 1", "\"e\": 2")]);
+    let reason = "the base does not have a line of its own for each entry";
+    assert_eq!(judged(&joined), Some(Finding::NotAll(reason.into())));
+    let joined = with(base, &[("\"e\": 1", "\"e\": 2")]);
+    let Some(Finding::Mistake(mistake)) = judged(&joined) else {
+        panic!("an entry that ours took out is there again");
+    };
+    assert_eq!(mistake, "b.c is there again");
+}
+
+#[test]
+fn a_json_file_with_yaml_in_it_is_merged_as_yaml() {
+    let merged = merge_as("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n", Json::Expected);
+    assert_eq!(merged.unwrap().text, "a: 2\nb: 2\n");
+}
+
+/// The open places, and the text with each side for all of them.
+fn chosen(base: &str, ours: &str, theirs: &str, json: Json) -> (Vec<String>, [String; 2]) {
+    let places = open_places(base, ours, theirs, json).unwrap();
+    let shown =
+        |open: &confq_core::three_way::OpenPlace| format!("{}{}", if open.is_comment { "# " } else { "" }, open.place);
+    let merged = [Side::Ours, Side::Theirs].map(|side| {
+        let merged = merge_with(base, ours, theirs, json, |_| side);
+        merged.map_or_else(|problem| problem.message, |merged| merged.text)
+    });
+    (places.iter().map(shown).collect(), merged)
+}
+
+#[test]
+fn a_side_for_each_open_place_keeps_all_other_changes() {
+    for (base, ours, theirs, places, with_ours, with_theirs) in [
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 2\nb: 2\nc: 1\n",
+            "a: 3\nb: 1\nc: 3\nd: 1\n",
+            &["a"][..],
+            "a: 2\nb: 2\nc: 3\nd: 1\n",
+            "a: 3\nb: 2\nc: 3\nd: 1\n",
+        ),
+        // one side took it out
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 1\nc: 1\n",
+            "a: 1\nb: 2\nc: 1\nd: 1\n",
+            &["b"],
+            "a: 1\nc: 1\nd: 1\n",
+            "a: 1\nb: 2\nc: 1\nd: 1\n",
+        ),
+        // both added it
+        (
+            "a: 1\nb: 1\n",
+            "n: 1\na: 1\nb: 1\n",
+            "a: 1\nb: 2\nn: 2\n",
+            &["n"],
+            "n: 1\na: 1\nb: 2\n",
+            "a: 1\nb: 2\nn: 2\n",
+        ),
+        (
+            "s:\n  - name: x\n    v: 1\n    w: 1\n  - name: y\n    v: 1\nl: [1]\n",
+            "s:\n  - name: x\n    v: 2\n    w: 2\n  - name: y\n    v: 1\nl: [1, 2]\n",
+            "s:\n  - name: x\n    v: 3\n    w: 1\n  - name: y\n    v: 3\nl: [1, 3]\n",
+            &["s[name=x].v", "l"],
+            "s:\n  - name: x\n    v: 2\n    w: 2\n  - name: y\n    v: 3\nl: [1, 2]\n",
+            "s:\n  - name: x\n    v: 3\n    w: 2\n  - name: y\n    v: 3\nl: [1, 3]\n",
+        ),
+        // only the comments are open, and the value of one side is taken in any case
+        (
+            "# one\na: 1\nb: # x\n  c: 1\n",
+            "# two\na: 1\nb: # y\n  c: 1\n",
+            "# three\na: 1\nb: # z\n  c: 2\n",
+            &["# a", "# b"],
+            "# two\na: 1\nb: # y\n  c: 2\n",
+            "# three\na: 1\nb: # z\n  c: 2\n",
+        ),
+        // with a comment and the value, the place is there once
+        (
+            "# one\na: 1\n",
+            "# two\na: 2\n",
+            "# three\na: 3\n",
+            &["a"],
+            "# two\na: 2\n",
+            "# three\na: 3\n",
+        ),
+        // the first key behind a dash stays together with its item
+        (
+            "- v: 1\n  name: x\n",
+            "- name: x\n",
+            "- v: 2\n  name: x\n",
+            &["[name=x].v"],
+            "- name: x\n",
+            "the first key of an item cannot be taken from one side",
+        ),
+    ] {
+        for (old, new) in [("\n", "\n"), ("\n", "\r\n")] {
+            let [base, ours, theirs, with_ours, with_theirs] =
+                [base, ours, theirs, with_ours, with_theirs].map(|text| text.replace(old, new));
+            let (found, merged) = chosen(&base, &ours, &theirs, Json::Never);
+            assert_eq!(
+                (found, merged),
+                (
+                    places.iter().map(ToString::to_string).collect(),
+                    [with_ours, with_theirs]
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_side_can_be_chosen_in_json_with_comments() {
+    let ours = with(
+        PACKAGE,
+        &[
+            ("\"tsc\"", "\"tsc -b\" // fast"),
+            ("18.0.0", "18.2.0"),
+            ("shop", "store"),
+        ],
+    );
+    let theirs = with(
+        PACKAGE,
+        &[
+            ("\"tsc\"", "\"vite\",\n    \"test\": \"jest\""),
+            (",\n    \"zod\": \"3.1.0\"", ""),
+            ("18.0.0", "19.0.0"),
+        ],
+    );
+    let (places, [with_ours, with_theirs]) = chosen(PACKAGE, &ours, &theirs, Json::WithComments);
+    assert_eq!(places, ["scripts.build", "dependencies.react"]);
+    let both = &[(",\n    \"zod\": \"3.1.0\"", ""), ("shop", "store")];
+    let base = with(PACKAGE, both);
+    let new = "\"tsc -b\", // fast\n    \"test\": \"jest\"";
+    assert_eq!(with_ours, with(&base, &[("\"tsc\"", new), ("18.0.0", "18.2.0")]));
+    assert_eq!(
+        with_theirs,
+        with(
+            &base,
+            &[("\"tsc\"", "\"vite\",\n    \"test\": \"jest\""), ("18.0.0", "19.0.0")]
+        )
+    );
+}
+
+#[test]
+fn a_place_that_is_not_clear_is_not_open() {
+    for (base, ours, theirs) in [
+        ("a: 1\n---\nb: 1\n", "a: 2\n---\nb: 1\n", "a: 3\n---\nb: 1\n"),
+        ("[1]\n", "[2]\n", "[3]\n"),
+        ("- 1\n", "- 2\n", "- 3\n"),
+        ("a: 1\n", "- name: a\n", "a: 3\n"),
+    ] {
+        let problem = open_places(base, ours, theirs, Json::Never).unwrap_err();
+        assert_eq!(
+            problem.message,
+            "a side can only be chosen in a file with one map, or with one list of named items"
+        );
+    }
+    // the reason has no line, because nobody has seen the texts that the choice makes
+    let texts = [
+        "a: 1\nb:\n  k: 1\nc: 1\n",
+        "a: 1\nx:\n  k: 1\nc: 2\n",
+        "a: 1\ny:\n  k: 1\nc: 3\n",
+    ];
+    let (places, merged) = chosen(texts[0], texts[1], texts[2], Json::Never);
+    assert_eq!(
+        (places, merged),
+        (vec!["c".into()], ["both sides changed b"; 2].map(String::from))
     );
 }
 

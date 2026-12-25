@@ -18,9 +18,11 @@ use crate::lines::{
 use crate::parser::{Json, parse_as};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
+use crate::proof::mistake;
 use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
+use crate::toml;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, parse_plain, parse_value};
 
@@ -79,6 +81,18 @@ impl Editor<'_> {
             self.name_quoted_keys(keys);
         }
         Ok(self)
+    }
+}
+
+impl Tree<'_> {
+    /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML for a TOML text.
+    pub fn write_json(&self, json: &Tree) -> Result<String> {
+        let nothing = || Problem::new("no-value", "there is no value", "");
+        let value = json.first_root().ok_or_else(nothing)?;
+        if self.is_toml() {
+            return toml::from_json(json, value);
+        }
+        written(&Places::new(self), json, value).ok_or_else(nothing)
     }
 }
 
@@ -184,8 +198,16 @@ impl Operation<'_> {
             ("copy", Some(from), _) => {
                 let found = places.tree.find(document, from)?;
                 let target = places.tree.resolve(found.value)?;
-                let text = small(Cutter::new(places).copy(target)?)?;
-                add(places, document, &self.path, &adapted_breaks(&text, places.newline))
+                let copy = Cutter::new(places).copy(target);
+                let text = small(copy.map_err(|problem| because_of_action(places, target, from, problem))?)?;
+                let added = add(places, document, &self.path, &adapted_breaks(&text, places.newline));
+                added.map_err(|problem| {
+                    if problem.hint == mistake() {
+                        because_of_action(places, target, from, problem)
+                    } else {
+                        problem
+                    }
+                })
             }
             ("move", Some(from), _) => self.relocate(places, document, from),
             _ => Err(Problem::new("wrong-patch", "this operation is not complete", "")),
@@ -244,7 +266,8 @@ impl Operation<'_> {
             return self.relocate_in_json(places, document, from, &found);
         }
         // the comments move too, and aliases stay if they still resolve to the same anchors
-        let cut = Cutter::new(places).found(document, &found)?;
+        let cut = Cutter::new(places).found(document, &found);
+        let cut = cut.map_err(|problem| because_of_action(places, found.value, from, problem))?;
         let [with_aliases, text] =
             [&cut.with_aliases, &cut.text].map(|text| with_own_comments(places, &found, &cut.pieces, text));
         let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(&text, places.newline));
@@ -311,6 +334,14 @@ impl Done {
         self.changes.splice(0..0, earlier.changes);
         self.notes.splice(0..0, earlier.notes);
     }
+}
+
+/// A value with an action only means something at its place, so its copy is another value, or none.
+fn because_of_action(places: &Places, value: NodeId, path: &Path, problem: Problem) -> Problem {
+    let tree = places.tree;
+    let has_action = tree.is_template() && tree.below(value).any(|id| tree.node(id).has_action);
+    let reason = || template::check(places, value, path).err();
+    has_action.then(reason).flatten().unwrap_or(problem)
 }
 
 fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
@@ -669,6 +700,28 @@ mod tests {
     }
 
     #[test]
+    fn a_value_with_an_action_has_no_copy() {
+        let text = "{{- if x }}\na: over.{{ x }}\n{{- end }}\nb: 1\nc: {q: {{ x }}Net}\nd: \"{{ x }}\"\n";
+        for (operation, name, action) in [
+            ("- {op: copy, from: /a, path: /b}", "a", "{{ x }} on line 2"),
+            ("- {op: copy, from: /d, path: /b}", "d", "{{ x }} on line 6"),
+            ("- {op: copy, from: /c, path: /b}", "c", "{{ x }} on line 5"),
+            ("- {op: move, from: /a, path: /b}", "a", "{{ x }} on line 2"),
+            ("- {op: move, from: /c, path: /b}", "c", "{{ x }} on line 5"),
+        ] {
+            let expected = format!(
+                "operation 1 of the patch: /{name}: the template action {action} belongs to this value, so only the \
+                 template decides what it is"
+            );
+            assert!(
+                patch(text, operation).ends_with(&expected),
+                "{}",
+                patch(text, operation)
+            );
+        }
+    }
+
+    #[test]
     fn an_alias_in_a_patch_means_the_patch_or_the_file() {
         for (text, operations, expected) in [
             (
@@ -773,6 +826,47 @@ mod tests {
             let found = patch(text, &format!("[{operation}]"));
             assert_eq!(found.matches('\n').count(), found.matches("\r\n").count(), "{found:?}");
             assert!(found.lines().count() > 2, "{found}");
+        }
+    }
+
+    #[test]
+    fn a_written_json_value_gives_the_same_text_as_a_patch() {
+        let deep = format!("{}1{}", "[".repeat(500), "]".repeat(500));
+        let values = [
+            r#"{"x": "no", "y": [1, "3.10", null], "z": {}, "{{ a }}": "{{ b }}"}"#,
+            r#"[[1, [2]], {"a": "b: c", "d": "one\ntwo\n"}]"#,
+            "[]",
+            "7",
+            &deep,
+        ];
+        for text in [
+            "a: 1 # one\nb:\n  - x\n",
+            "a: {c: 1}\r\nb: 2\r\n",
+            "l: {a: 1, b: [2]}\n",
+            "{\"a\": {\"b\": 1}}",
+        ] {
+            for path in ["/a", "/b", "/new", "/l/a", "/l/new"] {
+                for value in values {
+                    let expected = patch(
+                        text,
+                        &format!(r#"[{{"op": "add", "path": "{path}", "value": {value}}}]"#),
+                    );
+                    let tree = parse(text).valid().unwrap();
+                    let written = tree.write_json(&parse_plain(value)).unwrap();
+                    let options = SetOptions {
+                        read_as: crate::ReadAs::Yaml,
+                        creates_path: false,
+                    };
+                    let mut editor = Editor::new(&tree).unwrap();
+                    match editor.set(0, &path.parse().unwrap(), &written, options) {
+                        Ok(_) => assert_eq!(editor.finish().unwrap().text, expected, "{path} {value}"),
+                        Err(_) => assert!(
+                            expected.contains("there is nothing at /l"),
+                            "{path} {value}: {expected}"
+                        ),
+                    }
+                }
+            }
         }
     }
 

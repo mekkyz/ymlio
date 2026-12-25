@@ -113,7 +113,7 @@ impl Page<'_, '_> {
             if !entry.has_action {
                 keys.push(Key::letter("d", "delete").rank(4));
             }
-            if is_in_tree && entry.count > 1 && session.outline.has_parts {
+            if is_in_tree && entry.count > 1 && session.outline.has_parts && !session.is_top_of_page {
                 keys.push(Key::letter("p", "take apart"));
             }
         } else {

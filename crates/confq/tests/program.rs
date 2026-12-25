@@ -649,6 +649,25 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
     ran.says(1, &["2 findings in 1 file"]);
 }
 
+/// GitHub and GitLab take a finding with another mark for a new one.
+#[test]
+fn a_finding_has_the_same_mark_in_every_version() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1\nb: 1.10\n"),
+        ("schema.json", r#"{"properties": {"a": {"type": "string"}}}"#),
+    ]);
+    for (call, format, mark) in [
+        ("lint a.yml", "sarif", "d53ff68ea52020d5:1"),
+        ("lint a.yml", "gitlab", "4ad7d0d7cb6af4fd"),
+        ("validate a.yml --schema schema.json", "sarif", "b25140fc95f41b2b:1"),
+        ("validate a.yml --schema schema.json", "gitlab", "61092519f097fa86"),
+    ] {
+        let words: Vec<&str> = call.split(' ').chain(["--format", format]).collect();
+        let output = place.run(&words).output;
+        assert!(output.contains(&format!("\"{mark}\"")), "{output}");
+    }
+}
+
 #[test]
 fn a_note_says_where_a_template_cannot_be_read() {
     let text = "a: {{ .Values.x }}-y\nb: no\n{{ .Values.k }} c\nd: 1\n";
@@ -831,6 +850,11 @@ fn every_example_of_the_help_works() {
             "app.yml:\n  port: 80\ndatabase.yml:\n  port: 5432\nnotes.txt:\n  __RAW: |\n    x\n",
         ),
         ("patch.yml", "- {op: remove, path: /services/db}\n"),
+        ("Cargo.toml", "package.name = \"shop\"\ndependencies.log = \"1\"\n"),
+        (
+            "old/Cargo.toml",
+            "dependencies = { log = '1' }\n[package]\nname = 'shop'\n",
+        ),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
     ];
@@ -856,8 +880,19 @@ fn every_example_of_the_help_works() {
             ] {
                 place.run(&[vec!["split"], split].concat()).expect(0, "", &[]);
             }
+            let script = "git init -q && git add -A && git commit -q -m first";
+            let conflict =
+                "change() { sed \"s/nginx:1.27/nginx:$1/; s/postgres:17/postgres:$2/\" compose.new.yml > compose.yml; }
+                            git checkout -q -b update && change 1.28 18 && git commit -q -a -m update
+                            git checkout -q - && change 1.29 16 && git commit -q -a -m other
+                            ! git merge -q update > /dev/null";
+            let script = if example.starts_with("confq merge compose.yml") {
+                format!("{script}\n{conflict}")
+            } else {
+                script.into()
+            };
             let made = std::process::Command::new("sh")
-                .args(["-c", "git init -q && git add -A && git commit -q -m first"])
+                .args(["-c", &script])
                 .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "test")))
                 .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "test@example.org")))
                 .current_dir(place.path(""))
@@ -882,8 +917,9 @@ fn every_example_of_the_help_works() {
                 .env_remove("GIT_CONFIG_GLOBAL")
                 .output()
                 .unwrap();
-            // a finding, or no editor that says goodbye
+            // a finding, no editor that says goodbye, or open places
             let can_be_one = ["confq lint", "confq lsp"].iter().any(|name| example.contains(name));
+            let can_be_one = can_be_one || example == "confq merge compose.yml";
             let is_expected = can_be_one && ran.status.code() == Some(1);
             assert!(
                 ran.status.success() || is_expected,

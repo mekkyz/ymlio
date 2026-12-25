@@ -12,7 +12,9 @@ Comments, quotes, the order of keys and other layout do not count.
 ~ a changed value    + only in NEW    - only in OLD    > at another place
 ```
 
-The exit code is 1 if there is a difference.
+With `--no-values`, only the paths are shown, as for the public log of a build server. The exit code is 1 if there is a difference.
+
+A `.toml` file is read as TOML, and a pipe is read like the other file.
 
 `git diff` can use it for YAML files. Put the line `*.yml diff=confq` into the file `.gitattributes` and run this once:
 
@@ -69,6 +71,18 @@ $ git show main:compose.yml | confq diff - compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
 ```
 
+Two TOML files are compared in the same way:
+
+<!-- run
+mkdir old
+printf '[package]\nversion = "1.4.0"\nname = "shop"\n' > old/Cargo.toml
+printf '[package]\nname = "shop"\nversion = "1.5.0" # new\n' > Cargo.toml
+-->
+```console
+$ confq diff old/Cargo.toml Cargo.toml
+~ package.version: "1.4.0" -> "1.5.0"
+```
+
 In bash and zsh, two outputs can be compared without writing them to files first:
 
 <!-- not run: needs helm and two charts -->
@@ -79,6 +93,10 @@ confq diff <(helm template old) <(helm template new)
 How to use it for every `git diff` is in the guide: [Compare two YAML files by meaning](../diff.md#in-git-diff).
 
 ## Flags
+
+### `--no-values`
+
+Show only the paths and no value.
 
 ### `--format`
 

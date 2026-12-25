@@ -1,0 +1,128 @@
+/definitions/multi-ecosystem-group
+ assignees	Assignees to set on pull requests (additive - merges with ecosystem-level assignees)
+ commit-message	Commit message preferences for the group
+ dependency-type	Specify a dependency type to be included in the group.
+ exclude-patterns	Exclude certain dependencies from the group.
+ labels	Labels to set on pull requests (additive - merges with ecosystem-level labels)
+ milestone	Associate all pull requests raised for this group with a milestone. You need to specify the numeric identifier of the milestone and not its label.
+ open-pull-requests-limit	Limit number of open pull requests for version updates.
+ pull-request-branch-name	How Dependabot generates branch names for pull requests
+ schedule	Schedule preferences for the group
+ target-branch	Specify a different branch for manifest files and for pull requests.
+ update-types	Specify the semantic versioning update types for the group.
+/definitions/multi-ecosystem-group/properties/schedule
+ day	Specify an alternative day to check for updates
+ time	Specify an alternative time of day to check for updates (format: hh:mm)
+ timezone	The time zone identifier must be from the Time Zone database maintained by IANA
+/definitions/multi-ecosystem-group/properties/commit-message
+ include	Specifies that any prefix is followed by a list of the dependencies updated in the commit
+ prefix	A prefix for all commit messages
+ prefix-development	A separate prefix for all commit messages that update dependencies in the Development dependency group
+/definitions/multi-ecosystem-group/properties/commit-message/anyOf/0
+ prefix	A prefix for all commit messages
+/definitions/multi-ecosystem-group/properties/commit-message/anyOf/1
+ prefix-development	A separate prefix for all commit messages that update dependencies in the Development dependency group
+/definitions/multi-ecosystem-group/properties/commit-message/anyOf/2
+ include	Specifies that any prefix is followed by a list of the dependencies updated in the commit
+/definitions/pull-request-branch-name
+ branch-name-case	The case to use for all branch name content after the prefix—including package manager names, dependency names, group names, and directory paths.
+ max-length	The maximum allowed length for generated branch names. When a branch name exceeds this limit, it is truncated and a hash suffix is appended to preserve uniqueness
+ prefix	A custom string to use at the start of the branch name instead of the default.
+ separator	Specify a character to use in place of / between branch name segments.
+ template	A custom branch name format using placeholders.
+ word-separator	A character to replace underscores (_) in all branch name content after the prefix—including package manager names, dependency names, group names, and directory paths.
+/definitions/registry/additionalProperties
+ account-id	The AWS account ID for AWS CodeArtifact authentication.
+ api-host	The API host for Cloudsmith OIDC authentication. Defaults to 'api.cloudsmith.io'.
+ audience	The audience for OIDC or AWS authentication.
+ aws-region	The AWS region for AWS CodeArtifact authentication.
+ client-id	The client ID for Azure OIDC authentication.
+ domain	The domain for AWS CodeArtifact authentication.
+ domain-owner	The domain owner for AWS CodeArtifact authentication.
+ identity-mapping-name	The identity mapping name for JFrog OIDC authentication.
+ jfrog-oidc-provider-name	The JFrog OIDC provider name for authentication.
+ key	A reference to a Dependabot secret containing an access key for this registry.
+ namespace	The namespace for Cloudsmith OIDC authentication.
+ password	A reference to a Dependabot secret containing the password for the specified user.
+ registry	The name of the cargo registry.
+ replaces-base	For registries with type: python-index, if the boolean value is true, pip resolves dependencies by using the specified URL rather than the base URL of the Python Package Index (by default https://pypi.org/simple).
+ role-name	The AWS role name for AWS CodeArtifact authentication.
+ scope	For registries with type: npm-registry, the npm scope or scopes served by this registry, for example '@my-org'. Dependabot binds only the listed scopes to this registry when generating the .npmrc, so packages outside those scopes continue to resolve from the base registry.
+ service-account	The service account for Google Cloud OIDC authentication.
+ service-slug	The service account slug for Cloudsmith OIDC authentication.
+ tenant-id	The tenant ID for Azure OIDC authentication.
+ token	A reference to a Dependabot secret containing an access token for this registry.
+ type	Identifies the type of registry.
+ url	The URL to use to access the dependencies in this registry. The protocol is optional.
+ username	The username that Dependabot uses to access the registry.
+ workload-identity-provider	The workload identity provider for Google Cloud OIDC authentication.
+/definitions/update
+ allow	Customize which updates are allowed
+ assignees	Assignees to set on pull requests
+ commit-message	Dependabot attempts to detect your commit message preferences and use similar patterns. Use this option to specify your preferences explicitly.
+ cooldown	Defines a cooldown period for dependency updates, allowing updates to be delayed for a configurable number of days. This feature enables users to customize how often Dependabot generates new version updates, offering greater control over update frequency.
+ directories	Locations of package manifests
+ directory	Location of package manifests
+ exclude-paths	List of file paths to exclude from dependency updates
+ groups	Configure groups for dependencies. Each 'groups' property is arbitrary will appear in pull request titles and branch names.
+ ignore	Ignore certain dependencies or versions
+ insecure-external-code-execution	Allow or deny code execution in manifest files
+ labels	Labels to set on pull requests
+ milestone	Associate all pull requests raised for a package manager with a milestone. You need to specify the numeric identifier of the milestone and not its label.
+ multi-ecosystem-group	String identifier linking this ecosystem to a multi-ecosystem group
+ name	A name for the update configuration.
+ open-pull-requests-limit	Limit number of open pull requests for version updates
+ package-ecosystem	Package manager to use
+ patterns	Array of dependency patterns to include in a multi-ecosystem group. Required when using multi-ecosystem-group.
+ pull-request-branch-name	How Dependabot generates branch names for pull requests
+ rebase-strategy	Disable automatic rebasing. 'auto' is the default and Dependabot will rebase open pull requests when changes are detected.
+-reviewers	
+ schedule	Schedule preferences
+ target-branch	Specify a different branch for manifest files and for pull requests.
+ vendor	Tell Dependabot to vendor dependencies when updating them. Don't use this option if you're using 'gomod'.
+ versioning-strategy	How to update manifest version requirements
+/definitions/update/properties/allow/items
+ update-types	Use to allow specific types of updates. You can combine this with 'dependency-name: "*"' to allow particular update-types for all dependencies.
+/definitions/update/properties/commit-message
+ include	Specifies that any prefix is followed by a list of the dependencies updated in the commit.
+ prefix	A prefix for all commit messages. When you specify a prefix for commit messages, GitHub will automatically add a colon between the defined prefix and the commit message provided the defined prefix ends with a letter, number, closing parenthesis, or closing bracket.
+ prefix-development	A separate prefix for all commit messages that update dependencies in the Development dependency group. When you specify a value for this option, the prefix is used only for updates to dependencies in the Production dependency group.
+/definitions/update/properties/commit-message/anyOf/0
+ prefix	A prefix for all commit messages. When you specify a prefix for commit messages, GitHub will automatically add a colon between the defined prefix and the commit message provided the defined prefix ends with a letter, number, closing parenthesis, or closing bracket.
+/definitions/update/properties/commit-message/anyOf/1
+ prefix-development	A separate prefix for all commit messages that update dependencies in the Development dependency group. When you specify a value for this option, the prefix is used only for updates to dependencies in the Production dependency group.
+/definitions/update/properties/commit-message/anyOf/2
+ include	Specifies that any prefix is followed by a list of the dependencies updated in the commit.
+/definitions/update/properties/cooldown
+ default-days	Default cooldown period for dependencies without specific rules (optional).
+ exclude	List of dependencies excluded from cooldown. Supports wildcards (`*`).
+ include	List of dependencies to apply cooldown. Supports wildcards (`*`).
+ semver-major-days	Cooldown period for major version updates (optional, applies only to package managers supporting SemVer).
+ semver-minor-days	Cooldown period for minor version updates (optional, applies only to package managers supporting SemVer).
+ semver-patch-days	Cooldown period for patch version updates (optional, applies only to package managers supporting SemVer).
+/definitions/update/properties/groups/additionalProperties
+ applies-to	Use to specify a whether the rules in the group apply to version updates or security updates.
+ dependency-type	Specify a dependency type to be included in the group.
+ exclude-patterns	Exclude certain dependencies from the group. If a dependency is excluded from a group, Dependabot will continue to raise single pull requests to update the dependency to its latest version.
+ group-by	Configure how dependencies are grouped within this group.
+ patterns	Define strings of characters that match with a dependency name (or multiple dependency names) to include those dependencies in the group.
+ update-types	Specify the semantic versioning level to include in the group
+/definitions/update/properties/ignore/items
+ dependency-name	Use to ignore updates for dependencies with matching names, optionally using * to match zero or more characters.
+ update-types	Use to ignore types of updates. You can combine this with 'dependency-name: "*"' to ignore particular update-types for all dependencies.
+ versions	Use to ignore specific versions or ranges of versions. If you want to define a range, use the standard pattern for the package manager.
+/definitions/update/properties/ignore/items/anyOf/0
+ dependency-name	Use to ignore updates for dependencies with matching names, optionally using * to match zero or more characters.
+/definitions/update/properties/ignore/items/anyOf/1
+ update-types	Use to ignore types of updates. You can combine this with 'dependency-name: "*"' to ignore particular update-types for all dependencies.
+/definitions/update/properties/ignore/items/anyOf/2
+ versions	Use to ignore specific versions or ranges of versions. If you want to define a range, use the standard pattern for the package manager.
+/definitions/update/properties/schedule
+ day	Specify an alternative day to check for updates
+ time	Specify an alternative time of day to check for updates (format: hh:mm)
+ timezone	The time zone identifier must be from the Time Zone database maintained by IANA
+
+ enable-beta-ecosystems	Enable ecosystems that have beta-level support
+ multi-ecosystem-groups	Define groups that span multiple package ecosystems, allowing consolidated pull requests across different ecosystems
+ registries	The top-level registries key is optional. It allows you to specify authentication details that Dependabot can use to access private package registries.
+ version	Dependabot configuration files require this key, and its value must be 2

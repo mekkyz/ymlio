@@ -7,7 +7,7 @@ use super::names::{Names, PathId, TextId, WHOLE_FILE};
 use super::numbering::Numbering;
 use confq_core::reader::{Form, read};
 use confq_core::text::{Lines, decode, line_start};
-use confq_core::{Json, Problem, Result, Span, parse_as};
+use confq_core::{Json, Language, Problem, Result, Span};
 use flat::{Care, Flat};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -99,6 +99,7 @@ impl Entry {
 #[derive(Debug, Default)]
 pub(super) struct Snapshot {
     text: Rc<str>,
+    is_toml: bool,
     lines: OnceCell<Lines>,
     entries: Vec<Entry>,
     /// The numbers of the entries directly below a place, in the order of the file.
@@ -123,14 +124,23 @@ pub(super) struct Reading<'run> {
 }
 
 impl Snapshot {
-    pub(super) fn read(bytes: Vec<u8>, names: &mut Names, reading: Reading) -> Result<Snapshot> {
+    /// The name says whether it is TOML, because a file can have another name in each version.
+    pub(super) fn read(bytes: Vec<u8>, name: &str, names: &mut Names, reading: Reading) -> Result<Snapshot> {
         let text = match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
-        let tree = parse_as(&text, reading.json).valid()?;
+        let language = match Language::of_name(name) {
+            Language::Toml => Language::Toml,
+            Language::Yaml(_) => Language::Yaml(reading.json),
+        };
+        let tree = language.parse(&text).valid()?;
+        let is_toml = tree.is_toml();
+        names.has_toml |= is_toml;
         let mut flat = Flat::new(&tree, names, reading);
-        flat.find_variable_keys();
+        if !is_toml {
+            flat.find_variable_keys();
+        }
         flat.read_documents(Care::Usual);
         if flat.has_double_paths() {
             flat.read_documents(Care::DoubleKeys);
@@ -150,6 +160,7 @@ impl Snapshot {
         drop(tree);
         Ok(Snapshot {
             text: text.into(),
+            is_toml,
             lines: OnceCell::new(),
             entries,
             inner: OnceCell::new(),
@@ -173,6 +184,7 @@ impl Snapshot {
         let aliases = self.aliases.values().map(renamed);
         Snapshot {
             text: Rc::clone(&self.text),
+            is_toml: self.is_toml,
             lines: self.lines.clone(),
             entries,
             inner: OnceCell::new(),
@@ -324,7 +336,7 @@ fn unreadable() -> Problem {
 }
 
 /// The tag in short, such as `str` or `!Sub`.
-pub(super) fn type_name<'names>(entry: &Entry, names: &'names Names) -> &'names str {
+pub(super) fn type_name<'names>(snapshot: &Snapshot, entry: &Entry, names: &'names Names) -> &'names str {
     let content = &entry.content;
     let tag = match (content.shape, content.tag) {
         (_, Some(tag)) => names.text(tag),
@@ -333,6 +345,12 @@ pub(super) fn type_name<'names>(entry: &Entry, names: &'names Names) -> &'names 
         (Shape::Alias, _) => "alias",
         (Shape::Comment, _) => "comment",
         (Shape::Single, _) if content.form == Form::Text => "str",
+        (Shape::Single, _) if snapshot.is_toml => match content.form {
+            Form::Boolean => "bool",
+            Form::Integer => "int",
+            Form::Date => "timestamp",
+            _ => "float",
+        },
         (Shape::Single, _) => read(names.text(entry.written)).yaml12.tag(),
     };
     tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(tag)

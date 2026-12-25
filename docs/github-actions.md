@@ -56,8 +56,11 @@ If `compose.yml` and its [parts](way-back.md) are both in git, somebody will cha
 
 ```yaml
       - uses: mekkyz/confq@v1.4.0
-      - run: confq check compose.yml services --at services
+      - run: confq check compose.yml services --at services --no-values
 ```
+
+Everybody who can read your repository can read its log. With `--no-values`, it has only the paths, because a value could be a password.
+`confq diff` and `confq log` have this flag too.
 
 It stops with a message like this one:
 
@@ -65,8 +68,8 @@ It stops with a message like this one:
 $ confq split compose.yml --at services -o services 2> /dev/null
 $ confq set services/db.yml image postgres:18
 changed services/db.yml (1 line changed)
-$ confq check compose.yml services --at services || echo "exit code $?"
-services/db.yml: ~ image: postgres:17 -> postgres:18
+$ confq check compose.yml services --at services --no-values || echo "exit code $?"
+services/db.yml: ~ image
 compose.yml: 1 of 2 parts is missing or different
   tip: confq combine services --into compose.yml --at services puts the parts into compose.yml
   tip: confq split compose.yml -o services --force --at services writes the parts again

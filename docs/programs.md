@@ -20,7 +20,7 @@ there, as in `confq set k8s spec.replicas 3 --where spec.replicas=1`. The second
 has the new value already. A key that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many,
 `set` just has a note, and so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
-`confq merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
+`confq merge` with three files always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
 `confq lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
@@ -137,8 +137,8 @@ With `--format json`, `changes` is `[]` then.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `lint`,
-`validate` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `merge`,
+`lint`, `validate` and `log`.
 
 ```console
 $ confq get compose.yml 'services[*].image' --format json
@@ -167,7 +167,7 @@ confq get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `file` | the file, or `standard input` |
 | `document` | the name or the number for `--document`, null if the file has only one document |
 | `path`, `line` | the place of the value. An alias is where it stands, and not where its anchor is |
-| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, or another tag such as `!Ref`, or `binary` for `!!binary` |
+| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, `timestamp` for a date in TOML, or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
 | `entries` | only with `paths --depth`, in place of `data`: the number of entries in a map or list that is not opened |
@@ -317,12 +317,30 @@ $ confq lint compose.yml --format json 2> /dev/null
     "column": 26,
     "rule": "boolean-word",
     "message": "Programs with YAML 1.1 read no as false, others read it as text.",
-    "fix": "Write \"no\" in quotes if it is a text, or false if it is a switch."
+    "fix": "Write \"no\" in quotes if it is a text, or false if it is a switch.",
+    "document": null,
+    "path": "services.web.environment.DEBUG",
+    "meant": null,
+    "missing": [],
+    "changes": [],
+    "command": null
   }
 ]
 ```
 
-`validate` has the same fields. If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code
+`validate` has the same fields. The first six are there since 1.0, the others since 1.5:
+
+| Field | What it is |
+|---|---|
+| `document`, `path` | the key or the value, as for `get`. `path` is null if the finding is about the text of the file, such as a missing quote |
+| `meant` | the name that was probably meant, or null |
+| `missing` | the keys that the map at `path` needs, otherwise `[]` |
+| `command` | the command that repairs it, for you to check. Null if confq knows none, if two are possible as in the example, or if it would show a value that the message does not show |
+| `changes` | what `command` changes, as for `set`, but without `old`. `new` is there if the text becomes another one, and `type` if only the type does. Without `new_line`, the command decides where the entry goes. For a file that cannot be read, these are its lines, and `path` is null |
+
+If more than 10 files cannot be read, only the first 10 have a `command`.
+
+If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code
 scanning wants `--format sarif`, and GitLab `--format gitlab`.
 
 <!-- run
@@ -372,6 +390,52 @@ its new place in `to` if there is one. `old` and `new` are complete here. `skipp
 oldest commits of a shallow clone.
 
 Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
+
+## Open places of a merge
+
+In the middle of a git conflict, `confq merge FILE --format json` lists what both sides changed in different ways. The exit code is 1 while
+a side is missing. `--dry-run` adds the lines of each version, because a password could be in them:
+
+<!-- run
+git init -q && git config user.name Ada && git config user.email ada@example.org
+printf 'image: nginx:1.27\nreplicas: 1\n' > web.yml && git add web.yml && git commit -q -m "start"
+git switch -q -c update && printf 'image: nginx:1.29\n' > web.yml && git commit -q -a -m "update"
+git switch -q - && printf 'image: nginx:1.28\nreplicas: 3\n' > web.yml && git commit -q -a -m "three"
+git merge update > /dev/null || true
+-->
+```console
+$ confq merge web.yml --dry-run --format json 2> /dev/null || echo "exit code $?"
+{
+  "written": false,
+  "open": [
+    {"file": "web.yml", "path": "image", "what": "value", "base": {"line": 1, "type": "str", "text": "image: nginx:1.27"}, "ours": {"line": 1, "type": "str", "text": "image: nginx:1.28"}, "theirs": {"line": 1, "type": "str", "text": "image: nginx:1.29"}},
+    {"file": "web.yml", "path": "replicas", "what": "value", "base": {"line": 2, "type": "int", "text": "replicas: 1"}, "ours": {"line": 2, "type": "int", "text": "replicas: 3"}, "theirs": null}
+  ],
+  "reason": null,
+  "changes": []
+}
+exit code 1
+$ confq merge web.yml --theirs image --ours replicas --format json 2> /dev/null
+{
+  "written": true,
+  "open": [],
+  "reason": null,
+  "changes": [
+    {"place": "image", "by": "theirs"},
+    {"place": "replicas", "by": "ours"}
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `written` | true if the file was written |
+| `open` | the places without a side. Give each `path` to `--ours` or `--theirs`, all in one call |
+| `what` | `value`, or `comment` if only the comment of this entry is open |
+| `base`, `ours`, `theirs` | the entry in this version, null if it is not there. `line` is the line of its key, `type` as for `get` |
+| `text` | the lines of the entry with the comment above it, only with `--dry-run` |
+| `reason` | null, or why a side for each place is not enough. Then somebody has to repair the marks in the file |
+| `changes` | after the merge, what comes from where: `by` is `ours`, `theirs` or `both` |
 
 ## JSON Patch
 

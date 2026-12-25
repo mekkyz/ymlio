@@ -7,10 +7,13 @@
 )]
 
 mod jsonc;
+#[path = "held/random.rs"]
+mod random;
 
 use confq_core::lint::lint_as;
 use confq_core::{Editor, Json, Path, ReadAs, Result, SetOptions, delete_order, parse_named};
 use jsonc::{Document, Value};
+use random::Numbers;
 
 const SETTINGS: &str = r#"{
   // the target
@@ -1015,26 +1018,6 @@ fn a_merge_conflict_gets_both_versions() {
     assert!(parse_named("x.json", &text).repairs().is_empty());
 }
 
-struct Numbers(u64);
-
-impl Numbers {
-    fn below(&mut self, limit: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as usize % limit
-    }
-
-    fn pick(&mut self, parts: &[&'static str]) -> &'static str {
-        parts[self.below(parts.len())]
-    }
-
-    fn is_one_in(&mut self, count: usize) -> bool {
-        self.below(count) == 0
-    }
-}
-
 struct Maker {
     numbers: Numbers,
     newline: &'static str,
@@ -1174,12 +1157,37 @@ fn check(before: &Document, text: &str, expected: &Value, what: &str) -> Documen
     after
 }
 
+fn value_at(value: &Value, way: &[usize]) -> Value {
+    let mut value = value.clone();
+    way.iter().fold(&mut value, |here, number| child(here, *number)).clone()
+}
+
+/// Every byte outside of the changed values is the same.
+fn only_values_change(text: &str, after: &str, new: &str, old: &[Value], what: &str) {
+    let pieces: Vec<&str> = after.split(new).collect();
+    assert_eq!(pieces.len(), old.len() + 1, "{what}\n{after}");
+    let mut rest = text.strip_prefix(pieces[0]);
+    for (number, old) in old.iter().enumerate() {
+        let piece = pieces[number + 1];
+        let is_last = number + 2 == pieces.len();
+        rest = rest.and_then(|rest| {
+            let cuts = (0..=rest.len()).filter_map(|end| rest.split_at_checked(end));
+            let cuts = cuts.filter_map(|(value, left)| Some((value, left.strip_prefix(piece)?)));
+            let mut cuts = cuts.filter(|(_, left)| !is_last || left.is_empty());
+            let found = cuts.find(|(value, _)| jsonc::read(value).is_some_and(|found| found.value == *old));
+            found.map(|(_, left)| left)
+        });
+    }
+    assert_eq!(rest, Some(""), "something beside the values changed: {what}\n{after}");
+}
+
 #[test]
 fn another_reader_agrees_on_random_texts() {
     let mut changes = 0;
+    let start = random::start();
     for seed in 0..6000 {
         let mut maker = Maker {
-            numbers: Numbers(seed * 7919),
+            numbers: Numbers(start + seed * 7919),
             newline: if seed % 5 == 0 { "\r\n" } else { "\n" },
             has_comments: seed % 4 > 0,
             is_on_one_line: false,
@@ -1216,6 +1224,8 @@ fn another_reader_agrees_on_random_texts() {
         let found = set("x.json", &text, &places, "a \"b\" // c", ReadAs::Text)
             .unwrap_or_else(|problem| panic!("{problem}: {what}"));
         check(&before, &found, &expected, &what);
+        let old: Vec<Value> = chosen.iter().map(|way| value_at(&before.value, way)).collect();
+        only_values_change(&text, &found, r#""a \"b\" // c""#, &old, &what);
 
         let mut expected = before.value.clone();
         for way in chosen.iter().rev() {
@@ -1230,6 +1240,9 @@ fn another_reader_agrees_on_random_texts() {
         let order: Vec<_> = delete_order(&order).into_iter().map(|path| (0, path)).collect();
         let found = delete("x.json", &text, &order).unwrap_or_else(|problem| panic!("{problem}: {what}"));
         check(&before, &found, &expected, &what);
+        let mut letters = text.chars();
+        let is_only_shorter = found.chars().all(|letter| letters.any(|old| old == letter));
+        assert!(is_only_shorter, "something new is there: {what}\n{found}");
     }
     assert!(changes > 2000, "{changes}");
 }
@@ -1247,9 +1260,10 @@ fn lines_of(text: &str) -> Vec<Option<Value>> {
 #[test]
 fn another_reader_agrees_on_random_lines() {
     let mut changes = 0;
+    let start = random::start();
     for seed in 0..1000 {
         let mut maker = Maker {
-            numbers: Numbers(seed * 7919 + 13),
+            numbers: Numbers(start + seed * 7919 + 13),
             newline: if seed % 5 == 0 { "\r\n" } else { "\n" },
             has_comments: false,
             is_on_one_line: true,

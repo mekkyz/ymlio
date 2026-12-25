@@ -67,6 +67,16 @@ done
 
 After the first release that used it, the permission stays.
 
+## The modules for Python and JavaScript
+
+They have no packages of their own: `import confq` is in the package on PyPI, and `require("@confq/cli")` in the one on npm. So they need no
+other name and no other permission. [registries.py](registries.py) puts them into the packages with the version of the program, and
+[start-test.sh](start-test.sh) changes a file with both on every system before anything is public.
+
+The job `modules` of [test.yml](../.github/workflows/test.yml) runs all their tests on Linux, macOS and Windows, with the oldest versions of
+Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too. `ymlio` on PyPI has
+no module, because it never had one.
+
 ## The packages with the name from before version 1.4
 
 An update of `ymlio` has to bring confq, so these come out with each 1.x:
@@ -80,15 +90,18 @@ An update of `ymlio` has to bring confq, so these come out with each 1.x:
 
 ## Make the built-in schemas again
 
-`confq validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
-of Kubernetes, change them there and in the name in `built_in.rs`:
+`confq validate` has the schemas of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm inside. The versions stand at the top of the script. For a
+new version of Kubernetes, or of Kustomize, change them there and in the name in `built_in.rs`:
 
 <!-- not run: needs the internet -->
 ```sh
 python3 packaging/schemas.py
 ```
 
-The schemas have the Apache License 2.0. Its text and the names of the projects are in
+It also writes what an editor says about the keys, into the files with `-words.txt` at the end.
+
+The files of Kubernetes, Kustomize, Compose and the JSON Schema Store (Helm and Dependabot) have the Apache License 2.0, those of GitHub Actions and
+GitLab the MIT License. Both texts and the names of the projects are in `LICENSE` and `NOTICE` in
 [crates/confq/schemas](../crates/confq/schemas), and every package with the program brings both files.
 
 ## The licences of the crates
@@ -102,8 +115,9 @@ so nobody has to keep it up to date:
 python3 packaging/licences.py out/THIRD-PARTY-LICENSES
 ```
 
-It stops at a crate without a text and at a licence that it does not know. With `--check`, it looks into a program and names each crate that is
-not in the file. The tests do both, and [start-test.sh](start-test.sh) checks the packages of a release.
+It stops at a crate without a text and at a licence that it does not know. A crate that only says the name of its licence stands in
+`WITHOUT_TEXT` and gets the usual text. With `--check`, the script looks into a program and names each crate that is not in the file. The tests
+do both, and [start-test.sh](start-test.sh) checks the packages of a release.
 
 What Rust and Zig put into the program is in [compiler-licences.txt](compiler-licences.txt), made by hand. If the check names a crate that
 is not in `Cargo.lock`, the standard library of Rust has a new one, and it belongs in there.

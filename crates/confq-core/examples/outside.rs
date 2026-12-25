@@ -266,7 +266,11 @@ fn run_lint(options: &[&str]) -> Result<bool> {
     }
     let mut files = Vec::new();
     for name in names {
-        let report = lint(&read_bytes(name)?, &ignored).map_err(|problem| in_file(name, problem))?;
+        let content = read_bytes(name)?;
+        let mut report = lint(&content, &ignored).map_err(|problem| in_file(name, problem))?;
+        if let Ok(text) = std::str::from_utf8(&content) {
+            format.mark_lines(text, &mut report.findings);
+        }
         if let Some(place) = report.template {
             eprintln!(
                 "note: {}: template, not checked (line {} only becomes YAML when the template runs)",
@@ -279,6 +283,7 @@ fn run_lint(options: &[&str]) -> Result<bool> {
             findings: report.findings,
             likely: None,
             values: Vec::new(),
+            details: Vec::new(),
         });
     }
     print!("{}", format.write(&files));

@@ -13,6 +13,7 @@ mod merges;
 mod moves;
 mod repositories;
 mod repository;
+mod toml;
 mod values;
 
 use confq::history::{Change, ChangeKind, Layout, Report, Request, history, to_json, to_text};

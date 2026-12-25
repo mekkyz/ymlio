@@ -2,6 +2,7 @@
 
 use crate::reader::{Reading, has_old_break, read};
 use crate::text::break_length;
+use crate::toml;
 use crate::tree::{Kind, NodeId, Style, TagPrefix, Tree};
 use std::borrow::Cow;
 
@@ -12,6 +13,9 @@ impl Tree<'_> {
     pub fn value(&self, id: NodeId) -> Cow<'_, str> {
         let node = self.node(id);
         let raw = self.raw(node.span);
+        if self.is_toml() {
+            return toml::value(node, raw);
+        }
         match node.style {
             _ if node.kind == Kind::Alias => Cow::Borrowed(self.alias(id)),
             Style::Plain => fold(raw),
@@ -76,6 +80,10 @@ impl Tree<'_> {
         if self.bare_action(id).is_some() {
             return "str".into();
         }
+        if let Some(meaning) = self.meaning_in_toml(id) {
+            let tag = meaning.tag();
+            return tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(tag).into();
+        }
         let tag = self.tag(id);
         tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(&tag).to_string()
     }
@@ -94,7 +102,10 @@ impl Tree<'_> {
     /// How programs read a scalar. Quoted and tagged scalars are text unless they contain an old line break.
     pub fn reading(&self, id: NodeId) -> Reading {
         let node = self.node(id);
-        if node.is_plain() {
+        if self.is_toml() {
+            // the words of YAML such as << and ~ mean nothing there
+            Reading::TEXT
+        } else if node.is_plain() {
             read(&self.value(id))
         } else if node.kind == Kind::Scalar && has_old_break(self.raw(node.span)) {
             Reading::OLD_BREAK

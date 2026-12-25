@@ -13,6 +13,8 @@ Compares the parts in `DIR` with the ones that `confq split` would write. Use th
 + only in the part    - only in FILE    > at another place
 ```
 
+With `--no-values`, only the paths are shown, as for the public log of a build server.
+
 YAML and JSON are compared by meaning, so a changed comment is no difference. `confq combine` with `--into` and `--dry-run` shows it. Other texts have to be the same. Nothing is written.
 
 The exit code is 1 if a part is missing or different, or if a file in `DIR` has no entry in `FILE`. `confq combine DIR --into FILE` brings `FILE` to the state of `DIR`, `confq split FILE -o DIR --force` does the opposite.
@@ -86,6 +88,10 @@ The parts of a JSON file are `.json` files, with `//` too.
 ### `--allow-outside`
 
 Let `__IMPORT` read files outside the folder of `FILE`.
+
+### `--no-values`
+
+Show only the paths and no value.
 
 ### `--format`
 

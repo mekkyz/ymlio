@@ -13,6 +13,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_change_of_an_everyday_file_changes_nothing_else() {
+        held::random_files(2000, |input| held::changes::set(JUDGES, input));
+    }
+
+    #[test]
     fn a_changed_word_changes_only_its_line() {
         held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
     }

@@ -1,17 +1,19 @@
 //! `confq merge`: two changed versions of a file into one, by hand or for git.
 
-use super::{Entry, Group, dry_run, file_word, switch};
+use super::merge_open::{Listing, choices, run_unmerged};
+use super::{Entry, Group, dry_run, file_word, json_format, option, switch, wants_json};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
 use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, shown_name};
 use crate::merging::{
-    Merged, Outcome, Report, Scope, Version, file_with_lines, install, is_installed, merge_versions, show_changes,
-    uninstall,
+    Choices, Merged, Outcome, Reading, Report, Scope, Solved, Version, file_with_lines, install, is_installed,
+    merge_with_choices, show_changes, uninstall,
 };
-use crate::output::{print_bytes, print_text, say, say_note};
+use crate::output::{plural, print_bytes, print_text, say, say_note, say_tip};
 use crate::writing::{STOPPING, listen, past, private_mode, write_named};
-use clap::{Arg, Command, ValueHint};
+use clap::{Arg, ArgAction, Command, ValueHint};
+use confq_core::Json;
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::three_way::Side;
@@ -28,29 +30,29 @@ pub(super) const ENTRY: Entry = Entry {
     line: "two changed versions of a file into one, also for git",
     summary: "Merge two changed versions of a file",
     text: "
-BASE is the version that OURS and THEIRS come from. git merges the lines first.
-If two changes stand beside each other, git has a conflict. confq then looks at
-the entries, and takes both changes if it can prove that they do not touch each
-other. Otherwise the result is the one of git, with its marks (<<<<<<<).
+In the middle of a git conflict, give it only the file. confq looks at the
+entries and takes the changes of both sides, if it can prove that they do not
+touch each other. Otherwise it names the places where both sides changed the
+same, and writes nothing until --ours PATH or --theirs PATH says what to take for
+each of them. In a rebase, theirs is your own commit.
 
-It also looks at files that git merged without a conflict, and names a place that
-neither side wrote, such as a key that is there twice.
+With three files, BASE is the version that OURS and THEIRS come from. The result
+goes to standard output, with the marks of git (<<<<<<<) if a conflict is left.
+confq also names a place that neither side wrote, such as a key that is there
+twice. The exit code is 1 then, and if a conflict is left.
 
-The result goes to standard output. The exit code is 1 if a conflict is left, or
-if there is such a place.
+In JSON, each entry has to be on a line of its own. The comments stay.
 
 --install lets git merge *.yml and *.yaml with confq in this repository, with
---global in all of yours. Your own rules in .gitattributes still count. Every
-line that changes is shown, and --uninstall takes the settings back.
-
-If a merge has stopped already, 'git checkout -m FILE' merges the file once more.
-What you have repaired in it by hand is gone then.",
-    usage: "BASE OURS THEIRS [-o FILE]\n--install | --uninstall [--global] [--dry-run]",
+--json also *.json and *.jsonc, with --global in all of yours. Your own rules in
+.gitattributes still count. Every line that changes is shown, and --uninstall
+takes the settings back.",
+    usage: "FILE [--ours PATH]... [--theirs PATH]...\nBASE OURS THEIRS [-o FILE]\n--install [--json] | --uninstall [--global]",
     examples: "
-  confq merge base.yml ours.yml theirs.yml
-  confq merge old.yml my.yml new.yml -o my.yml
+  confq merge compose.yml
+  confq merge compose.yml --theirs services.web.image --ours services.db
+  confq merge base.yml ours.yml theirs.yml -o ours.yml
   git show $(git merge-base main cache):a.yml | confq merge - my.yml new.yml
-  confq merge --install && git checkout -m compose.yml
   confq merge --install --global --dry-run",
     define,
     run,
@@ -73,10 +75,22 @@ fn define(command: Command) -> Command {
                 .value_hint(ValueHint::FilePath)
                 .help("Write the result into a new file, or into OURS"),
         )
+        .arg(
+            option("take-ours", "PATH", "Take ours where both sides changed PATH")
+                .long("ours")
+                .action(ArgAction::Append),
+        )
+        .arg(
+            option("take-theirs", "PATH", "Take theirs there")
+                .long("theirs")
+                .action(ArgAction::Append),
+        )
+        .arg(json_format("How to show the open places"))
         .arg(switch("install", "Let git merge YAML files with confq"))
         .arg(switch("uninstall", "Let git merge them alone again"))
+        .arg(switch("json", "With --install, JSON files too"))
         .arg(switch("global", "In all repositories of yours"))
-        .arg(dry_run("Show the lines that --install or --uninstall would change"))
+        .arg(dry_run("Write nothing, only show what is open or would change"))
         // base, ours, theirs, the length of the marks, the name of the file and the labels
         .arg(
             Arg::new("git")
@@ -92,14 +106,19 @@ fn run(call: &Call) -> Result<Answer> {
         return run_for_git(call);
     }
     call.only_one("install", "uninstall")?;
+    if call.has("json") && !call.has("install") {
+        return Err(Failure::wrong_use("--json needs --install"));
+    }
     if call.has("install") || call.has("uninstall") {
         return set_up(call);
     }
-    for flag in ["global", "dry-run"] {
-        if call.has(flag) {
-            return Err(Failure::wrong_use(format!("--{flag} needs --install or --uninstall")));
-        }
+    if call.has("global") {
+        return Err(Failure::wrong_use("--global needs --install or --uninstall"));
     }
+    if let (Some(file), None) = (call.value("base"), call.value("ours")) {
+        return run_unmerged(call, &file);
+    }
+    let (has_json, is_trial, choices) = (wants_json(call)?, call.has("dry-run"), choices(call)?);
     let [base, ours, theirs] =
         [("base", "BASE"), ("ours", "OURS"), ("theirs", "THEIRS")].map(|(name, shown)| call.needed(name, shown));
     let names = [base?, ours?, theirs?];
@@ -125,30 +144,65 @@ fn run(call: &Call) -> Result<Answer> {
     // a copy for git would stay if a signal ended the program
     let has_copies = versions.iter().any(|version| version.file.is_none());
     let stop = has_copies.then(|| listen(STOPPING));
-    let merged = merge_versions(&versions, None)?;
+    let solved = merge_with_choices(&versions, None, reading_of(&names), &choices)?;
     if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
         return Err(Failure::new("stopped"));
     }
     let name = shown_name(output.as_ref().unwrap_or(&names[1]));
+    let merged = &solved.merged;
     let tip = tip(&merged.outcome, &names).unwrap_or_default();
     say(format!("{}: {}{tip}", one_line(name), told(&merged.outcome)));
-    if let Some(output) = &output {
+    if let Some(tip) = choice_tip(call, &solved) {
+        say_tip(tip);
+    }
+    let written = output.as_ref().filter(|_| !is_trial);
+    if let Some(output) = written {
         write(
             output,
-            &merged,
+            merged,
             is_ours(output).then_some(versions[1].content.as_slice()),
             &names,
         )?;
-    } else {
+    }
+    if has_json {
+        let json = match reading_of(&names) {
+            Reading::As(json) => json,
+            Reading::NotAtAll => Json::Never,
+        };
+        let listing = Listing::new(name, &versions, json, &solved);
+        print_text(&listing.as_json(written.is_some(), is_trial))?;
+    } else if written.is_none() {
         match std::str::from_utf8(&merged.content) {
             Ok(text) => print_text(text)?,
             Err(_) => print_bytes(&merged.content)?,
         }
     }
-    Ok(answer(&merged))
+    Ok(answer(merged))
 }
 
-fn answer(merged: &Merged) -> Answer {
+/// The first open place, with the flag for it.
+fn choice_tip(call: &Call, solved: &Solved) -> Option<String> {
+    let (first, others) = solved.open.split_first().filter(|_| solved.rest.is_none())?;
+    let command = call.with(&format!("--ours {}", shell_word(&first.place.to_string())));
+    let more = match others.len() {
+        0 => String::new(),
+        count => format!(
+            " and a side for {} more, --format json names all",
+            plural(count, "place")
+        ),
+    };
+    Some(format!("take ours there: {command}{more}"))
+}
+
+/// The first name that says something, because the base can have any name.
+fn reading_of([base, ours, theirs]: &[String; 3]) -> Reading {
+    let readings = [ours, theirs, base].map(|name| Reading::of(name));
+    let is_known = |reading: &&Reading| **reading != Reading::As(Json::IfClear);
+    let known = readings.iter().find(is_known);
+    known.copied().unwrap_or(Reading::As(Json::IfClear))
+}
+
+pub(super) fn answer(merged: &Merged) -> Answer {
     if merged.outcome.is_fine() {
         Answer::Fine
     } else {
@@ -203,7 +257,7 @@ fn write(output: &str, merged: &Merged, before: Option<&[u8]>, names: &[String; 
 }
 
 /// What happened, for somebody who called it by hand.
-fn told(outcome: &Outcome) -> String {
+pub(super) fn told(outcome: &Outcome) -> String {
     match outcome {
         Outcome::OneSide(None) => "nobody changed anything".into(),
         Outcome::OneSide(Some(Side::Both)) => "both sides are the same".into(),
@@ -220,6 +274,14 @@ fn told(outcome: &Outcome) -> String {
                 show_changes(changes)
             )
         }
+        Outcome::Chosen { chosen, others } if others.is_empty() => {
+            format!("solved with your choice: {}", show_changes(chosen))
+        }
+        Outcome::Chosen { chosen, others } => format!(
+            "solved with your choice: {}, and all other changes are in the file: {}",
+            show_changes(chosen),
+            show_changes(others)
+        ),
         Outcome::Mistake(mistake) => format!("git joined the lines, but {mistake}"),
         Outcome::Binary => "this is binary data, so nothing was merged".into(),
     }
@@ -267,7 +329,8 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         version(ours, label(1, "ours"))?,
         version(theirs, label(2, "theirs"))?,
     ];
-    let merged = merge_versions(&versions, size.parse().ok())?;
+    let solved = merge_with_choices(&versions, size.parse().ok(), Reading::of(name), &Choices::default())?;
+    let merged = &solved.merged;
     write_whole(&output, &merged.content)
         .map_err(|error| Failure::new(format!("the result cannot be written: {error}")))?;
     let shown = one_line(name);
@@ -288,9 +351,19 @@ fn run_for_git(call: &Call) -> Result<Answer> {
                 shell_word(&file)
             ));
         }
+        Outcome::Conflict(_) if !solved.open.is_empty() && solved.rest.is_none() => {
+            let called_in = std::env::var("GIT_PREFIX").unwrap_or_default();
+            let up = "../".repeat(called_in.matches('/').count()) + &shown;
+            let from_here = shown.strip_prefix(&called_in).unwrap_or(&up);
+            say(format!(
+                "{shown}: both sides changed {} in different ways, this names them: {PROGRAM} merge {}",
+                plural(solved.open.len(), "place"),
+                shell_word(from_here)
+            ));
+        }
         _ => {}
     }
-    Ok(answer(&merged))
+    Ok(answer(merged))
 }
 
 /// On some disks, an error only comes when everything has to be there.
@@ -324,7 +397,7 @@ fn set_up(call: &Call) -> Result<Answer> {
         say(match (reports.is_empty(), is_trial) {
             (true, _) => format!("{PROGRAM} is not set up {place}, nothing was changed"),
             (_, true) => "nothing was changed, this only shows it".into(),
-            _ => format!("git merges YAML files {place} alone again"),
+            _ => format!("git merges without {PROGRAM} {place} again"),
         });
         if scope == Scope::Repository && !is_trial {
             if is_installed()? {
@@ -333,14 +406,14 @@ fn set_up(call: &Call) -> Result<Answer> {
                 ));
             } else if let Some(file) = file_with_lines()? {
                 say_note(format!(
-                    "the two lines in {} stay for your other repositories, '{PROGRAM} merge --uninstall --global' takes them out",
+                    "the lines of {PROGRAM} in {} stay for your other repositories, '{PROGRAM} merge --uninstall --global' takes them out",
                     visible(&file.to_string_lossy())
                 ));
             }
         }
         return Ok(Answer::Fine);
     }
-    let installed = install(scope, is_trial)?;
+    let installed = install(scope, call.has("json"), is_trial)?;
     show(&installed.reports)?;
     if is_trial && !installed.reports.is_empty() {
         say("nothing was changed, this only shows it");
@@ -351,8 +424,12 @@ fn set_up(call: &Call) -> Result<Answer> {
     } else {
         "git now merges"
     };
+    let patterns = installed.patterns.join(", ");
+    let patterns = patterns
+        .rsplit_once(", ")
+        .map_or(patterns.clone(), |(others, last)| format!("{others} and {last}"));
     say(format!(
-        "{start} *.yml and *.yaml with {PROGRAM} {place}, '{PROGRAM} merge --uninstall{flag}' takes it back"
+        "{start} {patterns} with {PROGRAM} {place}, '{PROGRAM} merge --uninstall{flag}' takes it back"
     ));
     for pattern in installed.not_used {
         say_note(format!(

@@ -23,7 +23,7 @@ fn has_blank_end(value: &str) -> bool {
     !value.is_empty() && last.rsplit('\n').next().is_some_and(|line| line.trim().is_empty())
 }
 
-/// What has to be the same in all texts, because lines are compared without their ends.
+/// What stands around the lines, because these are compared without their ends.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Shape {
     has_byte_order_mark: bool,
@@ -32,16 +32,17 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    /// The shape after a merge. Only a new last line break is taken from a side.
-    pub(super) fn merged([base, ours, theirs]: [Shape; 3]) -> Option<Shape> {
-        let has_last_break = base.has_last_break || ours.has_last_break || theirs.has_last_break;
-        let with_break = |shape: Shape| Shape {
-            has_last_break,
-            ..shape
+    /// The shape after a merge, by the first law. With two answers, both sides cannot have changed it in different ways.
+    pub(super) fn merged([base, ours, theirs]: [Shape; 3]) -> Shape {
+        let changed = |part: fn(&Shape) -> bool| {
+            let (base, ours, theirs) = (part(&base), part(&ours), part(&theirs));
+            if ours == base { theirs } else { ours }
         };
-        let is_same = [ours, theirs].map(with_break) == [with_break(base); 2];
-        let is_kept = !base.has_last_break || ours.has_last_break && theirs.has_last_break;
-        (is_same && is_kept).then_some(with_break(base))
+        Shape {
+            has_byte_order_mark: changed(|shape| shape.has_byte_order_mark),
+            has_last_break: changed(|shape| shape.has_last_break),
+            has_carriage_returns: changed(|shape| shape.has_carriage_returns),
+        }
     }
 }
 

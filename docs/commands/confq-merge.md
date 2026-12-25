@@ -3,19 +3,18 @@
 Merge two changed versions of a file.
 
 ```text
+confq merge FILE [--ours PATH]... [--theirs PATH]...
 confq merge BASE OURS THEIRS [-o FILE]
-confq merge --install | --uninstall [--global] [--dry-run]
+confq merge --install [--json] | --uninstall [--global]
 ```
 
-`BASE` is the version that `OURS` and `THEIRS` come from. git merges the lines first. If two changes stand beside each other, git has a conflict. confq then looks at the entries, and takes both changes if it can prove that they do not touch each other. Otherwise the result is the one of git, with its marks (`<<<<<<<`).
+In the middle of a git conflict, give it only the file. confq looks at the entries and takes the changes of both sides, if it can prove that they do not touch each other. Otherwise it names the places where both sides changed the same, and writes nothing until `--ours` `PATH` or `--theirs` `PATH` says what to take for each of them. In a rebase, theirs is your own commit.
 
-It also looks at files that git merged without a conflict, and names a place that neither side wrote, such as a key that is there twice.
+With three files, `BASE` is the version that `OURS` and `THEIRS` come from. The result goes to standard output, with the marks of git (`<<<<<<<`) if a conflict is left. confq also names a place that neither side wrote, such as a key that is there twice. The exit code is 1 then, and if a conflict is left.
 
-The result goes to standard output. The exit code is 1 if a conflict is left, or if there is such a place.
+In JSON, each entry has to be on a line of its own. The comments stay.
 
-`--install` lets git merge `*.yml` and `*.yaml` with confq in this repository, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
-
-If a merge has stopped already, `git checkout -m FILE` merges the file once more. What you have repaired in it by hand is gone then.
+`--install` lets git merge `*.yml` and `*.yaml` with confq in this repository, with `--json` also `*.json` and `*.jsonc`, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
 
 ## Examples
 
@@ -54,13 +53,21 @@ The result can go into your file, the common version of two branches can come fr
 
 <!-- not run: changes your files and the settings of git -->
 ```sh
-confq merge old.yml my.yml new.yml -o my.yml
+confq merge base.yml ours.yml theirs.yml -o ours.yml
 git show $(git merge-base main cache):a.yml | confq merge - my.yml new.yml
-confq merge --install && git checkout -m compose.yml
 confq merge --install --global --dry-run
 ```
 
-What to do in the middle of a conflict, and when confq stops, is in [Solve a git conflict in a YAML file](../merge.md).
+In the middle of a conflict, git knows the three versions already. The first call names the places that need a side, and the second one
+writes the file:
+
+<!-- not run: needs a repository with a conflict -->
+```sh
+confq merge compose.yml
+confq merge compose.yml --theirs services.web.image --ours services.db
+```
+
+An example with its output, and when confq stops, is in [Solve a git conflict in a YAML or JSON file](../merge.md).
 
 ## Flags
 
@@ -70,6 +77,24 @@ What to do in the middle of a conflict, and when confq stops, is in [Solve a git
 
 Write the result into a new file, or into `OURS`.
 
+### `--ours`
+
+`--ours <PATH>`
+
+Take ours where both sides changed `PATH`.
+
+### `--theirs`
+
+`--theirs <PATH>`
+
+Take theirs there.
+
+### `--format`
+
+`--format <text|json>`
+
+How to show the open places.
+
 ### `--install`
 
 Let git merge YAML files with confq.
@@ -77,6 +102,10 @@ Let git merge YAML files with confq.
 ### `--uninstall`
 
 Let git merge them alone again.
+
+### `--json`
+
+With `--install`, JSON files too.
 
 ### `--global`
 
@@ -86,4 +115,4 @@ In all repositories of yours.
 
 `-n`, `--dry-run`
 
-Show the lines that `--install` or `--uninstall` would change.
+Write nothing, only show what is open or would change.

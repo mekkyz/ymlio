@@ -31,6 +31,8 @@ The last line on the screen shows the keys that work where you are. All of them:
 | `ctrl-l` | draw the screen again |
 | `?`, `q` | all keys, quit |
 
+In a Markdown file, the view shows [the YAML at the top](markdown.md), and the page below it stays as it is.
+
 `p` first lists the files. There `f` changes the folder, `n` changes the names, `o` allows overwriting and `enter` writes them.
 
 The mouse works too, also on the key names in the last line. Hold shift to select text as usual, or start with `--no-mouse`. If `y`

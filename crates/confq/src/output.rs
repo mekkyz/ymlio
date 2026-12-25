@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{ErrorKind, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Colour {
@@ -128,7 +129,27 @@ pub(crate) fn say(text: impl AsRef<str>) {
     say_line(&visible(text.as_ref()));
 }
 
+/// Notes that belong into an answer. `None` if a person sees them at once.
+static KEPT_NOTES: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn notes_of_answer() -> MutexGuard<'static, Option<Vec<String>>> {
+    KEPT_NOTES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// From now on, [`take_notes`] gives all notes and nobody sees them.
+pub(crate) fn keep_notes() {
+    *notes_of_answer() = Some(Vec::new());
+}
+
+pub(crate) fn take_notes() -> Vec<String> {
+    notes_of_answer().as_mut().map(std::mem::take).unwrap_or_default()
+}
+
 pub(crate) fn say_note(text: impl AsRef<str>) {
+    if let Some(notes) = notes_of_answer().as_mut() {
+        notes.push(text.as_ref().to_string());
+        return;
+    }
     let word = Ink::for_messages().paint(Colour::Yellow, "note:");
     say_line(&format!("{word} {}", visible(text.as_ref())));
 }

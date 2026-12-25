@@ -426,10 +426,11 @@ pub(crate) fn independent_tag(tag: &str) -> String {
 
 /// In a JSON file new values have to be JSON too.
 pub(crate) fn is_json(places: &Places) -> bool {
+    places.tree.is_json() || places.is_like_json(|| is_json_in_yaml(places))
+}
+
+fn is_json_in_yaml(places: &Places) -> bool {
     let tree = places.tree;
-    if tree.is_json() {
-        return true;
-    }
     let Some(root) = places.root(0) else { return false };
     if !places.is_flow(root) || !places.comments.is_empty() || places.node(root).first.is_none() {
         return false;
@@ -437,18 +438,15 @@ pub(crate) fn is_json(places: &Places) -> bool {
     let [document] = tree.documents() else { return false };
     let is_written_so = |id: NodeId| {
         let node = places.node(id);
-        let is_key = || {
-            tree.parent(id)
-                .is_some_and(|parent| places.node(parent).kind == Kind::Map)
-        };
+        let is_quoted = |key: NodeId| places.node(key).kind != Kind::Scalar || places.node(key).style == Style::Double;
         match node.kind {
-            Kind::Map | Kind::List => node.style == Style::Flow && !node.is_bare,
+            Kind::Map | Kind::List => {
+                let mut keys = tree.entries(id).map(|(key, _)| key);
+                node.style == Style::Flow && !node.is_bare && keys.all(is_quoted)
+            }
             Kind::Alias => false,
             Kind::Scalar if node.style == Style::Double => !tree.raw(node.span).contains('\n'),
-            Kind::Scalar => {
-                let raw = tree.raw(node.span);
-                !is_key_of(tree, id, is_key()) && json_scalar(tree, id).is_some_and(|text| text == raw)
-            }
+            Kind::Scalar => json_scalar(tree, id).is_some_and(|text| text == tree.raw(node.span)),
         }
     };
     let has_property = |id: NodeId| places.node(id).anchor.is_some() || places.node(id).tag.is_some();
@@ -463,11 +461,6 @@ pub(crate) fn is_json(places: &Places) -> bool {
         let plain = without_actions(tree.text());
         !has_marks(&plain) && is_json(&Places::new(&parse(&plain)))
     }
-}
-
-fn is_key_of(tree: &Tree, id: NodeId, has_map: bool) -> bool {
-    let parent = tree.parent(id).filter(|_| has_map);
-    parent.is_some_and(|map| tree.entries(map).any(|(key, _)| key == id))
 }
 
 fn json_scalar(tree: &Tree, id: NodeId) -> Option<String> {
@@ -801,5 +794,15 @@ mod tests {
         ] {
             assert!(!check(text), "{text}");
         }
+    }
+
+    #[test]
+    fn json_with_many_numbers_is_known_quickly() {
+        let start = std::time::Instant::now();
+        let many: Vec<_> = (0..50_000).map(|number| format!("\"k{number}\": {number}")).collect();
+        let text = format!("{{{}}}", many.join(", "));
+        assert!(is_json(&Places::new(&parse(&text))));
+        let seconds = start.elapsed().as_secs_f32();
+        assert!(seconds < 10.0, "{seconds} seconds");
     }
 }

@@ -7,7 +7,7 @@ confq rename FILE PATH NEW-KEY [OPTIONS]
 confq rename FILE:LINE[:COLUMN] NEW-KEY [OPTIONS]
 ```
 
-Only the characters of the key change. Its value, its comments, its anchor and its place in the map stay. All keys are renamed or none.
+Only the characters of the key change. Its value, its comments, its anchor and its place in the map stay. All keys are renamed or none. In a `.toml` file, a table changes its name in all its headers, such as `[old]`, `[old.part]` and `[[old]]`.
 
 `NEW-KEY` is only the new name and not a path. A dot in it is part of the name. It gets quotes if other programs would read a number or something else, and a key in quotes keeps them. If the map has a key with this name already, confq stops.
 

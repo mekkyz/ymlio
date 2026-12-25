@@ -1,6 +1,9 @@
 //! Promises that hold for every text, checked with pseudorandom texts.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
+#[path = "held/random.rs"]
+mod random;
+
 use confq_core::compare::{Data, What, compare};
 use confq_core::lint::{Checked, Format, lint};
 use confq_core::preview::Preview;
@@ -10,22 +13,7 @@ use confq_core::{
     Changed, Editor, File, Kind, NodeId, Path, PutBackOptions, SetOptions, SplitBy, SplitOptions, Step, Tree, combine,
     combine_documents, extend, parse,
 };
-
-struct Numbers(u64);
-
-impl Numbers {
-    fn below(&mut self, limit: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as usize % limit
-    }
-
-    fn pick(&mut self, parts: &[&'static str]) -> &'static str {
-        parts[self.below(parts.len())]
-    }
-}
+use random::{Numbers, start};
 
 const WORDS: &[&str] = &[
     "a",
@@ -146,7 +134,7 @@ fn all_paths(tree: &Tree) -> Vec<Path> {
 
 #[test]
 fn every_text_can_be_checked_and_explained() {
-    let mut numbers = Numbers(3);
+    let mut numbers = Numbers(start() + 3);
     let mut explained = 0;
     for round in 0..12_000 {
         let text = if round % 2 == 0 {
@@ -173,6 +161,7 @@ fn every_text_can_be_checked_and_explained() {
                 findings: report.findings,
                 likely: report.likely,
                 values: report.values,
+                details: Vec::new(),
             }];
             assert_eq!(Format::Text.write(&checked).lines().count(), count, "{text:?}");
             assert_eq!(Format::GitHub.write(&checked).lines().count(), count, "{text:?}");
@@ -212,7 +201,7 @@ fn every_text_can_be_checked_and_explained() {
 
 #[test]
 fn every_pair_of_texts_can_be_compared() {
-    let mut numbers = Numbers(5);
+    let mut numbers = Numbers(start() + 5);
     let mut valid_map = || {
         loop {
             let text = random_map(&mut numbers);
@@ -242,7 +231,7 @@ fn every_pair_of_texts_can_be_compared() {
 
 #[test]
 fn every_repair_of_a_random_text_holds_its_promise() {
-    let mut numbers = Numbers(11);
+    let mut numbers = Numbers(start() + 11);
     let mut count = 0;
     for _ in 0..150 {
         let mut text = String::new();
@@ -412,7 +401,7 @@ fn use_everything(text: &str, other: &str) {
 
 #[test]
 fn no_text_can_stop_the_library() {
-    let mut numbers = Numbers(1);
+    let mut numbers = Numbers(start() + 1);
     for _ in 0..400 {
         let (text, other) = (damaged_text(&mut numbers), damaged_text(&mut numbers));
         let result = std::panic::catch_unwind(|| use_everything(&text, &other));

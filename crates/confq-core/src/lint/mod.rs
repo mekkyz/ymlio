@@ -15,15 +15,16 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
-use crate::gitlab::line_key;
+use crate::language::Language;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
+use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::reader::Meaning;
+use crate::reader::{Meaning, read};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
-use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
+use crate::text::{Lines, Place, Span, decode, excerpt, is_like_key, line_start};
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 pub use exceptions::behind_mark;
@@ -39,6 +40,9 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
 
     /// Keeps the findings on GitHub apart from the ones with other rules.
     const CATEGORY: Option<&'static str> = None;
+
+    /// The stable name.
+    fn name(self) -> &'static str;
 
     /// What the rule finds, in a few words.
     fn summary(self) -> &'static str;
@@ -57,6 +61,10 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
 
 impl AnyRule for Rule {
     const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn name(self) -> &'static str {
+        self.name()
+    }
 
     fn summary(self) -> &'static str {
         self.summary()
@@ -276,6 +284,43 @@ impl FromStr for Rule {
     }
 }
 
+/// What was meant by a key or a value with a typing mistake.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Meant {
+    /// The right name.
+    pub name: String,
+    /// The whole key or value with it, such as `data:/var/lib` for the volume `data`.
+    pub text: String,
+}
+
+/// A key that a map has to have.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MissingKey {
+    /// Its name.
+    pub name: String,
+    /// The only value that the schema allows, or its default.
+    pub value: Option<String>,
+    /// True if this value is a text, and not a number or a switch.
+    pub is_text: bool,
+    /// True if the value is only the default, and others are allowed too.
+    pub is_default: bool,
+}
+
+/// What repairs a finding.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Cure {
+    /// Another name, because this one is probably a typing mistake.
+    Name(Meant),
+    /// Quotes around the value.
+    Quotes,
+    /// These keys are missing in the map.
+    Keys(Vec<MissingKey>),
+    /// The key belongs to a map around this one, where it has this path.
+    Around(Path),
+    /// The entries below an empty value belong into it.
+    Inside,
+}
+
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding<AnyRule = Rule> {
@@ -289,10 +334,22 @@ pub struct Finding<AnyRule = Rule> {
     pub message: String,
     /// One sentence on what to do.
     pub fix: String,
-    /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
+    /// What repairs it, if only one thing does.
+    pub cure: Option<Cure>,
+    /// The line hash of GitHub code scanning, set by [`Format::mark_lines`].
     pub line_hash: String,
-    /// The [`line_key`] of the line, set by [`lint`] but not by [`check`].
+    /// The [`line_key`](crate::gitlab::line_key) of the line, set by [`Format::mark_lines`].
     pub line_key: u64,
+}
+
+impl<AnyRule> Finding<AnyRule> {
+    /// The right name for a typing mistake.
+    pub fn meant(&self) -> Option<&Meant> {
+        match &self.cure {
+            Some(Cure::Name(meant)) => Some(meant),
+            _ => None,
+        }
+    }
 }
 
 /// The result for one file.
@@ -321,7 +378,10 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
 
 /// Like [`lint`], for a file that can be JSON.
 pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
-    let mut report = lint_all(content, json, ignored);
+    without_wrong_comments(lint_all(content, json, ignored))
+}
+
+fn without_wrong_comments(mut report: Report) -> Result<Report> {
     if report.wrong_comments.is_empty() {
         return Ok(report);
     }
@@ -398,7 +458,6 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
             let place = mark.and_then(|mark| mark.place);
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
-            add_line_hashes(&template, &mut findings);
             if findings.is_empty() {
                 return only_notes(&template, problem.place, ignored);
             }
@@ -417,7 +476,6 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
-    add_line_hashes(&tree, &mut findings);
     Report {
         findings,
         notes,
@@ -429,6 +487,45 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
             .collect(),
         ..Report::default()
     }
+}
+
+/// The language in a message.
+fn language(tree: &Tree) -> &'static str {
+    if tree.is_toml() {
+        "TOML"
+    } else if tree.is_json() {
+        "JSON"
+    } else {
+        "YAML"
+    }
+}
+
+/// Like [`lint`] for a file of this language. Only a few traps of YAML are left in TOML.
+pub fn lint_in(content: &[u8], language: Language, ignored: &[Rule]) -> Result<Report> {
+    without_wrong_comments(lint_all_in(content, language, ignored))
+}
+
+/// Like [`lint_all`] for a file of this language.
+pub fn lint_all_in(content: &[u8], language: Language, ignored: &[Rule]) -> Report {
+    let text = decode(content);
+    let toml = (language == Language::Toml).then(|| language.parse(text.as_deref().unwrap_or_default()));
+    let Some(tree) = toml.filter(Tree::is_toml) else {
+        return lint_all(content, language.json(), ignored);
+    };
+    let mut report = Report::default();
+    match &text {
+        Ok(_) => {
+            let exceptions = Exceptions::read(&tree);
+            report.findings = check(&tree);
+            report.findings.retain(|finding| !exceptions.allows(&tree, finding));
+            if tree.problems().is_empty() {
+                report.wrong_comments = exceptions.wrong_names;
+            }
+        }
+        Err(problem) => report.findings.push(unreadable(problem)),
+    }
+    report.findings.retain(|finding| !ignored.contains(&finding.rule));
+    report
 }
 
 /// For a template. A wrong rule name in a comment only gets a note, because in version 1.0 nobody read it.
@@ -457,22 +554,6 @@ fn note_about_rule(problem: Problem) -> Note {
     };
     let note = Note::new(format!("{}{hint}", problem.message));
     problem.place.map_or(note.clone(), |place| note.at(place))
-}
-
-pub(crate) fn add_line_hashes<Rule>(tree: &Tree, findings: &mut [Finding<Rule>]) {
-    if findings.is_empty() {
-        return;
-    }
-    let text = tree.text();
-    // each document of a file asks for them
-    let marks = tree.line_marks.get_or_init(|| {
-        let keys = lines(text).map(line_key).chain(std::iter::repeat(line_key("")));
-        line_hash::line_hashes(text).into_iter().zip(keys).collect()
-    });
-    for finding in findings {
-        let mark = marks.get(finding.place.line - 1).cloned();
-        (finding.line_hash, finding.line_key) = mark.unwrap_or_else(|| (String::new(), line_key("")));
-    }
 }
 
 /// True if the line is wrong in both readings, no action is in it, and none above joins it to its line with `-}}`.
@@ -525,6 +606,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
         end: place,
         message: message.into(),
         fix: fix.into(),
+        cure: None,
         line_hash: String::new(),
         line_key: 0,
     }
@@ -544,6 +626,8 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     for root in tree.roots() {
         linter.check_document(root);
     }
+    // the parts of a table can be anywhere
+    linter.scalars.sort_by_key(|scalar| scalar.span.start);
     linter.check_double_keys();
     linter.check_merge_keys();
     linter.check_aliases();
@@ -558,6 +642,7 @@ struct Trap {
     span: Span,
     message: String,
     fix: String,
+    needs_quotes: bool,
 }
 
 struct Open<'tree> {
@@ -594,7 +679,15 @@ impl<'tree> Linter<'tree, '_> {
             span,
             message: message.into(),
             fix: fix.into(),
+            needs_quotes: false,
         });
+    }
+
+    /// For the last finding.
+    fn mark_quotes(&mut self, needs_quotes: bool) {
+        if let Some(trap) = self.traps.last_mut() {
+            trap.needs_quotes = needs_quotes;
+        }
     }
 
     fn check_syntax(&mut self) {
@@ -622,7 +715,7 @@ impl<'tree> Linter<'tree, '_> {
                     format!(
                         "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
                         u32::from(character),
-                        if tree.is_json() { "JSON" } else { "YAML" }
+                        language(tree)
                     ),
                     "Delete it.",
                 ),
@@ -632,13 +725,14 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
+                    let is_double = tree.is_toml() && problem.code == "double-key";
+                    let rule = if is_double { Rule::DuplicateKey } else { Rule::Syntax };
                     let what = match tree.json() {
-                        Json::Json5 if tree.is_json() => "This JSON5 cannot be read",
-                        _ if tree.is_json() => "This is not valid JSON",
-                        _ => "This is not valid YAML",
+                        Json::Json5 if tree.is_json() => "This JSON5 cannot be read".to_string(),
+                        _ => format!("This is not valid {}", language(tree)),
                     };
                     let message = format!("{what}: {}.", problem.message);
-                    self.add(Rule::Syntax, span, message, sentence(hint));
+                    self.add(rule, span, message, sentence(hint));
                 }
             }
         }
@@ -684,6 +778,7 @@ impl<'tree> Linter<'tree, '_> {
                     message,
                     format!("Write {quote}{shown}{quote} in quotes."),
                 );
+                self.mark_quotes(!is_key);
                 walk.leave_out(id);
                 continue;
             }
@@ -724,20 +819,27 @@ impl<'tree> Linter<'tree, '_> {
         if node.style == Style::Empty && node.tag.is_none() && !is_key {
             self.check_color(node.span.end as usize);
         } else if node.is_plain() {
-            let reading = tree.reading(id);
+            let reading = if tree.is_toml() {
+                read(&tree.value(id))
+            } else {
+                tree.reading(id)
+            };
             // only programs with YAML read these words in two ways
             let is_infinite = matches!(reading.yaml12, Meaning::Float(number) if number.is_infinite());
             let is_only_for_yaml = |rule: Rule| match rule {
-                Rule::BooleanWord | Rule::Base60 => tree.is_json(),
-                Rule::NumberOrText => tree.is_json() && !is_infinite,
-                _ => false,
+                Rule::LostZero | Rule::RoundedNumber => false,
+                Rule::BooleanWord | Rule::Base60 => tree.is_json() || tree.is_toml(),
+                Rule::NumberOrText => tree.is_json() && !is_infinite || tree.is_toml(),
+                _ => tree.is_toml(),
             };
             if reading.needs_quotes()
+                && (!is_key || !tree.is_toml())
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
                 && !is_only_for_yaml(rule)
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);
+                self.mark_quotes(!is_key && plain::has_only_quotes(rule, &reading));
             }
         }
     }
@@ -805,8 +907,8 @@ impl<'tree> Linter<'tree, '_> {
             self.add(
                 Rule::LostColor,
                 Span::new(start, start + color.len()),
-                format!("The # starts a comment, so this value is empty and {color} is lost."),
-                format!("Write \"{color}\" in quotes."),
+                "The # starts a comment, so this value is empty and the color is lost.",
+                "Write the color in quotes, together with its #.",
             );
         }
     }
@@ -891,12 +993,23 @@ impl<'tree> Linter<'tree, '_> {
             if span.end as usize > self.sure_end {
                 continue;
             }
-            let name = shorten(self.tree.alias(*alias));
+            let name = self.tree.alias(*alias);
+            let [anchor, star, before, quoted] = if is_like_key(name) {
+                let name = shorten(name);
+                [
+                    format!("&{name}"),
+                    format!("*{name}"),
+                    format!("&{name}"),
+                    format!("'*{name}'"),
+                ]
+            } else {
+                ["with this name", "this alias with a star", "the anchor", "it"].map(String::from)
+            };
             self.add(
                 Rule::UnknownAlias,
                 span,
-                format!("There is no anchor &{name} above *{name} in this document, so the file cannot be read."),
-                format!("Put &{name} in front of the value to repeat, or write '*{name}' in quotes if it is a text."),
+                format!("There is no anchor {anchor} above {star} in this document, so the file cannot be read."),
+                format!("Put {before} in front of the value to repeat, or write {quoted} in quotes if it is a text."),
             );
         }
     }
@@ -917,6 +1030,7 @@ impl<'tree> Linter<'tree, '_> {
                     end: self.lines.place_behind(text, place, trap.span.end as usize),
                     message: trap.message,
                     fix: trap.fix,
+                    cure: trap.needs_quotes.then_some(Cure::Quotes),
                     line_hash: String::new(),
                     line_key: 0,
                 }

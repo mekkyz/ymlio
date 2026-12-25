@@ -10,7 +10,7 @@ If a file cannot be read, the line, the reason and a possible repair are shown. 
 
 In all other files it finds values that programs read differently than people: words such as no and on without quotes, versions such as `1.10` that become `1.1`, numbers with a zero at the start, times that become numbers, keys that appear twice, aliases without an anchor and invisible characters. Each finding says what happens and how to fix it.
 
-If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` finds JSON files. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
+If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` or `**/*.toml` finds JSON or TOML files. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 
@@ -86,10 +86,10 @@ title: Note: read this
 
 ```console
 $ confq lint broken.yml
-broken.yml:1:12: This is not valid YAML: "Note: read this" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Note: read this". (syntax)
-broken.yml:1: possible repair: write "Note: read this"
-  - 1 | title: Note: read this
-  + 1 | title: "Note: read this"
+broken.yml:1:12: This is not valid YAML: this value has a colon with a space, so it looks like a second key. Put the whole value in double quotes. (syntax)
+broken.yml:1: possible repair: put quotes around the whole value
+  - 1 | title: ...: ...
+  + 1 | title: "...: ..."
 
   With this change the file can be read. Nothing was written, confq lint broken.yml --repair writes it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
@@ -102,9 +102,9 @@ broken.yml:1: possible repair: write "Note: read this"
 ```console
 $ confq lint broken.yml --repair
 broken.yml:1: this value has a colon and a space in it, so it needs quotes
-  repair: write "Note: read this"
-  - 1 | title: Note: read this
-  + 1 | title: "Note: read this"
+  repair: put quotes around the whole value
+  - 1 | title: ...: ...
+  + 1 | title: "...: ..."
 
   With this change the file can be read. A repair is a guess, so look at it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line

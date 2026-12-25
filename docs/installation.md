@@ -69,6 +69,8 @@ installing it:
 npx @confq/cli compose.yml
 ```
 
+In a project, `npm install @confq/cli` works too, and [a script in JavaScript](javascript.md) can load it then.
+
 ## pipx and uv
 
 On Linux, macOS and Windows, with [pipx](https://pipx.pypa.io) or with [uv](https://docs.astral.sh/uv/), one of the two lines:
@@ -80,7 +82,8 @@ uv tool install confq-cli
 ```
 
 `pipx upgrade confq-cli` or `uv tool upgrade confq-cli` updates it, and `pipx uninstall confq-cli` or `uv tool uninstall confq-cli` removes it. In a
-virtual environment, `pip install confq-cli` works too. The name is longer here because PyPI does not allow `confq`. The command is `confq`.
+virtual environment, `pip install confq-cli` works too, and [a Python script](python.md) can `import confq` then. The name is longer here because
+PyPI does not allow `confq`. The command is `confq`.
 
 ## Cargo
 

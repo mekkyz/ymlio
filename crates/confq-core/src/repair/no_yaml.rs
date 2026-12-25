@@ -4,7 +4,7 @@ use super::attempt::{Attempt, Attempts, LINE};
 use super::page::{Line, closing_quote, is_quoted, is_word};
 use crate::invisible::{is_wide_space, name};
 use crate::lines::first_break;
-use crate::text::excerpt;
+use crate::text::shown_line;
 
 pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     attempts.add_everywhere(number, long_document_mark);
@@ -44,7 +44,7 @@ fn placeholder(line: &Line) -> Option<Attempt> {
     }
     let message = format!(
         "{} is not YAML, it seems to mark something that was left out",
-        excerpt(content)
+        shown_line(content)
     );
     Some(clear(
         Attempt::new(line.at(), "placeholder", 50, message, "remove this line"),
@@ -56,7 +56,7 @@ fn placeholder(line: &Line) -> Option<Attempt> {
 fn long_document_mark(line: &Line) -> Option<Attempt> {
     let content = line.text.trim_end();
     let is_mark = content.len() > 3 && content.len() < 8 && content.bytes().all(|byte| byte == b'-') && line.start > 0;
-    let message = format!("{} has too many dashes to divide two documents", excerpt(content));
+    let message = format!("{} has too many dashes to divide two documents", shown_line(content));
     let attempt = Attempt::new(line.start, "long-document-mark", 35, message, "write ---");
     is_mark.then(|| attempt.replace(line.start, line.start + content.len(), "---"))
 }
@@ -253,7 +253,7 @@ fn text_around(attempts: &mut Attempts, number: usize) {
         {
             let message = format!(
                 "{} is not YAML, it does not belong to the file",
-                excerpt(first.content())
+                shown_line(first.content())
             );
             let hint = if start == top + 1 {
                 "remove this line".to_string()
@@ -295,7 +295,7 @@ fn text_around(attempts: &mut Attempts, number: usize) {
     if is_end && before > 0 {
         let message = format!(
             "{} is not YAML, it does not belong to the file",
-            excerpt(line.content())
+            shown_line(line.content())
         );
         let hint = if rest.is_empty() {
             "remove this line"
@@ -362,7 +362,7 @@ fn unknown_line(attempts: &mut Attempts, number: usize) {
     }
     let message = format!(
         "{} is neither a key with a value nor an item of a list",
-        excerpt(line.content())
+        shown_line(line.content())
     );
     let attempt = Attempt::new(
         line.at(),

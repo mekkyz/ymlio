@@ -1,8 +1,10 @@
 //! Output formats for findings.
 
+use super::line_hash::line_hashes;
 use super::{AnyRule, Finding, Rule};
-use crate::gitlab::{self, Violation};
+use crate::gitlab::{self, Violation, line_key};
 use crate::json;
+use crate::lines::lines;
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, on_one_line, visible};
 use std::fmt::Write as _;
@@ -19,6 +21,8 @@ pub struct Checked<AnyRule = Rule> {
     pub likely: Option<Finding>,
     /// Values in a template that programs read differently, for notes.
     pub values: Vec<Finding>,
+    /// More fields for each finding in JSON, such as `"path": "services.web"`. Can be empty.
+    pub details: Vec<Vec<String>>,
 }
 
 /// An output format.
@@ -58,13 +62,35 @@ impl Format {
         }
     }
 
+    /// Adds what the format prints so that a finding is known again after lines were added above it. `text` is the one of the file.
+    pub fn mark_lines<Rule>(self, text: &str, findings: &mut [Finding<Rule>]) {
+        match self {
+            _ if findings.is_empty() => {}
+            Format::Text | Format::Json | Format::GitHub => {}
+            Format::GitLab => {
+                let lines: Vec<&str> = lines(text).collect();
+                for finding in findings {
+                    let line = lines.get(finding.place.line - 1);
+                    finding.line_key = line_key(line.copied().unwrap_or_default());
+                }
+            }
+            Format::Sarif => {
+                let hashes = line_hashes(text);
+                for finding in findings {
+                    let hash = hashes.get(finding.place.line - 1);
+                    finding.line_hash = hash.cloned().unwrap_or_default();
+                }
+            }
+        }
+    }
+
     /// Formats the findings of all files.
     pub fn write<Rule: AnyRule>(self, files: &[Checked<Rule>]) -> String {
         match self {
             Format::Text => for_each_finding(files, "", text_line),
             Format::GitHub => for_each_finding(files, "", github_line),
             Format::Json if files.iter().all(|file| file.findings.is_empty()) => "[]\n".into(),
-            Format::Json => format!("[\n{}\n]\n", for_each_finding(files, ",\n", json_object)),
+            Format::Json => json_list(files),
             Format::GitLab => gitlab::report(&violations(files)),
             Format::Sarif => sarif(files),
         }
@@ -172,17 +198,30 @@ pub fn value_text(value: &Finding) -> String {
     format!("{}. {} ({})", value.message, value.fix, value.rule)
 }
 
-fn json_object<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
-    format!(
-        "  {{\n    \"file\": {},\n    \"line\": {},\n    \"column\": {},\n    \"rule\": \"{}\",\n    \"message\": {},\n    \
-         \"fix\": {}\n  }}",
-        json::string(name),
-        finding.place.line,
-        finding.place.column,
-        finding.rule,
-        json::string(&finding.message),
-        json::string(&finding.fix)
-    )
+fn json_list<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
+    let in_file = |file: &Checked<Rule>| {
+        let findings = file.findings.iter().enumerate();
+        let objects = findings.map(|(number, finding)| {
+            let details = file.details.get(number).map(Vec::as_slice).unwrap_or_default();
+            json_object(&file.name, finding, details)
+        });
+        objects.collect::<Vec<_>>()
+    };
+    let objects: Vec<String> = files.iter().flat_map(in_file).collect();
+    format!("[\n{}\n]\n", objects.join(",\n"))
+}
+
+fn json_object<Rule: AnyRule>(name: &str, finding: &Finding<Rule>, details: &[String]) -> String {
+    let mut fields = vec![
+        format!("\"file\": {}", json::string(name)),
+        format!("\"line\": {}", finding.place.line),
+        format!("\"column\": {}", finding.place.column),
+        format!("\"rule\": \"{}\"", finding.rule),
+        format!("\"message\": {}", json::string(&finding.message)),
+        format!("\"fix\": {}", json::string(&finding.fix)),
+    ];
+    fields.extend_from_slice(details);
+    format!("  {{\n    {}\n  }}", fields.join(",\n    "))
 }
 
 fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {

@@ -5,7 +5,7 @@ use super::findings::{findings_arguments, format, ignored, names, say_summary, w
 use super::judges::{File, Judges, Remarks};
 use super::kustomize::Patches;
 use super::schema_files::{SchemaFile, from_disk, read_definitions, read_schema, schema_of};
-use super::{Entry, Group, option};
+use super::{Entry, Group, option, repairs};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
@@ -21,22 +21,24 @@ use std::path::Path;
 pub(super) const ENTRY: Entry = Entry {
     name: "validate",
     group: Some(Group::Find),
-    line: "do files fit Kubernetes, Compose, GitHub or your own schema?",
+    line: "do files fit Kubernetes, Compose, GitHub, GitLab, Helm or your schema?",
     summary: "Compare files with the schemas of the programs that read them",
     text: "
 Names the line of each key or value that does not fit, and says what was probably
-meant. No finding shows a value of your files, because it could be a password. If a
-file is broken, you see the line and a possible repair, as with lint, but not if a
-word such as password or token is in it.
+meant. No message shows a value of your files, because it could be a password.
 
 confq has these schemas inside and never goes online:
 
   Kubernetes 1.31 to 1.38   each object, by its apiVersion and kind
   Compose                   files such as compose.yml
-  GitHub                    .github/workflows and action.yml
+  GitHub                    .github/workflows, action.yml, .github/dependabot.yml
+  GitLab                    .gitlab-ci.yml, *.gitlab-ci.yml and .gitlab/ci
+  Helm                      Chart.yaml
+  Kustomize 5.8             kustomization.yaml
 
-A key of Kubernetes is only unknown if none of these versions has it. GitHub adds
-keys at any time, so there a key that looks like no known one is only a note.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab,
+Helm and Kustomize get new keys at any time, so there a key that looks like no known
+one is only a note.
 
 For other files, --schema names a JSON Schema, in JSON or YAML and in the drafts 4
 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition
@@ -47,6 +49,16 @@ or a folder with some. A file can also name its schema in a comment at its top:
 Next to a values.yaml, values.schema.json is the schema, as in Helm. Nothing is
 called missing there, because --set can bring it. Notes name what has no schema and
 what could not be compared.
+
+It also finds a name that is nowhere in the file, where the program refuses that: a
+job in needs, a stage of GitLab, a volume of a pod, or a network of Compose. A
+Compose file that can belong to other files is left out, and so is a pipeline of
+GitLab with an include.
+
+An object of Kubernetes without a name is found too. Only a Pod or a Job that is alone
+in its file can have none, because many programs start one from a file. Nothing is
+missing in patches of Kustomize, in tests of kuttl and Chainsaw, and where ytt adds
+something.
 
 A comment such as '# confq: ignore unknown-key' allows a finding, as for lint.
 
@@ -61,6 +73,7 @@ language CEL.",
     usage: "FILE... [--schema FILE] [OPTIONS]",
     examples: "
   confq validate k8s
+  confq validate .gitlab-ci.yml
   confq validate web.yml --schema schema.json
   confq validate web.yml --schema schema.json --ignore wrong-value --format github
   helm template . | confq validate -",
@@ -155,11 +168,18 @@ fn run(call: &Call) -> Result<Answer> {
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(name, &findings, &source.text));
         }
+        let details = if format == Format::Json {
+            repairs::details(&source.name, &tree, &findings)
+        } else {
+            Vec::new()
+        };
+        format.mark_lines(tree.text(), &mut findings);
         checked.push(Checked {
             name: source.shown_name().replace('\\', "/"),
             findings,
             likely: None,
             values: Vec::new(),
+            details,
         });
     }
     say_templates(&templates, "only the keys and values that stand there are compared");

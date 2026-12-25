@@ -283,19 +283,39 @@ fn messages_say_what_happens_and_what_helps() {
         ),
         (
             "a: 0123\n",
-            "Programs with YAML 1.1 read 0123 as the octal number 83, others as 123.",
-            "Write \"0123\" in quotes if it is a text, or without the zero if it is a number.",
+            "Programs with YAML 1.1 read this as an octal number, others as a decimal one.",
+            "Write it in quotes if it is a text, or without the zero if it is a number.",
         ),
-        ("a: 007\n", "This is read as a number, so 007 becomes 7.", ""),
-        ("a: 000\n", "This is read as a number, so 000 becomes 0.", ""),
         (
-            "a: 089\n",
-            "Some programs read 089 as the number 89, others as text.",
+            "a: 007\n",
+            "This is read as a number, so it loses the zero at the start.",
             "",
         ),
-        ("a: 01.10\n", "This is read as a number, so 01.10 becomes 1.1.", ""),
-        ("a: 00.50\n", "This is read as a number, so 00.50 becomes 0.5.", ""),
-        ("a: 00.0\n", "This is read as a number, so 00.0 becomes 0.", ""),
+        (
+            "a: 000\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
+        (
+            "a: 089\n",
+            "Some programs read this as a number without the zero, others as text.",
+            "",
+        ),
+        (
+            "a: 01.10\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
+        (
+            "a: 00.50\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
+        (
+            "a: 00.0\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
         (
             "a: 12:30:00\n",
             "Programs with YAML 1.1 read 12:30:00 as the number 45000.",
@@ -343,38 +363,38 @@ fn messages_say_what_happens_and_what_helps() {
         ),
         (
             "a: 1e-05\n",
-            "Programs with YAML 1.2 read 1e-05 as the number 0.00001, others read it as text.",
-            "Write \"1e-05\" in quotes if it is a text, or 1.0e-05 if it is a number.",
+            "Programs with YAML 1.2 read this as a number, others read it as text.",
+            "Write it in quotes if it is a text, or with a point and a sign, such as 1.0e+3, if it is a number.",
         ),
         (
             "a: 12e3\n",
-            "Programs with YAML 1.2 read 12e3 as the number 12000, others read it as text.",
-            "Write \"12e3\" in quotes if it is a text, or 12.0e+3 if it is a number.",
+            "Programs with YAML 1.2 read this as a number, others read it as text.",
+            "Write it in quotes if it is a text, or with a point and a sign, such as 1.0e+3, if it is a number.",
         ),
         (
             "a: 1e400\n",
-            "Programs with YAML 1.2 read 1e400 as an infinite number, others read it as text.",
-            "Write \"1e400\" in quotes.",
+            "Programs with YAML 1.2 read this as an infinite number, others read it as text.",
+            "Write it in quotes if it is a text, or with normal digits if it is a number.",
         ),
         (
             "a: 1_000\n",
-            "Programs with YAML 1.1 read 1_000 as the number 1000, others read it as text.",
-            "Write \"1_000\" in quotes if it is a text, or 1000 if it is a number.",
+            "Programs with YAML 1.1 read this as a number, others read it as text.",
+            "Write it in quotes if it is a text, or with normal digits if it is a number.",
         ),
         (
             "id: 123456789012345678\n",
-            "JavaScript and other programs that round large numbers read 123456789012345678 as 123456789012345680.",
-            "Write \"123456789012345678\" in quotes if it is an id.",
+            "JavaScript and other programs that round large numbers read another number here.",
+            "Write it in quotes if it is an id.",
         ),
         (
             "color: #fff\n",
-            "The # starts a comment, so this value is empty and #fff is lost.",
-            "Write \"#fff\" in quotes.",
+            "The # starts a comment, so this value is empty and the color is lost.",
+            "Write the color in quotes, together with its #.",
         ),
         (
             "a: b: c\n",
-            "This is not valid YAML: \"b: c\" has a colon with a space, so it looks like a second key.",
-            "Put the whole value in quotes: \"b: c\".",
+            "This is not valid YAML: this value has a colon with a space, so it looks like a second key.",
+            "Put the whole value in double quotes.",
         ),
     ] {
         let found = findings(text);
@@ -420,7 +440,7 @@ fn a_missing_space_gets_a_note_where_the_text_can_be_read() {
     let dash = |line: usize| {
         (
             line,
-            "a space is missing after the dash of \"-\"a\"\", so this is a text and not a list",
+            "a space is missing after the dash of \"-\"...\"\", so this is a text and not a list",
         )
     };
     let colon = |line: usize| {
@@ -626,7 +646,7 @@ fn templates_are_not_checked_but_broken_workflows_are() {
             "{text:?}"
         );
         let mark = findings(text).remove(0);
-        assert!(mark.message.contains("a mark of a merge conflict in git") && !mark.line_hash.is_empty());
+        assert!(mark.message.contains("a mark of a merge conflict in git"));
     }
     assert_eq!(
         template("{{- /*\n=======\nweb\n======= */}}\n{{ if x }}\na: |\n  =======\n{{ end }}\n"),
@@ -1177,11 +1197,16 @@ fn one_very_long_line_takes_no_longer_than_many_short_ones() {
 }
 
 fn files(text: &str, name: &str) -> Vec<Checked> {
+    let mut findings = findings(text);
+    for format in Format::ALL {
+        format.mark_lines(text, &mut findings);
+    }
     vec![Checked {
         name: name.into(),
-        findings: findings(text),
+        findings,
         likely: None,
         values: Vec::new(),
+        details: Vec::new(),
     }]
 }
 
@@ -1201,7 +1226,7 @@ fn findings_are_written_for_people_and_for_programs() {
     assert_eq!(
         Format::Json.write(&files("a: 007\n", "x.yml")),
         "[\n  {\n    \"file\": \"x.yml\",\n    \"line\": 1,\n    \"column\": 4,\n    \"rule\": \"leading-zero\",\n    \
-         \"message\": \"This is read as a number, so 007 becomes 7.\",\n    \"fix\": \"Write \\\"007\\\" in quotes if it \
+         \"message\": \"This is read as a number, so it loses the zero at the start.\",\n    \"fix\": \"Write it in quotes if it \
          is a text, or without the zero if it is a number.\"\n  }\n]\n"
     );
     let nothing = files("a: 1\n", "x.yml");
@@ -1276,10 +1301,7 @@ fn sarif_has_places_levels_and_addresses() {
 /// A different hash makes code scanning report old findings as new.
 #[test]
 fn a_finding_is_known_again_after_lines_were_added_above_it() {
-    let hash = |text: &str| {
-        let report = lint(text.as_bytes(), &[]).unwrap();
-        report.findings.last().unwrap().line_hash.clone()
-    };
+    let hash = |text: &str| files(text, "a.yml")[0].findings.last().unwrap().line_hash.clone();
     let lines = "b: 1.10\nc: some text that fills the lines below it\nd: so that the number covers all of them and not the end\n";
     let before = hash(lines);
     assert!(before.ends_with(":1") && before.len() > 10, "{before}");
@@ -1290,6 +1312,18 @@ fn a_finding_is_known_again_after_lines_were_added_above_it() {
     assert!(sarif.contains(&format!(
         "\"partialFingerprints\": {{\"primaryLocationLineHash\": \"{before}\"}}"
     )));
+}
+
+/// They take longer than the rest, and an editor asks after each key.
+#[test]
+fn only_the_formats_that_print_line_marks_make_them() {
+    for format in Format::ALL {
+        let mut findings = findings("a: 1\nb: 1.10\n");
+        format.mark_lines("a: 1\nb: 1.10\n", &mut findings);
+        let (has_hash, has_key) = (!findings[0].line_hash.is_empty(), findings[0].line_key != 0);
+        let expected = (format == Format::Sarif, format == Format::GitLab);
+        assert_eq!((has_hash, has_key), expected, "{format:?}");
+    }
 }
 
 #[test]
@@ -1380,6 +1414,33 @@ fn a_comment_at_the_start_of_an_item_allows_a_list_in_its_text() {
         let text = text.replace("NAME", NAME);
         assert_eq!(places(&findings(&text))[0], expected, "{text:?}");
     }
-    let text = "# confq: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n";
-    assert_eq!(places(&findings(text)), ["3:5 invisible-character"], "{text:?}");
+}
+
+#[test]
+fn a_comment_at_the_first_line_of_a_text_allows_what_is_in_it() {
+    const NAME: &str = "# confq: ignore invisible-character";
+    for allowed in [
+        "a: | NAME\n  x\n\n  y\u{200b}\n",
+        "NAME\na: >-\n  x\n  y\u{200b}\n",
+        "NAME\n- 'x\n\n  y\u{200b}'\n",
+        "a:\r\n  NAME\r\n  x\r\n  y\u{200b}\r\n",
+        "# confq: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n",
+    ] {
+        let text = allowed.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text)), [""; 0], "{text:?}");
+    }
+    for (text, expected) in [
+        // it is only about the first of the two texts
+        ("a: | NAME\n  x\nb: |\n  y\u{200b}\n", "4:4 invisible-character"),
+        ("a: NAME\n  x\n  y\u{200b}\n", "3:4 invisible-character"),
+        // a list has lines of its own
+        ("NAME\na: [x,\n  y\u{200b}]\n", "3:4 invisible-character"),
+        (
+            "a: | # confq: ignore lost-zero\n  y\u{200b}\n",
+            "2:4 invisible-character",
+        ),
+    ] {
+        let text = text.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text)), [expected], "{text:?}");
+    }
 }

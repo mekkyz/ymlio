@@ -18,10 +18,12 @@ pub mod circle;
 pub mod data;
 pub mod long_texts;
 pub mod places;
+pub mod random;
 pub mod repairs;
 pub mod several;
 pub mod templates;
 
+use confq_core::second_opinion::{self, SecondOpinion};
 use confq_core::{Kind, NodeId, Options, Path, Step as PathStep, Style, Templates, Tree, Visit, parse_with, reader};
 use std::collections::HashMap;
 
@@ -104,6 +106,16 @@ pub const OURSELVES: Judge = Judge {
     read: |text| {
         let tree = yaml(text);
         tree.problems().is_empty().then(|| steps(&tree))
+    },
+    has_other_rules: |_| false,
+};
+
+/// Reads what we read, but only if the second parser agrees with it.
+pub const SECOND_PARSER: Judge = Judge {
+    read: |text| {
+        let tree = yaml(text);
+        let agrees = matches!(second_opinion::ask(&tree), Ok(SecondOpinion::Agrees));
+        (tree.problems().is_empty() && agrees).then(|| steps(&tree))
     },
     has_other_rules: |_| false,
 };
@@ -344,14 +356,21 @@ impl Decisions<'_> {
     }
 }
 
-/// The same inputs every time.
 pub fn random_inputs(count: usize, check: impl Fn(&[u8])) {
-    let mut number = 7_u64;
+    let mut numbers = random::Numbers(random::start() + 7);
     for _ in 0..count {
-        let input = std::array::from_fn::<u8, 60, _>(|_| {
-            number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (number >> 40) as u8
-        });
+        check(&std::array::from_fn::<u8, 60, _>(|_| numbers.below(256) as u8));
+    }
+}
+
+/// Everyday files with a place and a new value for each.
+pub fn random_files(count: usize, check: impl Fn(&[u8])) {
+    let mut numbers = random::Numbers(random::start() + 13);
+    for _ in 0..count {
+        let mut input = vec![numbers.below(256) as u8, numbers.below(256) as u8];
+        let value = numbers.pick(random::NEW_VALUES);
+        let text = random::Maker::new(&mut numbers).file();
+        input.extend(format!("{value}{DIVIDER}{text}").bytes());
         check(&input);
     }
 }

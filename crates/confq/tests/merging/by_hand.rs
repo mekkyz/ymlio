@@ -158,6 +158,41 @@ fn a_mistake_of_git_is_named() {
 }
 
 #[test]
+fn json_is_known_by_one_of_the_names() {
+    let base = "{\n  \"a\": 1, // one\n  \"b\": 1\n}\n";
+    let (ours, theirs) = (
+        base.replace("1, // one", "2, // two"),
+        base.replace("1\n}", "1,\n  \"c\": 1\n}"),
+    );
+    let theirs = theirs.replace("\"b\": 1", "\"b\": 3");
+    let merged = "{\n  \"a\": 2, // two\n  \"b\": 3,\n  \"c\": 1\n}\n";
+    let told = "solved a conflict of git, all changes are in the file: a (ours), b (theirs), c (theirs)";
+    let place = Place::new(&[]);
+    for names in [
+        ["base", "tsconfig.json", "theirs"],
+        ["base", "ours", "a.jsonc"],
+        [".vscode/settings.json", "ours", "theirs"],
+        ["base", "ours", "theirs"],
+    ] {
+        for (name, text) in names.iter().zip([base, ours.as_str(), theirs.as_str()]) {
+            place.0.write(name, text);
+        }
+        place
+            .0
+            .run(&["merge", names[0], names[1], names[2]])
+            .expect(0, merged, &[told]);
+    }
+    for (version, text) in [("base", base), ("ours", &ours), ("theirs", &theirs)] {
+        place.0.write("package-lock.json", text);
+        let names = ["base", "ours", "theirs"].map(|name| if name == version { "package-lock.json" } else { name });
+        let ran = place.0.run(&["merge", names[0], names[1], names[2]]);
+        let told = "a conflict is left: a program writes this file, so let it do that again\n";
+        ran.says(1, &[told]);
+        assert!(ran.output.contains("\n=======\n"));
+    }
+}
+
+#[test]
 fn a_file_that_only_one_side_changed_is_taken_as_it_is() {
     let place = Place::new(&[]);
     let broken: &[u8] = b"a: [1\xFF\n\tb: \"\n";

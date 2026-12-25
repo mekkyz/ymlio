@@ -1890,7 +1890,7 @@ b: 1
 
 b: 1
 a: 1
--> like git: one side has another order
+-> like git: n would be in another part of its block
 === a copy becomes an alias, the original changes beside it
 a: &x 1
 b: 1
@@ -2334,7 +2334,10 @@ c: 1
 c: 2
 a: 1
 b: 1
--> like git: one side has another order
+-> merged
+a: 1
+b: 1
+c: 2
 === both sort the keys, and one changes a value
 c: 1
 a: 1
@@ -2347,7 +2350,10 @@ c: 1
 a: 1
 b: 2
 c: 1
--> like git: one side has another order
+-> merged
+a: 1
+b: 2
+c: 1
 === one side changes all line ends, the other one a value
 a: 1<U+000D>
 b: 1<U+000D>
@@ -2360,7 +2366,10 @@ c: 1
 a: 1<U+000D>
 b: 2<U+000D>
 c: 1<U+000D>
--> like git: one side changed all line breaks, the last one or the byte order mark
+-> merged
+a: 1
+b: 2
+c: 1
 === two kinds of line ends in one file
 a: 1<U+000D>
 b: 1
@@ -2411,7 +2420,9 @@ a: 1<NO LINE BREAK>
 -> theirs
 a: 1
 b: 1
--> like git: one side changed all line breaks, the last one or the byte order mark
+-> merged
+a: 1
+b: 1<NO LINE BREAK>
 === a template of Helm
 metadata:
   {{- if .Values.on }}

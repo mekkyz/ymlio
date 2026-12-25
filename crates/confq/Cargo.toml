@@ -1,6 +1,6 @@
 [package]
 name = "confq"
-description = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
+description = "Change YAML, JSON and TOML files without touching anything else in them"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

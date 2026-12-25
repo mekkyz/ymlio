@@ -93,8 +93,8 @@ fn it_is_set_up_and_everything_goes_back() {
             let after = everything(&place);
             run(&["--install"]).expect(0, "", &["git already merges *.yml and *.yaml"]);
             assert_eq!(everything(&place), after);
-            run(&["--uninstall"]).says(0, &["git merges YAML files in", "alone again"]);
-            // the two lines do nothing alone, and another repository can need them
+            run(&["--uninstall"]).says(0, &["git merges without confq in", "again"]);
+            // the lines do nothing alone, and another repository can need them
             place.0.run(&["merge", "--uninstall", "--global"]).says(0, &[]);
             assert_eq!(everything(&place), before, "{flag} {rules:?}");
             run(&["--uninstall"]).expect(0, "", &["confq is not set up", "nothing was changed"]);
@@ -108,7 +108,7 @@ fn a_repository_can_go_back_and_the_others_keep_it() {
     place.0.run(&["merge", "--install"]).says(0, &[]);
     let attributes = place.0.home().join(".config/git/attributes");
     let told = format!(
-        "note: the two lines in {} stay for your other repositories, 'confq merge --uninstall --global' takes them out",
+        "note: the lines of confq in {} stay for your other repositories, 'confq merge --uninstall --global' takes them out",
         attributes.display()
     );
     for _ in 0..2 {
@@ -119,6 +119,70 @@ fn a_repository_can_go_back_and_the_others_keep_it() {
     place.0.run(&["merge", "--install"]).says(0, &[]);
     let told = "git still uses confq here, because it is set up for all of your repositories";
     place.0.run(&["merge", "--uninstall"]).says(0, &[told]);
+}
+
+#[test]
+fn json_is_only_set_up_with_its_own_flag() {
+    let place = repository(&[]);
+    let names = ["a.yml", "package.json", "tsconfig.json", "a.jsonc", "package-lock.json"];
+    let drivers = |place: &Place| names.map(|name| driver_of(place, name));
+    place
+        .0
+        .run(&["merge", "--install"])
+        .says(0, &["git now merges *.yml and *.yaml with"]);
+    let before = everything(&place);
+    let unset = "unspecified";
+    assert_eq!(drivers(&place), ["confq", unset, unset, unset, unset]);
+
+    let trial = place.0.run(&["merge", "--install", "--json", "--dry-run"]);
+    assert_eq!(everything(&place), before);
+    let ran = place.0.run(&["merge", "--install", "--json"]);
+    ran.says(
+        0,
+        &["git now merges *.yml, *.yaml, *.json and *.jsonc with confq in this repository"],
+    );
+    assert_eq!(ran.output, trial.output);
+    assert!(ran.output.contains("+ package-lock.json !merge\n") && ran.output.contains("+ [merge \"confq-json\"]\n"));
+    assert!(
+        !ran.output.contains("*.yml") && !ran.output.contains("[merge \"confq\"]"),
+        "{}",
+        ran.output
+    );
+    let own = "confq-json";
+    assert_eq!(drivers(&place), ["confq", own, own, own, unset]);
+    let after = everything(&place);
+    place
+        .0
+        .run(&["merge", "--install", "--json"])
+        .expect(0, "", &["git already merges *.yml, *.yaml, *.json"]);
+    place
+        .0
+        .run(&["merge", "--install"])
+        .expect(0, "", &["git already merges *.yml and *.yaml with"]);
+    assert_eq!(everything(&place), after);
+
+    place
+        .0
+        .run(&["merge", "--uninstall"])
+        .says(0, &["git merges without confq in this repository again"]);
+    let ran = place.0.run(&["merge", "--uninstall", "--global"]);
+    assert!(ran.output.contains("- *.json merge=confq-json\n"), "{}", ran.output);
+    assert_eq!(drivers(&place), [unset; 5]);
+    for wrong in [
+        &["merge", "--uninstall", "--json"][..],
+        &["merge", "--json", "a", "b", "c"],
+    ] {
+        place.0.run(wrong).expect(2, "", &["--json needs --install"]);
+    }
+}
+
+#[test]
+fn another_rule_for_json_wins() {
+    let place = repository(&[(".gitattributes", "*.json merge=union\n")]);
+    let told = "another rule for *.json wins here, so git does not use confq for these files";
+    let ran = place.0.run(&["merge", "--install", "--json"]);
+    ran.says(0, &[told]);
+    assert!(!ran.messages.contains("rule for *.jsonc") && !ran.messages.contains("rule for *.yml"));
 }
 
 #[test]
@@ -378,8 +442,23 @@ fn the_old_command_writes_the_old_name() {
     place
         .0
         .run(&["merge", "--uninstall"])
-        .says(0, &["alone again", "the two lines in"]);
+        .says(0, &["git merges without confq", "the lines of confq in"]);
     place.0.run(&["merge", "--uninstall", "--global"]).says(0, &[]);
+    assert_eq!(everything(&place), before);
+}
+
+/// JSON came after the new name, so its section has only that one.
+#[test]
+fn the_old_command_sets_up_json_too() {
+    let place = repository(&[]);
+    let before = everything(&place);
+    run_old(&place, &["merge", "--install", "--json"]).says(0, &["*.json and *.jsonc with ymlio in"]);
+    let drivers = ["a.yml", "package.json"].map(|name| driver_of(&place, name));
+    assert_eq!(drivers, ["ymlio", "confq-json"]);
+    assert!(setting(&place, "merge.confq-json.driver").contains("then ymlio merge -o %A.new --git"));
+    run_old(&place, &["merge", "--install", "--json"]).expect(0, "", &["git already merges"]);
+    run_old(&place, &["merge", "--uninstall"]).says(0, &[]);
+    run_old(&place, &["merge", "--uninstall", "--global"]).says(0, &[]);
     assert_eq!(everything(&place), before);
 }
 

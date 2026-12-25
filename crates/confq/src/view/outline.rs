@@ -130,7 +130,7 @@ pub(super) struct Outline {
     pub(super) is_template: bool,
     pub(super) json: Json,
     pub(super) is_json: bool,
-    /// False if `p` cannot take it apart. The parts of JSON are YAML files here, and those cannot hold its comments.
+    /// False if `p` cannot take it apart.
     pub(super) has_parts: bool,
     anchored: HashMap<NodeId, EntryId>,
     /// Takes the place of an entry that is not there.
@@ -147,7 +147,7 @@ impl Outline {
             is_template: tree.is_template(),
             json: tree.json(),
             is_json: tree.is_json(),
-            has_parts: !tree.is_json() || tree.comments().next().is_none() && tree.documents().len() < 2,
+            has_parts: !tree.is_json() || tree.documents().len() < 2,
             ..Outline::default()
         };
         for (number, root) in tree.documents().iter().map(|document| document.root).enumerate() {

@@ -8,15 +8,16 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::move_entry::move_entry;
-use crate::parser::Json;
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::put::no_way;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
-use crate::tree::{Kind, NodeId, Syntax, Tree, Visit};
+use crate::toml;
+use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::write::is_json;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A problem comes with the number of its document.
@@ -63,8 +64,16 @@ struct Target {
     document: usize,
     path: Path,
     true_path: TruePath,
-    /// How far the document indents before the first change.
-    indent_step: Option<usize>,
+    /// `None` if the whole text shows it.
+    form: Option<Form>,
+}
+
+/// What the whole text shows before the first change. A piece can be too short for it.
+#[derive(Clone, Copy, Debug)]
+struct Form {
+    indent_step: usize,
+    is_json: bool,
+    newline: &'static str,
 }
 
 /// What a step did besides the text, sorted by the number of its target at the end.
@@ -100,6 +109,9 @@ impl Editor<'_> {
     }
 
     pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
+        if self.is_toml() {
+            return self.set_in_toml(&step, usize::MAX);
+        }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
         let change = |text: &Places, target: &Target| {
             let value = values.get(target.number).or(values.first()).ok_or_else(empty_value)?;
@@ -114,8 +126,87 @@ impl Editor<'_> {
         Ok(self)
     }
 
+    fn set_in_toml(&mut self, step: &SetStep, most: usize) -> Result<&mut Self> {
+        let target = |number: &usize| {
+            let (_, path) = step.places.get(*number)?;
+            let value = step.values.get(*number).or(step.values.first())?;
+            Some(toml::Target {
+                number: *number,
+                path,
+                value,
+            })
+        };
+        self.in_toml(&step.places, most, |text, now| {
+            let targets: Vec<_> = now.iter().filter_map(target).collect();
+            if targets.len() < now.len() {
+                return Err((0, empty_value()));
+            }
+            toml::set(text, &targets, step.options)
+        })
+    }
+
+    fn delete_in_toml(&mut self, places: &[(usize, Path)], most: usize) -> Result<&mut Self> {
+        self.in_toml(places, most, |text, now| {
+            let paths = now.iter().filter_map(|number| Some((*number, &places.get(*number)?.1)));
+            toml::delete(text, &paths.collect::<Vec<_>>())
+        })
+    }
+
+    /// Up to `most` places change at once, and the ones that need the new text in the next round. After a problem, nothing is
+    /// changed.
+    fn in_toml(
+        &mut self,
+        places: &[(usize, Path)],
+        mut most: usize,
+        change: impl Fn(&str, &[usize]) -> Result<Option<toml::Round>>,
+    ) -> Result<&mut Self> {
+        let before = self.clone();
+        let mut remarks = BTreeMap::new();
+        let mut open: Vec<usize> = (0..places.len()).collect();
+        while !open.is_empty() {
+            let count = most.min(open.len());
+            match change(&self.text, open.get(..count).unwrap_or_default()) {
+                Ok(Some(round)) => {
+                    for (number, change, mut notes) in round.done {
+                        for note in &mut notes {
+                            note.place = note.place.map(|place| self.moves.true_place(place));
+                        }
+                        remarks.insert(number, (change, notes));
+                    }
+                    self.moves.add(&self.text, &round.edits);
+                    self.text = round.text;
+                    self.checked += round.checked;
+                    open = round.rest.into_iter().chain(open.into_iter().skip(count)).collect();
+                }
+                // the one with the problem is found with half of them
+                Ok(None) => most = (count / 2).max(1),
+                Err((number, problem)) => {
+                    let problem = self.moves.true_problem(problem);
+                    *self = before;
+                    let document = places.get(number).map_or(0, |(document, _)| *document);
+                    return Err((document, problem));
+                }
+            }
+        }
+        for (change, notes) in remarks.into_values() {
+            self.changes.push(change);
+            self.notes.extend(notes);
+        }
+        Ok(self)
+    }
+
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
+        if self.is_toml() {
+            // what is in a table goes with it
+            let all: HashSet<&[Step]> = places.iter().map(|(_, path)| path.steps()).collect();
+            let is_outer = |(_, path): &&(usize, Path)| {
+                let mut around = (0..path.steps().len()).filter_map(|depth| path.steps().get(..depth));
+                !around.any(|around| all.contains(around))
+            };
+            let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
+            return self.delete_in_toml(&places, usize::MAX);
+        }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
         Ok(self)
@@ -157,16 +248,24 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
-        let tree = (places.len() > 1).then(|| read_again(&self.text, self.syntax));
-        let text = tree.as_ref().map(Places::new);
+        self.refuse_toml().map_err(|problem| (0, problem))?;
+        let tree = (places.len() > 1).then(|| self.tree());
+        let text = tree.as_deref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {
             number,
             document: *document,
             path: path.clone(),
             true_path: TruePath::default(),
-            indent_step: text.as_ref().map(|text| text.indent_step(*document)),
+            form: text.as_ref().map(|text| Form {
+                indent_step: text.indent_step(*document),
+                is_json: is_json(text),
+                newline: ["\r\n", "\r"]
+                    .into_iter()
+                    .find(|newline| *newline == text.newline)
+                    .unwrap_or("\n"),
+            }),
         };
-        let depths = tree.as_ref().map(order).unwrap_or_default();
+        let depths = tree.as_deref().map(order).unwrap_or_default();
         let mut groups: BTreeMap<Reverse<usize>, Vec<Target>> = BTreeMap::new();
         for target in places.iter().enumerate().map(target) {
             let depth = depths.get(target.number).copied().unwrap_or(0);
@@ -177,7 +276,7 @@ impl Editor<'_> {
         let mut stopped = None;
         let steps = || {
             for mut open in groups.into_values() {
-                while open.len() > few && self.syntax != Syntax::Template {
+                while open.len() > few && !self.original.is_template() {
                     let Some(rest) = self.pieces(&open, change, &mut remarks, &mut stopped)? else {
                         break;
                     };
@@ -198,7 +297,7 @@ impl Editor<'_> {
             *self = before;
             // the way through the alias has to be the one before this step
             let again = stopped.filter(|_| problem.code == "through-alias").and_then(|target| {
-                let tree = read_again(&self.text, self.syntax);
+                let tree = self.tree();
                 let places = Places::new(&tree).with_moves(&self.moves);
                 let problem = change(&places, &target).err()?;
                 Some(self.moves.true_problem(problem))
@@ -214,11 +313,13 @@ impl Editor<'_> {
 
     /// Changes one place in the whole text. Returns the changes and the notes with their true paths and lines.
     fn one(&mut self, target: &Target, change: Change) -> crate::Result<Done> {
-        let tree = read_again(&self.text, self.syntax);
+        let tree = self.tree();
         let mut places = Places::new(&tree).with_moves(&self.moves);
         places.true_path = target.true_path.clone();
-        if let Some(step) = target.indent_step {
-            places.keep_indent_step(target.document, step);
+        if let Some(form) = target.form {
+            places.keep_indent_step(target.document, form.indent_step);
+            places.keep_is_like_json(form.is_json);
+            places.newline = form.newline;
         }
         let done = change(&places, target);
         let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
@@ -250,7 +351,7 @@ impl Editor<'_> {
         remarks: &mut Remarks,
         stopped: &mut Option<Target>,
     ) -> Result<Option<Vec<Target>>> {
-        let tree = read_again(&self.text, self.syntax);
+        let tree = self.tree();
         let places = Places::new(&tree).with_moves(&self.moves);
         let Some(Plan { pieces, mut rest }) = Plan::of(&places, open) else {
             return Ok(None);
@@ -261,9 +362,15 @@ impl Editor<'_> {
             let done = match piece.change(&places, change, &self.moves) {
                 Ok(done) => done,
                 Err(target) => {
-                    *stopped = Some(target.clone());
-                    let whole = change(&places, &target);
-                    whole.map_err(|problem| (target.document, self.moves.true_problem(problem)))?;
+                    // the message is about the first place that cannot change
+                    let left = rest.iter().map(|(target, _): &(Target, Way)| target);
+                    let first = left.min_by_key(|left| left.number);
+                    let first = first.filter(|first| first.number < target.number).cloned();
+                    for target in first.into_iter().chain([target]) {
+                        *stopped = Some(target.clone());
+                        let whole = change(&places, &target);
+                        whole.map_err(|problem| (target.document, self.moves.true_problem(problem)))?;
+                    }
                     // this one needs the whole text
                     failed += 1;
                     if failed > FEW {
@@ -297,8 +404,8 @@ impl Editor<'_> {
             .iter()
             .map(|(_, done)| {
                 (
-                    read_again(&done.before, self.syntax),
-                    read_again(&done.after, self.syntax),
+                    read_again(&done.before, self.syntax()),
+                    read_again(&done.after, self.syntax()),
                 )
             })
             .collect();
@@ -326,7 +433,7 @@ impl Editor<'_> {
                 None => return Ok(None),
             }
         }
-        let Ok(checked) = expected.check(&read_again(&text, self.syntax)) else {
+        let Ok(checked) = expected.check(&read_again(&text, self.syntax())) else {
             return Ok(None);
         };
         rest.sort_by_key(|(target, _)| target.number);
@@ -518,6 +625,7 @@ struct Piece {
     entry: Option<Entry>,
     /// The piece is only the value of the entry, as in JSON.
     is_value: bool,
+    is_in_brackets: bool,
     document: usize,
     /// What the piece needs in front of it and behind it to be read as in the whole text.
     before: String,
@@ -569,6 +677,7 @@ impl Piece {
             way: Way::new(),
             entry: None,
             is_value: false,
+            is_in_brackets: false,
             document: number,
             before,
             after,
@@ -582,15 +691,16 @@ impl Piece {
         let entry = entries.get(index)?;
         let (previous, next) = (entries.get(index.checked_sub(1)?)?, entries.get(index + 1)?);
         let aliases = aliases_in(places, entry, targets)?;
+        let is_in_brackets = places.is_flow(entry.owner);
         let (start, before) = if is_first_on_line(places.text, previous.start) {
             (line_start(places.text, previous.start), String::new())
-        } else if places.tree.is_json() {
+        } else if is_in_brackets {
             (previous.start, String::new())
         } else {
             (previous.start, spaces(places.column(previous.start)))
         };
         let end = places.end(next.value).max(next.mark.unwrap_or(0));
-        let (end, before, after) = if places.tree.is_json() {
+        let (end, before, after) = if is_in_brackets {
             let [open, close] = if entry.key.is_some() { ["{", "}"] } else { ["[", "]"] };
             let has_lines = slice(places.text, start, end).contains(['\n', '\r']);
             let newline = if has_lines { places.newline } else { "" };
@@ -614,7 +724,7 @@ impl Piece {
                 document: 0,
                 path: [step].into_iter().chain(rest.iter().cloned()).collect(),
                 true_path: target.true_path.behind(&start),
-                indent_step: target.indent_step,
+                form: target.form,
             };
             Some((target.clone(), sub))
         };
@@ -623,6 +733,7 @@ impl Piece {
             way: way.clone(),
             entry: Some(*entry),
             is_value: false,
+            is_in_brackets,
             document: places.node(entry.value).document as usize,
             before,
             after,
@@ -631,8 +742,12 @@ impl Piece {
         })
     }
 
-    /// A map or a list in JSON can be read alone. Without an entry it is the whole document.
-    fn json(places: &Places, value: NodeId, entry: Option<Entry>, way: &Way, targets: &[Target]) -> Piece {
+    /// A map or a list in brackets can be read alone. Without an entry it is the whole document.
+    fn value(places: &Places, value: NodeId, entry: Option<Entry>, way: &Way, targets: &[Target]) -> Option<Piece> {
+        let aliases = match &entry {
+            Some(entry) => aliases_in(places, entry, targets)?,
+            None => HashMap::new(),
+        };
         let start = places.start(value);
         let line = places.line_start(start);
         let inside = |target: &Target| {
@@ -649,29 +764,30 @@ impl Piece {
             };
             (target.clone(), sub)
         };
-        Piece {
+        Some(Piece {
             targets: targets.iter().map(inside).collect(),
             way: way.clone(),
             entry,
             is_value: true,
+            is_in_brackets: true,
             document: places.node(value).document as usize,
             before: slice(places.text, line, skip_blanks(places.text, line).min(start)).to_string(),
             after: String::new(),
             span: Span::new(start, places.end(value)),
-            aliases: HashMap::new(),
-        }
+            aliases,
+        })
     }
 
     /// Makes all changes of this piece. `Ok(None)` if they do not fit into it, and the target that fails as an error.
     fn change(&self, places: &Places, change: Change, moves: &Moves) -> std::result::Result<Option<Finished>, Target> {
         let inside = places.tree.raw(self.span);
         let before = format!("{}{inside}{}", self.before, self.after);
-        let is_json = places.tree.is_json();
-        let has_no_break = is_json && !before.contains(['\n', '\r']);
+        let has_no_break = self.is_in_brackets && !before.contains(['\n', '\r']);
         if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
-        let mut editor = Editor::of(&before, places.tree.syntax, Json::Never);
+        let tree = read_again(&before, places.tree.syntax);
+        let mut editor = Editor::of(&tree);
         let in_text = |at: usize| at.saturating_sub(self.before.len()) + self.span.start as usize;
         let mut remarks = Remarks::new();
         for (target, sub) in &self.targets {
@@ -695,7 +811,9 @@ impl Piece {
         } else {
             let mut edit = changed_lines(&before, &after);
             let margin = self.before.get(edit.span.start as usize..).unwrap_or_default();
-            if is_json && let Some(rest) = edit.text.strip_prefix(margin) {
+            if self.is_in_brackets
+                && let Some(rest) = edit.text.strip_prefix(margin)
+            {
                 edit = Edit {
                     span: Span::new(edit.span.start as usize + margin.len(), edit.span.end as usize),
                     text: rest.to_string(),
@@ -790,7 +908,9 @@ impl TruePath {
 
 /// A change in a value with an anchor is also one for its aliases.
 fn can_be_divided(places: &Places, id: NodeId) -> bool {
-    places.is_block_collection(id) && (places.node(id).anchor.is_none() || places.tree.anchors().are_unused())
+    (places.is_block_collection(id) || places.is_flow(id))
+        && !places.node(id).is_bare
+        && (places.node(id).anchor.is_none() || places.tree.anchors().are_unused())
 }
 
 /// The lines from the first to the last one that is different.
@@ -835,13 +955,13 @@ impl Plan {
             let has_own_text = places.newline == first_break(places.tree.raw(places.region(document).span));
             match places.root(document) {
                 Some(root) if documents > 1 && targets.len() <= FEW && places.tree.is_json() => {
-                    let piece = Piece::json(places, root, None, &Way::new(), &targets);
-                    plan.pieces.push(piece);
+                    plan.pieces
+                        .extend(Piece::value(places, root, None, &Way::new(), &targets));
                 }
                 Some(_) if documents > 1 && targets.len() <= FEW && has_own_text => {
                     plan.pieces.push(Piece::document(places, document, targets));
                 }
-                Some(root) if can_be_divided(places, root) || places.tree.is_json() => {
+                Some(root) if can_be_divided(places, root) => {
                     collections.push((root, Way::new(), targets));
                 }
                 _ => plan.leave(targets, &Way::new()),
@@ -853,23 +973,12 @@ impl Plan {
                 let Some(entry) = entries.get(index) else { continue };
                 let way: Way = way.iter().copied().chain([(collection, index)]).collect();
                 let is_below = targets.iter().all(|target| target.path.steps().len() > way.len());
-                if places.tree.is_json() {
-                    match is_below && places.is_flow(entry.value) {
-                        true if targets.len() <= FEW => {
-                            let piece = Piece::json(places, entry.value, Some(*entry), &way, &targets);
-                            plan.pieces.push(piece);
-                        }
-                        true => collections.push((entry.value, way, targets)),
-                        false => match Piece::entry(places, &entries, index, &way, &targets) {
-                            Some(piece) => plan.pieces.push(piece),
-                            None => plan.leave(targets, &way),
-                        },
-                    }
-                    continue;
-                }
-                let is_open = can_be_divided(places, entry.value);
-                let piece = || Piece::entry(places, &entries, index, &way, &targets);
-                match (is_below && is_open, targets.len() <= FEW) {
+                let is_open = is_below && can_be_divided(places, entry.value);
+                let piece = || match is_open && places.is_flow(collection) {
+                    true => Piece::value(places, entry.value, Some(*entry), &way, &targets),
+                    false => Piece::entry(places, &entries, index, &way, &targets),
+                };
+                match (is_open, targets.len() <= FEW) {
                     (true, false) => collections.push((entry.value, way, targets)),
                     (can_go_down, _) => match piece() {
                         Some(piece) => plan.pieces.push(piece),
@@ -930,7 +1039,8 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Address, Changed, parse, parse_as};
+    use crate::{Address, Changed, Json, parse, parse_as};
+    use std::cell::Cell;
 
     const OPTIONS: SetOptions = SetOptions {
         read_as: crate::ReadAs::LikeBefore,
@@ -985,7 +1095,7 @@ mod tests {
         editor.finish()
     }
 
-    const TEXTS: [&str; 11] = [
+    const TEXTS: [&str; 18] = [
         "# the shop\nservices:\n  # one\n  web:\n    image: a # x\n    ports: [80, 443]\n    restart: no\n\n  # two\n  db:\n    \
          image: 'b'\n    # below\n\n  log:\n    image: \"c\"\n    run: |+\n      a\n      b\n\n  # last\n  end:\n    image: d\nnetworks: {a: 1}\n",
         "- name: a\n  image: x\n- name: b\n  image: y\n  # c\n\n- name: c\n-\n  image: z\n- {name: d, image: q}\n- &e\n  image: w\n- *e\n",
@@ -1002,7 +1112,62 @@ mod tests {
         "{\n  // one\n  \"a\": 1, // two\n\n  /* three */ \"b\": {\"image\": 2},\n  // four\n\n  \"c\": [1, 2, 3, 4, 5], \"d\": [\n    1, // \
          five\n    2,\n    {\"image\": 3} // six\n    , 4,\n  ],\n  \"image\": null, // seven\n  // eight\n}\n",
         "{\"services\": {\n    \"a\" : {\"ports\": [1,2,3,4]}\n  , \"b\" : {\"ports\": [\n1\n,2\n,3\n]}\n  , \"c\" : {}\n  , \"image\" : \"x\" }}",
+        "# JSON that is read as YAML\n{\n    \"a\": {\n        \"image\": 1,\n        \"b\": {\n            \"image\": \"x\"\n        }\n    },\n    \
+         \"services\": [\n        {\n            \"image\": \"x\",\n            \"ports\": [\n                80,\n                443\n            ]\n        \
+         },\n        {\n            \"ports\": [\n                80\n            ],\n            \"image\": null\n        },\n        {}\n    ]\n}\n",
+        "# x\n{a: {image: 1, b: 2}, services: [{ports: [1, 2], image: x}, {ports: []}, {image: 'y'}], c: {}, d: [], image: {image: 1}}",
+        "x: 1\nservices: [ # one\n  {image: 1, ports: [1, 2]}, # two\n  # three\n  {image: a b, # four\n    ports: [\n 1, 2, 3]}\n  , {image: 1},\n  \
+         [image: 1, a: 2, \"b\":3],\n  image: 3, 7, ]\ny: 1\n",
+        "a: &a {image: 1}\nservices: [{<<: *a, b: 1}, {image: *a, ports: *a}, *a, &b {image: 1}, *b, {c: &c 1, image: *c, ports: [1, *c]}, {<<: *a, \
+         image: 1}]\nl: &l [{image: 1}, {image: 2}, {image: 3}]\nm: *l\n",
+        "a: &a {image: 1, ports: [1]}\nservices: [{<<: *a, b: 1}, {<<: *a, b: 1}, {b: 1, <<: *a}, {<<: *a}]\n",
+        "a: 1\r\nservices: [{image: 1}, {image: 2, ports: [1, 2]},\r\n  {image: 3}, {\r\n    image: 4}]\r\nb: [1, 2, 3]\r\n",
+        "- {image: 1, a: [1, 2]}\n- [{image: 1}, !t {image: 2}, {? image : 3}, {image}, { image: \"a\n  b\" }]\n- services: {a: {ports: [1, 2, 3]}, b: \
+         {ports: [&p 4, 5]}}\n--- [1, {image: 2}, 3]\n--- {a: 1, image: 2, b: 3}\n",
     ];
+
+    /// The others read the whole text for each place.
+    #[test]
+    fn many_places_in_brackets_change_in_pieces() {
+        let list = |item: &str| format!("[{}]", vec![item; 100].join(",\n  "));
+        let with_comment = list("{a: 1, b: 2}").replace("},", "}, # c\n  # d");
+        let in_lines = list("  {\n      \"a\": 1,\n      \"b\": 2\n    }");
+        for (text, path) in [
+            (
+                format!("# YAML\n{{\"l\": {}}}\n", list("{\"a\": 1, \"b\": {\"c\": 1}}")),
+                "l[*].b.c",
+            ),
+            (format!("{{\n  \"l\": {in_lines}\n}}\n"), "l[*].b"),
+            (format!("k: 1\nl: {}\n", list("{a: 1, b: 2}")), "l[*].b"),
+            (format!("l: {with_comment}\nk: 1\n"), "l[*].b"),
+            (format!("l:\n  - {}\n", list("{a: 1, b: 2}")), "l[0][*].new"),
+            (format!("{}\n", list("1")), "[*]"),
+            (format!("{}\n", list("\n    1")), "[*]"),
+            (format!("x: &x 1\nl: {}\n", list("{a: *x, b: 1}")), "l[*].b"),
+        ] {
+            let tree = parse(&text).valid().unwrap();
+            let places = every(&tree, path);
+            assert_eq!(places.len(), 100, "{path}");
+            for value in [Some("9"), None]
+                .into_iter()
+                .filter(|value| value.is_some() || !path.ends_with("new"))
+            {
+                let of_whole = Cell::new(0);
+                let change = |places: &Places, target: &Target| {
+                    if places.text.len() > text.len() / 2 {
+                        of_whole.set(of_whole.get() + 1);
+                    }
+                    match value {
+                        Some(value) => set(places, target.document, &target.path, &value.into(), OPTIONS),
+                        None => delete_target(places, target),
+                    }
+                };
+                let mut editor = Editor::new(&tree).unwrap();
+                editor.step_in_places(&places, &change, FEW, &|_| Vec::new()).unwrap();
+                assert!(of_whole.get() <= 2, "{value:?}: {} at {path} in {text}", of_whole.get());
+            }
+        }
+    }
 
     #[test]
     fn a_map_that_takes_in_another_one_gets_a_key_of_its_own() {
@@ -1075,7 +1240,9 @@ mod tests {
                 "[*][*][*]",
                 "[*].image",
                 "[*][*].new",
+                "[*][*].image",
                 "services[*].ports[*]",
+                "services[*].ports",
             ] {
                 let targets = every(&tree, path);
                 for value in [
@@ -1107,6 +1274,148 @@ mod tests {
             }
         }
         assert!(count > 400, "{count} places");
+    }
+
+    const TOML: [&str; 8] = [
+        "# top\nx = 1\n[package]\nname = 'a' # n\nversion = \"1.0\"\n\n# deps\n[dependencies]\na = \"1\"\nb = { version = \"=1.2\", features = [\"x\"] } # b\n\
+         c.version = \"2\"\nc.path = \"c\"\n\n[dependencies.d]\nversion = \"3\"\n# below\n\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
+        "[[item]]\nname = \"a\"\nl = [1, 2]\n[item.sub]\nname = 1\n\n[[item]]\n# only this\n\n[[item]]\nname = \"c\"\nl = [\n  1, # one\n  2 # two\n]\n\n\
+         [[item.sub.deep]]\nname = 2",
+        "l = [{ a = 1 }, { a = 2, b.c = 1, b.d = 2 }, {}, { # c\n  a = 3,\n  b = [1]\n}]\nm = [[1, 2], [3], []]\nn = { a = { a = 1 }, b = { a = 2 } }\n",
+        "a.b.c = 1\r\na.b.d = 2\r\na.e.c = 3\r\n\r\n[z]\r\ny.c = 1\r\n  y.d = 2\r\n[z.w.v]\r\nc = 1\r\n",
+        "[a.b.c]\nx = 1\n[a.b.d]\nx = 2\n[q.r]\nx = 3\n[a.z]\n[a]\nx = 4\n",
+        "[dependency-groups]\ndev = [\"b>=1\", \"d\"]\ntest = ['x', 'y']\nnone = []\n[tool.a]\nk=1\n[tool.b]\n\tk = 1979-05-27 # day\n",
+        "",
+        "a = 1",
+    ];
+
+    #[test]
+    fn many_places_in_toml_give_the_same_text_as_one_after_the_other() {
+        let mut count = 0;
+        let paths = [
+            "[*]",
+            "[**].name",
+            "[**].a",
+            "[**].version",
+            "[*].new",
+            "[*][*]",
+            "[*][*].new",
+            "[*][*].optional",
+            "[*][*].a.b",
+            "[*][*][*]",
+            "[*][*][*].new",
+            "[*][+]",
+            "[*][*][+]",
+            "item[*].l[+]",
+            "[**].c",
+            "a.new",
+        ];
+        for text in TOML {
+            let tree = crate::toml::parse_toml(text).valid().unwrap();
+            for path in paths {
+                let mut places = every(&tree, path);
+                places.reverse();
+                for value in ["2", "1.5", "abc", "'q'", "[1, 2]", "{ k = 1 }", "[broken"] {
+                    for read_as in [crate::ReadAs::LikeBefore, crate::ReadAs::Text, crate::ReadAs::Yaml] {
+                        let options = SetOptions {
+                            read_as,
+                            creates_path: !path.ends_with("optional"),
+                        };
+                        let step = SetStep {
+                            places: places.clone(),
+                            values: vec![value.into()],
+                            options,
+                        };
+                        let [one, many] = [1, usize::MAX].map(|most| {
+                            let mut editor = Editor::new(&tree).unwrap();
+                            let done = editor.set_in_toml(&step, most).map(drop);
+                            done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
+                            let done = editor.finish().unwrap();
+                            let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
+                            count += done.changes.len();
+                            Ok::<_, (usize, String, &str)>((done.text, done.changes, notes))
+                        });
+                        assert_eq!(one, many, "{path} {value} {read_as:?} in {text:?}");
+                    }
+                }
+            }
+        }
+        assert!(count > 1000, "{count} places");
+    }
+
+    #[test]
+    fn many_deletes_in_toml_give_the_same_text_as_one_after_the_other() {
+        const MORE: [&str; 6] = [
+            "# mine\na = 1\nb = 2\n\n# c\nc = 3\n\n\nd = 4 # d\n\n# e\n\ne = 5\nf = 6\n\n# end\n",
+            "[t]\n\na = 1\n\nb = 2\nc = 3\n\n\n# d\nd = 4\n\n[u]\na = 1\n# below\n[v]\n# w\n\n# x\n[w.a]\nb = 1\n\n\n",
+            "l = [1, 2, # two\n  3, 4,\n  # five\n  5,\n  6, 7 # seven\n]\nm = [ 1 , 2 , 3 ]\nn = [\n  1,\n\n  2\n]\n",
+            "a = { b.c = 1, b.d = 2, e = 3, f.g.h = 4, f.g.i = 5 }\nb.a.c = 1\nb.a.d = 2\n\nb.b = 1\n",
+            "[[i]]\nx = 1\n\n[[i]]\nx = 2\n[i.y]\nz = 1\n# z\n\n[[i]]\n# only\n\n[k.i]\nx = 1\n\n[k]\nx = 2\n",
+            "\r\n[a]\r\nx = 1\r\n\r\n\r\n[b]\r\ny = [1, 2]\r\nz = { a = 1, b = 2 }\r\n",
+        ];
+        let paths = [
+            "[*]",
+            "[*][*]",
+            "[*][*][*]",
+            "[*][*][*][*]",
+            "[**].a",
+            "[**].x",
+            "[**].name",
+            "[**].c",
+        ];
+        let mut count = 0;
+        for text in MORE.iter().chain(&TOML) {
+            let tree = crate::toml::parse_toml(text).valid().unwrap();
+            for path in paths {
+                let from_start = every(&tree, path);
+                let from_end: Vec<_> = from_start.iter().rev().cloned().collect();
+                let half = |start: usize| from_end.iter().skip(start).step_by(2).cloned().collect::<Vec<_>>();
+                let mixed = [half(1), half(0)].concat();
+                for places in [half(0), half(1), from_end, mixed, from_start] {
+                    let [one, some, many] = [1, 3, usize::MAX].map(|most| {
+                        let mut editor = Editor::new(&tree).unwrap();
+                        let done = editor.delete_in_toml(&places, most).map(drop);
+                        done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
+                        let done = editor.finish().unwrap();
+                        let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
+                        count += done.changes.len();
+                        Ok::<_, (usize, String, &str)>((done.text, done.changes, notes))
+                    });
+                    assert_eq!(one, many, "{places:?} in {text:?}");
+                    assert_eq!(one, some, "{places:?} in {text:?}");
+                }
+            }
+        }
+        assert!(count > 1000, "{count} places");
+    }
+
+    #[test]
+    fn many_places_in_toml_are_proven_once() {
+        let package = |number: usize| format!("p{number} = {{ version = \"1.0\" }} # {number}\n");
+        let text = format!("[dependencies]\n{}", (0..100).map(package).collect::<String>());
+        let tree = crate::toml::parse_toml(&text).valid().unwrap();
+        for path in ["dependencies[**].version", "dependencies[*].path"] {
+            let mut places = every(&tree, path);
+            // the table around all the others has to wait for them
+            places.push((0, "dependencies.new".parse().unwrap()));
+            let targets = places
+                .iter()
+                .enumerate()
+                .map(|(number, (_, path))| crate::toml::Target {
+                    number,
+                    path,
+                    value: "2.0",
+                });
+            let targets: Vec<_> = targets.collect();
+            let round = crate::toml::set(&text, &targets, OPTIONS).unwrap().unwrap();
+            assert_eq!((round.done.len(), round.rest), (100, vec![100]), "{path}");
+        }
+        for path in ["dependencies[**].version", "dependencies[*]"] {
+            let places = every(&tree, path);
+            let places: Vec<_> = places.iter().rev().map(|(_, path)| path).enumerate().collect();
+            let round = crate::toml::delete(&text, &places).unwrap().unwrap();
+            assert_eq!((round.done.len(), round.rest.len()), (100, 0), "{path}");
+        }
     }
 
     #[test]
@@ -1141,6 +1450,15 @@ mod tests {
             assert_eq!(problem.place.unwrap().line, 4);
             assert_eq!(editor.text(), text);
         }
+        // the first pair needs the whole text
+        let tree = parse("[a: 1, {a: 1}, a: 1, a: 1]\n").valid().unwrap();
+        let places: Vec<_> = every(&tree, "[*].b").into_iter().rev().collect();
+        let set = |text: &Places, target: &Target| set(text, target.document, &target.path, &"1".into(), OPTIONS);
+        let mut editor = Editor::new(&tree).unwrap();
+        let failed = editor.step_in_places(&places, &set, 1, &|_| Vec::new());
+        let message = failed.unwrap_err().1.message;
+        assert!(message.starts_with("[0].b cannot be added"), "{message}");
+        let tree = parse(text).valid().unwrap();
         let mut editor = Editor::new(&tree).unwrap();
         let twice = [targets("a", [0]), targets("b", [0])].concat();
         editor.set_in_documents(&twice, "2", OPTIONS).unwrap();

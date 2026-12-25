@@ -3,6 +3,7 @@
 mod branches;
 mod checker;
 mod kinds;
+mod names;
 mod number;
 mod pattern;
 mod places;
@@ -11,12 +12,15 @@ mod rules;
 mod sources;
 mod uri;
 mod values;
+mod wanted;
 
 pub use kinds::{Compared, Kinds, Role, defines_kinds};
+pub use names::{Program, names_at, unknown_names};
 pub use report::Rule;
 pub use sources::Draft;
+pub use wanted::{Wanted, WantedKey, can_have_more};
 
-use crate::lint::{Finding, add_line_hashes};
+use crate::lint::Finding;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::program::PROGRAM;
@@ -42,8 +46,11 @@ const MOST_SHOWN: usize = 5;
 #[derive(Debug)]
 struct Book<'t> {
     sources: Sources<'t>,
-    /// Null counts as a key that is not there.
     is_kubernetes: bool,
+    /// The program is written in Go: capital letters do not matter in the keys that the schema knows, and an empty text is like null.
+    is_for_go: bool,
+    /// Null counts as a key that is not there.
+    is_null_nothing: bool,
     /// For a `values.yaml` of Helm. More values can come from somewhere else.
     is_for_values: bool,
     /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
@@ -59,6 +66,8 @@ impl<'t> Book<'t> {
         Book {
             sources,
             is_kubernetes,
+            is_for_go: false,
+            is_null_nothing: is_kubernetes,
             is_for_values: false,
             all_keys: None,
             new_keys: RefCell::default(),
@@ -144,6 +153,8 @@ impl<'t> Schema<'t> {
         if book.sources.get(root, "x-grows").is_some() {
             book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
         }
+        book.is_for_go = book.sources.get(root, "x-for-go").is_some();
+        book.is_null_nothing = book.sources.get(root, "x-null-is-nothing").is_some();
         Ok(Schema { book, root })
     }
 
@@ -180,9 +191,7 @@ impl<'t> Schema<'t> {
     /// What does not fit in a document, from top to bottom. No message shows a value of the file.
     pub fn check(&self, tree: &Tree, document: usize) -> Vec<Finding<Rule>> {
         let (checker, outcome) = self.compare(tree, document);
-        let mut findings = report::findings(&checker, outcome.found);
-        add_line_hashes(tree, &mut findings);
-        findings
+        report::findings(&checker, outcome.found)
     }
 
     fn compare<'c>(&'c self, tree: &'c Tree<'c>, document: usize) -> (Checker<'c, 'c>, Outcome) {

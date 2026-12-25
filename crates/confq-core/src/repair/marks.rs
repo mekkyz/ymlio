@@ -3,7 +3,7 @@
 use super::attempt::{Attempt, Attempts, LINE, Move};
 use super::page::{Line, before_comment, is_quoted, is_word};
 use crate::lines::{first_break, spaces};
-use crate::text::excerpt;
+use crate::text::{excerpt, shown_key, shown_line, shown_value};
 
 pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     let page = attempts.page;
@@ -46,7 +46,7 @@ fn space_after_colon(line: &Line) -> Option<Attempt> {
         return None;
     }
     let at = line.body_at() + key.len() + 1;
-    let message = format!("a space is missing after the colon in {}", excerpt(body));
+    let message = format!("a space is missing after the colon in {}", shown_line(body));
     let cost = if line.is_item() && line.content().contains("/") {
         130
     } else {
@@ -74,7 +74,7 @@ fn space_before_colon(line: &Line) -> Option<Attempt> {
     let at = line.body_at() + key.len() + 1;
     let message = format!(
         "the space has to be after the colon in {} and not before it",
-        excerpt(body)
+        shown_line(body)
     );
     let attempt = Attempt::new(at, "no-space-after-colon", 90, message, "move it after the colon");
     Some(attempt.replace(at - 1, at + 1, ": "))
@@ -85,7 +85,7 @@ fn space_after_dash(line: &Line) -> Option<Attempt> {
     let behind = line.content().strip_prefix('-')?;
     let is_item = behind
         .starts_with(|first: char| first.is_alphanumeric() || matches!(first, '"' | '\'' | '$' | '{' | '[' | '/'));
-    let message = format!("a space is missing after the dash of {}", excerpt(line.content()));
+    let message = format!("a space is missing after the dash of {}", shown_line(line.content()));
     let at = line.content_at() + 1;
     is_item
         .then(|| Attempt::new(at, "no-space-after-dash", 80, message, "write a space after the dash").insert(at, " "))
@@ -109,7 +109,10 @@ fn foreign_dash(line: &Line) -> Option<Attempt> {
     if !matches!(first, '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{2022}' | '\u{B7}') {
         return None;
     }
-    let message = format!("the dash of {} is not the one on the keyboard", excerpt(line.content()));
+    let message = format!(
+        "the dash of {} is not the one on the keyboard",
+        shown_line(line.content())
+    );
     let text = if behind.starts_with([' ', '\t']) { "-" } else { "- " };
     let at = line.content_at();
     let attempt = Attempt::new(at, "foreign-dash", 40, message, "write - and a space after it");
@@ -122,7 +125,7 @@ fn foreign_colon(line: &Line) -> Option<Attempt> {
     let length = body.get(colon..)?.chars().next()?.len_utf8();
     let is_followed = body.get(colon + length..)?.starts_with(' ') || body.len() == colon + length;
     let at = line.body_at() + colon;
-    let message = format!("the colon in {} is not the one on the keyboard", excerpt(body));
+    let message = format!("the colon in {} is not the one on the keyboard", shown_line(body));
     let attempt = Attempt::new(at, "foreign-colon", 40, message, "write : and a space after it");
     Some(attempt.replace(at, at + length, if is_followed { ":" } else { ": " }))
 }
@@ -160,7 +163,7 @@ fn equals_sign(line: &Line) -> Option<Attempt> {
         return None;
     }
     let at = line.body_at() + before.len();
-    let message = format!("{} has an equals sign, but YAML needs a colon there", excerpt(body));
+    let message = format!("{} has an equals sign, but YAML needs a colon there", shown_line(body));
     let attempt = Attempt::new(at, "equals-sign", 100, message, "write a colon and a space");
     let end = line.body_at() + body.len() - value.len();
     Some(attempt.replace(line.body_at() + key.len(), end, ": "))
@@ -200,7 +203,7 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
         .find(|above| above.column == line.column);
     let is_between_keys = below.is_some() && above.is_some_and(|above| above.is_like_key() && !above.is_item());
     if is_word(shown) && shown.contains(char::is_alphanumeric) && !shown.ends_with(':') {
-        let message = format!("a colon is missing after {}", excerpt(shown));
+        let message = format!("a colon is missing after {}", shown_key(shown));
         let is_parent_of_item =
             line.is_item() && below.is_some_and(|below| below.column > column && below.is_like_key());
         let cost = match (has_value_below, is_parent_of_item) {
@@ -226,7 +229,7 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
         let is_first_key = line.is_item() && below.is_some_and(|below| below.column == column && below.is_like_key());
         let cost = if is_first_key { 60 } else { 115 };
         if is_key && !value.trim().is_empty() && (is_first_key || !line.is_item()) {
-            let message = format!("a colon is missing after {}", excerpt(key));
+            let message = format!("a colon is missing after {}", shown_key(key));
             let key = key.to_string();
             attempts.add_everywhere(number, move |line| {
                 let (_, body) = line.body();
@@ -335,7 +338,7 @@ fn anchor_on_alias(attempts: &mut Attempts, line: &Line) {
     };
     if anchor.starts_with('&') && alias.trim_start().starts_with('*') {
         let message = "an alias cannot get an anchor of its own";
-        let hint = format!("remove {}", excerpt(anchor));
+        let hint = format!("remove {}", shown_value(anchor));
         let attempt = Attempt::new(at, "anchor-on-alias", 80, message, hint);
         attempts.add(attempt.replace(at, at + value.len() - alias.trim_start().len(), ""));
     }
@@ -452,9 +455,9 @@ fn alias_as_key(attempts: &mut Attempts, number: usize, line: &Line) {
     }
     let message = format!(
         "{} is alone on its line beside keys, so it is not the value of any key",
-        excerpt(name)
+        shown_value(name)
     );
-    let hint = format!("write {}", excerpt(&format!("<<: {name}")));
+    let hint = format!("write {}", shown_line(&format!("<<: {name}")));
     attempts.add(Attempt::new(line.at(), "alias-beside-keys", 60, message, hint).insert(line.at(), "<<: "));
 }
 
@@ -478,7 +481,7 @@ fn alias_with_keys(attempts: &mut Attempts, number: usize, line: &Line) {
     );
     let hint = format!(
         "write {} on a line of its own below it",
-        excerpt(&format!("<<: {alias}"))
+        shown_line(&format!("<<: {alias}"))
     );
     let newline = first_break(page.text);
     let attempt = Attempt::new(pair.value_at, "alias-beside-keys", 60, message, hint);
@@ -531,8 +534,11 @@ fn item_without_key(attempts: &mut Attempts, number: usize, line: &Line) {
         return;
     }
     let key = if value.contains('/') { "uses" } else { "task" };
-    let message = format!("{} needs a key before it, because keys follow below", excerpt(value));
-    let hint = format!("write {}", excerpt(&format!("{key}: {value}")));
+    let message = format!(
+        "{} needs a key before it, because keys follow below",
+        shown_value(value)
+    );
+    let hint = format!("write {}", shown_line(&format!("{key}: {value}")));
     let at = line.body_at();
     attempts.add(Attempt::new(at, "missing-key", 45, message, hint).insert(at, format!("{key}: ")));
 }

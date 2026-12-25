@@ -2,6 +2,7 @@
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { getEntry, render } from "astro:content";
 import cargo from "../../../Cargo.toml?raw";
+import FilePicture from "../components/FilePicture.astro";
 import "../menu-on-phones.css";
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
@@ -20,8 +21,8 @@ const Change = await part("Change a value");
 const Mistakes = await part("Find and repair mistakes");
 const Safety = await part("Is it safe?");
 
-const sentence = "Take big YAML files apart. Put them back. Nothing else changes.";
-const description = "Take a big YAML file apart and put it back, change a value, repair mistakes. The rest stays as it is. For people, scripts and AI agents.";
+const sentence = "Change YAML, JSON and TOML files without touching anything else in them.";
+const description = "Change values in YAML, JSON and TOML files, find mistakes, and take big files apart. Comments and layout stay. For people, scripts and AI agents.";
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -51,7 +52,7 @@ const facts = {
     editUrl: false,
     pagefind: false,
     head: [
-      { tag: "title", content: "confq: split, change and repair big YAML files" },
+      { tag: "title", content: "confq: change YAML, JSON and TOML files and keep the rest" },
       { tag: "meta", attrs: { property: "og:type", content: "website" } },
       { tag: "script", attrs: { type: "application/ld+json" }, content: JSON.stringify(facts) },
     ],
@@ -61,14 +62,14 @@ const facts = {
     <h2 id="try">Try it right here</h2>
     <p>
       This is confq itself, in your browser. <span class="wide">Change the part on the right and look at the file on the left. </span>Nothing is sent.{" "}
-      <a href={`${base}playground/`}>Open it with your own file</a>
+      <a href={`${base}playground/`}>Open it with your own YAML file</a>
     </p>
     <div class="frame not-content"><iframe data-address={`${base}playground/`} title="confq in your browser"></iframe></div>
   </section>
 
-  <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /></section>
   <section class="job"><h2 id="change">Change a value</h2><Change /></section>
   <section class="job"><h2 id="mistakes">Find and repair mistakes</h2><Mistakes /></section>
+  <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /><FilePicture isCut /></section>
 
   <section class="proof">
     <p class="number"><b>25,675</b> YAML files from public projects. One value changed in each. Every other line stayed as it was.</p>
@@ -110,10 +111,12 @@ const facts = {
       <li><a href={`${base}docs/way-back/`}>A Docker Compose file that has become too long</a></li>
       <li><a href={`${base}docs/documents/`}>A Kubernetes manifest with many objects</a></li>
       <li><a href={`${base}docs/templates/`}>A Helm or Jinja template</a></li>
+      <li><a href={`${base}docs/json/`}>A JSON file with comments, such as tsconfig.json</a></li>
+      <li><a href={`${base}docs/toml/`}>A TOML file such as Cargo.toml, where some commands do not work yet</a></li>
       <li><a href={`${base}docs/image-versions/`}>A script that has to update an image version</a></li>
       <li><a href={`${base}docs/scripts-and-agents/`}>A script or an AI agent that has to change YAML</a></li>
       <li><a href={`${base}docs/github-actions/`}>A repository that should not take broken YAML</a></li>
-      <li><a href={`${base}docs/merge/`}>A git conflict in a YAML file</a></li>
+      <li><a href={`${base}docs/merge/`}>A git conflict in a YAML or JSON file</a></li>
       <li><a href={`${base}docs/problems/`}>A message such as "mapping values are not allowed here"</a></li>
     </ul>
   </section>
@@ -253,6 +256,12 @@ const facts = {
     grid-column: 2;
     margin-top: 0 !important;
   }
+  .job > :global(.file) {
+    grid-row: 5;
+    grid-column: 2;
+    max-width: 32rem;
+    margin-top: 1.25rem !important;
+  }
 
   .proof {
     display: grid;
@@ -335,6 +344,10 @@ const facts = {
       grid-row: auto;
       grid-column: 1;
       margin-top: 1rem !important;
+    }
+    .job > :global(.file) {
+      grid-row: auto;
+      grid-column: 1;
     }
   }
 

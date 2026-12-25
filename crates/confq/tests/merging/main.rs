@@ -4,6 +4,7 @@
 
 mod by_hand;
 mod cases;
+mod choose;
 #[expect(dead_code, reason = "the other half is for texts with one answer")]
 #[path = "../../../confq-core/tests/examples_file/mod.rs"]
 mod examples_file;

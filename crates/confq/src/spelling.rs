@@ -2,7 +2,7 @@
 
 use crate::command_line::{Call, example, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
 use crate::input::{STANDARD_INPUT, yaml_of};
 use crate::places::{Named, document_names, lists_them, takes_one_value};
@@ -423,7 +423,8 @@ impl Spelling {
         // a condition for the entries of one path is refused for another one
         let is_refused =
             has_new_star && paths.iter().any(|path| path.count_stars() > 0) && !paths.iter().all(is_shared);
-        Some(Failure::new(message).tip(if is_refused { example(tip) } else { tip }))
+        let failure = Failure::new(message).tip(if is_refused { example(tip) } else { tip });
+        Some(failure.because(Cause::MISSING))
     }
 
     /// The command with the closest key for a `--where`, if no file has the one that was typed.

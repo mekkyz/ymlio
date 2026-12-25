@@ -86,18 +86,32 @@ fn a_file_with_marks_can_be_merged_again() {
     let place = Place::with_branches("k8s/f.yml", BASE, OURS, THEIRS);
     place.0.run(&["merge", "--uninstall"]).says(0, &[]);
     place.git(&["merge", "other"]).says(1, &[]);
-    // it takes back what somebody has repaired by hand
-    let told = "if you have repaired nothing in it yet, this can take both changes: \
-                confq merge --install && git checkout -m k8s/f.yml";
+    let told = "if you have repaired nothing in it yet, this takes both changes or names the open places: \
+                confq merge k8s/f.yml\n";
     let ran = place.0.run(&["get", "k8s/f.yml", "a"]);
     ran.says(
         2,
         &["git left a conflict in this file that nobody has solved yet", told],
     );
-    // git does not merge JSON with confq
-    place.0.write("f.json", &place.0.read("k8s/f.yml"));
-    let ran = place.0.run(&["get", "f.json", "a"]);
-    assert!(ran.code == 2 && !ran.messages.contains("--install"), "{}", ran.messages);
+    let marked = "{\n  \"a\": 1,\n<<<<<<< ours\n  \"b\": 2\n=======\n  \"b\": 3\n>>>>>>> theirs\n}\n";
+    for (name, command) in [
+        ("f.json", "confq merge f.json\n"),
+        ("package-lock.json", ""),
+        ("notes.txt", ""),
+    ] {
+        place.0.write(name, marked);
+        let ran = place.0.run(&["get", name, "a"]);
+        ran.says(
+            2,
+            &["git left a conflict in this file that nobody has solved yet", command],
+        );
+        assert_eq!(
+            ran.messages.contains("confq merge"),
+            !command.is_empty(),
+            "{}",
+            ran.messages
+        );
+    }
     place.0.run(&["merge", "--install"]).says(0, &[]);
     place
         .git(&["checkout", "-m", "k8s/f.yml"])
@@ -111,7 +125,8 @@ fn a_conflict_looks_as_always() {
     let ran = place.git(&["merge", "other"]);
     ran.says(1, &[]);
     assert!(ran.output.contains("CONFLICT (content): Merge conflict in f.yml"));
-    assert!(!ran.messages.contains("f.yml"), "{}", ran.messages);
+    let told = "f.yml: both sides changed 1 place in different ways, this names them: confq merge f.yml\n";
+    assert_eq!(ran.messages, told);
     // a git before 2.44 does not tell the names of the branches
     let text = place
         .0
@@ -195,6 +210,47 @@ fn every_command_that_merges_uses_it() {
     place.git(&["checkout", "-q", "main"]).says(0, &[]);
     place.git(&["stash", "pop"]).says(0, &["solved a conflict of git"]);
     assert_eq!(place.0.read("f.yml"), MERGED);
+}
+
+const TSCONFIG: &str = "{\n  // for the browser\n  \"target\": \"es2020\",\n  \"strict\": false\n}\n";
+
+#[test]
+fn json_is_merged_with_its_commas_and_comments() {
+    let ours = TSCONFIG.replace("false\n", "false,\n  \"jsx\": \"react\" // old\n");
+    let theirs = TSCONFIG.replace("false", "true");
+    let merged = ours.replace("false", "true");
+    for name in ["tsconfig.json", ".vscode/settings.json", "a.jsonc"] {
+        let place = Place::with_branches(name, TSCONFIG, &ours, &theirs);
+        place.git(&["merge", "other"]).says(1, &[]);
+        assert_eq!(place.unmerged(), format!("{name}\n"));
+        place.git(&["merge", "--abort"]).says(0, &[]);
+        place.0.run(&["merge", "--install", "--json"]).says(0, &[]);
+        let told =
+            format!("{name}: solved a conflict of git, all changes are in the file: strict (theirs), jsx (ours)\n");
+        place.git(&["merge", "other"]).says(0, &[&told]);
+        assert_eq!(place.0.read(name), merged);
+    }
+}
+
+#[test]
+fn a_file_that_a_program_writes_is_left_to_git() {
+    let ours = TSCONFIG.replace("es2020", "es2021");
+    let theirs = TSCONFIG.replace("false", "true");
+    let place = Place::with_branches("package-lock.json", TSCONFIG, &ours, &theirs);
+    place.0.run(&["merge", "--install", "--json"]).says(0, &[]);
+    place.git(&["merge", "other"]).says(1, &[]);
+    assert_eq!(place.unmerged(), "package-lock.json\n");
+    // git asks confq about them if somebody has turned the rule around
+    place.git(&["merge", "--abort"]).says(0, &[]);
+    place
+        .0
+        .write(".git/info/attributes", "package-lock.json merge=confq-json\n");
+    place.git(&["merge", "other"]).says(1, &[]);
+    assert!(place.0.read("package-lock.json").contains("\n=======\n"));
+    // an option about the content counts, because confq is not asked
+    place.git(&["merge", "--abort"]).says(0, &[]);
+    place.0.write(".git/info/attributes", "");
+    place.git(&["merge", "-X", "theirs", "other"]).says(0, &[]);
 }
 
 #[test]

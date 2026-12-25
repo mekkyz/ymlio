@@ -53,6 +53,7 @@ pub(crate) struct Places<'text> {
 struct Known {
     entries: HashMap<NodeId, Rc<[Entry]>>,
     indent_steps: HashMap<usize, usize>,
+    is_like_json: Option<bool>,
     anchors: HashMap<usize, Rc<HashMap<String, Vec<NodeId>>>>,
     line_starts: Rc<[usize]>,
 }
@@ -507,6 +508,21 @@ impl<'text> Places<'text> {
         self.known.borrow_mut().indent_steps.insert(document, step);
     }
 
+    /// The answer of `find`, which looks at the whole text only once.
+    pub(crate) fn is_like_json(&self, find: impl FnOnce() -> bool) -> bool {
+        let known = self.known.borrow().is_like_json;
+        known.unwrap_or_else(|| {
+            let answer = find();
+            self.keep_is_like_json(answer);
+            answer
+        })
+    }
+
+    /// For a piece in brackets, which can look like JSON when the whole text does not.
+    pub(crate) fn keep_is_like_json(&self, answer: bool) {
+        self.known.borrow_mut().is_like_json = Some(answer);
+    }
+
     fn find_indent_step(&self, document: usize) -> usize {
         let Some(root) = self.root(document) else { return 2 };
         let is_map = |id: NodeId| self.node(id).kind == Kind::Map && self.is_block_collection(id);
@@ -569,6 +585,30 @@ pub(crate) fn is_gap(kind: TokenKind) -> bool {
 mod tests {
     use super::*;
     use crate::parse;
+
+    #[test]
+    fn a_file_with_one_long_line_is_searched_only_once() {
+        let text = format!("[{}]", "12345678, ".repeat(300_000));
+        let tree = parse(&text).valid().unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..5_000 {
+            assert_eq!(Places::new(&tree).newline, "\n");
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn the_first_line_break_of_a_text_is_used_for_new_lines() {
+        for (text, expected) in [
+            ("a: 1", "\n"),
+            ("a: 1\n", "\n"),
+            ("a: 1\r\nb: 2\n", "\r\n"),
+            ("a: 1\rb: 2\r\n", "\r"),
+            ("", "\n"),
+        ] {
+            assert_eq!(Places::new(&parse(text)).newline, expected, "{text:?}");
+        }
+    }
 
     fn describe(text: &str, path: &str) -> Vec<String> {
         let tree = parse(text).valid().unwrap();

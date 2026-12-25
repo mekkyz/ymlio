@@ -1,29 +1,34 @@
 //! A language server: it gets the text of an editor and answers with the findings of `confq lint` and `confq validate`.
 
 mod actions;
+mod completion;
 mod findings;
 mod hover;
+mod keys;
 mod message;
 mod rename;
 mod schemas;
+mod waiting;
 #[cfg(any(test, fuzzing))]
 mod wild;
 
 use crate::failure::Answer;
-use actions::{Kept, closest};
+use actions::{Found, Kept, closest};
 use confq_core::json::string;
-use confq_core::lint::{Finding, Report, Rule, lint_all};
+use confq_core::lint::{Finding, Report, Rule, lint_all_in};
 use confq_core::program::PROGRAM;
 use confq_core::schema;
-use confq_core::{Json, is_markdown_name};
+use confq_core::{Json, Language, Tree, is_markdown_name};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
-use schemas::Schemas;
 pub(crate) use schemas::place_of;
+use schemas::{Fit, Schemas};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+use waiting::Waiting;
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -31,6 +36,9 @@ const UNKNOWN_METHOD: i32 = -32601;
 const NO_ANSWER: i32 = -32603;
 const NOT_STARTED: i32 = -32002;
 const REFUSED: i32 = -32803;
+
+/// After a change, many editors ask for completion at once, and that should not have to wait for a check.
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// Answers until the editor says goodbye or closes the pipe.
 pub(crate) fn serve(ignored: Vec<Rule>, ignored_of_validate: Vec<schema::Rule>) -> Answer {
@@ -71,13 +79,14 @@ enum State {
     Closing,
 }
 
-type Check = fn(&[u8], Json, &[Rule]) -> Report;
+type Check = fn(&[u8], Language, &[Rule]) -> Report;
 
 struct OpenText {
     version: i64,
     text: String,
     /// What an editor asks for again at every move of the cursor.
     report: Option<Report>,
+    fit: Option<Fit>,
     offers: Kept,
 }
 
@@ -95,39 +104,44 @@ struct Server {
     abilities: Abilities,
     /// `None` if the newest text is not known.
     texts: BTreeMap<String, Option<OpenText>>,
-    /// How the open files are read.
-    json: BTreeMap<String, Json>,
+    languages: BTreeMap<String, Language>,
     /// The open texts that were not checked yet, in the order of their changes.
     unchecked: Vec<String>,
     /// What a person should know after an answer.
     notes: Vec<String>,
+    /// How long a check waits for a question after a message.
+    pause: Duration,
 }
 
 impl Server {
     fn new(ignored: Vec<Rule>) -> Server {
         Server {
             ignored,
-            check: lint_all,
+            check: lint_all_in,
             schemas: Schemas::default(),
             state: State::New,
             abilities: Abilities::default(),
             texts: BTreeMap::new(),
-            json: BTreeMap::new(),
+            languages: BTreeMap::new(),
             unchecked: Vec::new(),
             notes: Vec::new(),
+            pause: PAUSE,
         }
     }
 
     fn run(mut self, messages: &Receiver<Incoming>, mut send: impl FnMut(&str) -> bool) -> Answer {
+        let mut waiting = Waiting::new(messages);
+        let mut pause = Duration::ZERO;
         loop {
             // a text is only checked when no newer one can be waiting
-            let incoming = match messages.try_recv() {
-                Ok(incoming) => incoming,
-                Err(_) if self.unchecked.is_empty() => match messages.recv() {
-                    Ok(incoming) => incoming,
-                    Err(_) => return Answer::Different,
+            let incoming = match waiting.next(Some(pause)) {
+                Some(incoming) => incoming,
+                None if self.unchecked.is_empty() => match waiting.next(None) {
+                    Some(incoming) => incoming,
+                    None => return Answer::Different,
                 },
-                Err(_) => {
+                None => {
+                    pause = Duration::ZERO;
                     let uri = self.unchecked.remove(0);
                     let findings = catch_unwind(AssertUnwindSafe(|| self.findings(&uri)));
                     // the old findings would be at wrong places
@@ -138,6 +152,7 @@ impl Server {
                     continue;
                 }
             };
+            pause = self.pause;
             let content = match incoming {
                 Incoming::Message(content) => content,
                 Incoming::Unusable => continue,
@@ -205,8 +220,14 @@ impl Server {
                     Abilities { asks_first: true, .. } => r#","renameProvider":{"prepareProvider":true}"#,
                     _ => r#","renameProvider":true"#,
                 };
+                let folders = if self.abilities.has_folders {
+                    r#","workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}"#
+                } else {
+                    ""
+                };
+                let completion = r#""completionProvider":{"triggerCharacters":[" "]}"#;
                 let sync = r#""textDocumentSync":{"openClose":true,"change":1}"#;
-                let abilities = format!(r#"{{{sync},"hoverProvider":true{actions}{rename}}}"#);
+                let abilities = format!(r#"{{{sync},"hoverProvider":true,{completion}{actions}{rename}{folders}}}"#);
                 let server = format!(r#"{{"name":"{PROGRAM}","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -219,6 +240,14 @@ impl Server {
             (State::Running, "textDocument/codeAction") => {
                 let actions = self.actions(message).unwrap_or_default();
                 success(id, &format!("[{}]", actions.join(",")))
+            }
+            (State::Running, "textDocument/completion") => {
+                let typed = message.get("params.context.triggerCharacter").and_then(Field::text);
+                let is_after_blank = typed.is_some_and(|typed| typed == " ");
+                let offers = self.with_place(message, |shown, _, at| {
+                    completion::offers(shown, at, is_after_blank, &self.schemas)
+                });
+                success(id, &format!("[{}]", offers.unwrap_or_default().join(",")))
             }
             (State::Running, "textDocument/hover") => success(id, &self.hover(message).unwrap_or("null".into())),
             (State::Running, "textDocument/prepareRename") => {
@@ -245,11 +274,16 @@ impl Server {
 
     fn remember_language(&mut self, uri: &str, language: Option<Field>) {
         let language = language.and_then(Field::text).unwrap_or_default();
-        self.json.insert(uri.to_string(), json_of(uri, &language));
+        let language = match (Language::of_name(uri), json_of(uri, &language)) {
+            (Language::Toml, _) => Language::Toml,
+            (_, json) if language == "toml" && !json.is_named() => Language::Toml,
+            (_, json) => Language::Yaml(json),
+        };
+        self.languages.insert(uri.to_string(), language);
     }
 
-    fn json_of(&self, uri: &str) -> Json {
-        self.json.get(uri).copied().unwrap_or_default()
+    fn language_of(&self, uri: &str) -> Language {
+        self.languages.get(uri).copied().unwrap_or_default()
     }
 
     /// Forgets a text if this was a change of it, because the old findings would be at wrong places.
@@ -281,6 +315,11 @@ impl Server {
             self.unchecked.clear();
             return Vec::new();
         }
+        if method == "workspace/didChangeWorkspaceFolders" && self.state == State::Running {
+            self.schemas.change_folders(message);
+            self.check_again();
+            return Vec::new();
+        }
         let document = message.get("params.textDocument");
         let get = |name| document.and_then(|document| document.get(name));
         let Some(uri) = get("uri").and_then(Field::text) else {
@@ -308,6 +347,7 @@ impl Server {
                 version,
                 text,
                 report: None,
+                fit: None,
                 offers: Kept::default(),
             };
             self.texts.insert(uri.clone(), Some(open));
@@ -318,38 +358,53 @@ impl Server {
         let findings = published(&uri, None, &[]);
         if method == "textDocument/didClose" {
             self.texts.remove(&uri);
-            self.json.remove(&uri);
+            self.languages.remove(&uri);
         } else {
             self.texts.insert(uri, None);
         }
         vec![findings]
     }
 
+    /// Compares all open texts again, because other schemas can be read now.
+    fn check_again(&mut self) {
+        for (uri, open) in &mut self.texts {
+            let Some(open) = open else { continue };
+            open.fit = None;
+            open.offers = Kept::default();
+            if !self.unchecked.contains(uri) {
+                self.unchecked.push(uri.clone());
+            }
+        }
+    }
+
     fn findings(&mut self, uri: &str) -> Option<String> {
-        let json = self.json_of(uri);
+        let language = self.language_of(uri);
         let open = self.texts.get_mut(uri)?.as_mut()?;
         let places = Places::new(&open.text);
+        let text = open.text.as_bytes();
         let report = open
             .report
-            .get_or_insert_with(|| (self.check)(open.text.as_bytes(), json, &self.ignored));
-        let fit = self.schemas.check(uri, &open.text, json);
-        let shown = Shown::new(uri, (&open.text, json), &places, self.abilities);
-        Some(published(uri, Some(open.version), &shown.all(report, &fit)))
+            .get_or_insert_with(|| (self.check)(text, language, &self.ignored));
+        let fit = open.fit.get_or_insert_with(|| match language {
+            Language::Toml => Fit::default(),
+            Language::Yaml(json) => self.schemas.check(uri, &open.text, json),
+        });
+        let shown = Shown::new(uri, (&open.text, language), &places, self.abilities);
+        Some(published(uri, Some(open.version), &shown.all(report, fit)))
     }
 
     fn hover(&self, message: Field) -> Option<String> {
-        let uri = message.get("params.textDocument.uri")?.text()?;
-        let get = |name| usize::try_from(message.get(name)?.number()?).ok();
-        let (line, character) = (get("params.position.line")?, get("params.position.character")?);
-        let open = self.texts.get(&uri)?.as_ref()?;
-        let is_known = !has_lone_return(&open.text);
-        is_known.then(|| {
+        self.with_place(message, |shown, _, at| {
+            if shown.language == Language::Toml {
+                return None;
+            }
+            let about = |tree: &Tree, value| self.schemas.about(shown.uri, tree, value);
             hover::hover(
-                (&open.text, self.json_of(&uri)),
-                &Places::new(&open.text),
-                line,
-                character,
+                (shown.text, shown.language.json()),
+                shown.places,
+                at,
                 self.abilities.hover,
+                about,
             )
         })?
     }
@@ -365,7 +420,7 @@ impl Server {
             .filter(|open| !has_lone_return(&open.text))?;
         let places = Places::new(&open.text);
         let at = places.offset(get("params.position.line")?, get("params.position.character")?)?;
-        let shown = Shown::new(&uri, (&open.text, self.json_of(&uri)), &places, self.abilities);
+        let shown = Shown::new(&uri, (&open.text, self.language_of(&uri)), &places, self.abilities);
         Some(find(&shown, open.version, at))
     }
 
@@ -381,26 +436,30 @@ impl Server {
         let get = |name| usize::try_from(message.get(name)?.number()?).ok();
         let line = get("params.range.start.line")?;
         let character = get("params.range.start.character").unwrap_or_default();
-        let json = self.json_of(&uri);
+        let language = self.language_of(&uri);
         let open = self.texts.get_mut(&uri)?.as_mut()?;
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
-        if has_lone_return(&open.text) {
+        if language == Language::Toml || has_lone_return(&open.text) {
             return None;
         }
         let text = &open.text;
         let report = open
             .report
-            .get_or_insert_with(|| (self.check)(text.as_bytes(), json, &self.ignored));
-        let here: Vec<&Finding> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.place.line - 1 == line)
-            .collect();
+            .get_or_insert_with(|| (self.check)(text.as_bytes(), language, &self.ignored));
+        let fit = open.fit.get_or_insert_with(|| match language {
+            Language::Toml => Fit::default(),
+            Language::Yaml(json) => self.schemas.check(&uri, text, json),
+        });
+        let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
+        let of_lint: Vec<&Finding> = of_lint.collect();
+        let of_validate = fit.findings.iter().filter(|finding| finding.place.line - 1 == line);
+        let here = of_lint.iter().copied().map(Found::Lint);
+        let here: Vec<Found> = here.chain(of_validate.map(Found::Schema)).collect();
         let places = Places::new(text);
         let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
-        let shown = Shown::new(&uri, (text, json), &places, self.abilities).with_first_keys(&here);
+        let shown = Shown::new(&uri, (text, language), &places, self.abilities).with_first_keys(&of_lint);
         let place = (line, open.version);
-        Some(open.offers.offers(place, &here, &closest, &shown))
+        Some(open.offers.offers(place, &here, &closest, (&shown, &self.schemas)))
     }
 }
 
@@ -464,7 +523,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn broken(text: &[u8], _: Json, _: &[Rule]) -> Report {
+    fn broken(text: &[u8], _: Language, _: &[Rule]) -> Report {
         panic!("{}", String::from_utf8_lossy(text))
     }
 
@@ -516,9 +575,9 @@ mod tests {
     #[test]
     fn a_text_is_checked_once() {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let check: Check = |text, json, ignored| {
+        let check: Check = |text, language, ignored| {
             COUNT.fetch_add(1, Ordering::Relaxed);
-            lint_all(text, json, ignored)
+            lint_all_in(text, language, ignored)
         };
         let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
         let (_, sent) = answers(check, &[question, question]);
@@ -526,12 +585,44 @@ mod tests {
     }
 
     #[test]
+    fn a_question_after_a_change_comes_before_the_check() {
+        let (sender, receiver) = channel();
+        let send = |sender: &std::sync::mpsc::Sender<Incoming>, message: &str| {
+            sender.send(Incoming::Message(message.as_bytes().to_vec())).unwrap();
+        };
+        send(&sender, r#"{"id":1,"method":"initialize","params":{}}"#);
+        send(
+            &sender,
+            r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"a","version":1,"text":"a: no"}}}"#,
+        );
+        let asks = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            send(
+                &sender,
+                r#"{"id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"a"},"position":{"line":0,"character":0}}}"#,
+            );
+        });
+        let mut sent = Vec::new();
+        let server = Server {
+            pause: Duration::from_secs(60),
+            ..Server::new(Vec::new())
+        };
+        server.run(&receiver, |message| {
+            sent.push(message.to_string());
+            true
+        });
+        asks.join().unwrap();
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[1].contains(r#""id":2,"result":[]"#), "{sent:?}");
+    }
+
+    #[test]
     fn nothing_comes_after_the_goodbye() {
         let open =
             r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"b","version":1,"text":"a: no"}}}"#;
-        let (_, sent) = answers(lint_all, &[r#"{"id":2,"method":"shutdown"}"#, open]);
+        let (_, sent) = answers(lint_all_in, &[r#"{"id":2,"method":"shutdown"}"#, open]);
         assert_eq!(sent.len(), 2, "{sent:?}");
-        let (_, sent) = answers(lint_all, &[r#"{"method":"shutdown"}"#, open]);
+        let (_, sent) = answers(lint_all_in, &[r#"{"method":"shutdown"}"#, open]);
         assert_eq!(sent.len(), 1, "{sent:?}");
     }
 
@@ -552,6 +643,6 @@ mod tests {
     #[ignore = "started by the test above"]
     fn a_panic_in_a_program_of_its_own() {
         hide_the_words_of_panics();
-        assert!(catch_unwind(|| broken(b"secret", Json::Never, &[])).is_err());
+        assert!(catch_unwind(|| broken(b"secret", Language::default(), &[])).is_err());
     }
 }

@@ -791,3 +791,39 @@ fn a_markdown_page_is_no_broken_version() {
         assert!(!messages.contains("hunter2"), "{messages}");
     }
 }
+
+#[test]
+fn a_history_without_values_has_the_paths() {
+    let repository = Repository::new("no-values");
+    repository.commit("A", "one", &[("a.yml", "web: {pw: hunter2, l: [hunter2]}\n")]);
+    repository.commit(
+        "A",
+        "two",
+        &[("a.yml", "web: {pw: hunter3, l: [hunter2, hunter4]}\nx: |\n  hunter5\n")],
+    );
+    repository.commit(
+        "A",
+        "three",
+        &[("a.yml", "web: {pw: hunter3, l: [hunter4]} # hunter6\n")],
+    );
+    for path in [None, Some(""), Some("web"), Some("web.pw"), Some("x")] {
+        let asked = Request {
+            hides_values: true,
+            has_comments: true,
+            ..request_for(&repository, "a.yml", path)
+        };
+        let Ok(report) = history(&asked) else { continue };
+        for text in [table(&report), to_text(&report, &layout(None, false)), to_json(&report)] {
+            assert!(!text.contains("hunter"), "{path:?}\n{text}");
+            assert!(
+                text.contains("web") || path == Some("web.pw") || path == Some("x"),
+                "{path:?}\n{text}"
+            );
+        }
+    }
+    let program = std::process::Command::new(env!("CARGO_BIN_EXE_confq"))
+        .args(["log", "a.yml", "x", "--patch", "--no-values"])
+        .output()
+        .unwrap();
+    assert_eq!(program.status.code(), Some(2));
+}

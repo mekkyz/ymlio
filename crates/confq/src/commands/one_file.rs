@@ -18,7 +18,7 @@ use crate::spelling::{Spelling, Word};
 use confq_core::program::PROGRAM;
 use confq_core::{
     Action, Address, Change, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, SortOptions,
-    Step, Tree,
+    Step, Tree, with_same_sign,
 };
 use std::collections::HashSet;
 
@@ -352,6 +352,13 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
     Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
 }
 
+/// Cargo takes only texts in the `[env]` of its own settings. Other programs also take `true` in a table with this name.
+fn is_variable_of_cargo(file: &str, path: &Path) -> bool {
+    let keys: Option<Vec<&str>> = path.steps().iter().map(Step::as_key).collect();
+    let is_variable = matches!(keys.as_deref(), Some(["env", _] | ["env", _, "value"]));
+    is_variable && std::path::absolute(file).is_ok_and(|place| place.ends_with(".cargo/config.toml"))
+}
+
 impl Changing<'_> {
     /// The new text of the file, `None` if nothing in it changes.
     pub(super) fn prepare(&self, count: &mut Count) -> Result<Option<FileChange>> {
@@ -433,8 +440,8 @@ impl Changing<'_> {
             }
             return Ok(None);
         }
-        let has_star = self.request.has_star();
-        deleted.delete(&mut editor, has_star).map_err(in_file)?;
+        let is_at_once = self.request.has_star() || self.tree.is_toml();
+        deleted.delete(&mut editor, is_at_once).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
         values.extend(self.new_orders(&after.changes));
         let written = self.tree.read_again(&after.text);
@@ -467,6 +474,7 @@ impl Changing<'_> {
             }
         }
         notes.extend(deleted.still_there(self.tree, &after.text));
+        notes.extend(self.packages_twice(&written, &after.changes));
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
@@ -721,6 +729,46 @@ impl Changing<'_> {
         }
     }
 
+    /// How to read a value for these places. Every single one is a text where Cargo takes no other.
+    pub(super) fn options_for(&self, places: &[(usize, Path)], value: &str) -> SetOptions {
+        let mut options = self.request.options;
+        let is_open = value.starts_with(['{', '[', '"', '\'']);
+        let is_variable = |(_, path): &(usize, Path)| is_variable_of_cargo(&self.source.name, path);
+        if options.read_as == ReadAs::LikeBefore && !is_open && places.iter().all(is_variable) {
+            options.read_as = ReadAs::Text;
+        }
+        options
+    }
+
+    /// The value for each place. One version for many packages leaves the sign in front of each, such as `=`.
+    fn values_with_signs(
+        &self,
+        work: &Work,
+        now: &Tree,
+        places: &[(usize, Path)],
+        value: &str,
+        options: SetOptions,
+    ) -> Vec<((usize, Path), String)> {
+        let is_for_many = now.is_toml() && work.has_star() && options.read_as == ReadAs::LikeBefore;
+        let with_sign = |(document, path): &(usize, Path)| {
+            let old = now.find(*document, path).ok()?.value;
+            with_same_sign(path, &now.value(old), value)
+        };
+        let mut signs = Vec::new();
+        let values = places.iter().map(|place| {
+            let version = is_for_many.then_some(place).and_then(with_sign);
+            signs.extend(version.as_ref().map(|_| &place.1));
+            (place.clone(), version.unwrap_or_else(|| value.to_string()))
+        });
+        let values = values.collect();
+        if let [first, ..] = signs.as_slice() {
+            let (file, count) = (self.source.shown_name(), plural(signs.len(), "version"));
+            let verb = if signs.len() == 1 { "keeps" } else { "keep" };
+            say_note(format!("{file}: {count} {verb} the sign in front, as at {first}"));
+        }
+        values
+    }
+
     /// Writes one value in all these places and lists what changed.
     fn set(
         &self,
@@ -733,7 +781,7 @@ impl Changing<'_> {
         let Work::Set { wanted, value } = work else {
             return Ok(Vec::new());
         };
-        let options = self.request.options;
+        let options = self.options_for(&places, value);
         for (document, path) in &places {
             // whether a key of an entry is a mistake was already checked for all entries together
             if !work.has_star() || now.find(*document, path).is_ok() {
@@ -741,7 +789,8 @@ impl Changing<'_> {
             }
         }
         say_typed_break(self.source, now, &places, value, options);
-        let result = editor.set_in_documents(&places, value, options).map(drop);
+        let values = self.values_with_signs(work, now, &places, value, options);
+        let result = editor.set_each_in_documents(values, options).map(drop);
         result.map_err(|(document, problem)| {
             let stopped = named_place(&places, document, &problem.message);
             let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");

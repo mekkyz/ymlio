@@ -4,7 +4,7 @@ use super::mistakes::quote_hint;
 use super::{
     Around, Expected, LONGEST_KEY, Next, Parsed, Parser, Properties, Slot, State, fault, is_flow_mark, is_space,
 };
-use crate::text::{Span, excerpt};
+use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 use crate::value::{expand_tag, handle_length};
 
@@ -391,10 +391,7 @@ impl Parser<'_> {
                 );
             }
             let start = self.nodes[node].span.start as usize;
-            let message = format!(
-                "{} has a colon with a space, so it looks like a second key",
-                excerpt(self.rest_of_line(start))
-            );
+            let message = "this value has a colon with a space, so it looks like a second key";
             let mut hint = quote_hint(self.rest_of_line(start));
             if self.slice(start, at).contains(", ") {
                 hint.insert_str(0, "write each key on its own line, or ");

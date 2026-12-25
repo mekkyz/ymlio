@@ -94,7 +94,10 @@ impl Workplace {
     }
 
     pub(crate) fn run_with(&self, input: &str, arguments: &[&str]) -> Ran {
-        let mut command = self.command(arguments);
+        self.feed(self.command(arguments), input)
+    }
+
+    fn feed(&self, mut command: Command, input: &str) -> Ran {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -103,6 +106,12 @@ impl Workplace {
         // fails if the program ends before it has read everything
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
         self.finish(child.wait_with_output().unwrap())
+    }
+
+    /// With the 1 MB of stack that Windows gives a program. Linux and macOS give 8 MB.
+    pub(crate) fn run_with_small_stack(&self, input: &str, arguments: &[&str]) -> Ran {
+        let (program, arguments) = with_small_stack(arguments);
+        self.feed(self.command_of(program, &arguments), input)
     }
 
     /// Also checks that no temporary file is left.
@@ -142,6 +151,16 @@ impl Workplace {
     pub(crate) fn names(&self) -> Vec<String> {
         self.all().into_keys().collect()
     }
+}
+
+/// The program to start and its arguments.
+pub(crate) fn with_small_stack<'a>(arguments: &[&'a str]) -> (&'a str, Vec<&'a str>) {
+    let program = env!("CARGO_BIN_EXE_confq");
+    if cfg!(windows) {
+        return (program, arguments.to_vec());
+    }
+    let start = ["-c", "ulimit -s 1024 && exec \"$0\" \"$@\"", program];
+    ("sh", [&start, arguments].concat())
 }
 
 impl Drop for Workplace {

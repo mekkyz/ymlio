@@ -12,6 +12,7 @@ mod scalar;
 pub(crate) mod template;
 pub(crate) mod ways;
 
+use crate::language::Language;
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
@@ -67,9 +68,9 @@ pub fn parse(text: &str) -> Tree<'_> {
     parse_with(text, Options::default())
 }
 
-/// Parses the text of a file, whose name tells if it is JSON.
+/// Parses the text of a file, whose name tells if it is JSON or TOML.
 pub fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
-    parse_as(text, Json::of_name(name))
+    Language::of_name(name).parse(text)
 }
 
 /// Parses a text that can be JSON with comments.
@@ -450,12 +451,13 @@ impl<'text> Parser<'text> {
                 Reading::Template | Reading::WithoutDefinitions => Syntax::Template,
             },
             json: self.options.json,
+            toml: None,
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
-            line_marks: OnceLock::new(),
             large_maps: OnceLock::new(),
             large_lists: OnceLock::new(),
+            first_line_end: OnceLock::new(),
         }
     }
 

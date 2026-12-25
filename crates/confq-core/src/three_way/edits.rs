@@ -9,26 +9,54 @@ use crate::tree::{Kind, NodeId, Style, Tree};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+/// The proof reads no more levels either.
+pub(super) const DEEPEST: usize = 100;
+
 pub(super) fn refuse(reason: impl Into<String>) -> Problem {
     Problem::new("not-merged", reason, "")
 }
 
 /// A key of a map, or an item of a list with its name.
 #[derive(Clone, Debug)]
-struct Entry<'side> {
-    name: Cow<'side, str>,
+pub(super) struct Entry<'side> {
+    pub(super) name: Cow<'side, str>,
     /// From this line of its text up to `last`, which is not a part of it.
-    first: usize,
-    last: usize,
-    value: NodeId,
+    pub(super) first: usize,
+    pub(super) last: usize,
+    pub(super) value: NodeId,
+}
+
+/// What stands around the lines of a text.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Ends {
+    has_carriage_returns: bool,
+    has_last_break: bool,
+    has_byte_order_mark: bool,
+}
+
+impl Ends {
+    pub(super) fn around(self, lines: &[&str]) -> String {
+        let line_break = if self.has_carriage_returns { "\r\n" } else { "\n" };
+        let mut text = lines.join(line_break);
+        if self.has_last_break && !lines.is_empty() {
+            text.push_str(line_break);
+        }
+        if self.has_byte_order_mark {
+            text.insert_str(0, BYTE_ORDER_MARK);
+        }
+        text
+    }
 }
 
 #[derive(Debug)]
-struct Version<'text> {
+pub(super) struct Version<'text> {
     /// How messages call it.
     name: &'static str,
-    lines: Vec<&'text str>,
-    tree: Tree<'text>,
+    text: &'text str,
+    pub(super) lines: Vec<&'text str>,
+    /// The line in the file for each of them, for messages.
+    numbers: Vec<usize>,
+    pub(super) tree: Tree<'text>,
 }
 
 /// The lines `first..last` of the base become `new`.
@@ -71,17 +99,39 @@ fn is_free(line: &&str) -> bool {
 
 /// Puts the changes of both sides into the base, once with ours first and once with theirs, if both add something at one place.
 pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> {
-    let texts = [base, ours, theirs];
     let b = Version::read(base, "the base")?;
     let o = Version::read(ours, "ours")?;
     let t = Version::read(theirs, "theirs")?;
-    let (ours, theirs) = (b.edits_of(&o)?, b.edits_of(&t)?);
-    let has_last_break = texts.iter().any(|text| text.ends_with('\n'));
-    let put_in = |first, second| put_in(base, &b, [first, second], has_last_break);
+    let Some((base, numbers)) = b.in_order_of(&[&o, &t]) else {
+        return join_in_order([&b, &o, &t]);
+    };
+    let sorted = Version::read(&base, "the base")?;
+    let b = Version { numbers, ..sorted };
+    let sorted = [&o, &t].map(|side| side.in_order_of(&[&b]).map(|(text, _)| text));
+    let [ours, theirs] = sorted.each_ref().map(Option::as_deref);
+    let o = Version::read(ours.unwrap_or(o.text), "ours")?;
+    let t = Version::read(theirs.unwrap_or(t.text), "theirs")?;
+    join_in_order([&b, &o, &t])
+}
+
+fn join_in_order(versions: [&Version; 3]) -> Result<[String; 2]> {
+    let [b, o, t] = versions;
+    let (ours, theirs) = (b.edits_of(o)?, b.edits_of(t)?);
+    let ends = versions.map(Version::ends);
+    let changed = |part: fn(&Ends) -> bool| {
+        let [base, ours, theirs] = ends.each_ref().map(part);
+        if ours == base { theirs } else { ours }
+    };
+    let ends = Ends {
+        has_carriage_returns: changed(|ends| ends.has_carriage_returns),
+        has_last_break: changed(|ends| ends.has_last_break),
+        has_byte_order_mark: changed(|ends| ends.has_byte_order_mark),
+    };
+    let put_in = |first, second| put_in(b, [first, second], ends);
     Ok([put_in(&ours, &theirs)?, put_in(&theirs, &ours)?])
 }
 
-fn put_in(base: &str, b: &Version, [first, second]: [&[Edit]; 2], has_last_break: bool) -> Result<String> {
+fn put_in(b: &Version, [first, second]: [&[Edit]; 2], ends: Ends) -> Result<String> {
     let same: HashSet<_> = first.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
     let is_other = |edit: &&Edit| !same.contains(&(edit.first, edit.last, &edit.new));
     let second: Vec<&Edit> = second.iter().filter(is_other).collect();
@@ -105,15 +155,7 @@ fn put_in(base: &str, b: &Version, [first, second]: [&[Edit]; 2], has_last_break
         at = at.max(edit.last);
     }
     lines.extend(b.between(at, b.lines.len())?);
-    let line_break = if base.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut text = lines.join(line_break);
-    if has_last_break && !lines.is_empty() {
-        text.push_str(line_break);
-    }
-    if base.starts_with(BYTE_ORDER_MARK) {
-        text.insert_str(0, BYTE_ORDER_MARK);
-    }
-    Ok(text)
+    Ok(ends.around(&lines))
 }
 
 fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
@@ -147,8 +189,8 @@ fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
 }
 
 impl<'text> Version<'text> {
-    fn read(text: &'text str, name: &'static str) -> Result<Version<'text>> {
-        let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+    pub(super) fn read(whole: &'text str, name: &'static str) -> Result<Version<'text>> {
+        let text = whole.strip_prefix(BYTE_ORDER_MARK).unwrap_or(whole);
         let tree = parse(text);
         if tree.is_template() {
             return Err(refuse(format!("{name} is a template")));
@@ -158,11 +200,30 @@ impl<'text> Version<'text> {
             let line = problem.place.map(|place| format!(" in line {}", place.line));
             refuse(format!("{name} has a mistake{}", line.unwrap_or_default()))
         })?;
+        let lines: Vec<_> = text.lines().collect();
         Ok(Version {
             name,
-            lines: text.lines().collect(),
+            text: whole,
+            numbers: (0..lines.len()).collect(),
+            lines,
             tree,
         })
+    }
+
+    pub(super) fn ends(&self) -> Ends {
+        Ends {
+            has_carriage_returns: self.text.contains("\r\n"),
+            has_last_break: self.text.ends_with('\n'),
+            has_byte_order_mark: self.text.starts_with(BYTE_ORDER_MARK),
+        }
+    }
+
+    /// This text with each map in the order of the first model that has another one, and where its lines were. `None` if there is
+    /// no other order.
+    fn in_order_of(&self, models: &[&Version]) -> Option<(String, Vec<usize>)> {
+        let numbers = self.lines_in_order_of(models).filter(|numbers| !numbers.is_sorted())?;
+        let lines: Option<Vec<_>> = numbers.iter().map(|number| self.lines.get(*number).copied()).collect();
+        Some((self.ends().around(&lines?), numbers))
     }
 
     fn between(&self, first: usize, last: usize) -> Result<Vec<&'text str>> {
@@ -203,10 +264,13 @@ impl<'text> Version<'text> {
                 entry.value
             });
         }
+        let mut lines = [first, last].map(|line| self.numbers.get(line).unwrap_or(&line) + 1);
+        lines.sort_unstable();
+        let [first, last] = lines;
         let lines = if first == last {
-            format!("line {}", first + 1)
+            format!("line {first}")
         } else {
-            format!("lines {} and {}", first + 1, last + 1)
+            format!("lines {first} and {last}")
         };
         refuse(if steps.is_empty() {
             format!("both sides changed {lines} of the base")
@@ -216,7 +280,7 @@ impl<'text> Version<'text> {
         })
     }
 
-    fn line_of(&self, at: u32) -> usize {
+    pub(super) fn line_of(&self, at: u32) -> usize {
         self.tree.place(at).line.saturating_sub(1)
     }
 
@@ -241,7 +305,7 @@ impl<'text> Version<'text> {
     }
 
     /// The entries of a block. `None` if it is one piece.
-    fn entries(&self, value: NodeId) -> Option<Vec<Entry<'_>>> {
+    pub(super) fn entries(&self, value: NodeId) -> Option<Vec<Entry<'_>>> {
         let node = self.tree.node(value);
         if node.style != Style::Block {
             return None;
@@ -401,6 +465,9 @@ impl Edits<'_, '_> {
     }
 
     fn compare(&mut self, old: &[Entry], new: &[Entry], depth: usize) -> Result<()> {
+        if depth > DEEPEST {
+            return Err(refuse(format!("the files have more than {DEEPEST} levels")));
+        }
         let names =
             |entries: &[Entry]| -> HashSet<String> { entries.iter().map(|entry| entry.name.to_string()).collect() };
         let (old_names, new_names) = (names(old), names(new));
@@ -445,6 +512,6 @@ impl Edits<'_, '_> {
 }
 
 /// False for the first entry of an item, which stands behind the dash.
-fn starts_below(entry: &Entry, below: &[Entry]) -> bool {
+pub(super) fn starts_below(entry: &Entry, below: &[Entry]) -> bool {
     below.first().is_some_and(|first| first.first > entry.first)
 }

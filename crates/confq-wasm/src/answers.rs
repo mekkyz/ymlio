@@ -612,7 +612,7 @@ mod tests {
         let answer = put_back("a: 1\n", "a: 1\n", "", &parts);
         has(
             &answer,
-            r#"{"refused":{"line":1,"start":0,"end":13,"message":"the alias \"*.example.com\" has no anchor before it"#,
+            r#"{"refused":{"line":1,"start":0,"end":13,"message":"the alias \"*...\" has no anchor before it"#,
         );
         has(&answer, r#""part":"a.yml""#);
         assert!(!answer.contains("summary"));

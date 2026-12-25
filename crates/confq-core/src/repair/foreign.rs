@@ -2,6 +2,9 @@
 
 use super::page::{Line, Page, is_quoted, is_word};
 
+/// A text that starts with so many lines of YAML is YAML.
+pub(super) const ENOUGH_LINES: usize = 1000;
+
 /// The kind of a text. The first one wins a tie.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sort {
@@ -380,6 +383,22 @@ mod tests {
             assert_eq!(tree.looks_like(), Some(expected), "{text}");
             assert!(tree.repairs().is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn the_start_of_a_large_text_is_enough_for_yaml_only() {
+        let log = "2026-12-20 05:17:35 INFO start: web: 1\n";
+        let (short, long) = (super::ENOUGH_LINES, 4 * super::ENOUGH_LINES);
+        for (start, rest, expected) in [
+            ("web: 1\n", log, None),
+            (log, "web: 1\n", None),
+            (log, log, Some("a log or the output of a program")),
+        ] {
+            let text = [start.repeat(short), rest.repeat(long)].concat();
+            assert_eq!(parse(&text).looks_like(), expected, "{start} {rest}");
+        }
+        let text = format!("{{\n{}  // why: x\n  \"a\": 1\n}}\n", "  \"a\": 1,\n".repeat(long));
+        assert!(parse(&text).looks_like().unwrap().starts_with("JSON with comments"));
     }
 
     #[test]

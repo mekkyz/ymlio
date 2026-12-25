@@ -1,4 +1,4 @@
-//! Splits, combines and edits YAML without changing any other byte of the text.
+//! Reads and changes YAML, JSON and TOML and keeps every other byte of the text.
 //!
 //! ```
 //! use confq_core::{Editor, File, PutBackOptions, SetOptions, SplitOptions, parse};
@@ -37,6 +37,7 @@ pub mod gitlab;
 mod invisible;
 pub mod json;
 mod json_comments;
+mod language;
 mod layout;
 mod lines;
 pub mod lint;
@@ -71,6 +72,7 @@ pub mod text;
 #[cfg(feature = "second-opinion")]
 pub mod three_way;
 mod to_json;
+mod toml;
 mod tree;
 mod value;
 pub mod why;
@@ -88,6 +90,8 @@ pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
+pub use language::Language;
+pub use layout::shown_comment;
 pub use names::{PartFormat, file_name, is_markdown_name, is_yaml_name, short_key};
 pub use parser::{Json, Options, Templates, parse, parse_as, parse_named, parse_only_json, parse_with};
 pub use path::{Path, Position, Step};
@@ -102,4 +106,8 @@ pub use split::{IMPORT_MARK, Import, RAW_MARK, SplitBy, SplitOptions};
 pub use template::{first_ruby_action, is_go_action, is_helm_action, shown_action};
 pub use text::{Place, Span};
 pub use to_json::JsonWriter;
+pub use toml::{
+    LostPackage, SamePackage, is_bare_toml_key, is_package_in_toml, is_toml_name, is_toml_value, with_double_quotes,
+    with_same_sign,
+};
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};

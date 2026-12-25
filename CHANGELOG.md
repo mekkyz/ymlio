@@ -2,6 +2,100 @@
 
 What changed for users of confq, the newest version first.
 
+## 1.5, not released yet
+
+The most important changes:
+
+- `confq merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
+  puts the commas where they belong and keeps the comments. `confq merge --install --json` lets git do it in every merge
+  ([more](docs/merge.md#json-files)).
+- `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` also work in [TOML files](docs/toml.md) such as `Cargo.toml`,
+  with the same paths. The other commands, such as `split` and `merge`, [do not know TOML yet](docs/toml.md#what-does-not-work-yet).
+- In an editor, `confq lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes and in the files of Compose, GitHub,
+  GitLab, Helm and Kustomize, also while the file has a mistake. If you ask about a key, it says what the key is for
+  ([more](docs/editors.md#keys-and-values-while-you-type)). Names from the file itself are offered too, such as the other jobs behind
+  `needs`.
+- `import confq` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
+  with `pip install confq-cli` and needs Python 3.8 or newer. It is new, so [it can still change with every update](docs/stability.md).
+- `require("@confq/cli")` or `import` does the same [from JavaScript](docs/javascript.md). The module comes with `npm install @confq/cli`,
+  has types for TypeScript and needs Node 18 or newer. It is new too.
+- Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
+  same calls. In a Markdown file, only the YAML at the top is read and changed.
+
+A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with a
+name that ends with `.toml` is read as TOML, and `lint` can end with 0 if a comment allows a finding in a text over several lines.
+
+### Added
+
+- In the modules for Python and JavaScript, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a
+  message changes.
+- There, a path can also be a list of keys, such as `["services", name, "image"]`, for a key in a variable or with a dot.
+- `doc.update(path, {...})` in Python and `doc.assign(path, {...})` in JavaScript give several keys of a map their values at once. What is
+  the same stays as it is written.
+- `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
+  [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
+- `sort` puts the keys of a table in a TOML file in order, as in `confq sort Cargo.toml dependencies`, with their comments. A blank line ends
+  a part, and each part is sorted on its own.
+- `rename` changes a key in TOML files, and a table in all its headers. `set --tag`, `paths --depth` and `--format json` work there too.
+- For TOML, `get` and `paths` print JSON too, `set` writes a version for Cargo or Python as a text, and a path can have the quotes of the
+  file, as in `target.'cfg(unix)'.dependencies.libc`.
+- In a `pyproject.toml`, `'project.dependencies[name=click]'` is the item about this package, such as `"click>=8.1"`. The first feature of a
+  package in a `Cargo.toml` makes a table of its version, and a new package goes to its place if the others are in order
+  ([more](docs/toml.md#packages-of-rust-and-python)). One command can raise the versions of a whole workspace, and a `=` stays in front.
+- In an editor, `confq lsp` also shows the findings of `lint` in TOML files and renames keys there.
+- `confq merge` also takes both changes if one side only [sorted or moved the keys of a map](docs/merge.md#if-one-side-sorted-the-keys), in
+  YAML and JSON. The result has the order of this side, and the line says so.
+- The same goes for a side that changed all line breaks, the last one or the byte order mark.
+- In the middle of a git conflict, `confq merge FILE` takes both changes, or names the places that both sides changed in different ways.
+  `--ours PATH` and `--theirs PATH` choose a side for each of them [in one call](docs/merge.md#in-the-middle-of-a-conflict), and all other
+  changes stay. `--format json` gives the places [to a script or an AI agent](docs/programs.md#open-places-of-a-merge).
+- If a YAML or JSON file still has the marks of a conflict, the message names this command.
+- The interactive view opens the YAML at the top of a Markdown file. In other files, `d` deletes a whole document too, and `p` takes a JSON
+  file apart into `.json` files, with its comments.
+- `check`, `diff` and `log` have the flag `--no-values`. It shows only the paths of the differences, for the public log of a build server,
+  because a value could be a password. In JSON, only the values are missing.
+- `confq validate` finds a name that is nowhere in the file, where the program refuses it (`unknown-name`): a job in `needs`, a service,
+  network, volume or secret of Compose, a volume of a pod, and a selector that does not fit the labels.
+- `confq validate` and `confq lsp` also know the pipelines of GitLab (`.gitlab-ci.yml`, `*.gitlab-ci.yml` and the files in `.gitlab/ci`), the
+  `Chart.yaml` of Helm, the `kustomization.yaml` of Kustomize and the `.github/dependabot.yml` of GitHub. In a `.gitlab-ci.yml` without
+  `include`, they also find a stage or a job that is nowhere in the file.
+- If a finding of `validate` asks "Did you mean replicas?", your editor offers to write it, also for names such as the ones in `needs` and
+  `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
+- Your editor offers to add a key that is missing, such as `runs-on`, with the default that a schema names for it. It also offers to move a
+  key with too many or too few spaces to the map that it belongs to.
+- With `--format json`, each finding of `lint` and `validate` has its path, the name that was probably meant, the keys that are missing, and
+  the command that repairs it with what it changes: `document`, `path`, `meant`, `missing`, `changes` and `command`
+  ([more](docs/programs.md#json)).
+- A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. Your editor
+  offers it there, and `// confq: ignore lost-zero` in JSON with comments.
+- If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
+- `confq validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
+  its file can have none, because programs such as Jenkins start one from a file.
+- From Neovim 0.12 on, two lines in `init.lua` are enough for `confq lsp`, because the settings are in this repository now
+  ([more](docs/editors.md#neovim)).
+
+### Changed
+
+- `confq merge` leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them.
+- `confq merge --uninstall` also takes back what `--json` has set.
+- `set` and `delete` change many entries of a list in brackets quickly, such as in JSON through a pipe. With 4,000 entries, a path with `[*]`
+  takes less than a second, and it took more than a minute.
+- No message about a broken file shows a value any more, because it could be a password. This is so in all commands, in the reports of `lint`
+  for GitHub, GitLab and other programs, and in the editor. You see the line, the key and the change, as in `password: "...`.
+- `lint` no longer repeats a number such as `0123`, a color or the name of an alias with a digit or a sign in it. A word such as `no`, a version
+  such as `3.10` and a time or a port such as `22:22` are still in the message.
+
+### Fixed
+
+- After many changes at once in a large file, such as a macro, your editor gets the findings sooner, because `confq lsp` only reads the
+  newest text then. With 100 changes in a file of 5 MB, it takes 0.7 seconds in place of 2.6.
+- If a file is empty, `get` and the other commands say so. Before, it was "there is no document 1", with a tip that did not help.
+- `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
+- In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
+  of 0.6.
+- If git joined the lines of a JSON file with comments, `confq merge` looks at every entry. Before, it called some right results wrong, and it
+  did not always see that a deleted entry came back.
+
 ## 1.4.0, 2026-12-25
 
 **ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.

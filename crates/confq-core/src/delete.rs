@@ -12,6 +12,7 @@ use crate::lines::{
 };
 use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
+use crate::proof::mistake;
 use crate::put::{edit, no_way};
 use crate::suggest::path_of;
 use crate::template;
@@ -101,8 +102,16 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
     let own = comments_of(places, &places.entries(entry.owner), entry.index, false);
     let top = comments_at_top_of_json(places, &entry, own);
     let own = own.get(top..).unwrap_or_default();
-    let (text, checked) =
-        remove(places, &entry, own).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
+    let mut taken_in: &[Comment] = &[];
+    let removed = remove(places, &entry, own).or_else(|problem| {
+        taken_in = comments_of_text_above(places, &entry, own);
+        let all = with_next(places, own, taken_in);
+        let again = all
+            .filter(|_| problem.hint == mistake())
+            .map(|all| remove(places, &entry, all));
+        again.and_then(Result::ok).ok_or(problem)
+    });
+    let (text, checked) = removed.map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
     let changes = vec![Change {
         document,
         path: path.clone(),
@@ -114,12 +123,37 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
         notes.push(note_top());
     }
     notes.extend(note_below(places, &entry, path));
+    let name = places.true_path.of(path);
+    let message = format!("the comment below {name} {TAKEN_IN}");
+    notes.extend(note_about(places, taken_in.iter(), &message));
     Ok(Done {
         text,
         checked,
         changes,
         notes,
     })
+}
+
+/// The end of a note, see [`crate::Editor::has_lost_comment`].
+pub(crate) const TAKEN_IN: &str = "goes too, because the text above would take it in";
+
+/// The comments that would stay below the entry, but further to the right than it. A `|` or `>` above ends only at one that is not.
+fn comments_of_text_above<'p>(places: &'p Places, entry: &Entry, own: &[Comment]) -> &'p [Comment] {
+    let entries = places.entries(entry.owner);
+    let end = places.range_in_document(&entries, entry.index).end as usize;
+    let last = own.last().map_or(0, |last| last.span.end as usize);
+    let below = places.comments_between(places.end(entry.value).max(last), end);
+    let column = places.column(entry.start);
+    let is_right = |comment: &Comment| comment.has_own_line && places.column(comment.span.start as usize) > column;
+    let count = below.iter().take_while(|comment| is_right(comment)).count();
+    below.get(..count).unwrap_or_default()
+}
+
+/// Both together, which stand one after the other. `None` if there are no more.
+fn with_next<'p>(places: &'p Places, own: &[Comment], more: &[Comment]) -> Option<&'p [Comment]> {
+    let last = more.last()?;
+    let first = own.first().or(more.first())?;
+    Some(places.comments_between(first.span.start as usize, last.span.end as usize))
 }
 
 pub(crate) fn note_top() -> Note {
@@ -789,6 +823,53 @@ mod tests {
                 .map(|note| (note.place.unwrap().line, note.message.as_str()));
             assert_eq!(found.collect::<Vec<_>>(), Vec::from_iter(expected), "{text:?}");
         }
+    }
+
+    /// Everything after a blank line stays, but a text above would take in a line that is so far to the right.
+    #[test]
+    fn a_comment_that_would_become_a_text_goes_too() {
+        const NOTE: &str = "the comment below d goes too, because the text above would take it in";
+        for (text, path, after, note) in [
+            ("b: >\n  one\nd: 1\n\n  # c\n", "d", "b: >\n  one\n", Some((5, ": # c"))),
+            (
+                "b: >\n  one\nd: 1\n\n  # c\ne: 2\n",
+                "d",
+                "b: >\n  one\ne: 2\n",
+                Some((5, ": # c")),
+            ),
+            (
+                "b: |\n  one\nd:\n  x: 1\n\n  # y: 2\n\n    # z\n# end\n",
+                "d",
+                "b: |\n  one\n# end\n",
+                Some((6, ": # y: ... and 1 more line")),
+            ),
+            // the first one ends the text, so the next one can stay
+            (
+                "b: >\n  one\nd: 1\n\n# c\n  # further right\n",
+                "d",
+                "b: >\n  one\n\n# c\n  # further right\n",
+                None,
+            ),
+            // the lines of this text go on only with a letter
+            ("b: x\n  y\nd: 1\n\n  # c\n", "d", "b: x\n  y\n\n  # c\n", None),
+            ("b: 1\nd: 1\n\n  # c\n", "d", "b: 1\n\n  # c\n", None),
+        ] {
+            let tree = parse(text).valid().unwrap();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor
+                .delete(0, &path.parse().unwrap())
+                .unwrap_or_else(|problem| panic!("{text:?}: {problem}"));
+            let changed = editor.finish().unwrap();
+            assert_eq!(changed.text, after, "{text:?}");
+            let found = changed
+                .notes
+                .iter()
+                .map(|note| (note.place.unwrap().line, note.message.clone()));
+            let wanted = note.map(|(line, end)| (line, format!("{NOTE}{end}")));
+            assert_eq!(found.collect::<Vec<_>>(), Vec::from_iter(wanted), "{text:?}");
+        }
+        let item = delete("a:\n- |\n  one\n- x\n\n  # c\n", "a[1]").unwrap();
+        assert_eq!(item, "a:\n- |\n  one\n");
     }
 
     #[test]

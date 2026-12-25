@@ -87,7 +87,7 @@ services
   web: 1
 -> 1) 1:9 missing-colon: a colon is missing after "services"
    write a colon at the end of this line
--> 2) 1:1 text-around: "services" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: this text is not YAML, it does not belong to the file
    remove this line
 -> text
 services:
@@ -112,9 +112,9 @@ db:
 host:localhost
 port:80
 user: me
--> 1) 1:6 no-space-after-colon: a space is missing after the colon in "host:localhost", here and on 1 more line
+-> 1) 1:6 no-space-after-colon: a space is missing after the colon in "host:...", here and on 1 more line
    write a space after the colon
--> 2) 1:1 text-around: "host:localhost" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: "host:..." is not YAML, it does not belong to the file
    remove the lines 1 to 2
 -> text
 host: localhost
@@ -123,7 +123,7 @@ user: me
 === the space before the colon
 name: web
 port :80
--> 1) 2:6 no-space-after-colon: the space has to be after the colon in "port :80" and not before it
+-> 1) 2:6 no-space-after-colon: the space has to be after the colon in "port :..." and not before it
    move it after the colon
 -> 2) 2:5 missing-colon: a colon is missing after "port"
    write a colon after the key
@@ -136,7 +136,7 @@ port: 80
 name: web
 port = 80
 user: me
--> 1) 2:6 equals-sign: "port = 80" has an equals sign, but YAML needs a colon there
+-> 1) 2:6 equals-sign: this text has an equals sign, but YAML needs a colon there
    write a colon and a space
 -> 2) 2:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
    write spaces before it
@@ -149,9 +149,9 @@ user: me
 === a colon from another keyboard
 name：web
 port: 80
--> 1) 1:5 foreign-colon: the colon in "name：web" is not the one on the keyboard
+-> 1) 1:5 foreign-colon: the colon in "name..." is not the one on the keyboard
    write : and a space after it
--> 2) 1:1 text-around: "name：web" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: "name..." is not YAML, it does not belong to the file
    remove this line
 -> text
 name: web
@@ -160,7 +160,7 @@ port: 80
 ports:
   -name: web
    port: 80
--> 1) 2:4 no-space-after-dash: a space is missing after the dash of "-name: web"
+-> 1) 2:4 no-space-after-dash: a space is missing after the dash of "-name: ..."
    write a space after the dash
 -> 2) 3:4 wrong-indentation: this line has 1 space too many at the start
    write 2 spaces before it
@@ -174,7 +174,7 @@ ports:
 ports:
    -name: web
     port: 80
--> 1) 2:5 no-space-after-dash: a space is missing after the dash of "-name: web"
+-> 1) 2:5 no-space-after-dash: a space is missing after the dash of "-name: ..."
    write a space after the dash
 -> 2) 3:5 wrong-indentation: this line has 1 space too many at the start
    write 3 spaces before it
@@ -190,7 +190,7 @@ ports:
     port: 80
   – name: api
     port: 81
--> 1) 2:3 foreign-dash: the dash of "– name: web" is not the one on the keyboard, here and on 1 more line
+-> 1) 2:3 foreign-dash: the dash of "– name: ..." is not the one on the keyboard, here and on 1 more line
    write - and a space after it
 -> text
 ports:
@@ -214,7 +214,7 @@ log:
 <TAB>level: @home
   file: web.log
 -> 1) 1:8 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "note: later"
+   put quotes around the whole value
 -> 1) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there
    write 2 spaces and no tab
 -> text
@@ -289,7 +289,7 @@ log:
 -> 1) 2:3 tab: a tab is used for the indentation, but YAML allows only spaces there
    write 2 spaces and no tab
 -> 1) 2:11 needs-quotes: a value that starts with @ needs quotes
-   write "@home"
+   put quotes around the whole value
 -> text
 log:
   level: "@home"
@@ -302,7 +302,7 @@ port: 80
 -> 1) 2:1 invisible-character: there is an invisible character (U+FEFF, byte order mark), here and on 1 more line
    remove it
 -> 1) 3:11 needs-quotes: a value that starts with @ needs quotes
-   write "@home"
+   put quotes around the whole value
 -> text
 port: 80
 log:
@@ -353,7 +353,7 @@ trigger:<U+200B>
 pool: 1
 -> 1) 1:9 invisible-character: there is an invisible character (U+200B, zero width space)
    remove it
--> 2) 1:9 no-space-after-colon: a space is missing after the colon in "trigger:\u200b"
+-> 2) 1:9 no-space-after-colon: a space is missing after the colon in "trigger:..."
    write a space after the colon
 -> text
 trigger:
@@ -510,8 +510,8 @@ steps:
 - AzureCLI@2
   inputs:
     path: a
--> 1) 2:3 missing-key: "AzureCLI@2" needs a key before it, because keys follow below
-   write "task: AzureCLI@2"
+-> 1) 2:3 missing-key: this text needs a key before it, because keys follow below
+   write "task: ..."
 -> 2) 3:3 wrong-indentation: this line has 2 spaces too many at the start
    write 0 spaces before it
 -> 3) 3:3 wrong-indentation: this line and the 1 line below it have 2 spaces too many at the start
@@ -545,8 +545,8 @@ base: &base
 web:
   *base
   name: web
--> 1) 4:3 alias-beside-keys: "*base" is alone on its line beside keys, so it is not the value of any key
-   write "<<: *base"
+-> 1) 4:3 alias-beside-keys: "*..." is alone on its line beside keys, so it is not the value of any key
+   write "...: *..."
 -> 2) 5:3 wrong-indentation: this line has 2 spaces too many at the start
    write 0 spaces before it
 -> text
@@ -561,7 +561,7 @@ base: &base
 web: *base
   name: web
 -> 1) 3:6 alias-beside-keys: "web" has an alias as its value and keys below it, but it can have only one of them
-   write "<<: *base" on a line of its own below it
+   write "...: *..." on a line of its own below it
 -> 2) 4:3 wrong-indentation: this line has 2 spaces too many at the start
    write 0 spaces before it
 -> 3) 3:1 wrong-indentation: this line has 2 spaces too few at the start
@@ -576,7 +576,7 @@ web:
 base: &base 80
 port: &port *base
 -> 1) 2:7 anchor-on-alias: an alias cannot get an anchor of its own
-   remove "&port"
+   remove "&..."
 -> text
 base: &base 80
 port: *base
@@ -584,7 +584,7 @@ port: *base
 path: %root%/app
 name: %name%
 -> 1) 1:7 needs-quotes: a value that starts with % needs quotes, here and on 1 more line
-   write "%root%/app"
+   put quotes around the whole value
 -> text
 path: "%root%/app"
 name: "%name%"
@@ -592,14 +592,14 @@ name: "%name%"
 files: *
 name: web
 -> 1) 1:8 needs-quotes: a value that starts with * needs quotes, because * is the mark of an alias
-   write "*"
+   put quotes around the whole value
 -> text
 files: "*"
 name: web
 === a colon in a text
 title: Note: read this first
 -> 1) 1:8 needs-quotes: this value has a colon and a space in it, so it needs quotes
-   write "Note: read this first"
+   put quotes around the whole value
 -> 2) 1:8 second-colon: two keys cannot be on the same line
    start the second key on the next line
 -> text
@@ -608,14 +608,14 @@ title: "Note: read this first"
 script:
   - curl -H "Accept: text/html" -d '{"a": 1}' localhost
 -> 1) 2:5 needs-quotes: this value has a colon and a space in it, so it needs quotes
-   write 'curl -H "Accept: text/html" -d ''{"a": 1}'' localhost'
+   put quotes around the whole value
 -> text
 script:
   - 'curl -H "Accept: text/html" -d ''{"a": 1}'' localhost'
 === quotes in the middle of a condition
 when: "web" in groups
 name: x
--> 1) 1:11 text-after-value: the quotes end before "in groups"
+-> 1) 1:11 text-after-value: the quotes end before this text
    put single quotes around the whole value
 -> text
 when: '"web" in groups'
@@ -626,7 +626,7 @@ text: 'it's here'
    write '' for each quote inside of the text
 -> 2) 1:10 quote-in-quotes: a ' inside of ' quotes ends the text too early
    remove the quotes inside of the text
--> 3) 1:10 text-after-value: the quotes end before "s here'"
+-> 3) 1:10 text-after-value: the quotes end before "...'"
    put single quotes around the whole value
 -> text
 text: 'it''s here'
@@ -636,7 +636,7 @@ text: "say "hello" to them"
    use single quotes around the whole text
 -> 2) 1:12 quote-in-quotes: a " inside of " quotes ends the text too early
    remove the quotes inside of the text
--> 3) 1:12 text-after-value: the quotes end before "hello" to them""
+-> 3) 1:12 text-after-value: the quotes end before "..." ...""
    put single quotes around the whole value
 -> text
 text: 'say "hello" to them'
@@ -653,7 +653,7 @@ other: 'C:\Apps\data'
 port: 80
 -> 1) 1:1 pair-in-quotes: the quotes are around the key and the value together
    remove the quotes around the whole line
--> 2) 1:1 text-around: ""name: 'web'"" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: ""...: '...'"" is not YAML, it does not belong to the file
    remove this line
 -> 3) 2:1 second-value: a second text starts here, but the first one is already complete
    write a line with --- before it
@@ -666,7 +666,7 @@ port: 80
 -> 1) 1:7 foreign-quote: the quote “ is not the one on the keyboard
    write " or '
 -> 2) 1:7 needs-quotes: this value has a colon and a space in it, so it needs quotes
-   write "“web: one”"
+   put quotes around the whole value
 -> text
 name: "web: one"
 port: 80
@@ -766,7 +766,7 @@ name: "web" -- this one works
 port: 80
 -> 1) 1:13 foreign-comment: a comment starts with # in YAML
    write # before this comment
--> 2) 1:11 text-after-value: the quotes end before "-- this one works"
+-> 2) 1:11 text-after-value: the quotes end before "-- ..."
    put single quotes around the whole value
 -> text
 name: "web" # -- this one works
@@ -786,7 +786,7 @@ web:
   image: nginx
   ...
   port: 80
--> 1) 3:3 placeholder: "..." is not YAML, it seems to mark something that was left out
+-> 1) 3:3 placeholder: this text is not YAML, it seems to mark something that was left out
    remove this line
 -> text
 web:
@@ -799,7 +799,7 @@ web:
 (...)
 db:
   image: mysql
--> 1) 3:1 placeholder: "(...)" is not YAML, it seems to mark something that was left out
+-> 1) 3:1 placeholder: this text is not YAML, it seems to mark something that was left out
    remove this line
 -> 2) 3:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
    write spaces before it
@@ -814,7 +814,7 @@ cat <<EOF | kubectl apply -f -
 kind: Service
 name: web
 EOF
--> 1) 1:1 text-around: "cat <<EOF | kubectl apply -f -" is not YAML, it does not belong to the file
+-> 1) 1:1 text-around: this text is not YAML, it does not belong to the file
    remove this line and line 4
 -> text
 
@@ -825,9 +825,9 @@ name: web
 compose.yml
 - name: web
   port: 80
--> 1) 1:1 text-around: "compose.yml" is not YAML, it does not belong to the file
+-> 1) 1:1 text-around: this text is not YAML, it does not belong to the file
    remove this line
--> 2) 1:12 missing-colon: a colon is missing after "compose.yml"
+-> 2) 1:12 missing-colon: a colon is missing after this text
    write a colon at the end of this line
 -> text
 
@@ -874,7 +874,7 @@ name: web
 port: 80
 -> 1) 1:5 collection-on-key-line: a map cannot start on the line of the ---
    start it on the next line
--> 2) 1:1 text-around: "--- name: web" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: "--- name: ..." is not YAML, it does not belong to the file
    remove this line
 -> text
 ---
@@ -892,7 +892,7 @@ Subnets:
 port: 80
 -> 1) 1:1 stray-sign: there is a ` before the key "name"
    remove it
--> 2) 1:1 text-around: "`name: web" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: "`...: ..." is not YAML, it does not belong to the file
    remove this line
 -> text
 name: web
@@ -902,9 +902,9 @@ port: 80
 {"a": 2}
 -> 1) 2:1 second-value: a second text starts here, but the first one is already complete
    write a line with --- before it
--> 2) 2:1 text-around: "{"a": 2}" is not YAML, it does not belong to the file
+-> 2) 2:1 text-around: "{"...": ...}" is not YAML, it does not belong to the file
    remove this line
--> 3) 2:1 unknown-line: "{"a": 2}" is neither a key with a value nor an item of a list
+-> 3) 2:1 unknown-line: "{"...": ...}" is neither a key with a value nor an item of a list
    remove this line, or write # before it
 -> text
 {"a": 1}
@@ -920,7 +920,7 @@ user: @me
 -> 1) 3:8 collection-on-key-line: a list cannot start on the line of its key
    start the list on the next line
 -> 1) 4:7 needs-quotes: a value that starts with @ needs quotes
-   write "@me"
+   put quotes around the whole value
 -> text
 name: "web"
 kind: x
@@ -941,7 +941,7 @@ web:
   image: nginx
   ...
   port: 80
--> 1) 1:1 placeholder: "..." is not YAML, it seems to mark something that was left out, here and on 1 more line
+-> 1) 1:1 placeholder: this text is not YAML, it seems to mark something that was left out, here and on 1 more line
    remove this line
 -> text
 
@@ -954,7 +954,7 @@ web:
   when: */5 * * * *
   name: "web
 -> 1) 2:9 needs-quotes: a value that starts with * needs quotes, because * is the mark of an alias
-   write "*/5 * * * *"
+   put quotes around the whole value
 -> 1) 3:9 unclosed-quote: the quote " that opens here is never closed
    write " at the end of the value
 -> text
@@ -964,7 +964,7 @@ web:
 === a line with a percent sign that is no directive
 %YAML:1.0
 name: web
--> 1) 1:1 text-around: "%YAML:1.0" is not YAML, it does not belong to the file
+-> 1) 1:1 text-around: "%..." is not YAML, it does not belong to the file
    remove this line
 -> text
 
@@ -1107,7 +1107,7 @@ msg: Error: not found
 requests: {cpu: 1}
 note: Error: no answer
 -> 1) 2:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "Error: not found"
+   put quotes around the whole value
 -> text
 limits: {cpu: 1}
 msg: "Error: not found"
@@ -1118,7 +1118,7 @@ msg: Error: not found
 script: |
   say: this: that
 -> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes
-   write "Error: not found"
+   put quotes around the whole value
 -> 2) 1:6 second-colon: two keys cannot be on the same line
    start the second key on the next line
 -> text
@@ -1143,7 +1143,7 @@ web
   d: 2
 -> 1) 1:5 foreign-space: there are characters that only look like a space (U+00A0, no-break space), here and on 1 more line
    write normal spaces
--> 2) 1:5 no-space-after-colon: a space is missing after the colon in "b: 1", here and on 1 more line
+-> 2) 1:5 no-space-after-colon: a space is missing after the colon in "b:...", here and on 1 more line
    write a space after the colon
 -> 3) 3:5 foreign-space: there are characters that only look like a space (U+00A0, no-break space)
    write normal spaces
@@ -1154,7 +1154,7 @@ web
 === a quote that is not closed in braces
 a: {b: 'x}
 -> 1) 1:4 needs-quotes: this value has a colon and a space in it, so it needs quotes
-   write "{b: 'x}"
+   put quotes around the whole value
 -> text
 a: "{b: 'x}"
 === the same mistake in the braces of many lines
@@ -1167,7 +1167,7 @@ k5: {b: x: y}
 k6: {b: x: y}
 ok: {cpu: 1}
 -> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 6 more lines
-   write "{b: x: y}"
+   put quotes around the whole value
 -> text
 k0: "{b: x: y}"
 k1: "{b: x: y}"
@@ -1187,7 +1187,7 @@ limits: {cpu: 1,
   mem: 2}
 note: Error: no answer
 -> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "Error: not found"
+   put quotes around the whole value
 -> text
 msg: "Error: not found"
 script: |
@@ -1205,7 +1205,7 @@ requests: {a: {cpu: 1},
   b: {cpu: 2}} # c: d
 note: Error: no answer
 -> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "Error: not found"
+   put quotes around the whole value
 -> text
 msg: "Error: not found"
 limits: {
@@ -1221,7 +1221,7 @@ list: ['it''s
   a: b', "c \" d: e"]
 note: Error: no answer
 -> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "Error: not found"
+   put quotes around the whole value
 -> text
 msg: "Error: not found"
 text: "first # not a comment
@@ -1234,7 +1234,7 @@ msg: Error: not found
 text: "first
 note: Error: no answer
 -> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "Error: not found"
+   put quotes around the whole value
 -> 1) 2:7 unclosed-quote: the quote " that opens here is never closed
    write " at the end of the value
 -> text
@@ -1249,7 +1249,7 @@ c3: [INFO]: [main]
 c4: [INFO]: [main]
 c5: [INFO]: [main]
 -> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 5 more lines
-   write "[INFO]: [main]"
+   put quotes around the whole value
 -> text
 c0: "[INFO]: [main]"
 c1: "[INFO]: [main]"
@@ -1265,7 +1265,7 @@ a: {b: x: y}
 c: {d: *m.x, e: !e!t 1}
 f: {b: x: y}
 -> 1) 4:4 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "{b: x: y}"
+   put quotes around the whole value
 -> text
 %TAG !e! tag:x,2000:
 ---
@@ -1331,7 +1331,7 @@ b:
   }' # y
 c: @y
 -> 1) 1:4 needs-quotes: a value that starts with @ needs quotes, here and on 1 more line
-   write "@x"
+   put quotes around the whole value
 -> text
 a: "@x"
 b:
@@ -1347,7 +1347,7 @@ c: "@y"
   - @y
   - @z
 -> 1) 3:5 needs-quotes: a value that starts with @ needs quotes, here and on 1 more line
-   write "@y"
+   put quotes around the whole value
 -> text
 - - |
     text
@@ -1359,7 +1359,7 @@ f(x): 1
 todo: # note: later
 b: Error: y
 -> 1) 1:4 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
-   write "Error: x"
+   put quotes around the whole value
 -> text
 a: "Error: x"
 f(x): 1
@@ -1373,7 +1373,7 @@ m3: [INFO] result: {x3
 m4: [INFO] result: {x4
 m5: [INFO] result: {x5
 -> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 5 more lines
-   write "[INFO] result: {x0"
+   put quotes around the whole value
 -> text
 m0: "[INFO] result: {x0"
 m1: "[INFO] result: {x1"
@@ -1386,7 +1386,7 @@ apiVersion v2
 name: web
 -> 1) 1:11 missing-colon: a colon is missing after "apiVersion"
    write a colon after the key
--> 2) 1:1 text-around: "apiVersion v2" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: this text is not YAML, it does not belong to the file
    remove this line
 -> text
 apiVersion: v2
@@ -1398,7 +1398,7 @@ rules
   polling: done
 -> 1) 1:6 missing-colon: a colon is missing after "rules"
    write a colon at the end of this line
--> 2) 1:1 text-around: "rules" is not YAML, it does not belong to the file
+-> 2) 1:1 text-around: this text is not YAML, it does not belong to the file
    remove the lines 1 to 2
 -> 3) 3:3 second-value: a second text starts here, but the first one is already complete
    write a line with --- before it

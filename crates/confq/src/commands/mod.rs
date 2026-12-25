@@ -17,13 +17,16 @@ mod json_changes;
 mod json_values;
 pub(crate) mod judges;
 pub(crate) mod kustomize;
+pub(crate) mod library;
 mod lint;
 mod log;
 pub(crate) mod look;
 mod lsp;
 mod many;
 mod merge;
+mod merge_open;
 mod move_entry;
+mod names;
 mod one_file;
 mod parts;
 mod patch;
@@ -32,6 +35,7 @@ mod paths;
 mod put_back;
 mod questions;
 mod rename;
+mod repairs;
 pub(crate) mod schema_files;
 mod set;
 mod sort;
@@ -39,6 +43,7 @@ mod split;
 mod targets;
 mod validate;
 mod version;
+pub(crate) mod wanted;
 mod why;
 
 use crate::command_line::Call;
@@ -166,8 +171,15 @@ fn path_word() -> Arg {
         .help("Where the value is, such as services.web.ports[0]")
 }
 
+const NO_VALUES: &str = "no-values";
+
 fn switch(name: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::SetTrue).help(help)
+}
+
+/// For the log of a build server, which others can often read.
+fn no_values() -> Arg {
+    switch(NO_VALUES, "Show only the paths and no value")
 }
 
 fn dry_run(help: &'static str) -> Arg {

@@ -404,7 +404,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
 above it if you want to keep it, because everything after a blank line stays. Only below a text behind `|+` or `>+` this does not help,
-because the blank lines there are a part of the text.
+because the blank lines there are a part of the text. And if a text behind `|` or `>` stands above the deleted entry, a comment that is
+further to the right than the entry goes too, because this text would take it in. A note names it.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted. If a merge key such as `<<: *defaults` brings the same key
 from another map, that value counts afterwards, and a note says so.
@@ -563,9 +564,13 @@ other files, half of a condition or a loop such as `# {% if debug %}` does not m
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for XML or TOML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). In a Python script,
-[ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
-it does not know which `image:` belongs to which service.
+and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For `Cargo.toml` and other TOML
+files, confq has [its own page](toml.md). `sed` changes only what you tell it to, but it does not know which `image:` belongs to which
+service.
+
+In a script, the modules for [Python](python.md) and [JavaScript](javascript.md) change values in the same way as these commands.
+[ruamel.yaml](https://pypi.org/project/ruamel.yaml/) for Python and [yaml](https://www.npmjs.com/package/yaml) for JavaScript keep the
+comments too, but write the whole file again. PyYAML and js-yaml drop them.
 
 If a program has removed your comments already, [get them back from git](lost-comments.md).
 

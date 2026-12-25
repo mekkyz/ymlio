@@ -15,7 +15,6 @@ use crate::search::{FoundFile, find_files, stored_name};
 use crate::writing::{private_mode, say_saved, write_named};
 use clap::{Arg, Command, ValueHint};
 use confq_core::program::PROGRAM;
-use confq_core::text::excerpt;
 use confq_core::{
     Changed, Comment, File, Kind, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
     combine_documents, extend, is_yaml_name, short_key,
@@ -443,7 +442,7 @@ fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
     let texts = between.map(|comment| before.raw(comment.span));
     texts
         .filter(|text| !kept.contains(text) && !without_old_header(text).is_empty())
-        .map(|text| format!("the comment {}", excerpt(text)))
+        .map(|text| format!("the comment {}", confq_core::shown_comment(text)))
         .collect()
 }
 

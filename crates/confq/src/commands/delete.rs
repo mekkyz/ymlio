@@ -20,11 +20,11 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Remove keys or items, every other line stays the same",
     text: "
 All entries are removed or none. If nothing is left in a map or a list, it
-becomes {} or [].
+becomes {} or []. A .toml file is read and written as TOML.
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
-its column belong to it and stay. Comments after a blank line always stay, but a
+its column belong to it and stay. Comments after a blank line stay, but a
 blank line at the end of a text behind |+ or >+ is a part of the text.
 
 If a merge key (<<) brings the same key from another map, that value counts
@@ -132,7 +132,11 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
 }
 
 fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool) -> Result<After> {
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
+    if tree.is_toml() {
+        let message = "a TOML file has only one document, and that is the whole file";
+        return Err(Failure::new(message).in_file(source.shown_name()));
+    }
     let (number, path) = Choice::of_changes(call)?.one(call, source, &tree, &Wanted::path(call, "")?)?;
     let name = document_name(&tree.document_title(number), number);
     let title = if name == (number + 1).to_string() {

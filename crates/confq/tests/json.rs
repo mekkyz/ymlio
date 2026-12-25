@@ -43,11 +43,15 @@ fn comments_in_json_are_no_keys() {
 #[test]
 fn the_tip_about_a_conflict_is_only_for_files_that_git_merges_with_confq() {
     let marks = "{\n<<<<<<< HEAD\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> other\n}\n";
-    let place = Workplace::new(&[("a.yml", marks), ("a.json", marks)]);
-    let tip = "confq merge --install";
+    let place = Workplace::new(&[("a.yml", marks), ("package-lock.json", marks)]);
+    let tip = "confq merge a.yml";
     place.run(&["get", "a.yml", "a"]).expect(2, "", &[tip]);
-    let ran = place.run(&["get", "a.json", "a"]);
-    assert!(ran.code == 2 && !ran.messages.contains(tip), "{}", ran.messages);
+    let ran = place.run(&["get", "package-lock.json", "a"]);
+    assert!(
+        ran.code == 2 && !ran.messages.contains("confq merge"),
+        "{}",
+        ran.messages
+    );
 }
 
 #[test]
@@ -143,15 +147,15 @@ fn a_mistake_in_json_is_explained() {
     ran.expect(
         2,
         "",
-        &["a.json:3: a comma is missing before this", "+ 2 |   \"a\": 1, // one"],
+        &["a.json:3: a comma is missing before this", "+ 2 |   \"a\": ..., // ..."],
     );
     assert!(!ran.messages.contains("secret"), "{}", ran.messages);
     place.write("b.json", "{\n  \"a\": 1\n  \"b\": \"{{ x }}\"\n}\n");
     place
         .run(&["lint", "b.json"])
-        .says(1, &["+ 2 |   \"a\": 1,", "1 finding in 1 file"]);
+        .says(1, &["+ 2 |   \"a\": ...,", "1 finding in 1 file"]);
     place.write("c.json", "{\n  \"a: 1,\n  \"b\": 2\n}\n");
-    place.run(&["lint", "c.json"]).says(1, &["+ 2 |   \"a\": 1,"]);
+    place.run(&["lint", "c.json"]).says(1, &["+ 2 |   \"a\": ...,"]);
 }
 
 /// Before, this took minutes.
@@ -571,4 +575,13 @@ fn a_pattern_without_a_file_says_where_to_look() {
             &[&format!("error: no file matches the pattern {pattern}\n"), tip],
         );
     }
+}
+
+#[test]
+fn a_broken_value_for_json_is_not_called_broken_yaml() {
+    let place = Workplace::new(&[("a.json", "{\"a\": 1}\n"), ("a.yml", "a: 1\n")]);
+    let ran = place.run(&["set", "a.json", "a", "@x/y"]);
+    ran.says(2, &["the new value: line 1, column 1: a value cannot start with @"]);
+    let ran = place.run(&["set", "a.yml", "a", "@x/y"]);
+    ran.says(2, &["the new value: this is not valid YAML: line 1, column 1"]);
 }

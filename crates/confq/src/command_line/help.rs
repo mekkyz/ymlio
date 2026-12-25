@@ -19,8 +19,7 @@ const TRY: &[&str] = &[
 ];
 
 pub(crate) fn front_page(ink: Ink) -> String {
-    let mut page =
-        String::from("Takes YAML files apart and puts them together again.\nWhat you do not touch stays as it is.\n\n");
+    let mut page = String::from("Changes YAML, JSON and TOML files without touching anything else in them.\n\n");
     let ways = [
         (
             "confq FILE",
@@ -66,6 +65,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
+         Only get, paths, set, delete, rename, sort, lint, diff and log know TOML (.toml).\n  \
          The file name - is standard input. Data and messages never mix.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          {PROGRAM} FILE takes --theme dark|light|terminal and --no-mouse too.\n  \

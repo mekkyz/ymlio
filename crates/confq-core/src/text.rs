@@ -1,5 +1,6 @@
 //! Positions in a text, and text that is safe to print.
 
+use crate::lines::slice;
 use crate::problem::{Problem, Result};
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
@@ -97,16 +98,6 @@ impl Lines {
         self.starts.partition_point(|start| *start as usize <= at).max(1)
     }
 
-    /// The first line break of the same text, or `\n` without one.
-    pub(crate) fn first_break<'text>(&self, text: &'text str) -> &'text str {
-        let Some(end) = self.starts.get(1).map(|start| *start as usize) else {
-            return "\n";
-        };
-        let line = text.get(..end).unwrap_or_default();
-        let length = if line.ends_with("\r\n") { 2 } else { 1 };
-        line.get(end - length..).unwrap_or("\n")
-    }
-
     /// The place of an offset in the same text.
     pub fn place(&self, text: &str, at: usize) -> Place {
         let at = at.min(text.len());
@@ -169,6 +160,10 @@ pub fn decode(bytes: &[u8]) -> Result<&str> {
 
 /// Escapes control, bidirectional and invisible characters. Use it for all output that comes from a file.
 pub fn visible(text: &str) -> Cow<'_, str> {
+    // most texts have only letters that everybody sees
+    if text.bytes().all(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\t')) {
+        return Cow::Borrowed(text);
+    }
     let before = std::iter::once(None).chain(text.chars().map(Some));
     let is_kept = |(before, character): (Option<char>, char)| {
         matches!(character, '\n' | '\t') || !is_dangerous(character) && !is_lonely_joiner(before, character)
@@ -203,7 +198,127 @@ pub fn on_one_line(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
-/// The start of a text in quotes and on one line.
+/// A line of a file for a message. The key and the marks stay, but no value is shown, because it could be a password:
+/// `port: "80", # why` is `port: "...", # ...`. `is_known` says if a word that has no colon in the file yet can be shown as a key.
+pub fn without_values(line: &str, is_known: impl Fn(&str) -> bool) -> String {
+    // a whole file can be on one line
+    const LONGEST: usize = 1000;
+    let line = line
+        .char_indices()
+        .nth(LONGEST)
+        .map_or(line, |(end, _)| slice(line, 0, end));
+    let content = line.trim_start_matches([' ', '\t', '#', '-', '\u{2013}', '\u{2014}', '\u{2022}']);
+    let (start, content) = line.split_at(line.len() - content.len());
+    let key = key_of(content).filter(|key| is_known(key));
+    let (key, rest) = content.split_at(key.map_or(0, str::len));
+    let mark = if rest.starts_with('=') { "=" } else { "" };
+    format!("{start}{key}{mark}{}", marks_of(rest.strip_prefix('=').unwrap_or(rest)))
+}
+
+/// Such as `port` in `port: 80` and `PORT=80`, with its quotes. A text that only ends with an equals sign is often a password.
+fn key_of(content: &str) -> Option<&str> {
+    const LONGEST: usize = 60;
+    let quote = content.chars().next().filter(|first| matches!(first, '"' | '\''));
+    let end = match quote {
+        Some(quote) => content.get(1..)?.find(quote)? + 2,
+        None => content.find(|sign: char| !sign.is_alphanumeric() && !matches!(sign, '_' | '-' | '.' | '/' | '$'))?,
+    };
+    let (key, rest) = content.split_at_checked(end)?;
+    let is_key = match rest.trim_start().chars().next()? {
+        ':' | '\u{ff1a}' | '\u{fe55}' | '\u{2236}' => true,
+        '=' => rest
+            .get(1..)
+            .is_some_and(|value| !value.starts_with('=') && !value.trim().is_empty()),
+        _ => false,
+    };
+    (is_key && !key.is_empty() && key.len() <= LONGEST).then_some(key)
+}
+
+/// `...` for each text between quotes, brackets and commas.
+fn marks_of(value: &str) -> String {
+    let mut shown = String::new();
+    let mut rest = value;
+    let mut is_start = true;
+    while let Some(sign) = rest.chars().next() {
+        if ["//", "/*"].iter().any(|mark| rest.starts_with(mark)) && (shown.is_empty() || shown.ends_with(' ')) {
+            shown.push_str(slice(rest, 0, 2));
+            shown.push_str(" ...");
+            break;
+        }
+        let behind = rest.get(sign.len_utf8()..).unwrap_or_default();
+        let is_before_blank = behind.is_empty() || behind.starts_with([' ', '\t', '"', '\'']);
+        let is_mark = match sign {
+            ' ' | '\t' | '"' | '\'' | '[' | ']' | '{' | '}' | ',' => true,
+            ':' => is_before_blank || is_start,
+            '#' => shown.is_empty() || shown.ends_with(' ') && is_before_blank,
+            '|' | '>' | '-' | '+' => {
+                is_start && behind.trim_start_matches(['+', '-']).trim().is_empty() || is_start && sign == '-'
+            }
+            '@' | '%' | '`' | '*' | '&' | '!' | '?' => is_start,
+            _ => false,
+        };
+        if is_mark {
+            // one sign for a text of several words
+            if !(sign == ' ' && shown.ends_with("... ")) {
+                shown.push(sign);
+            }
+        } else if shown.ends_with("... ") {
+            shown.pop();
+        } else if !shown.ends_with("...") {
+            shown.push_str("...");
+        }
+        is_start = is_mark && (is_start || matches!(sign, '[' | '{' | ',' | ':'));
+        rest = behind;
+    }
+    shown.trim_end().to_string()
+}
+
+/// How a message names a line of a file, such as `"port: ..."`.
+pub(crate) fn shown_line(line: &str) -> String {
+    in_words(&without_values(line, |_| true))
+}
+
+/// The name of an alias or an anchor for a message, without its mark.
+pub(crate) fn shown_name(name: &str) -> &str {
+    if is_like_key(name) { name } else { "..." }
+}
+
+/// How a message names an alias such as `*base`. It can be a password that lacks its quotes.
+pub(crate) fn shown_alias(alias: &str) -> String {
+    let is_name = alias.strip_prefix('*').is_some_and(is_like_key);
+    if is_name { excerpt(alias) } else { shown_value(alias) }
+}
+
+/// How a message names a value of a file, such as `"@..."`.
+pub(crate) fn shown_value(value: &str) -> String {
+    in_words(&without_values(value, |_| false))
+}
+
+fn in_words(shown: &str) -> String {
+    match shown {
+        "..." => "this text".into(),
+        _ => excerpt(shown),
+    }
+}
+
+/// True for a word that can be shown as a key although no colon is behind it. A password mostly has a digit or a sign.
+pub fn is_like_key(word: &str) -> bool {
+    word.chars()
+        .all(|sign| sign.is_alphabetic() || matches!(sign, '_' | '-'))
+}
+
+/// The first word of a line that lacks its colon, if it was probably meant as a key.
+pub(crate) fn shown_key(line: &str) -> String {
+    let mut words = line.split_whitespace();
+    let key = words.next().unwrap_or_default();
+    if is_like_key(key) && words.count() <= 1 {
+        excerpt(key)
+    } else {
+        "this text".into()
+    }
+}
+
+/// The start of a text in quotes and on one line. For a name or a word that somebody typed, see `shown_line` for others.
 pub fn excerpt(text: &str) -> String {
     const LONGEST: usize = 30;
     let mut shown = String::from("\"");
@@ -353,6 +468,42 @@ mod tests {
         assert!(decode(b"\xFF\xFEa\0").unwrap_err().message.contains("UTF-16"));
         let problem = decode(b"a: 1\nb\xC3\xA4: \xE4\n").unwrap_err();
         assert_eq!(problem.to_string(), "line 2, column 5: the byte 0xE4 is not UTF-8");
+    }
+
+    #[test]
+    fn a_line_is_shown_without_its_values() {
+        for (line, shown) in [
+            ("  port: \"80\", # why", "  port: \"...\", # ..."),
+            ("- name: web 1", "- name: ..."),
+            ("'a b': [x, 'y', {c: d}]", "'a b': [..., '...', {...: ...}]"),
+            ("KEY=x=y", "KEY=..."),
+            ("export KEY=x", "..."),
+            ("c2VjcmV0==", "..."),
+            ("c2VjcmV0=", "..."),
+            ("https://a:b@c", "https:..."),
+            ("a: @x y", "a: @..."),
+            ("a: |-", "a: |-"),
+            ("a: {{ x }}", "a: {{ ... }}"),
+            ("\"a\": 1, // b", "\"a\": ..., // ..."),
+            ("\tx y  z", "\t..."),
+            ("", ""),
+        ] {
+            assert_eq!(without_values(line, |_| true), shown, "{line}");
+        }
+        assert_eq!(without_values("x: 1", |_| false), "...: ...");
+        assert_eq!(
+            (shown_line("x y"), shown_line("x: y")),
+            ("this text".into(), "\"x: ...\"".into())
+        );
+        assert_eq!(
+            (shown_key("port 80"), shown_key("hunter2")),
+            ("\"port\"".into(), "this text".into())
+        );
+        assert_eq!(
+            (shown_alias("*base"), shown_alias("*x1")),
+            ("\"*base\"".into(), "\"*...\"".into())
+        );
+        assert!(without_values(&"x, ".repeat(1_000_000), |_| true).len() < 5000);
     }
 
     #[test]

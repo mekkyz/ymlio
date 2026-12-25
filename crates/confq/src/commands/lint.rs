@@ -2,20 +2,22 @@
 
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::many::{is_several, say_without_yaml};
-use super::{Entry, Group, dry_run, switch};
-use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, is_safe};
+use super::{Entry, Group, dry_run, repairs, switch};
+use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, safe_repair};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, json_of, read, settle, shown_name};
+use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, read, settle, shown_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::is_markdown_pattern;
 use crate::writing::save;
 use clap::Command;
-use confq_core::lint::{Checked, Format, Report, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
+use confq_core::lint::{
+    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_in, notes_about, value_text,
+};
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
 use confq_core::text::{self, on_one_line};
-use confq_core::{Json, Note, is_markdown_name, parse_named, parse_only_json};
+use confq_core::{Json, Language, Note, is_markdown_name, parse_as, parse_named, parse_only_json};
 use std::collections::HashSet;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -35,7 +37,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
-A pattern such as '**/*.json' finds JSON files.
+A pattern such as '**/*.json' or '**/*.toml' finds JSON or TOML files.
 The exit code is 1 if something is found, so a build server can stop there.
 In a Markdown file, the YAML at the top is checked.
 
@@ -119,7 +121,8 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let json = json_of(name);
+        let language = language_of(name);
+        let json = language.json();
         let mut yaml = content.as_slice();
         // a named file that 1.0 could read is checked as a whole, as in 1.0
         if is_markdown_name(name)
@@ -135,9 +138,12 @@ fn run(call: &Call) -> Result<Answer> {
                 }
             }
         }
+        let place = name;
         let name = shown_name(name);
         let shown = on_one_line(name);
-        let report = match lint_as(yaml, json, &ignored) {
+        let text = text::decode(yaml).ok();
+        let is_toml = language == Language::Toml && text.is_none_or(|text| language.parse(text).is_toml());
+        let report = match lint_in(yaml, language, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 failures.push(wrong_comment(&shown, problem));
@@ -156,16 +162,16 @@ fn run(call: &Call) -> Result<Answer> {
                 findings: Vec::new(),
                 likely: report.likely.filter(|_| !is_page),
                 values: if is_page { Vec::new() } else { report.values },
+                details: Vec::new(),
             });
             continue;
         }
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() {
+        if !lines.is_empty() && !is_toml {
             let is_wanted = broken.len() < MOST_EXPLAINED;
-            let text = text::decode(yaml).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| {
+            let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
                 explain(&shown, &parse_named(name, text)).or_else(as_json)
             });
@@ -178,11 +184,29 @@ fn run(call: &Call) -> Result<Answer> {
                 &String::from_utf8_lossy(&content),
             ));
         }
+        let details = match text {
+            Some(text) if format == Format::Json && !report.findings.is_empty() => {
+                let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
+                if is_toml {
+                    repairs::details(place, &language.parse(text), &report.findings)
+                } else if is_looked_for {
+                    repairs::details_of_lint(place, &as_lint_reads(text, json), json, &report.findings)
+                } else {
+                    repairs::details(place, &parse_as(text, json), &report.findings)
+                }
+            }
+            _ => Vec::new(),
+        };
+        let mut findings = report.findings;
+        if let Some(text) = text {
+            format.mark_lines(text, &mut findings);
+        }
         checked.push(Checked {
             name: name.replace('\\', "/"),
-            findings: report.findings,
+            findings,
             likely: None,
             values: Vec::new(),
+            details,
         });
     }
     say_templates(&templates);
@@ -213,7 +237,8 @@ fn is_yaml(content: &[u8], json: Json, ignored: &[Rule]) -> bool {
 fn repair(call: &Call, name: &str) -> Result<()> {
     settle(name)?;
     let mut source = Source::read(call, name)?;
-    let json = json_of(name);
+    let language = language_of(name);
+    let json = language.json();
     if is_markdown_name(name) && !is_yaml(source.text.as_bytes(), json, &[]) {
         let Ok(only_top) = source.only_top() else {
             say_note(format!(
@@ -223,18 +248,18 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         };
         source = only_top;
     }
-    let tree = as_lint_reads(source.yaml(), json);
+    let tree = match language {
+        Language::Toml => language.parse(&source.text),
+        Language::Yaml(json) => as_lint_reads(source.yaml(), json),
+    };
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());
     }
-    let best = tree.repairs().into_iter().next();
-    let is_known = best.is_some();
-    let best = best.filter(|best| !is_conflict(&tree) && is_safe(&tree, best, json));
-    let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
+    let (Some(best), Some(written)) = (safe_repair(&tree, json), explain_written(name, &tree)) else {
         let reason = if is_conflict(&tree) {
             "one side of a merge conflict would be lost, so choose one yourself"
-        } else if is_known {
+        } else if !tree.repairs().is_empty() {
             "the possible repair could change a comment or leave a mistake"
         } else {
             "no repair is known"

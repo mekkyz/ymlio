@@ -1,12 +1,12 @@
 //! `confq log`: the history of one value through git.
 
-use super::{Entry, Group, json_format, option, path_word, switch, wants_json, yaml_file};
+use super::{Entry, Group, NO_VALUES, json_format, no_values, option, path_word, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain, needs_whole};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
-use crate::places::{Choice, Named, Wanted, document_names, has_value};
+use crate::places::{Choice, Named, Wanted, document_names, has_value, with_quotes_for};
 use clap::Command;
 use confq_core::text::excerpt;
 use confq_core::{Problem, Tree, is_markdown_name};
@@ -28,6 +28,9 @@ Without PATH, each value of the file is listed with its last change. A value
 that was removed is not in this list. With '' as PATH, every change of the whole
 file is listed.
 
+A .toml file is read as TOML. If it was a YAML file before, its older versions
+are read as YAML.
+
 The history is read with the program git. Nothing is changed.",
     usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
@@ -35,6 +38,7 @@ The history is read with the program git. Nothing is changed.",
   confq log compose.yml:3 --patch   # the value on line 3
   confq log compose.yml   # every value with its last change
   confq log compose.yml services --since '2 weeks ago'
+  confq log Cargo.toml dependencies   # which versions were changed
   confq log compose.yml '' --since yesterday   # every change of the file",
     define,
     run,
@@ -42,7 +46,7 @@ The history is read with the program git. Nothing is changed.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file"))
+        .arg(yaml_file().help("The YAML or TOML file"))
         .arg(path_word())
         .arg(option("number", "N", "The newest N commits, or N values without PATH").short('n'))
         .arg(option(
@@ -52,6 +56,7 @@ fn define(command: Command) -> Command {
         ))
         .arg(switch("patch", "Show the lines of each change").short('p'))
         .arg(switch("comments", "List commits that only changed a comment too"))
+        .arg(no_values())
         .arg(json_format("How to show the history"));
     Choice::flag(command)
 }
@@ -62,9 +67,14 @@ fn run(call: &Call) -> Result<Answer> {
     if named.file == STANDARD_INPUT {
         return Err(Failure::wrong_use("standard input has no history, name a file"));
     }
-    let has_json = wants_json(call)?;
+    let (has_json, hides_values) = (wants_json(call)?, call.has(NO_VALUES));
+    if hides_values && call.has("patch") {
+        return Err(Failure::wrong_use(
+            "--patch shows the lines with the values, so it does not go with --no-values",
+        ));
+    }
     let choice = Choice::of(call)?;
-    let path = call.value("path");
+    let path = call.value("path").map(|path| with_quotes_for(&named.file, &path));
     let wanted = match (named.line, &path) {
         (None, None) => None,
         (None, Some(path)) if has_key_number(path) => None,
@@ -78,11 +88,13 @@ fn run(call: &Call) -> Result<Answer> {
         most: call.value("number").map(|number| read_number(&number)).transpose()?,
         has_comments: call.has("comments"),
         has_lines: call.has("patch"),
+        hides_values,
     };
     // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let tree = source.whole_tree(&call.command())?;
+        let tree = source.any_tree();
+        let tree = tree.map_err(|failure| source.or_needs_whole(failure, &call.command()))?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
             // the key appears twice, so only the line is exact
@@ -212,7 +224,7 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
     let is_about_path = problem.code.starts_with("no-such") || problem.code == "several-documents";
     let source = Source::read(call, &named.file).ok().filter(|_| is_about_path);
     if let (Some(source), Some(wanted)) = (source, wanted)
-        && let Ok(tree) = source.tree()
+        && let Ok(tree) = source.any_tree()
     {
         let found = choice.one(call, &source, &tree, wanted).and_then(|(document, path)| {
             let found = tree.find(document, &path).map(drop);

@@ -57,6 +57,8 @@ confq COMMAND
 answers, line by line. `--theme` chooses the colours, and `--no-mouse` leaves the mouse to the terminal. In a pipe, `confq FILE` prints
 every path with its value.
 
+In TOML files, [some commands do not work yet](../toml.md#what-does-not-work-yet).
+
 `confq COMMAND --help` prints the page of a command in the terminal. [How to write a path](../path-syntax.md) and what the
 [exit codes](../programs.md#exit-codes) mean is the same for all commands.
 ";

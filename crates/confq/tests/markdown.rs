@@ -1,5 +1,7 @@
 //! The YAML at the top of Markdown files.
 
+#[path = "../../confq-core/tests/held/random.rs"]
+mod random;
 #[cfg(test)]
 mod workplace;
 
@@ -257,6 +259,69 @@ fn a_change_keeps_every_byte_below() {
     }
 }
 
+/// The page below has lines that look like YAML or like its end.
+#[test]
+fn a_page_changes_like_its_yaml_alone() {
+    const LINES: &[&str] = &[
+        "# Title\n",
+        "\n",
+        "---\n",
+        "...\n",
+        "name: hunter2\n",
+        "- `x`: *y*\n",
+        "\tend: [\n",
+        "{{< figure >}}\n",
+        "Name\n---\n",
+        " \n",
+    ];
+    let mut numbers = random::Numbers(random::start() + 17);
+    let mut changed = 0;
+    for _ in 0..200 {
+        let yaml = random::Maker::new(&mut numbers).block(2);
+        let mut page = numbers.pick(&["---\n", "---\n", "...\n", "--- \n"]).to_string();
+        for _ in 0..numbers.below(6) {
+            page += numbers.pick(LINES);
+        }
+        // the file as a whole is no YAML
+        page += numbers.pick(&["{{< end >}}: [\n", "\ta: b: c"]);
+        let newline = if numbers.is_one_in(5) { "\r\n" } else { "\n" };
+        let mark = if numbers.is_one_in(5) { "\u{FEFF}" } else { "" };
+        let above = mark.to_string() + &format!("---\n{yaml}").replace('\n', newline);
+        let page = page.replace('\n', newline);
+        let place = Workplace::new(&[("a.yml", &above), ("a.md", &(above.clone() + &page))]);
+        let paths = place.run(&["paths", "a.yml"]).output;
+        let paths: Vec<&str> = paths.lines().filter_map(|line| line.split('\t').next()).collect();
+        let path = paths
+            .get(numbers.below(paths.len().max(1)))
+            .copied()
+            .unwrap_or_default();
+        let value = numbers.pick(random::NEW_VALUES);
+        let kind = numbers.below(5);
+        let around = path.rsplit_once(['.', '[']).map_or("", |(around, _)| around);
+        let new = if around.is_empty() {
+            "new".into()
+        } else {
+            format!("{around}.new")
+        };
+        let change = |name| match kind {
+            0 => place.run(&["delete", "--", name, path]),
+            1 => place.run(&["sort", name, ""]),
+            2 => place.run(&["set", "--create", "--", name, &new, value]),
+            _ => place.run(&["set", "--", name, path, value]),
+        };
+        let (alone, ran) = (change("a.yml"), change("a.md"));
+        let what = format!(
+            "kind {kind}, {path:?} {value:?} in\n{above}{page}\n{}\n{}",
+            alone.messages, ran.messages
+        );
+        assert_eq!(alone.code, ran.code, "{what}");
+        assert_eq!(place.read("a.md"), place.read("a.yml") + &page, "{what}");
+        assert!(!ran.messages.contains("hunter2"), "{what}");
+        changed += usize::from(place.read("a.yml") != above);
+    }
+    assert!(changed > 100, "{changed}");
+}
+
 /// The page below would be no YAML, and its keys are not the ones that are meant.
 #[test]
 fn json_has_only_what_is_at_the_top() {
@@ -328,7 +393,7 @@ fn lint_repairs_only_the_yaml_at_the_top() {
     ran.expect(
         0,
         "",
-        &["  + 2 | tags: [a, b]\n", "changed a.md (1 line changed, 9 stay"],
+        &["  + 2 | tags: [..., ...]\n", "changed a.md (1 line changed, 9 stay"],
     );
     assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     assert_eq!(place.read("a.md"), wrong.replace("[a, b", "[a, b]"));
@@ -542,7 +607,10 @@ fn lint_checks_only_the_yaml_at_the_top() {
         (
             vec!["wrong.md"],
             1,
-            vec!["possible repair: write \"My page: one\"\n", "1 finding in 1 file"],
+            vec![
+                "possible repair: put quotes around the whole value\n",
+                "1 finding in 1 file",
+            ],
         ),
         (vec!["open.md"], 1, vec![no_end, "1 finding in 1 file"]),
     ] {
@@ -878,4 +946,23 @@ mod editing {
         );
         assert_eq!(place.read("post.md"), post() + "more\n");
     }
+}
+
+#[test]
+fn toml_at_the_top_is_named() {
+    let page = "+++\r\ntitle = \"Hello\"\r\n+++\r\n\r\n# Hello\r\n";
+    let place = Workplace::new(&[("page.md", page)]);
+    let message =
+        "error: page.md: this page has TOML at the top, between two lines of +++, and confq only reads YAML there";
+    for command in [
+        vec!["get", "page.md", "title"],
+        vec!["set", "page.md", "title", "Hi"],
+        vec!["delete", "page.md", "title"],
+        vec!["rename", "page.md", "title", "name"],
+    ] {
+        place.run(&command).says(2, &[message]);
+    }
+    let note = "note: page.md has no YAML at the top and is left out";
+    place.run(&["get", "*.md", "title"]).says(0, &[note]);
+    assert_eq!(place.read("page.md"), page);
 }

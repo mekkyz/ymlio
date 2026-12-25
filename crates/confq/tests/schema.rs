@@ -260,10 +260,18 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     let ran = place.run(&["validate", "."]);
     let unknown = "labels/web.yml:4:8: anything is no key of spec in a Deployment. Look for a typing mistake or a wrong \
                    indentation. (unknown-key)\n";
+    // only an old Kustomize took a name there
+    let old = |line: usize| {
+        let patch = line - 2;
+        format!(
+            "prod/kustomization.yaml:{line}:5: patches[{patch}] is a text, but it has to be a map. Look for a wrong indentation or a \
+             typing mistake. (wrong-type)\n"
+        )
+    };
     ran.expect(
         1,
-        &format!("{missing}{unknown}{wrong}"),
-        &["3 findings in 3 of 6 files"],
+        &format!("{missing}{unknown}{}{}{wrong}", old(3), old(4)),
+        &["5 findings in 4 of 10 files"],
     );
     place
         .run(&["validate", "prod/more/replicas.yml"])
@@ -313,6 +321,108 @@ spec:
 ytt.yml:4:16: spec.ports[0] needs the key port. Add it. (missing-key)
 ";
     place.run(&["validate", "."]).expect(1, missing, &[]);
+}
+
+#[test]
+fn an_object_needs_a_name() {
+    let text = "apiVersion: v1
+kind: ConfigMap
+data: {a: b}
+---
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: Secret
+    metadata: {labels: {a: b}}
+  - apiVersion: v1
+    kind: Pod
+    metadata: {name: ''}
+    spec: {containers: [{name: a}]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+name: web
+";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let expected = "a.yml:1:1: This ConfigMap needs the key metadata. Add it. (missing-key)
+a.yml:10:5: items[0].metadata needs the key name. Add it. (missing-key)
+a.yml:13:5: items[1].metadata needs the key name. Add it. (missing-key)
+a.yml:18:1: metadata needs the key name. Add it. (missing-key)
+a.yml:19:1: name is no key of a Service. The keys there are apiVersion, kind, metadata, spec, status. (unknown-key)
+";
+    place.run(&["validate", "a.yml"]).expect(1, expected, &[]);
+    // the wrong key is enough
+    place.write("a.yml", "apiVersion: v1\nkind: Secret\nmetadata: {nmae: a}\n");
+    let expected = "a.yml:3:12: nmae is no key of metadata in a Secret. Did you mean name? (unknown-key)\n";
+    place.run(&["validate", "a.yml"]).expect(1, expected, &[]);
+}
+
+#[test]
+fn a_name_that_comes_from_somewhere_else_is_not_missing() {
+    let secret = "apiVersion: v1\nkind: Secret\n";
+    let with = |metadata: &str| format!("{secret}metadata: {metadata}\n");
+    let pod = "apiVersion: v1\nkind: Pod\nmetadata: {labels: {a: b}}\nspec: {containers: [{name: a}]}\n";
+    let place = Workplace::new(&[
+        ("generated.yml", &with("{generateName: a-}")),
+        ("merged.yml", &format!("{secret}metadata:\n  <<: {{name: a}}\n")),
+        ("variable.yml", &with("${META}")),
+        ("template.yml", &format!("{{{{ $x }}}}\n{}", with("{labels: {}}"))),
+        (
+            "list.yml",
+            "apiVersion: v1\nkind: SecretList\nmetadata: {}\nitems: []\n",
+        ),
+        (
+            "question.yml",
+            "apiVersion: authorization.k8s.io/v1\nkind: SelfSubjectAccessReview\nspec: {}\n",
+        ),
+        // Jenkins and others start such a pod
+        ("pod.yml", &format!("---\n{pod}---\n")),
+        // only what the test looks at
+        ("kuttl/01-assert.yaml", &with("{labels: {}}")),
+        ("kuttl/02-errors.yaml", &with("{labels: {}}")),
+        ("chainsaw/chainsaw-test.yaml", "a: b\n"),
+        (
+            "chainsaw/expected.yaml",
+            &format!("{}(length(data)): 2\n", with("{labels: {}}")),
+        ),
+        ("part.yml", &with("{labels: {}}")),
+        (
+            "kustomization.yaml",
+            "patches: [{path: part.yml, target: {kind: Secret}}]\n",
+        ),
+        // ytt
+        (
+            "ytt.yml",
+            "#@ load(\"@ytt:data\", \"data\")
+apiVersion: v1
+kind: Service
+metadata:
+  name: #@ data.values.name
+spec:
+  ports:
+    - port: #@ data.values.port
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: #@ meta()
+#@overlay/match by=\"kind\"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+",
+        ),
+    ]);
+    place.run(&["validate", "."]).expect(
+        0,
+        "",
+        &["no findings in 13 files, compared with Kubernetes 1.31 to 1.38 and Kustomize 5.8"],
+    );
+    // two objects are for the cluster
+    place.write("pod.yml", &format!("{pod}---\n{secret}metadata: {{name: a}}\n"));
+    let expected = "pod.yml:3:1: metadata needs the key name. Add it. (missing-key)\n";
+    place.run(&["validate", "pod.yml"]).expect(1, expected, &[]);
 }
 
 /// Every line runs in a real project.
@@ -371,6 +481,153 @@ action.yml:4:21: requried is no key of inputs.a. Did you mean required? (unknown
 ",
         &["brand-new is a key that this version of confq does not know, so it is not checked"],
     );
+}
+
+const PIPELINE: &str = "\
+spec:
+  inputs:
+    count: {type: number, default: 2}
+---
+stages: [test]
+variables:
+  DEEP: {value: a, options: [a, b]}
+.rules: &rules
+  - {if: $CI_COMMIT_TAG, when: never}
+.data: {scripts: [a], images: 1}
+.base:
+  cache:
+  script: [a, [b, [c]]]
+test:
+  extends: .base
+  stage: test
+  needs:
+  image: $[[ inputs.image ]]
+  parallel: $[[ inputs.count ]]
+  rules: [*rules, {when: manual}]
+  environment: {action: verify}
+  script: !reference [.base, script]
+  retry: {max: 1, when: a_new_reason}
+  artifacts: {paths: [], reports: {}}
+";
+
+const DEPENDABOT: &str = "\
+version: 2
+updates:
+  - package-ecosystem: a-new-one
+    directory: /
+    schedule: {interval: weekly}
+    reviewers: [a]
+";
+
+#[test]
+fn what_gitlab_helm_and_dependabot_take_is_no_finding() {
+    let chart =
+        "name: 1\nversion: 1.0.0\nengine: gotpl\nkeywords:\nannotations: {a: true}\nmaintainers: [{email: a}]\n";
+    let place = Workplace::new(&[
+        (".gitlab-ci.yml", PIPELINE),
+        (".gitlab/ci/part.yml", "x: {variables: {A: 1}}\n"),
+        ("web/Chart.yaml", chart),
+        (".github/dependabot.yml", DEPENDABOT),
+    ]);
+    place.run(&["validate", "."]).expect(
+        0,
+        "",
+        &["no findings in 4 files, compared with the schema for GitLab CI/CD, the schema for Chart.yaml, the schema for Dependabot"],
+    );
+}
+
+#[test]
+fn what_gitlab_helm_and_dependabot_refuse_is_a_finding() {
+    let pipeline = "default: {iamge: a}\nworkflow:\n  rules: [{when: nver}]\n.base: {script: a, stgae: x}\ntest:\n  script:\n    - echo: a\n  \
+                    retry: {when: scrpt_failure}\n  image: [a]\n  brand-new: 1\n";
+    let chart = "apiVersion: v2\nname: a\nversion: 1.0\nsource: [a]\ntype: app\n";
+    let dependabot = "version: 2\nupdates:\n  - {package-ecosystem: dokcer, directory: /, schedule: {interval: hourly}}\n  - {package-ecosystem: \
+                      npm, schdule: {}}\n";
+    let place = Workplace::new(&[
+        (".gitlab-ci.yml", pipeline),
+        ("web/Chart.yaml", chart),
+        (".github/dependabot.yml", dependabot),
+    ]);
+    let expected = "\
+.github/dependabot.yml:3:25: updates[0].package-ecosystem has a value that is not allowed. Did you mean docker? (wrong-value)
+.github/dependabot.yml:3:68: updates[0].schedule.interval has a value that is not allowed. Allowed: daily, weekly, monthly, quarterly, semiannually, yearly, cron. (wrong-value)
+.github/dependabot.yml:4:5: updates[1] needs the key directory. Add it. (missing-key)
+.github/dependabot.yml:4:30: schdule is no key of updates[1]. Did you mean schedule? (unknown-key)
+.gitlab-ci.yml:1:11: iamge is no key of default. Did you mean image? (unknown-key)
+.gitlab-ci.yml:3:18: workflow.rules[0].when has a value that is not allowed. Did you mean never? (wrong-value)
+.gitlab-ci.yml:4:20: stgae is no key of \".base\". Did you mean stage? (unknown-key)
+.gitlab-ci.yml:7:7: test.script[0] is a map, but it has to be a text or a list. If the colon belongs to the text, write the whole text in quotes. (wrong-type)
+.gitlab-ci.yml:8:17: test.retry.when has a value that is not allowed. Did you mean script_failure? (wrong-value)
+.gitlab-ci.yml:9:10: test.image is a list, but it has to be a text or a map. Write keys with a colon, without the dashes. (wrong-type)
+web/Chart.yaml:3:10: version is a number, but it has to be a text. Write it in quotes. (wrong-type)
+web/Chart.yaml:4:1: source is no key of this file. Did you mean sources? (unknown-key)
+web/Chart.yaml:5:7: type has a value that is not allowed. Did you mean application? (wrong-value)
+";
+    place
+        .run(&["validate", ".gitlab-ci.yml", "web/Chart.yaml", ".github/dependabot.yml"])
+        .expect(
+            1,
+            expected,
+            &["brand-new is a key that this version of confq does not know, so it is not checked"],
+        );
+}
+
+const KUSTOMIZATION: &str = "\
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: ''
+nameprefix: a-
+resources: [a.yaml]
+components:
+images: [{name: a, newTag: '1.10', digest: }]
+patches: [{path: a.yaml, target: {kind: Deployment}}]
+patchesJson6902: [{path: a.yaml, target: {kind: Deployment, name: a}}]
+vars: [{name: A, objref: {kind: Service, name: a, apiVersion: v1}, fieldRef: {fieldpath: metadata.name}}]
+helmCharts: [{name: a, valuesInline: {any: {thing: 1}}}]
+brand-new: 1
+---
+another: document
+";
+
+#[test]
+fn what_kustomize_takes_is_no_finding() {
+    let flux = "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nspec: {}\n";
+    let component = "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\n";
+    let place = Workplace::new(&[
+        ("a/kustomization.yaml", KUSTOMIZATION),
+        ("b/kustomization.yml", flux),
+        ("c/kustomization.yml", component),
+        ("Kustomization", "namespace: a\n"),
+    ]);
+    place.run(&["validate", ".", "Kustomization"]).expect(
+        0,
+        "",
+        &[
+            "note: the built-in schema: brand-new is a key that this version of confq does not know, so it is not checked",
+            "note: 1 object without a schema, not compared: kustomize.toolkit.fluxcd.io/v1 Kustomization",
+            "no findings in 3 files, compared with Kustomize 5.8",
+        ],
+    );
+}
+
+#[test]
+fn what_kustomize_refuses_is_a_finding() {
+    let wrong = "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Component\nnmaePrefix: a-\nresources: [a.yaml, ]\npatches: [a.yaml]\n\
+                 images: [{name: a, newTag: 1.10}]\ncommonLabels: {a: true}\nsortOptions: {order: lifo}\n\
+                 configMapGenerator: [{name: a, behavior: mrege}]\nreplicas: [{name: a, count: many}]\n";
+    let place = Workplace::new(&[("kustomization.yaml", wrong)]);
+    let expected = "\
+kustomization.yaml:1:13: apiVersion has a value that is not allowed. The only allowed value is kustomize.config.k8s.io/v1alpha1. (wrong-value)
+kustomization.yaml:3:1: nmaePrefix is no key of this file. Did you mean namePrefix? (unknown-key)
+kustomization.yaml:5:11: patches[0] is a text, but it has to be a map. Look for a wrong indentation or a typing mistake. (wrong-type)
+kustomization.yaml:6:28: images[0].newTag is a number, but it has to be a text. Write it in quotes. (wrong-type)
+kustomization.yaml:7:19: commonLabels.a is true or false, but it has to be a text. Write it in quotes. (wrong-type)
+kustomization.yaml:8:22: sortOptions.order has a value that is not allowed. Did you mean fifo? (wrong-value)
+kustomization.yaml:9:42: configMapGenerator[0].behavior has a value that is not allowed. Did you mean merge? (wrong-value)
+kustomization.yaml:10:29: replicas[0].count is a text, but it has to be a whole number. Look for a wrong indentation or a typing mistake. (wrong-type)
+";
+    place
+        .run(&["validate", "."])
+        .expect(1, expected, &["compared with Kustomize 5.8"]);
 }
 
 #[test]

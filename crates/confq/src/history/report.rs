@@ -114,6 +114,19 @@ impl Table<'_> {
         (format!("{date}{GAP}{id}{GAP}{author}"), columns)
     }
 
+    fn value(&self, change: &Change) -> String {
+        let value = change.new.as_ref().filter(|_| !self.report.hides_values);
+        value.map(show).unwrap_or_default()
+    }
+
+    fn describe(&self, change: &Change) -> What {
+        let what = describe(change);
+        if !self.report.hides_values || what.has_places {
+            return what;
+        }
+        What::one(String::new())
+    }
+
     fn kind(&self, kind: ChangeKind, columns: usize) -> String {
         let colour = match kind {
             ChangeKind::Added | ChangeKind::CameBack => GREEN,
@@ -175,7 +188,7 @@ impl Table<'_> {
             let column = paths.filter(|width| *width <= longest).max().unwrap_or(0);
             for change in group {
                 let path = fill(&full_path(&change.place), column);
-                let value = change.new.as_ref().map(show).unwrap_or_default();
+                let value = self.value(change);
                 if width(&value) <= room.saturating_sub(width(&path) + GAP.len()) {
                     push_line(&mut text, &format!("{GAP}{path}{GAP}{value}"));
                 } else {
@@ -200,7 +213,7 @@ impl Table<'_> {
         let mut text = String::new();
         for change in &self.report.changes {
             let path = fill(&full_path(&change.place), column);
-            let value = change.new.as_ref().map(show).unwrap_or_default();
+            let value = self.value(change);
             let ((start, _), subject) = (self.start(change), subject_of(change));
             push_line(&mut text, &format!("{start}{GAP}{path}{GAP}{value}{GAP}{subject}"));
             self.add_lines(&mut text, change);
@@ -214,7 +227,7 @@ impl Table<'_> {
         let mut known = self.report.place.clone();
         let mut rows = Vec::new();
         for change in &self.report.changes {
-            let mut what = describe(change);
+            let mut what = self.describe(change);
             if change.place != known && change.from.is_none() {
                 let path = full_path(&change.place);
                 let is_same_file = change.place.file == known.file;
@@ -283,7 +296,7 @@ impl Table<'_> {
                 }
                 let start = format!("{INDENT}{}{GAP}", self.kind(change.kind, kind));
                 let path = full_path(&change.place);
-                let what = describe(change);
+                let what = self.describe(change);
                 let whole = what.on_one_line();
                 let asked = self.report.place.path.as_str();
                 let is_inner = change.place.path != asked && change.place.path.starts_with(asked);
@@ -473,6 +486,9 @@ impl What {
     }
 
     fn on_one_line(&self) -> String {
+        if let Some(place) = self.place.as_ref().filter(|_| self.first.is_empty()) {
+            return place.clone();
+        }
         let place = self.place.as_ref().map(|place| format!("{place}: "));
         let second = self.second.as_ref().map(|second| format!(" -> {second}"));
         format!(
@@ -630,7 +646,10 @@ fn keep(text: &str, room: usize) -> String {
 
 /// The whole answer as JSON, with nothing cut. The names of the fields stay the same in all versions.
 pub fn to_json(report: &Report) -> String {
-    let mut json = Json::default();
+    let mut json = Json {
+        hides_values: report.hides_values,
+        ..Json::default()
+    };
     json.open('{');
     json.place(&report.place);
     json.list("changes", &report.changes, |json, change| json.change(change));
@@ -652,6 +671,7 @@ struct Json {
     text: String,
     depth: usize,
     has_item: bool,
+    hides_values: bool,
 }
 
 impl Json {
@@ -768,9 +788,13 @@ impl Json {
         };
         self.key(key);
         self.open('{');
-        self.optional("value", piece.value.as_deref());
+        if !self.hides_values {
+            self.optional("value", piece.value.as_deref());
+        }
         self.text("type", &piece.type_name);
-        self.text("raw", &piece.raw);
+        if !self.hides_values {
+            self.text("raw", &piece.raw);
+        }
         self.number("values", piece.values);
         self.number("line", piece.line);
         if !piece.lines.is_empty() {

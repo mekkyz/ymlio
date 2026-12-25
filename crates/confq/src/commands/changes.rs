@@ -6,8 +6,8 @@ use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, example, shell_word};
-use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, settle};
+use crate::failure::{Answer, Cause, Failure, Result};
+use crate::input::{STANDARD_INPUT, Source, language_of, refuse_toml, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
@@ -17,7 +17,7 @@ use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use confq_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
-    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json, parse, shown_action,
 };
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -162,6 +162,15 @@ impl Request {
         }
     }
 
+    /// Stops at TOML if a step only knows YAML and JSON.
+    pub(super) fn check_language(&self, source: &Source) -> Result<()> {
+        let is_for_yaml = |work: &Work| matches!(work, Work::Move { .. });
+        if self.steps.iter().any(is_for_yaml) {
+            refuse_toml(&source.name, &source.text)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn check_conditions(&self) -> Result<()> {
         let addresses: Vec<_> = self.steps.iter().filter_map(|work| work.wanted().address()).collect();
         self.choice.conditions().check(&addresses)
@@ -218,7 +227,8 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         settle(name)?;
     }
     let (source, after) = Source::work_on(call, name, |source| {
-        let tree = source.tree()?;
+        request.check_language(source)?;
+        let tree = source.any_tree()?;
         let changing = Changing {
             call,
             source,
@@ -236,10 +246,24 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     finish(&source, &after, request.is_trial)
 }
 
+/// The new text of one file for the modules. The request is a trial, so nothing is written or listed.
+pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<After> {
+    let changing = Changing {
+        call,
+        source,
+        tree,
+        request,
+        is_one_of_several: false,
+    };
+    changing.change()
+}
+
 /// The whole new text of a file, before it is saved.
 pub(super) struct After {
     pub(super) text: String,
+    pub(super) changes: Vec<Change>,
     pub(super) notes: Vec<Note>,
+    /// For the modules.
     /// For `--format json`.
     pub(super) report: Option<Report>,
 }
@@ -248,6 +272,7 @@ impl After {
     pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
         Ok(After {
             text: source.with_yaml(&changed.text)?,
+            changes: changed.changes,
             notes: plain_notes(tree, changed.notes),
             report: None,
         })
@@ -357,11 +382,12 @@ impl Changing<'_> {
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
+                    let options = self.options_for(&found, value);
                     for (document, path) in &found {
-                        check_value(call, source, now, (*document, path), wanted, value, request.options)?;
+                        check_value(call, source, now, (*document, path), wanted, value, options)?;
                     }
-                    say_typed_break(source, now, &found, value, request.options);
-                    let result = editor.set_in_documents(&found, value, request.options).map(drop);
+                    say_typed_break(source, now, &found, value, options);
+                    let result = editor.set_in_documents(&found, value, options).map(drop);
                     result.map_err(|place| self.cannot_set(now, step, &found, place))?;
                 }
                 // a new tag goes through `prepare`
@@ -389,7 +415,9 @@ impl Changing<'_> {
             }
         }
         self.sort(&sorted, &mut editor)?;
-        deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
+        deleted
+            .delete(&mut editor, request.has_star() || tree.is_toml())
+            .map_err(in_file)?;
         editor.keep_aliases();
         let mut changed = editor.finish().map_err(in_file)?;
         let elsewhere = changed
@@ -398,8 +426,33 @@ impl Changing<'_> {
             .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
+        if tree.is_toml() {
+            changed
+                .notes
+                .extend(self.packages_twice(&tree.read_again(&changed.text), &changed.changes));
+        }
         changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
+    }
+
+    /// Two items about one package are allowed, with different markers, but often only one is meant.
+    pub(super) fn packages_twice(&self, after: &Tree, changes: &[Change]) -> Vec<Note> {
+        let command = |name: &str, path: &Path| {
+            let words = [&self.source.name, &path.to_string()].map(|word| shell_word(word));
+            format!("{PROGRAM} {name} {}", words.join(" "))
+        };
+        let note = |change: &Change| {
+            let same = self.tree.same_package(after, change)?;
+            let (list, _) = same.old.split_last()?;
+            let set = format!("{} {}", command("set", &same.old), shell_word(&same.text));
+            let undo = match self.request.is_trial {
+                true => String::new(),
+                false => format!(", and {} removes the new one", command("delete", &same.new)),
+            };
+            let message = format!("{list} has {} already, {set} changes that one{undo}", same.name);
+            Some(Note::new(message).at(same.place))
+        };
+        changes.iter().filter_map(note).collect()
     }
 
     /// The paths of all steps belong to the text before the call, so all of them are sorted together.
@@ -631,27 +684,34 @@ impl Deleted {
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
-    pub(super) fn delete(&self, editor: &mut Editor, has_star: bool) -> confq_core::Result<()> {
+    pub(super) fn delete(&self, editor: &mut Editor, is_at_once: bool) -> confq_core::Result<()> {
         if let Some((line, column)) = self.double {
             // no number of a list item changes, because this is an entry of a map
             editor.delete_on_line(line, column)?;
         }
-        let before = editor.clone();
-        let mut delete = |rounds: Vec<Vec<(usize, Path)>>| {
-            *editor = before.clone();
-            let mut rounds = rounds.iter();
-            rounds.try_for_each(|places| editor.delete_in_documents(places).map(drop))
+        let delete = |rounds: &[Vec<(usize, Path)>]| {
+            let mut editor = editor.clone();
+            for places in rounds {
+                editor.delete_in_documents(places).map_err(|(_, problem)| problem)?;
+            }
+            Ok(editor)
         };
         let (from_end, rounds) = (vec![self.in_one_round()], self.in_rounds());
-        let (first, second) = if has_star {
+        let (first, second) = if is_at_once {
             // thousands of entries in rounds of their own would take minutes
             (from_end, vec![rounds.concat()])
         } else {
             (rounds, from_end)
         };
-        delete(first)
-            .or_else(|problem| delete(second).map_err(|_| problem))
-            .map_err(|(_, problem)| problem)
+        *editor = match delete(&first) {
+            Ok(done) if done.has_lost_comment() => {
+                let other = delete(&second).ok().filter(|other| !other.has_lost_comment());
+                other.unwrap_or(done)
+            }
+            Ok(done) => done,
+            Err(problem) => delete(&second).map_err(|_| problem)?,
+        };
+        Ok(())
     }
 
     /// The numbers of the other list items stay right, and no entry becomes the first one too early.
@@ -712,8 +772,11 @@ pub(super) fn broken_value(
     if !problem.message.ends_with(first.message.as_str()) {
         return None;
     }
-    let message = format!("the new value: this is not valid YAML: {first}");
-    let failure = Failure::new(message).in_file(source.shown_name());
+    let is_json = language_of(&source.name).json() == confq_core::Json::Expected;
+    let reason = if is_json { "" } else { "this is not valid YAML: " };
+    let message = format!("the new value: {reason}{first}");
+    let cause = Cause::of("broken-value");
+    let failure = Failure::new(message).in_file(source.shown_name()).because(cause);
     if value.contains(['\n', '\r']) {
         return Some(failure.tip(&first.hint));
     }
@@ -767,13 +830,17 @@ pub(super) fn check_value(
     match tree.find(document, path) {
         Ok(found) => {
             check_action(call, source, tree, (document, path), found.value, options.read_as)?;
+            check_package(call, source, tree, path, found.value, (wanted, value, options.read_as))?;
             if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
                 check_collection(call, source, tree, (document, path), found.value, (wanted, value))?;
             }
             Ok(())
         }
         Err(_) if options.creates_path => Ok(()),
-        Err(_) => check_new_key(call, source, tree, (document, path), wanted),
+        Err(problem) => {
+            let checked = check_new_key(call, source, tree, (document, path), wanted);
+            checked.map_err(|failure| failure.because(&problem))
+        }
     }
 }
 
@@ -817,7 +884,12 @@ fn check_action(
         shown_action(action)
     );
     let name = source.shown_name();
-    let failure = Failure::new(message).in_file(name);
+    let cause = Cause {
+        code: "template-action",
+        line: Some(line),
+        is_missing: false,
+    };
+    let failure = Failure::new(message).in_file(name).because(cause);
     if is_go {
         return Err(failure.tip("change the template itself"));
     }
@@ -836,6 +908,43 @@ fn check_action(
         .tip(example(format!("{} replaces it", call.with("--yaml")))))
 }
 
+/// Whoever finds an item by the name of its package means the same package.
+fn check_package(
+    call: &Call,
+    source: &Source,
+    tree: &Tree,
+    path: &Path,
+    old: NodeId,
+    (wanted, value, read_as): (&Wanted, &str, ReadAs),
+) -> Result<()> {
+    let Wanted::Path { typed, address } = wanted else {
+        return Ok(());
+    };
+    let Some(lost) = tree.lost_package(address, old, value, read_as) else {
+        return Ok(());
+    };
+    let is_for_several = address.count_stars() > 0 || call.file().is_some_and(|file| is_several(&file));
+    let tip = match &lost.meant {
+        // another place can have other extras
+        Some(whole) if is_for_several => example(call.did_you_mean(value, whole)),
+        Some(whole) => call.did_you_mean(value, whole),
+        None if lost.is_other => {
+            let number = call.corrected(typed, &path.to_string());
+            example(format!("{number} puts another package in its place"))
+        }
+        None => format!(
+            "write the whole text, such as {}",
+            shell_word(&format!("{}>=2.0", lost.name))
+        ),
+    };
+    let message = format!(
+        "{path} is about {}, and the new text does not start with this name",
+        lost.name
+    );
+    let problem = Problem::new("other-package", message, "").at(tree.place(tree.node(old).span.start));
+    Err(Failure::from(problem).in_file(source.shown_name()).tip(tip))
+}
+
 fn check_collection(
     call: &Call,
     source: &Source,
@@ -852,14 +961,26 @@ fn check_collection(
     if tree.children(old).next().is_none() || !is_single(value) {
         return Ok(());
     }
-    let value = one_line(value, 30);
-    let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
+    let shown = one_line(value, 30);
+    let message = format!("{path} is {what} with {count}, and {shown} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
+    } else if let Some(version) = version_in(tree, old, path) {
+        let words = [&source.name, &version.to_string(), value].map(shell_word).join(" ");
+        format!("{PROGRAM} set {words} changes only its version")
+    } else if tree.is_toml() && tree.node(old).style == Style::Block {
+        "name a key in it, or delete it first".to_string()
     } else {
         example(format!("{} replaces it", call.with("--yaml")))
     };
     Err(Failure::new(message).in_file(source.shown_name()).tip(tip))
+}
+
+/// `dependencies.serde.version` for a package that is a table in TOML.
+fn version_in(tree: &Tree, package: NodeId, path: &Path) -> Option<Path> {
+    let is_package = is_package_in_toml(path) && tree.is_toml();
+    let mut keys = tree.entries(package).map(|(key, _)| tree.value(key));
+    (is_package && keys.any(|key| key == "version")).then(|| path.join(Step::Key("version".into())))
 }
 
 fn check_new_key(

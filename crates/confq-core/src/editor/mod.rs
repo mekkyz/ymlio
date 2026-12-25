@@ -24,11 +24,11 @@ use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
 use crate::edit_text;
 use crate::entries::Places;
-use crate::expected::{Checked, Expected, Item};
+use crate::expected::{Checked, Expected, Item, OTHER_ALIAS};
 use crate::find::Found;
 use crate::json_comments;
 use crate::lines::{line_end, slice};
-use crate::parser::{Json, Options, Templates, parse_as, parse_json, parse_with};
+use crate::parser::{Json, Options, Templates, parse_json, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::program::PROGRAM;
@@ -36,7 +36,8 @@ use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::template::{self, has_helm_action};
-use crate::text::{Lines, Span};
+use crate::text::{Lines, Span, shown_name};
+use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
 use crate::write::parse_value;
 use hidden::hidden_notes;
@@ -44,6 +45,7 @@ use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use unsaid::QuotedKeys;
 
@@ -71,9 +73,7 @@ pub struct SetOptions {
 /// Changes a text in steps and proves the result. A step that fails changes nothing.
 #[derive(Clone, Debug)]
 pub struct Editor<'t> {
-    original: &'t str,
-    syntax: Syntax,
-    json: Json,
+    original: &'t Tree<'t>,
     text: String,
     moves: Moves<'t>,
     changes: Vec<Change>,
@@ -116,18 +116,16 @@ pub(crate) struct Done {
 
 impl<'t> Editor<'t> {
     /// Fails if the text has mistakes.
-    pub fn new(tree: &Tree<'t>) -> Result<Editor<'t>> {
+    pub fn new(tree: &'t Tree<'t>) -> Result<Editor<'t>> {
         tree.check()?;
-        Ok(Editor::of(tree.text(), tree.syntax, tree.json()))
+        Ok(Editor::of(tree))
     }
 
-    fn of(original: &'t str, syntax: Syntax, json: Json) -> Editor<'t> {
+    fn of(original: &'t Tree<'t>) -> Editor<'t> {
         Editor {
             original,
-            json,
-            syntax,
-            text: original.to_string(),
-            moves: Moves::of(original),
+            text: original.text().to_string(),
+            moves: Moves::of(original.text()),
             changes: Vec::new(),
             notes: Vec::new(),
             checked: Checked::default(),
@@ -140,6 +138,15 @@ impl<'t> Editor<'t> {
         &self.text
     }
 
+    fn syntax(&self) -> Syntax {
+        self.original.syntax
+    }
+
+    /// The tree of [`Editor::text`].
+    fn tree(&self) -> Cow<'_, Tree<'_>> {
+        read_if_new(&self.text, self.original)
+    }
+
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
         self.set_in_documents(&[(document, path.clone())], value, options)
@@ -148,18 +155,27 @@ impl<'t> Editor<'t> {
 
     fn given<'v>(&self, value: &'v str) -> Given<'v> {
         let quoted =
-            quoted_braces(value).filter(|_| self.syntax != Syntax::Template && !has_helm_action(self.original));
+            quoted_braces(value).filter(|_| !self.original.is_template() && !has_helm_action(self.original.text()));
         Given { text: value, quoted }
     }
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
+        if self.is_toml() {
+            let done = self.delete_in_documents(&[(document, path.clone())]);
+            return done.map_err(|(_, problem)| problem);
+        }
         self.step(|places| delete::delete(places, document, path))
     }
 
     /// Deletes the entry on a line, also if its map has the same key twice. Lines and columns count from 1.
     pub fn delete_on_line(&mut self, line: usize, column: Option<usize>) -> Result<&mut Self> {
         self.step(|places| delete::delete_on_line(places, line, column))
+    }
+
+    /// True if a comment had to go, because the text above would take it in. Another order of the steps can keep it.
+    pub fn has_lost_comment(&self) -> bool {
+        self.notes.iter().any(|note| note.message.contains(delete::TAKEN_IN))
     }
 
     /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
@@ -172,13 +188,27 @@ impl<'t> Editor<'t> {
             .map_err(|(_, problem)| problem)
     }
 
+    pub(crate) fn is_toml(&self) -> bool {
+        self.original.is_toml()
+    }
+
+    /// For all changes that only know YAML and JSON.
+    pub(super) fn refuse_toml(&self) -> Result<()> {
+        let message = "this change is only possible in YAML and JSON, and this is TOML";
+        if self.is_toml() {
+            Err(Problem::new("only-yaml", message, ""))
+        } else {
+            Ok(())
+        }
+    }
+
     /// The same if a problem comes with the number of its document.
     pub(crate) fn step_in_documents(
         &mut self,
         change: impl FnOnce(&Places) -> InDocument<Done>,
     ) -> InDocument<&mut Self> {
-        let mut tree = read_again(&self.text, self.syntax);
-        tree.json = self.json;
+        self.refuse_toml().map_err(|problem| (0, problem))?;
+        let tree = self.tree();
         let done = change(&Places::new(&tree).with_moves(&self.moves));
         let mut done = done.map_err(|(document, problem)| (document, self.moves.true_problem(problem)))?;
         self.write(&mut done);
@@ -189,7 +219,7 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn quoted_keys(&self) -> QuotedKeys {
-        QuotedKeys::of(&read_again(&self.text, self.syntax))
+        QuotedKeys::of(&self.tree())
     }
 
     /// The step of a patch. Whether its new keys `<<` stay is known only after the last one.
@@ -201,7 +231,7 @@ impl<'t> Editor<'t> {
     ) -> Result<()> {
         let (text, count) = (self.text.clone(), self.changes.len());
         self.step(change)?;
-        let [before, after] = [&text, &self.text].map(|text| read_again(text, self.syntax));
+        let [before, after] = [&text, &self.text].map(|text| read_again(text, self.syntax()));
         keys.follow(
             &before,
             &after,
@@ -212,8 +242,32 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn name_quoted_keys(&mut self, keys: &QuotedKeys) {
-        let notes = keys.notes(&read_again(&self.text, self.syntax), &self.moves);
+        let notes = keys.notes(&self.tree(), &self.moves);
         self.notes.extend(notes);
+    }
+
+    /// One place after the other. After a problem, nothing is changed.
+    pub(crate) fn step_in_toml(
+        &mut self,
+        places: &[(usize, Path)],
+        change: impl Fn(&str, usize, &Path) -> Result<Done>,
+    ) -> InDocument<&mut Self> {
+        let before = self.clone();
+        for (number, (document, path)) in places.iter().enumerate() {
+            match change(&self.text, number, path) {
+                Ok(mut done) => {
+                    self.write(&mut done);
+                    self.changes.extend(done.changes);
+                    self.notes.extend(done.notes);
+                }
+                Err(problem) => {
+                    let problem = self.moves.true_problem(problem);
+                    *self = before;
+                    return Err((*document, problem));
+                }
+            }
+        }
+        Ok(self)
     }
 
     /// Deletes a whole document with the comments in it. One at the top can be about the whole text and stays.
@@ -248,13 +302,13 @@ impl<'t> Editor<'t> {
 
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
-        let (before, after) = (
-            read_again(self.original, self.syntax),
-            read_again(&self.text, self.syntax),
-        );
+        if self.is_toml() {
+            return toml::finish(self.original.text(), self.text, self.checked, self.changes, self.notes);
+        }
+        let (before, after) = (self.original, read_if_new(&self.text, self.original));
         self.check_lines(&after)?;
-        json_comments::check(&before, &self.text, &self.changes)?;
-        let proof = Proof::of(self.checked, &[&before], &after)?;
+        json_comments::check(before, &self.text, &self.changes)?;
+        let proof = Proof::of(self.checked, &[before], &after)?;
         let mut notes = self.notes;
         let replaced = self.changes.iter();
         let replaced = replaced.filter(|change| matches!(change.action, Action::Replace(_)));
@@ -269,10 +323,10 @@ impl<'t> Editor<'t> {
             let place = note.place;
             place.is_some_and(|place| spans.iter().any(|span| span.contains(&place.offset)))
         };
-        notes.retain(|note| !(can_be_lost(note) && is_about_lost_alias(note, &before, &after, &replaced)));
-        notes.extend(hidden_notes(&before, &after));
+        notes.retain(|note| !(can_be_lost(note) && is_about_lost_alias(note, before, &after, &replaced)));
+        notes.extend(hidden_notes(before, &after));
         notes.extend(proof.note());
-        notes.extend(unsaid::circle_notes(&before, &after));
+        notes.extend(unsaid::circle_notes(before, &after));
         Ok(Changed {
             text: self.text,
             changes: self.changes,
@@ -285,10 +339,10 @@ impl<'t> Editor<'t> {
 impl Editor<'_> {
     /// Without the ending `.jsonl`, only a map or a list on the first line says that the lines are documents.
     fn check_lines(&self, after: &Tree) -> Result<()> {
-        if self.syntax != Syntax::JsonLines || self.json == Json::Lines {
+        if !self.original.is_json_lines() || self.original.json() == Json::Lines {
             return Ok(());
         }
-        let again = parse_as(&self.text, self.json);
+        let again = self.original.read_again(&self.text);
         if again.problems().is_empty() && again.documents().len() == after.documents().len() {
             return Ok(());
         }
@@ -320,6 +374,16 @@ fn is_about_lost_alias(note: &Note, before: &Tree, after: &Tree, replaced: &Hash
     is_alias(before, document, &path) && !is_alias(after, document, &path) && is_replaced()
 }
 
+/// Reads the text only if it is not the one that this tree was read from.
+fn read_if_new<'text>(text: &'text str, original: &'text Tree<'text>) -> Cow<'text, Tree<'text>> {
+    if text == original.text() {
+        return Cow::Borrowed(original);
+    }
+    let mut tree = read_again(text, original.syntax);
+    tree.json = original.json;
+    Cow::Owned(tree)
+}
+
 pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     let templates = if syntax == Syntax::Template {
         Templates::Always
@@ -332,6 +396,7 @@ pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     };
     match syntax {
         Syntax::Yaml | Syntax::Template => parse_with(text, options),
+        Syntax::Toml => toml::parse_toml(text),
         Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
     }
 }
@@ -704,9 +769,8 @@ fn keep_text(
 pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> Problem {
     let span = places.node(old).outer();
     let is_about = |id: NodeId| {
-        problem
-            .message
-            .contains(&format!("*{} would get another value", places.tree.alias(id)))
+        let name = shown_name(places.tree.alias(id));
+        problem.message.contains(&format!("*{name} {OTHER_ALIAS}"))
     };
     let users = places.tree.roots().flat_map(|root| places.tree.below(root));
     let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);
@@ -717,7 +781,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     });
     let Some(alias) = used else { return problem };
     let line = places.true_line(places.tree.node(alias).span.start);
-    let name = places.tree.alias(alias);
+    let name = shown_name(places.tree.alias(alias));
     Problem {
         code: "lost-anchor",
         message: format!(
@@ -762,7 +826,7 @@ pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<
         let Some(keys) = affected.0.get(&target).cloned() else {
             continue;
         };
-        let message = format!("the alias *{} {what}", tree.alias(id));
+        let message = format!("the alias *{} {what}", shown_name(tree.alias(id)));
         last = lines.place_behind(tree.text(), last, tree.node(id).span.start as usize);
         notes.push(Note::new(message).at(last));
         match merging_map(tree, id) {

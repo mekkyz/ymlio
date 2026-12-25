@@ -310,7 +310,8 @@ fn many_files_get_only_a_few_notes() {
 fn no_note_about_an_old_name_tells_what_a_value_is() {
     let yaml = "services:\n  web: {}\n  db:\n    depends_on: [web]\n    user: web\n    command: [web]\nnets: {web: {name: web}}\npassword: web\n";
     let json = "{\n  \"web\": 1,\n  \"needs\": [\"web\"],\n  \"password\": \"web\"\n}\n";
-    let place = Workplace::new(&[("a.yml", yaml), ("a.json", json)]);
+    let toml = "password = \"web\"\n[dependencies]\nweb = \"1\"\n[features]\nall = [\"web\"]\n[db]\nusers = [\"web\"]\n[bin]\nname = \"web\"\n";
+    let place = Workplace::new(&[("a.yml", yaml), ("a.json", json), ("a.toml", toml)]);
     for (file, path, expected) in [
         (
             "a.yml",
@@ -318,6 +319,11 @@ fn no_note_about_an_old_name_tells_what_a_value_is() {
             "web is also at services.db.depends_on[0], nets.web, nets.web.name, nothing",
         ),
         ("a.json", "web", "web is also at needs[0], nothing"),
+        (
+            "a.toml",
+            "dependencies.web",
+            "web is also at features.all[0], bin.name, nothing",
+        ),
     ] {
         let run = place.run(&["rename", file, path, "front"]);
         run.says(0, &[expected]);

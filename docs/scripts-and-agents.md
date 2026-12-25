@@ -24,10 +24,11 @@ services:
 | rename a key | `confq rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
 | find out who changed a value, when and why | `confq log compose.yml services.web.image` |
 | find out why a file does not load | `confq lint compose.yml`, and `--repair` writes the possible repair that it shows |
-| find keys that Compose, Kubernetes or GitHub does not know | `confq validate compose.yml` |
+| find keys that Compose, Kubernetes, GitHub or GitLab does not know | `confq validate compose.yml` |
 
-`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON files need a pattern such as `'packages/**/package.json'`.
-`--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one file:
+`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON and TOML files need a pattern such as
+`'packages/**/package.json'`. `--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one
+file:
 
 | To | Command |
 |---|---|
@@ -49,6 +50,7 @@ services.db	{1 key}
 ```
 
 The same commands work in [JSON files](json.md) such as `tsconfig.json`, also with comments, and what they write there is always JSON.
+In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` work.
 
 ## Try it first
 
@@ -107,6 +109,38 @@ $ confq set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
 }
 ```
 
+The findings of `validate` and `lint` have this field too, if there is only one good repair. `meant` is the right name:
+
+<!-- file: new/compose.yml -->
+```yaml
+services:
+  web:
+    imgae: nginx:1.29
+```
+
+```console
+$ confq validate new/compose.yml --format json 2> /dev/null
+[
+  {
+    "file": "new/compose.yml",
+    "line": 3,
+    "column": 5,
+    "rule": "unknown-key",
+    "message": "imgae is no key of services.web.",
+    "fix": "Did you mean image?",
+    "document": null,
+    "path": "services.web.imgae",
+    "meant": "image",
+    "missing": [],
+    "changes": [
+      {"path": "services.web.imgae", "change": "removed", "old_line": 3},
+      {"path": "services.web.image", "change": "added", "new_line": 3}
+    ],
+    "command": "confq rename new/compose.yml services.web.imgae image"
+  }
+]
+```
+
 Values are on standard output and messages on standard error. Without a terminal, only `confq edit` can ask something. The fields and the
 exit codes [stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
 
@@ -133,6 +167,6 @@ folder `skills/confq` to the place where your agent looks for skills. Without it
 of the help has the rest:
 
 ```text
-Change YAML and JSON files with confq, not with sed or by writing the file again. Comments and all other lines stay.
+Change YAML, JSON and TOML files with confq, not with sed or by writing the file again. Comments and all other lines stay.
 `confq --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
 ```

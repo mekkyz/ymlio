@@ -6,7 +6,7 @@ use super::schemas::Fit;
 use confq_core::json::string;
 use confq_core::lint::{AnyRule, Finding, Report, Rule, likely_text};
 use confq_core::program::PROGRAM;
-use confq_core::{DoubleKey, Json, Place, Problem, Span, lint, parse_as};
+use confq_core::{DoubleKey, Language, Place, Problem, Span, Tree, lint};
 use std::collections::{HashMap, HashSet};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
@@ -19,12 +19,16 @@ pub(super) struct Abilities {
     pub takes_edits: bool,
     /// Shows such edits as offers.
     pub takes_offers: bool,
+    /// Lets a person fill in the empty places of an edit.
+    pub fills_in: bool,
     /// Asks if there is a key before it asks for the new name.
     pub asks_first: bool,
     /// Opens the page of a rule.
     pub opens_links: bool,
     /// Jumps to a second place of a finding.
     pub jumps: bool,
+    /// Can have several folders open, and says so if one is added.
+    pub has_folders: bool,
     pub hover: Form,
 }
 
@@ -41,9 +45,11 @@ impl Abilities {
         Abilities {
             takes_edits,
             takes_offers: takes_edits && get("textDocument.codeAction.codeActionLiteralSupport").is_some(),
+            fills_in: can("workspace.workspaceEdit.snippetEditSupport"),
             asks_first: can("textDocument.rename.prepareSupport"),
             opens_links: can("textDocument.publishDiagnostics.codeDescriptionSupport"),
             jumps: can("textDocument.publishDiagnostics.relatedInformation"),
+            has_folders: can("workspace.workspaceFolders"),
             hover: if forms.is_empty() || forms.iter().any(is_plain) {
                 Form::Plain
             } else {
@@ -71,9 +77,9 @@ const START: Place = Place {
 pub(super) struct Shown<'t> {
     pub uri: &'t str,
     pub text: &'t str,
-    pub json: Json,
+    pub language: Language,
     pub places: &'t Places<'t>,
-    abilities: Abilities,
+    pub abilities: Abilities,
     /// For each key that is there again, the range of the first one.
     first_keys: HashMap<usize, String>,
 }
@@ -81,18 +87,22 @@ pub(super) struct Shown<'t> {
 impl<'t> Shown<'t> {
     pub(super) fn new(
         uri: &'t str,
-        (text, json): (&'t str, Json),
+        (text, language): (&'t str, Language),
         places: &'t Places<'t>,
         abilities: Abilities,
     ) -> Shown<'t> {
         Shown {
             uri,
             text,
-            json,
+            language,
             places,
             abilities,
             first_keys: HashMap::new(),
         }
+    }
+
+    pub(super) fn tree(&self) -> Tree<'t> {
+        self.language.parse(self.text)
     }
 
     pub(super) fn with_first_keys(mut self, findings: &[&Finding]) -> Shown<'t> {
@@ -101,7 +111,7 @@ impl<'t> Shown<'t> {
         if !self.abilities.jumps || twice.is_empty() {
             return self;
         }
-        let tree = parse_as(self.text, self.json);
+        let tree = self.tree();
         let keys = tree.double_keys().into_iter();
         let spans =
             keys.map(|DoubleKey { first, second }| (tree.node(first).span, tree.node(second).span.start as usize));

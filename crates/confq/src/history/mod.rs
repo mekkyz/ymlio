@@ -16,7 +16,7 @@ mod walk;
 
 use address::Address;
 use confq_core::text::excerpt;
-use confq_core::{Json, Problem, Result};
+use confq_core::{Json, Problem, Result, is_toml_name};
 use names::{Names, PathId, Step, Wanted};
 use past::{Past, Start};
 use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, short_id};
@@ -51,6 +51,8 @@ pub struct Request {
     pub has_comments: bool,
     /// Keep the lines of each change.
     pub has_lines: bool,
+    /// Only name the paths, because a value could be a password.
+    pub hides_values: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -100,12 +102,16 @@ pub struct Report {
     pub changes: Vec<Change>,
     /// The commits whose version of the file could not be read, each with the reason.
     pub skipped: Vec<(Option<Rc<Commit>>, String)>,
+    /// What the skipped versions should have been, `YAML` or `TOML`.
+    pub skipped_language: &'static str,
     /// The oldest commits of a shallow copy, if its history ends at them.
     pub ends: Vec<Rc<Commit>>,
     /// Notes for people, in whole sentences.
     pub notes: Vec<String>,
     /// How many values were removed since the time, only for the list of all values.
     pub removed: usize,
+    /// Only the paths are shown.
+    pub hides_values: bool,
     /// Set if the time that was asked for could be meant in another way.
     pub unclear_time: Option<UnclearTime>,
 }
@@ -297,6 +303,7 @@ impl Question<'_> {
         }
         walk.run()?;
         let mut report = Builder {
+            hides_values: request.hides_values,
             walk: &walk,
             file,
             today: today.as_deref(),
@@ -470,13 +477,25 @@ fn no_readable_version(walk: &Walk) -> Problem {
     }
     let count = walk.skipped.len();
     let reason = walk.skipped.values().next().cloned().unwrap_or_default();
-    let message = format!("none of the {count} versions can be read as YAML: {reason}");
+    let language = skipped_language(walk);
+    let message = format!("none of the {count} versions can be read as {language}: {reason}");
     Problem::new("unreadable", message, "")
+}
+
+fn skipped_language(walk: &Walk) -> &'static str {
+    let is_toml = |(file, _): &(FileId, CommitId)| is_toml_name(walk.repository.name(*file));
+    let count = walk.skipped.keys().filter(|version| is_toml(version)).count();
+    match count {
+        0 => "YAML",
+        _ if count == walk.skipped.len() => "TOML",
+        _ => "YAML or TOML",
+    }
 }
 
 struct Builder<'all, 'run> {
     walk: &'all Walk<'run>,
     file: FileId,
+    hides_values: bool,
     today: Option<&'all Snapshot>,
 }
 
@@ -535,9 +554,11 @@ impl Builder<'_, '_> {
         let mut merges: Vec<(&LeftOut, BTreeSet<String>)> = Vec::new();
         for one in self.walk.left_out.iter().filter(is_late) {
             let value = excerpt(&one.value);
-            let value = match one.path {
-                Some(path) => format!("{} {value}", self.walk.names.show(path).1),
-                None => value,
+            let value = match one.path.map(|path| self.walk.names.show(path).1) {
+                Some(path) if !self.hides_values => format!("{path} {value}"),
+                Some(path) => path,
+                None if !self.hides_values => value,
+                None => "another value".into(),
             };
             let is_same = |(other, _): &&mut (&LeftOut, _)| (other.merge, other.was_live) == (one.merge, one.was_live);
             match merges.iter_mut().find(is_same) {
@@ -622,12 +643,14 @@ impl Builder<'_, '_> {
             ));
         }
         Report {
+            hides_values: self.hides_values,
             place: self.place(self.file, prefix),
             is_overview,
             is_single: false,
             has_other_place: false,
             changes,
             skipped,
+            skipped_language: skipped_language(walk),
             ends,
             notes,
             removed: 0,
@@ -662,9 +685,10 @@ fn explain_changes(report: &Report) -> Vec<String> {
             .map(|(commit, _)| short(commit))
             .collect();
         let more = if report.skipped.len() > MOST_SHOWN { ", ..." } else { "" };
+        let language = report.skipped_language;
         let what = match report.skipped.len() {
-            1 => "1 version is not valid YAML and was".to_string(),
-            count => format!("{count} versions are not valid YAML and were"),
+            1 => format!("1 version is not valid {language} and was"),
+            count => format!("{count} versions are not valid {language} and were"),
         };
         notes.push(format!(
             "{what} skipped, a change in it is listed at the next one: {}{more}",

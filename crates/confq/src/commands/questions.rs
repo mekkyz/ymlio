@@ -4,10 +4,10 @@ use super::many::{is_several, say_templates, say_without_yaml};
 use crate::command_line::{Call, shell_word};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{Source, no_yaml_in, shown_name};
+use crate::input::{Source, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
-use crate::search::find_yaml_to_show;
+use crate::search::{find_yaml_to_show, no_yaml_in};
 use crate::spelling::{Spelling, no_language};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::needs_language;
@@ -157,7 +157,7 @@ impl<'call> Question<'call> {
             let read = if self.is_folder {
                 source.tree_unless_template()
             } else {
-                source.tree().map(Some)
+                source.any_tree().map(Some)
             };
             let tree = match read {
                 Ok(Some(tree)) => tree,

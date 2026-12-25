@@ -279,12 +279,13 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
             _ => Syntax::Json,
         },
         json: options.json,
+        toml: None,
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
-        line_marks: OnceLock::new(),
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
+        first_line_end: OnceLock::new(),
     };
     let lines = Lines::new(text);
     // the columns were counted without the comments

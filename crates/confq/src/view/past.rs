@@ -265,6 +265,10 @@ impl<S: Surface> View<S> {
         let (Some(history), Some(file)) = (self.options.history, self.session.file()) else {
             return self.session.say(Tone::Information, "there are no older values here");
         };
+        if self.session.is_top_of_page {
+            let text = "the older values of a Markdown file are not shown here";
+            return self.session.say(Tone::Information, text);
+        }
         let Some(here) = self.session.here else { return };
         let Some(path) = outline.path(here) else {
             return self

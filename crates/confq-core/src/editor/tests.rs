@@ -1,5 +1,5 @@
 use super::*;
-use crate::parse;
+use crate::{parse, parse_as};
 
 fn set_with(text: &str, path: &str, value: &str, options: SetOptions) -> Result<Changed> {
     let tree = parse(text).valid().unwrap();
@@ -208,6 +208,12 @@ fn values_are_changed_and_nothing_else() {
     for (text, path, value, expected) in [
         ("a:\n  x: &x 1\nb: *x\n", "a", "2", "line 3 uses the anchor &x"),
         (
+            "a:\n  x: &x1 1\nb: *x1\n",
+            "a",
+            "2",
+            "line 3 uses the anchor &..., keep it in the new value",
+        ),
+        (
             "a: &x\n  b: &x 1\nc: *x\n",
             "a",
             "2",
@@ -224,6 +230,13 @@ fn values_are_changed_and_nothing_else() {
             "c.d",
             "&x 4",
             "the alias *x would get another value",
+        ),
+        // only as a text in quotes, the comment below would stay one
+        (
+            "a:\n    b: &x 1\n  # c\nb: *x\n",
+            "a",
+            "|\n  t\n",
+            "line 4 uses the anchor &x, keep it in the new value",
         ),
         ("a: 1\n", "a", "*x", "*x"),
         ("a: 1\n", "a", "1\n---\n2", "more than one document"),
@@ -1900,7 +1913,7 @@ fn a_word_never_stands_before_a_tab_that_programs_refuse() {
             "a: {\n\t\"b\": \"x\"\n\t, c: 1}\n",
             "a.b",
             "7",
-            "a.b cannot be set: after \"7\" many programs refuse the tab on the next line",
+            "a.b cannot be set: after this text many programs refuse the tab on the next line",
         ),
         ("- a\t# c\n- b\n", "[0]", "x: 1", "- # c\n  x: 1\n- b\n"),
         ("? a\n: b\t# c\n", "a", "x: 1", "? a\n: # c\n  x: 1\n"),
@@ -2199,4 +2212,60 @@ fn a_note_for_each_of_many_aliases_is_fast() {
     assert_eq!(changed.notes.len(), 20_000);
     assert_eq!(changed.notes.last().unwrap().place.unwrap().line, 20_002);
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
+/// Everything that was read, without the name of the file.
+fn all_of(tree: &Tree) -> String {
+    let Tree {
+        tokens,
+        nodes,
+        documents,
+        problems,
+        remarks,
+        syntax,
+        ..
+    } = tree;
+    format!("{syntax:?} {tokens:?} {nodes:?} {documents:?} {problems:?} {remarks:?}")
+}
+
+/// An editor takes over the tree that it gets, however that was read.
+#[test]
+fn a_second_reading_gives_the_same_tree() {
+    for (json, text) in [
+        (
+            Json::IfClear,
+            "%YAML 1.2\n---\na: &x [1, 'b'] # c\nb: *x\n...\n---\nc: |\n  d\n",
+        ),
+        (Json::IfClear, "a: \"b\"#c\n? d\n: - 1\n!x e: f\n"),
+        (Json::IfClear, "{\n  // a\n  \"b\": 1,\n}\n"),
+        (Json::IfClear, "{{ if x }}\na: 1\n{{ else }}\na: {{ .b }}\n{{ end }}\n"),
+        (Json::IfClear, "{{ define \"x\" }}\n  a: [\n{{ end }}\nb: 1\n"),
+        (Json::Never, "{a: 1, \"b\": [2] }\n"),
+        (Json::Plain, "{\"a\": [1, 2.5e3], \"b\": null}"),
+        (Json::Expected, "\u{FEFF}{\"a\": 1 /* b */, \"c\": [], }\r\n"),
+        (Json::WithComments, "// a\n[1, 2, ] // b"),
+        (Json::Json5, "{a: 0xFF, 'b': .5, c: 'd'}\n"),
+        (Json::Lines, "{\"a\": 1}\n\n[2]\n3\n"),
+        (Json::Expected, "{\"a\": 1}\n{\"a\": 2}\n"),
+    ] {
+        let tree = parse_as(text, json).valid().unwrap();
+        assert_eq!(all_of(&tree), all_of(&read_again(text, tree.syntax)), "{text}");
+    }
+}
+
+#[test]
+fn a_text_is_read_again_only_if_it_is_new() {
+    let tree = parse("a: 1\nb: 2\n");
+    let mut editor = Editor::new(&tree).unwrap();
+    assert!(matches!(editor.tree(), Cow::Borrowed(_)));
+    editor
+        .set(0, &"b".parse().unwrap(), "2", SetOptions::default())
+        .unwrap();
+    assert!(matches!(editor.tree(), Cow::Borrowed(_)));
+    editor
+        .set(0, &"b".parse().unwrap(), "3", SetOptions::default())
+        .unwrap();
+    let after = editor.tree();
+    assert!(matches!(after, Cow::Owned(_)));
+    assert_eq!(after.text(), "a: 1\nb: 3\n");
 }

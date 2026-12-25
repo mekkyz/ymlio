@@ -1,7 +1,7 @@
 # Documentation
 
-confq takes big YAML files apart and puts them back together, changes values and repairs mistakes.
-Everything you did not touch stays as it is.
+confq changes YAML, JSON and TOML files without touching anything else in them. It also finds mistakes,
+takes big YAML files apart and merges in git. In TOML files, [some commands do not work yet](toml.md#what-does-not-work-yet).
 
 New here? Start with [your first split](first-steps.md), or try it in the [playground](https://confq.dev/playground/).
 
@@ -18,9 +18,12 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Split a Kubernetes manifest](documents.md): one file holds many objects with `---` between them
 - [Include one YAML file in another](include.md): your program reads only one file, or has its own word for it
 - [Change a value and keep the comments](changing-values.md): one line should change, one key at every service, a name or the order
+- [Change values in TOML](toml.md): the same for `Cargo.toml` or `pyproject.toml`
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
+- [Change a YAML file from Python](python.md): your script should change a value and keep the comments
+- [Change a YAML file from JavaScript](javascript.md): the same for a script that runs with Node
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
 - [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
@@ -34,9 +37,9 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
-- [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
+- [Solve a git conflict in a YAML or JSON file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
-- [Compare files with a schema](commands/confq-validate.md): Kubernetes, Compose or GitHub refuses a key, or ignores it without a word
+- [Compare files with a schema](commands/confq-validate.md): Kubernetes, Compose, GitHub or GitLab refuses a key, or ignores it without a word
 - [confq, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 

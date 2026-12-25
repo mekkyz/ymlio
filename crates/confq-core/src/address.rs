@@ -6,6 +6,7 @@ use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
 use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, break_length, excerpt, listed};
+use crate::toml::{Origin, has_requirements, is_about, name_in};
 use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
@@ -102,6 +103,11 @@ impl Address {
     /// True for a whole document.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// True for the same address, and for one below the other.
+    pub fn is_in(&self, around: &Address) -> bool {
+        self.0.starts_with(&around.0)
     }
 
     /// The last key, if the steps in front of it are the ones of the other address: `front` in `services.front` for `services.web`.
@@ -220,12 +226,20 @@ impl Tree<'_> {
             let text = self.resolve(item).ok().filter(|id| self.node(*id).kind == Kind::Scalar);
             text.is_some_and(|id| self.value(id).split('=').next() == Some(key))
         };
+        // the requirements in a pyproject.toml are texts such as "click>=8.1"
+        let is_package = |item: NodeId| {
+            let is_text = self.node(item).kind == Kind::Scalar;
+            self.is_toml() && key == "name" && is_text && is_about(&self.value(item), wanted)
+        };
         let values: Vec<_> = self.children(list).map(value_of).collect::<Result<_>>()?;
         let mut found = values
             .iter()
             .zip(self.children(list))
             .enumerate()
-            .filter(|(_, (value, item))| value.as_deref() == Some(wanted) || wanted.is_empty() && is_text_of(*item))
+            .filter(|(_, (value, item))| {
+                let is_text = || wanted.is_empty() && is_text_of(*item) || is_package(*item);
+                value.as_deref() == Some(wanted) || is_text()
+            })
             .map(|(number, _)| number);
         match (found.next(), found.count()) {
             (Some(number), 0) => Ok(number),
@@ -239,7 +253,11 @@ impl Tree<'_> {
                 Err(wrong("several-items", message))
             }
             (None, _) => {
-                let known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
+                let mut known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
+                if self.is_toml() && key == "name" && has_requirements(around) {
+                    let texts = self.children(list).map(|item| self.value(item));
+                    known.extend(texts.filter_map(|text| name_in(&text).map(String::from)));
+                }
                 let message = if !known.is_empty() && has_open_values(key) {
                     format!("the items have the {key} {}", listed(&known, MOST_SHOWN))
                 } else if !known.is_empty() {
@@ -289,6 +307,13 @@ impl Tree<'_> {
 
     /// The value of the key on a line. An item without a key is returned too.
     pub(crate) fn value_of_key(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
+        if self.is_toml() {
+            let range = self.range_of_line(line)?;
+            let at = column.map(|column| self.offset_in(&range, column));
+            if let Some(value) = self.value_of_key_in_toml(&range, at) {
+                return Ok(value);
+            }
+        }
         if column.is_none() {
             let range = self.range_of_line(line)?;
             let on_line = self.entries_in(&range);
@@ -313,6 +338,14 @@ impl Tree<'_> {
         Ok(value)
     }
 
+    fn offset_in(&self, line: &Range<usize>, column: usize) -> usize {
+        let content = self.text().get(line.clone()).unwrap_or_default();
+        // it is no column, see Lines::place
+        let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
+        let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
+        line.end - content.len() + before
+    }
+
     fn range_of_line(&self, line: usize) -> Result<Range<usize>> {
         range_of_line(self.text(), line).ok_or_else(|| {
             let count = self.place(u32::try_from(self.text().len()).unwrap_or(u32::MAX)).line;
@@ -324,15 +357,14 @@ impl Tree<'_> {
 
     pub(crate) fn value_on_line(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
         let range = self.range_of_line(line)?;
+        let mut headers = self.statements().iter().filter(|statement| statement.is_header);
+        if let Some(header) = headers.find(|header| range.contains(&(header.span.start as usize))) {
+            // [[name]] is its own item, also the first one, and never the whole list
+            return Ok(header.node);
+        }
         let on_line = self.entries_in(&range);
         let entry = match column {
-            Some(column) => {
-                let content = self.text().get(range.clone()).unwrap_or_default();
-                // it is no column, see Lines::place
-                let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
-                let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
-                at_place(&on_line, range.end - content.len() + before)
-            }
+            Some(column) => at_place(&on_line, self.offset_in(&range, column)),
             None => {
                 let mut values = on_line.iter().filter(|entry| entry.is_single);
                 match (values.next(), values.count()) {
@@ -381,6 +413,9 @@ impl Tree<'_> {
     /// A map or a list is where its key or its dash is.
     pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {
         let value = self.node(found.value);
+        if self.has_header(found.value) {
+            return (self.place(value.outer_start).line, None);
+        }
         if self.is_on_own_line(found.value) {
             let place = self.place(value.outer_start);
             let key = found.key.map(|key| self.place(self.node(key).outer_start));
@@ -409,8 +444,14 @@ impl Tree<'_> {
         self.children(value).next().is_none() || self.parent(value).is_none()
     }
 
+    /// True for a table or a list of tables in TOML with a header, which can be far away from the first use of its name.
+    fn has_header(&self, value: NodeId) -> bool {
+        matches!(self.origin(value), Some(Origin::Header | Origin::Tables)) && self.parent(value).is_some()
+    }
+
     fn start_of(&self, found: &Found) -> u32 {
         match found.key {
+            _ if self.has_header(found.value) => self.node(found.value).outer_start,
             _ if self.is_on_own_line(found.value) => self.node(found.value).outer_start,
             Some(key) => self.node(key).outer_start,
             None => self.start_of_item(found.value),
@@ -470,8 +511,10 @@ impl Tree<'_> {
                     continue;
                 }
                 let span = node.outer().range();
+                // a table of TOML can be in several places
+                let is_elsewhere = !self.is_toml() && (span.start >= range.end || span.end < range.start);
                 // {{ name }} is one value, although YAML reads a map in a map
-                if span.start >= range.end || span.end < range.start || self.bare_action(id).is_some() {
+                if is_elsewhere || self.bare_action(id).is_some() {
                     walk.leave_out(id);
                     continue;
                 }

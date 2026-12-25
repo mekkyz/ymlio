@@ -207,6 +207,11 @@ fn role(action: &str) -> Role {
     }
 }
 
+/// True for an action such as `{{ .name }}`, which writes something.
+pub(crate) fn prints(action: &str) -> bool {
+    role(action) == Role::Alone
+}
+
 /// `$name := value` and `$name = value`, but not `$name == value`.
 fn is_assignment(action: &str) -> bool {
     let name = |letter: char| letter.is_alphanumeric() || matches!(letter, '$' | '_' | ',' | ' ');

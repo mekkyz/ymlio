@@ -107,9 +107,9 @@ nfpms:
     maintainer: mekkyz <info@confq.dev>
     vendor: mekkyz
     description: |-
-      Takes big YAML files apart and puts them together again
-      confq splits, combines, changes and checks YAML files. Every line that was
-      not touched stays the same, comments too.
+      Change YAML, JSON and TOML files without touching anything else in them
+      confq changes values, finds mistakes, takes big YAML files apart and merges
+      in git. Comments, blank lines and the order stay where they are.
     homepage: https://confq.dev
     license: MIT AND Apache-2.0
     section: utils

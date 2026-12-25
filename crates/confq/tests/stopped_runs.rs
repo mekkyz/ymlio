@@ -88,6 +88,29 @@ fn the_same_command_after_a_kill_changes_all_files() {
 
 #[cfg(unix)]
 #[test]
+fn a_script_that_saves_after_a_kill_undoes_the_changes_first() {
+    let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
+    let name = "v/sub/f0001.yml";
+    let before = confq_core::json::string(&place.read(name));
+    let version = env!("CARGO_PKG_VERSION");
+    let fields = format!("\"file\": \"{name}\", \"text\": \"b: 3\\n\", \"before\": {before}, \"document\": null");
+    let request = format!("{{\"version\": \"{version}\", \"language\": \"python\", \"do\": \"save\", {fields}}}");
+    let ran = place.run_with(&request, &["--library"]);
+    assert!(ran.code == 0 && ran.messages.is_empty(), "{}", ran.messages);
+    // the killed run perhaps came to this file, and then the script has read a value that is gone now
+    let is_refused = ran.output.contains(&format!("{name} was changed in the meantime"));
+    let expected = if is_refused { "a: 1 # keep\nb: 2\n" } else { "b: 3\n" };
+    assert_eq!(place.read(name), expected, "{}", ran.output);
+    assert!(
+        is_refused || ran.output.contains("its changes are undone"),
+        "{}",
+        ran.output
+    );
+    assert!(!place.path("v/.ymlio-unfinished").exists() && place.read("v/f0000.yml").starts_with("a: 1"));
+}
+
+#[cfg(unix)]
+#[test]
 fn whoever_reads_after_a_kill_hears_of_it_once() {
     let place = killed_in_the_middle(&["set", "v/**/*.yml", "a", "777"]);
     let before = place.all();

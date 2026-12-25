@@ -43,6 +43,7 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 | Which comments and blank lines belong to an entry | `entries.rs` |
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
+| TOML: a reader and an editor of its own, for the same tree and paths | `toml` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
 | Where the YAML at the top of a Markdown file ends | `markdown.rs`. `work_on` in `confq/src/input.rs` says when only this part is read |
@@ -50,6 +51,7 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 | The server for editors | `confq/src/server` |
 | The history of a value | `confq/src/history` |
 | Merge two versions of a file, and prove it with other code | `three_way`, `witness`, `confq/src/merging` |
+| The modules for Python and JavaScript | `packaging/python` and `packaging/npm`, and `confq/src/commands/library.rs` for their questions to the program |
 
 ## Where to add something
 
@@ -63,8 +65,10 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 
 - `confq-core/tests/promises.rs` changes difficult texts. It works out the expected data itself and does not ask the library.
 - `confq-core/tests/found.rs` has every text that once broke something. A new one belongs there first, and then comes the repair.
+- Random tests change everyday YAML, JSON with comments and pages of Markdown. They compare the text around the change, and a second
+  parser reads the result. They use the same files in every run, and `CONFQ_SEED=1 cargo test` takes others.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
-- The random tests in `confq-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
+- The fuzz tests in `confq-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
   [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 
 <!-- not run: needs nightly Rust and runs until it is stopped -->

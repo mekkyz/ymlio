@@ -5,7 +5,7 @@ use super::page::{Line, Open, before_comment, closing_quote, goes_on_below, is_q
 use super::read;
 use crate::lines::{first_break, spaces};
 use crate::problem::Problem;
-use crate::text::excerpt;
+use crate::text::{excerpt, shown_value};
 use crate::value::escape;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -260,11 +260,7 @@ fn value_without_quotes(line: &Line) -> Option<Attempt> {
     let value = before_comment(whole);
     let (message, cost) = why_quotes(value)?;
     let new = quoted(value);
-    let hint = if new.len() <= 60 {
-        format!("write {new}")
-    } else {
-        "put quotes around the whole value".into()
-    };
+    let hint = "put quotes around the whole value";
     let attempt = Attempt::new(at, "needs-quotes", cost, message, hint);
     Some(attempt.replace(at, at + value.len(), new))
 }
@@ -343,7 +339,7 @@ fn quotes_in_quotes(attempts: &mut Attempts, line: &Line) {
         );
         attempts.add(attempt.replace(at, at + value.len(), bare));
     }
-    let message = format!("the quotes end before {}", excerpt(behind.trim_start()));
+    let message = format!("the quotes end before {}", shown_value(behind.trim_start()));
     let single = format!("'{}'", value.replace('\'', "''"));
     let cost = if is_around { 90 } else { 72 };
     let attempt = Attempt::new(

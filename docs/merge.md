@@ -1,36 +1,56 @@
-# Solve a git conflict in a YAML file
+# Solve a git conflict in a YAML or JSON file
 
 git merges lines. If two people change lines next to each other, it has a conflict, also if the changes are in different entries.
-`confq merge` looks at the entries and takes both changes.
+`confq merge` looks at the entries and takes both changes. The examples are in YAML, and [JSON files](#json-files) such as `package.json` work
+in the same way.
 
 ## In the middle of a conflict
 
-git has stopped, and `compose.yml` has lines with `<<<<<<<` in it. Type this:
+git has stopped, and `compose.yml` has lines with `<<<<<<<` in it. Your branch has three replicas and `nginx:1.28`, and the other one has
+`nginx:1.29` and a cache. Name the file, and confq takes the three versions out of git:
 
-<!-- not run: changes the settings of git -->
-```sh
-confq merge --install
-git checkout -m compose.yml
+<!-- run
+git init -q && git config user.name Ada && git config user.email ada@example.org
+shop() { printf 'services:\n  web:\n    image: nginx:%s\n    replicas: %s\n' "$1" "$2" > compose.yml; }
+shop 1.27 1 && git add compose.yml && git commit -q -m "start the shop"
+git switch -q -c update && shop 1.29 1 && printf '  cache:\n    image: redis:7\n' >> compose.yml && git commit -q -a -m "a new nginx and a cache"
+git switch -q - && shop 1.28 3 && git commit -q -a -m "three for the sale"
+git merge update > /dev/null || true
+-->
+```console
+$ confq merge compose.yml --dry-run
+compose.yml: both sides changed 1 place in different ways, choose with --ours PATH and --theirs PATH in one call
+services.web.image: line 3 of ours, line 3 of theirs
+  ours      3 |     image: nginx:1.28
+  theirs    3 |     image: nginx:1.29
+$ confq merge compose.yml --theirs services.web.image
+compose.yml: solved with your choice: services.web.image (theirs), and all other changes are in the file: services.web.replicas (ours), services.cache (theirs)
+changed compose.yml
+  tip: look at it, then: git add compose.yml
+$ cat compose.yml
+services:
+  web:
+    image: nginx:1.29
+    replicas: 3
+  cache:
+    image: redis:7
+$ git add compose.yml && git commit -q -m "update nginx"
 ```
 
-The first line lets git use confq in this repository, now and later. The second one merges this file once more. If you have already
-repaired something in it by hand, that is gone then.
+Only what both sides changed in different ways needs a choice. Everything else is taken from both, which `git checkout --theirs` does not do. If
+nothing is open, `confq merge compose.yml` writes the file right away.
 
-- If you read `solved a conflict of git`, look at the file and go on as always: `git add compose.yml`, then `git commit`, or
-  `git rebase --continue` in a rebase. Until `git add`, git still calls the file a conflict.
-- If the marks are still there, both sides changed the same place, and you have to choose.
+- `--ours` is your branch. In a rebase it is the other way round: git calls the branch below ours, and your own commit theirs.
+- A choice counts for all open places below its path, and the nearest one wins. `--ours services --theirs services.web.image` is ours for
+  all services, except for this image. `--ours ''` is ours for the whole file.
+- Without a side for each place, nothing is written. So give all of them in one call.
+- If neither side is right, take one and change it then: `confq set compose.yml services.web.image nginx:1.30`.
+- If somebody has repaired something in the file already, confq does not write over it. `git checkout -m compose.yml` brings back what git
+  left, and `-o new.yml` writes the result into a new file.
+- Sometimes a side for each place is not enough, for example if both sides put another new entry in place of the same old one. Then the first
+  line says so, and you repair the marks in the file by hand.
 
-To see the reason, or to leave the settings of git alone, take the three versions out of git:
-
-<!-- not run: needs a repository with a conflict -->
-```sh
-git show :1:./compose.yml > base.yml
-git show :2:./compose.yml > ours.yml
-git show :3:./compose.yml > theirs.yml
-confq merge base.yml ours.yml theirs.yml > compose.yml
-```
-
-In a merge, ours is your branch. In a rebase it is the other way round: git calls the branch below ours, and your own commit theirs.
+A script or an AI agent gets the places [as JSON](programs.md#open-places-of-a-merge).
 
 ## Three versions of a file
 
@@ -93,6 +113,7 @@ services:
 ```console
 $ confq merge base.yml other.yml theirs.yml
 other.yml: a conflict is left: both sides changed services.web.image (line 3 of the base)
+  tip: take ours there: confq merge base.yml other.yml theirs.yml --ours services.web.image
 services:
   web:
 <<<<<<< other.yml
@@ -115,11 +136,11 @@ confq merge --install
 From then on, git calls confq for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash:
 
 <!-- run
-git init -q && git config user.name Ada && git config user.email ada@example.org
+git switch -q -c shop
 confq merge --install > /dev/null 2>&1
 cp base.yml compose.yml && git add compose.yml && git commit -q -m "start the shop"
 git switch -q -c cache && cp theirs.yml compose.yml && git commit -q -a -m "add a cache"
-git switch -q main && cp ours.yml compose.yml && git commit -q -a -m "three for the sale"
+git switch -q shop && cp ours.yml compose.yml && git commit -q -a -m "three for the sale"
 -->
 ```console
 $ git merge cache
@@ -130,22 +151,121 @@ Merge made by the 'ort' strategy.
  1 file changed, 3 insertions(+), 1 deletion(-)
 ```
 
-If a conflict is left, only git says so, and the file has the usual marks.
+If a conflict is left, the file has the usual marks. If you can solve it with a side for each place, a line names
+[the command for it](#in-the-middle-of-a-conflict).
 
 - `--global` does it for all of your repositories, and `--dry-run` only shows the lines that would change.
 - It has to be set up on each computer. Nothing changes for others who work in the same repository, and the merge button on a website such
   as GitHub does not use it.
-- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq` stay in your own
-  attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
-  except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
+- `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq`, and
+  those for JSON, stay in your own attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without
+  the settings they do nothing, except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
 - `merge=ymlio` and the settings `merge.ymlio` from [before version 1.4](coming-from-ymlio.md) keep working. `--uninstall` takes them out too.
-- A rule about `merge` in the `.gitattributes` of a project counts more than these two lines.
+- A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
 - If confq is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
 - Options about the content, such as `-X ours`, `-X patience` or `git rebase --ignore-whitespace`, do nothing for these files, because git
   does not tell confq about them. The settings `merge.conflictStyle` and `diff.algorithm` count. `git checkout --conflict=diff3` merges the
   file again, but without the lines of the base.
 - With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
+
+## If one side sorted the keys
+
+Hardly any program looks at the order of the keys in a map. If one side sorted or moved them, the result has the order of this side, with
+the changes of the other one. The line says so:
+
+<!-- file: before.yml -->
+```yaml
+web:
+  replicas: 1
+  image: nginx:1.27
+```
+
+<!-- file: sorted.yml -->
+```yaml
+web:
+  image: nginx:1.27
+  replicas: 1
+```
+
+<!-- file: scaled.yml -->
+```yaml
+web:
+  replicas: 3
+  image: nginx:1.27
+```
+
+```console
+$ confq merge before.yml sorted.yml scaled.yml
+sorted.yml: solved a conflict of git, all changes are in the file: the order in web (ours), web.replicas (theirs)
+web:
+  image: nginx:1.27
+  replicas: 3
+```
+
+A new key of the other side stays below the one that it was written under. If both sides chose another order, the marks stay. The same goes
+for the items of a list, because their order means something.
+
+## JSON files
+
+In a `package.json` or `tsconfig.json`, git has a conflict even more often: a new last entry also changes the line above it, because that one
+gets a comma. confq joins the entries, puts the commas where they belong and keeps `//` and `/* */`:
+
+<!-- file: base.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc" // for the page
+  }
+}
+```
+
+<!-- file: ours.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc", // for the page
+    "test": "jest"
+  }
+}
+```
+
+<!-- file: theirs.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc -b" // for the page
+  },
+  "private": true
+}
+```
+
+```console
+$ confq merge base.json ours.json theirs.json
+ours.json: solved a conflict of git, all changes are in the file: scripts.build (theirs), scripts.test (ours), private (theirs)
+{
+  "scripts": {
+    "build": "tsc -b", // for the page
+    "test": "jest"
+  },
+  "private": true
+}
+```
+
+In the middle of a conflict, `confq merge package.json` does the same. git does it in every merge only if you ask for it with a flag of its
+own:
+
+<!-- not run: changes the settings of git -->
+```sh
+confq merge --install --json
+```
+
+- It is for `*.json` and `*.jsonc`, and for YAML as before. Another repository that has only `--install` still leaves its JSON to git.
+- Each entry has to be on a line of its own, as npm and most editors write it, and both sides need the same indentation. Otherwise the marks
+  stay.
+- In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.
+- git still merges `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` alone, because npm and NuGet write them. If one of them
+  has a conflict, finish `package.json` first. Then `npm install` writes the other file again.
 
 ## Files that git joined
 
@@ -209,14 +329,13 @@ Sometimes confq stops although the result can be right:
 
 ## When the marks stay
 
-- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. Everything in brackets
-  counts as one value.
-- One side moved, renamed or sorted entries, and the other one changed something there.
+- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. In YAML,
+  everything in brackets counts as one value.
+- One side renamed an entry or moved it to another map, or sorted a list, and the other one changed something there.
 - One side replaced the entry beside a new one, or changed the comment above this part of the block.
 - Both sides wrote the same comment above different new entries.
 - Both sides added or took out items of one list, and git has a conflict anywhere in the file.
 - A file has several documents and gets one more, or ends with a `---` that has nothing below it.
-- One side changed all line ends, or took the last line break out.
 - The file is one of those that confq does not check.
 
 ## What confq does not check

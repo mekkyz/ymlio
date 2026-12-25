@@ -2,12 +2,14 @@
 
 use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places};
+use crate::expected::OTHER_ALIAS;
 use crate::lines::{
     blanks_before, count_breaks, count_spaces, is_blank_line, is_first_on_line, is_line_start, line_end,
     line_start_of_text, lines, move_lines, move_right, next_line, skip_blanks, slice, spaces, with_margin,
     without_break,
 };
 use crate::problem::{Problem, Result};
+use crate::proof::mistake;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Style, Syntax, Tree};
 use crate::write::{Braces, double_quoted, ending_of, in_braces, is_refused_in_brackets, parse_value};
@@ -25,14 +27,20 @@ pub(crate) enum Way {
 
 pub(crate) const WAYS: [Way; 4] = [Way::AsItIs, Way::OtherEnding, Way::QuotedEnd, Way::InBraces];
 
-/// Tries all ways until one works. Otherwise returns the first problem that says more than [`no_way`].
+/// Tries all ways until one works. Otherwise returns the first problem that says more than [`no_way`]. If only that way writes
+/// something else, a later problem with an alias is the reason.
 pub(crate) fn first_possible<Answer>(attempt: impl Fn(Way) -> Result<Answer>) -> Result<Answer> {
     let mut first_problem = None;
     for way in WAYS {
         match attempt(way) {
             Ok(answer) => return Ok(answer),
             Err(problem) if problem.code == "no-way" => {}
-            Err(problem) => first_problem = first_problem.or(Some(problem)),
+            Err(problem) => {
+                let is_reason = |first: &Problem| first.hint == mistake() && problem.message.ends_with(OTHER_ALIAS);
+                if first_problem.as_ref().is_none_or(is_reason) {
+                    first_problem = Some(problem);
+                }
+            }
         }
     }
     Err(first_problem.unwrap_or_else(no_way))
