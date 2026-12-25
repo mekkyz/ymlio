@@ -367,7 +367,11 @@ impl<'text> Open<'text> {
                 comment.into_iter().collect(),
             ));
         }
-        let (written, mut notes) = self.settings.written(name, value)?;
+        let (mut written, mut notes) = self.settings.written(name, value)?;
+        if written.is_empty() && self.settings.is_env() && has_comment(self.text, entry) {
+            // Docker Compose would take the comment for the value
+            written = "''".into();
+        }
         if written.is_empty() && self.settings.form == Form::Ini && has_comment(self.text, entry) {
             return Err(stop(
                 "some programs would take the comment for its value if it is empty",

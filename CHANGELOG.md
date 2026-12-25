@@ -70,6 +70,8 @@ breaks for a text from a Windows file.
 - A line with only blanks in a long text of Terraform stays as it is given. Before, it got the margin of the lines beside it.
 - A new text with the line `EOT` in it can take the place of a long text that ends with `EOT`. It is written in quotes. Before, it was
   refused.
+- An empty value in a `.env` file is written as `A=''` if a comment stands behind it. Before, it was `A= # comment`, and Docker Compose and
+  Python read the comment as the value.
 
 ## 1.6.0, not published
 

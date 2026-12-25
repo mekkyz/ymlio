@@ -418,7 +418,7 @@ fn a_new_value_stands_directly_behind_the_sign() {
         ("A= # c\n", "x", "A=x # c\n"),
         ("A=\t# c\n", "x y", "A='x y' # c\n"),
         ("A= old # c\n", "x", "A=x # c\n"),
-        ("A= old # c\n", "", "A= # c\n"),
+        ("A= old # c\n", "", "A='' # c\n"),
         ("A= \"old\"\n", "x", "A=\"x\"\n"),
         ("export A = old\n", "x", "export A=x\n"),
         ("export A =\"old\" # c\n", "x", "export A=\"x\" # c\n"),
@@ -472,6 +472,23 @@ fn a_quote_that_is_probably_never_closed_stops_a_change() {
         place.write(".env", settings);
         place.run(change).says(0, &[note]);
         assert_eq!(place.read(".env"), after);
+    }
+}
+
+#[test]
+fn an_empty_value_does_not_become_the_comment_behind_it() {
+    let place = Workplace::new(&[]);
+    for (before, after) in [
+        ("A=x # one\n", "A='' # one\n"),
+        ("A=x\t# one\nB=1\n", "A=''\t# one\nB=1\n"),
+        ("A='x' # one\n", "A='' # one\n"),
+        ("A=x\n# one\n", "A=\n# one\n"),
+        ("A= # one\n", "A= # one\n"),
+    ] {
+        place.write(".env", before);
+        place.run(&["set", ".env", "A", ""]).says(0, &[]);
+        assert_eq!(place.read(".env"), after);
+        place.run(&["get", ".env", "A"]).expect(0, "\n", &[]);
     }
 }
 

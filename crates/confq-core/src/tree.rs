@@ -301,6 +301,7 @@ pub struct Tree<'text> {
     pub(crate) large_maps: OnceLock<LargeMaps>,
     pub(crate) large_lists: OnceLock<LargeLists>,
     pub(crate) first_line_end: OnceLock<usize>,
+    pub(crate) is_quiet: bool,
 }
 
 impl<'text> Tree<'text> {
@@ -346,13 +347,17 @@ impl<'text> Tree<'text> {
 
     /// Reads another version of the same file.
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
-        match self.syntax {
+        let tree = match self.syntax {
             Syntax::Toml => Dialect::Toml.parse(text),
             Syntax::Hcl(hcl) => Dialect::Hcl(hcl).parse(text),
             Syntax::Settings(settings) => parse_settings(text, settings),
             Syntax::Yaml | Syntax::Template | Syntax::Json | Syntax::Json5 | Syntax::JsonLines => {
                 parse_as(text, self.json)
             }
+        };
+        Tree {
+            is_quiet: self.is_quiet,
+            ..tree
         }
     }
 

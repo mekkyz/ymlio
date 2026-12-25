@@ -390,6 +390,7 @@ impl Changing<'_> {
                 continue;
             }
             if is_set {
+                deleted.check_new(self.source.shown_name(), &found)?;
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
                 continue;
             }
@@ -760,7 +761,7 @@ impl Changing<'_> {
         }
         let is_other = |(document, path): &(usize, Path)| {
             let old = now.find(*document, path).and_then(|found| now.resolve(found.value));
-            old.is_ok_and(|old| now.type_name(old) != "str")
+            old.is_ok_and(|old| !matches!(&*now.type_name(old), "str" | "null"))
         };
         Ok(match form {
             Form::Json => {

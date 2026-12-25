@@ -475,6 +475,7 @@ impl Changing<'_> {
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
+                    deleted.check_new(source.shown_name(), &found)?;
                     let options = self.options_for(&found, value);
                     for (document, path) in &found {
                         check_value(call, source, now, (*document, path), wanted, value, options)?;
@@ -778,6 +779,21 @@ impl Deleted {
         let place = Reverse((start, path.steps().len(), found.value));
         self.has_items |= found.key.is_none();
         Ok(self.places.insert(place, (document, path)).is_none())
+    }
+
+    /// Everything is deleted at the end, so a new value at the same place would be lost.
+    pub(super) fn check_new(&self, file: &str, places: &[(usize, Path)]) -> Result<()> {
+        let is_there = |(document, path): &&(usize, Path)| {
+            let mut deleted = self.places.values().filter(|(other, _)| other == document);
+            let new = path.steps();
+            deleted.any(|(_, old)| new.starts_with(old.steps()) || old.steps().starts_with(new))
+        };
+        let Some((_, path)) = places.iter().find(is_there) else {
+            return Ok(());
+        };
+        let message = format!("{path} is set, and a step before deletes something there");
+        let tip = "set replaces the old value, so leave out the deletion, or delete it in a call of its own";
+        Err(Failure::new(message).in_file(file).tip(tip))
     }
 
     pub(super) fn still_there(&self, before: &Tree, after: &str) -> Vec<Note> {

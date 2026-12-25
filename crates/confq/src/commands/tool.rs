@@ -5,11 +5,11 @@ use super::changes::{Form, Request, Work, change};
 use super::{ALL, Entry};
 use crate::command_line::{Call, read_call, run_entry};
 use crate::failure::{Answer, Failure, Result};
+use crate::fence;
 use crate::output::{keep_notes, keep_output, plural, say, say_note, take_notes, take_output};
 use crate::places::{Choice, Wanted};
 use crate::server::hide_the_words_of_panics;
 use crate::server::message::{Field, parse};
-use crate::{fence, search};
 use confq_core::{ReadAs, SetOptions};
 use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
@@ -118,15 +118,7 @@ impl<'m> Arguments<'m> {
         if word.is_empty() || word == "-" {
             return Err(Failure::new(format!("{name} has to be the name of a file")));
         }
-        let start = match std::fs::symlink_metadata(&word) {
-            Err(_) if search::is_pattern(&word) => {
-                let parts = Path::new(&word).components();
-                let plain = parts.take_while(|part| !search::is_pattern(&part.as_os_str().to_string_lossy()));
-                plain.collect()
-            }
-            _ => Path::new(&word).to_path_buf(),
-        };
-        let checked = fence::check(&start);
+        let checked = fence::check(Path::new(&word));
         checked.map_err(|error| Failure::new(format!("{word} cannot be used: {error}")))?;
         Ok(word)
     }

@@ -248,6 +248,31 @@ fn several_changes_are_one() {
 }
 
 #[test]
+fn a_new_value_is_not_deleted_by_a_step_before_it() {
+    let place = Workplace::new(&[("a.yml", "a: 1\nb:\n  c: 2\n  d: [3, 4]\n")]);
+    let mut app = App::start(&place, &["--write"]);
+    let before = place.read("a.yml");
+    for (file, deleted, set) in [
+        ("a.yml", "a", "a"),
+        ("a.yml", "b.c", "b"),
+        ("a.yml", "b", "b.c"),
+        ("a.yml", "b.d[0]", "b.d[0]"),
+        ("*.yml", "a", "a"),
+    ] {
+        let steps = format!(r#"[{{"op":"delete","path":"{deleted}"}},{{"op":"set","path":"{set}","value":"x"}}]"#);
+        let failed = app.call("change", &format!(r#"{{"file":"{file}","changes":{steps}}}"#));
+        failed.fails(&format!("{set} is set, and a step before deletes something there"));
+        assert!(failed.all().contains("leave out the deletion"), "{failed:?}");
+        assert_eq!(place.read("a.yml"), before);
+    }
+    let steps =
+        r#"[{"op":"set","path":"b","value":{"c":5,"e":6}},{"op":"delete","path":"b.c"},{"op":"delete","path":"a"}]"#;
+    app.call("change", &format!(r#"{{"file":"a.yml","changes":{steps}}}"#))
+        .json();
+    assert_eq!(place.read("a.yml"), "b:\n  e: 6\n");
+}
+
+#[test]
 fn a_value_keeps_the_type_that_is_meant() {
     let yaml = "number: 1\nswitch: yes\ntext: a\nquoted: 'b'\nmap:\n  a: 1\n";
     let toml = "number = 1\ntext = \"a\"\n";
@@ -289,6 +314,9 @@ fn a_value_keeps_the_type_that_is_meant() {
             r#"{"a":[1,"1"]}"#,
             format!("{yaml}new:\n  a:\n    - 1\n    - \"1\"\n"),
         ),
+        ("a.yml", "a:\n", "a", r#""3.10""#, "a: \"3.10\"\n".into()),
+        ("a.yml", "a: null\n", "a", r#""no""#, "a: \"no\"\n".into()),
+        ("a.yml", "a: [1]\n", "a", r#""[2, 3]""#, "a: [2, 3]\n".into()),
         ("a.toml", toml, "number", r#""2""#, toml.replace("= 1", "= 2")),
         ("a.toml", toml, "text", r#""2""#, toml.replace("\"a\"", "\"2\"")),
         ("a.toml", toml, "text", "[1, 2]", toml.replace("\"a\"", "[1, 2]")),
@@ -382,6 +410,44 @@ fn a_password_is_only_there_for_its_own_path() {
 }
 
 #[test]
+fn a_file_with_passwords_is_quiet_in_yaml_too() {
+    let text = "# hunter0 is for the shop\nPASSWORD: hunter2\nPORT: 80\n";
+    let place = Workplace::new(&[
+        (".env", text),
+        ("web.env", "PASSWORD: hunter3\n"),
+        ("a.yml", "PORT: 80\n"),
+    ]);
+    let mut app = App::start(&place, &["--write"]);
+    let one = app.call("find", r#"{"file":".env","path":"PASSWORD"}"#);
+    assert_eq!(one.json().list()[0].get("value").text(), "hunter2");
+    assert!(!one.all().contains("hunter0"), "{one:?}");
+    for (tool, arguments) in [
+        ("find", r#"{"file":".env"}"#),
+        ("find", r#"{"file":"*.env","path":"PASSWORD"}"#),
+        (
+            "find",
+            r#"{"file":".env","path":"PASSWORD","where":["PASSWORD=hunter1"]}"#,
+        ),
+        ("compare", r#"{"old":".env","new":"web.env"}"#),
+        ("compare", r#"{"old":"a.yml","new":".env"}"#),
+        (
+            "change",
+            r#"{"file":".env","dry_run":true,"changes":[{"op":"set","path":"PASSWORD","value":"new"}]}"#,
+        ),
+        (
+            "change",
+            r#"{"file":".env","changes":[{"op":"set","path":"PORT","value":81},{"op":"delete","path":"PASSWORD"}]}"#,
+        ),
+    ] {
+        let called = app.call(tool, arguments);
+        let said = called.all().replace("PASSWORD=hunter1", "");
+        assert!(!said.contains("hunter"), "{arguments}: {called:?}");
+        assert!(!called.texts.is_empty(), "{arguments}");
+    }
+    assert_eq!(place.read(".env"), "# hunter0 is for the shop\nPORT: 81\n");
+}
+
+#[test]
 fn nothing_outside_of_the_folder_is_there() {
     let place = Workplace::new(&[
         ("in/a.yml", "a: 1\n"),
@@ -424,6 +490,28 @@ fn nothing_outside_of_the_folder_is_there() {
             ("change", set(name, "a", "2")),
         ] {
             app.call(tool, &arguments).fails("outside of the folder");
+        }
+    }
+    // a pattern does not tell either if something is there
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../none", place.path("in/upper")).unwrap();
+        std::fs::create_dir(place.path("in/[x]")).unwrap();
+        for start in ["*/../..", "u*", "u*/in/..", "[x]/../..", "?p/in/.."] {
+            let mut said = ["out", "none"].map(|name| {
+                let called = app.call("find", &format!(r#"{{"file":"{start}/{name}.yml"}}"#));
+                called.all().replace(&format!("{name}.yml"), "x.yml")
+            });
+            assert_eq!(said[0], said[1], "{start}");
+            assert!(said[0].contains("outside of the folder"), "{said:?}");
+            said = ["p", "pper"].map(|end| {
+                let called = app.call("find", &format!(r#"{{"file":"u*{end}/x.yml"}}"#));
+                called
+                    .all()
+                    .replace(&format!("u{end}"), "u")
+                    .replace(&format!("u*{end}"), "u")
+            });
+            assert_eq!(said[0], said[1]);
         }
     }
     // git runs what stands there
