@@ -1,0 +1,8 @@
+# pre-commit installs this folder, and that gets the program from PyPI. The program itself is built with Cargo.
+[project]
+name = "ymlio-pre-commit"
+version = "0"
+dependencies = ["ymlio==1.3.0"]
+
+[tool.setuptools]
+py-modules = []

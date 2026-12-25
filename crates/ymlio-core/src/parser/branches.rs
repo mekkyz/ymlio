@@ -144,6 +144,7 @@ impl Parser<'_> {
         }
         let mut branch = Parser::new(self.slice(self.line_start, end), self.options, self.reading);
         branch.is_branch = true;
+        branch.first_line = self.line;
         branch.run();
         if let Some(finding) = branch.problems.into_iter().min_by_key(|finding| finding.at) {
             return fault(

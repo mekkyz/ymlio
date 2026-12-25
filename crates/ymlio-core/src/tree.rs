@@ -285,6 +285,8 @@ pub struct Tree<'text> {
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,
+    /// The hash and the key of each line.
+    pub(crate) line_marks: OnceLock<Vec<(String, u64)>>,
     pub(crate) large_maps: OnceLock<LargeMaps>,
     pub(crate) large_lists: OnceLock<LargeLists>,
 }
@@ -375,7 +377,7 @@ impl<'text> Tree<'text> {
             .place(self.text, at as usize)
     }
 
-    /// The line of an offset, which is faster than its place.
+    /// Only the line of an offset. The column takes long if everything is on one line.
     pub fn line(&self, at: u32) -> usize {
         self.lines.get_or_init(|| Lines::new(self.text)).line(at as usize)
     }

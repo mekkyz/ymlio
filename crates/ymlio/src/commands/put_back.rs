@@ -32,6 +32,7 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let source = Source {
         name: named.file.clone(),
         text: body.to_string(),
+        ..Source::default()
     };
     let tree = source.tree_for_parts(call, options.format)?;
     let plan = options.plan(call, &source, &tree, &[])?;

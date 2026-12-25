@@ -1101,3 +1101,309 @@ steps:
     run: a
   - name: two
     run: b
+=== a colon in a text between maps in braces
+limits: {cpu: 1}
+msg: Error: not found
+requests: {cpu: 1}
+note: Error: no answer
+-> 1) 2:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+limits: {cpu: 1}
+msg: "Error: not found"
+requests: {cpu: 1}
+note: "Error: no answer"
+=== a colon in a text above block text with colons
+msg: Error: not found
+script: |
+  say: this: that
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes
+   write "Error: not found"
+-> 2) 1:6 second-colon: two keys cannot be on the same line
+   start the second key on the next line
+-> text
+msg: "Error: not found"
+script: |
+  say: this: that
+=== marks of a code block around a word
+```yaml
+web
+```
+-> 1) 1:1 markdown: this line is Markdown and not YAML, here and on 1 more line
+   remove the lines with ```
+-> 2) 1:1 markdown: this line is Markdown and not YAML
+   remove the lines with ```
+-> text
+
+web
+
+=== no-break spaces behind two colons
+- b: 1
+- c: 1
+  d: 2
+-> 1) 1:5 foreign-space: there are characters that only look like a space (U+00A0, no-break space), here and on 1 more line
+   write normal spaces
+-> 2) 1:5 no-space-after-colon: a space is missing after the colon in "b: 1", here and on 1 more line
+   write a space after the colon
+-> 3) 3:5 foreign-space: there are characters that only look like a space (U+00A0, no-break space)
+   write normal spaces
+-> text
+- b: 1
+- c: 1
+  d: 2
+=== a quote that is not closed in braces
+a: {b: 'x}
+-> 1) 1:4 needs-quotes: this value has a colon and a space in it, so it needs quotes
+   write "{b: 'x}"
+-> text
+a: "{b: 'x}"
+=== the same mistake in the braces of many lines
+k0: {b: x: y}
+k1: {b: x: y}
+k2: {b: x: y}
+k3: {b: x: y}
+k4: {b: x: y}
+k5: {b: x: y}
+k6: {b: x: y}
+ok: {cpu: 1}
+-> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 6 more lines
+   write "{b: x: y}"
+-> text
+k0: "{b: x: y}"
+k1: "{b: x: y}"
+k2: "{b: x: y}"
+k3: "{b: x: y}"
+k4: "{b: x: y}"
+k5: "{b: x: y}"
+k6: "{b: x: y}"
+ok: {cpu: 1}
+=== a colon in a text around block text with colons and braces over several lines
+msg: Error: not found
+script: |
+  echo: a: b
+
+  - @x
+limits: {cpu: 1,
+  mem: 2}
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+msg: "Error: not found"
+script: |
+  echo: a: b
+
+  - @x
+limits: {cpu: 1,
+  mem: 2}
+note: "Error: no answer"
+=== a colon in a text around a map in braces that starts on the next line
+msg: Error: not found
+limits: {
+  cpu: 1, mem: 2}
+requests: {a: {cpu: 1},
+  b: {cpu: 2}} # c: d
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+msg: "Error: not found"
+limits: {
+  cpu: 1, mem: 2}
+requests: {a: {cpu: 1},
+  b: {cpu: 2}} # c: d
+note: "Error: no answer"
+=== a colon in a text around quotes over several lines
+msg: Error: not found
+text: "first # not a comment
+  say: this: that"
+list: ['it''s
+  a: b', "c \" d: e"]
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+msg: "Error: not found"
+text: "first # not a comment
+  say: this: that"
+list: ['it''s
+  a: b', "c \" d: e"]
+note: "Error: no answer"
+=== the same with a quote that is never closed
+msg: Error: not found
+text: "first
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> 1) 2:7 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> text
+msg: "Error: not found"
+text: "first"
+note: "Error: no answer"
+=== brackets around the key and the value of many lines
+c0: [INFO]: [main]
+c1: [INFO]: [main]
+c2: [INFO]: [main]
+c3: [INFO]: [main]
+c4: [INFO]: [main]
+c5: [INFO]: [main]
+-> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 5 more lines
+   write "[INFO]: [main]"
+-> text
+c0: "[INFO]: [main]"
+c1: "[INFO]: [main]"
+c2: "[INFO]: [main]"
+c3: "[INFO]: [main]"
+c4: "[INFO]: [main]"
+c5: "[INFO]: [main]"
+=== a map with an alias and a tag between texts with a colon
+%TAG !e! tag:x,2000:
+---
+m: &m.x 3
+a: {b: x: y}
+c: {d: *m.x, e: !e!t 1}
+f: {b: x: y}
+-> 1) 4:4 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "{b: x: y}"
+-> text
+%TAG !e! tag:x,2000:
+---
+m: &m.x 3
+a: "{b: x: y}"
+c: {d: *m.x, e: !e!t 1}
+f: "{b: x: y}"
+=== single backslashes on many lines of a map in braces
+{
+  "paths": {
+    "a": "C:\Work0",
+    "b": "C:\Work1",
+    "c": "C:\Work2",
+    "d": "C:\Work3",
+    "e": "C:\Work4",
+    "f": "C:\Work5",
+    "g": "C:\Work6"
+  }
+}
+-> 1) 3:13 wrong-escape: \W has no meaning in double quotes, here and on 6 more lines
+   use single quotes, they keep every backslash as it is
+-> text
+{
+  "paths": {
+    "a": 'C:\Work0',
+    "b": 'C:\Work1',
+    "c": 'C:\Work2',
+    "d": 'C:\Work3',
+    "e": 'C:\Work4',
+    "f": 'C:\Work5',
+    "g": 'C:\Work6'
+  }
+}
+=== curly quotes on many lines of a map in braces
+a: {
+  b0: “x: 0”,
+  b1: “x: 1”,
+  b2: “x: 2”,
+  b3: “x: 3”,
+  b4: “x: 4”,
+  b5: “x: 5”,
+  b6: “x: 6”,
+}
+-> 1) 2:7 foreign-quote: the quote “ is not the one on the keyboard, here and on 6 more lines
+   write " or '
+-> text
+a: {
+  b0: "x: 0",
+  b1: "x: 1",
+  b2: "x: 2",
+  b3: "x: 3",
+  b4: "x: 4",
+  b5: "x: 5",
+  b6: "x: 6",
+}
+=== a colon in a text around quotes that go on in the column of the key
+a: @x
+b:
+  q: "one
+  say: this: that"
+  r: 'one {
+  it''s: @x
+  }' # y
+c: @y
+-> 1) 1:4 needs-quotes: a value that starts with @ needs quotes, here and on 1 more line
+   write "@x"
+-> text
+a: "@x"
+b:
+  q: "one
+  say: this: that"
+  r: 'one {
+  it''s: @x
+  }' # y
+c: "@y"
+=== list items below a block text behind two dashes
+- - |
+    text
+  - @y
+  - @z
+-> 1) 3:5 needs-quotes: a value that starts with @ needs quotes, here and on 1 more line
+   write "@y"
+-> text
+- - |
+    text
+  - "@y"
+  - "@z"
+=== a colon in a text around a key with a bracket and a key without a value
+a: Error: x
+f(x): 1
+todo: # note: later
+b: Error: y
+-> 1) 1:4 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: x"
+-> text
+a: "Error: x"
+f(x): 1
+todo: # note: later
+b: "Error: y"
+=== a text that starts with a bracket and has another one open, on many lines
+m0: [INFO] result: {x0
+m1: [INFO] result: {x1
+m2: [INFO] result: {x2
+m3: [INFO] result: {x3
+m4: [INFO] result: {x4
+m5: [INFO] result: {x5
+-> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 5 more lines
+   write "[INFO] result: {x0"
+-> text
+m0: "[INFO] result: {x0"
+m1: "[INFO] result: {x1"
+m2: "[INFO] result: {x2"
+m3: "[INFO] result: {x3"
+m4: "[INFO] result: {x4"
+m5: "[INFO] result: {x5"
+=== the colon is missing in the first line, and the value is on it
+apiVersion v2
+name: web
+-> 1) 1:11 missing-colon: a colon is missing after "apiVersion"
+   write a colon after the key
+-> 2) 1:1 text-around: "apiVersion v2" is not YAML, it does not belong to the file
+   remove this line
+-> text
+apiVersion: v2
+name: web
+=== the colon is missing in the first line, above a comment
+rules
+  # the first ones
+  setup: done
+  polling: done
+-> 1) 1:6 missing-colon: a colon is missing after "rules"
+   write a colon at the end of this line
+-> 2) 1:1 text-around: "rules" is not YAML, it does not belong to the file
+   remove the lines 1 to 2
+-> 3) 3:3 second-value: a second text starts here, but the first one is already complete
+   write a line with --- before it
+-> text
+rules:
+  # the first ones
+  setup: done
+  polling: done

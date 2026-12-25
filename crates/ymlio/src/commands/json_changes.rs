@@ -33,8 +33,9 @@ pub(super) fn wants_json_of_changes(call: &Call, file: &str) -> Result<bool> {
 impl Report {
     /// The values are only for a trial, because one could be a password in the public log of a build server.
     pub(super) fn add(&mut self, change: &FileChange, is_trial: bool) {
-        let before = parse_named(&change.place, &change.before);
-        let after = before.read_again(&change.after.text);
+        let (before, after) = change.yaml();
+        let before = parse_named(&change.place, before);
+        let after = before.read_again(after);
         let names = document_names(&before);
         let mut known = HashSet::new();
         for value in &change.values {

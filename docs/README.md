@@ -23,16 +23,20 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
+- [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
+- [See mistakes in your editor while you type](editors.md): in Neovim, Helix and others that start a program for it
+- [Check and change files in GitLab](gitlab.md): the same in a merge request
 
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
 - [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
+- [Compare files with a schema](commands/ymlio-validate.md): Kubernetes, Compose or GitHub refuses a key, or ignores it without a word
 - [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 

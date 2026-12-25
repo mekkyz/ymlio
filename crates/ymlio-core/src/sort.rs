@@ -192,7 +192,8 @@ impl Sorted {
                     "{} is a map, and only a list is sorted by a key of its items",
                     path.name()
                 );
-                return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
+                let hint = "leave out --by, then its own keys are sorted";
+                return Err(Problem::new("wrong-sort", message, hint).at(place_of_key(places, owner)));
             }
             Kind::Map => ranks_of_keys(places, owner, path)?,
             Kind::List if is_merged(places, owner) => {
@@ -627,14 +628,18 @@ fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options: &SortOpti
     }
     if let Some(by) = &options.by {
         let mut ranks = Vec::new();
-        for item in items {
+        for item in items.iter().copied() {
             let mut here = item;
             for step in by.steps() {
                 let found = tree.child(here, step).and_then(|found| tree.resolve(found.value));
                 here = match found {
                     Ok(value) => value,
                     Err(problem) if problem.code == "double-key" => return Err(problem),
-                    Err(_) => return wrong("wrong-sort", format!("cannot be sorted: an item has no {by}"), item),
+                    Err(_) => {
+                        let message = format!("{} cannot be sorted: an item has no {by}", path.name());
+                        let hint = in_all(&keys_of_all(tree, &items));
+                        return Err(Problem::new("wrong-sort", message, hint).at(place_of_key(places, item)));
+                    }
                 };
             }
             if tree.node(here).kind != Kind::Scalar || tree.node(here).has_action {
@@ -656,12 +661,7 @@ fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options: &SortOpti
         return Ok(items.into_iter().map(|item| Rank::of_value(tree, item)).collect());
     }
     if is(Kind::Map) {
-        let keys = keys_of_all(tree, &items);
-        let have = if keys.is_empty() {
-            "no key is a single value in all of them".to_string()
-        } else {
-            format!("all of them have {}", listed(&keys, MOST_KEYS))
-        };
+        let have = in_all(&keys_of_all(tree, &items));
         return wrong(
             "list-of-maps",
             format!("is a list of maps, and a key has to decide: {have}"),
@@ -673,6 +673,13 @@ fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options: &SortOpti
         "cannot be sorted: its items are not all maps or all single values".into(),
         list,
     )
+}
+
+fn in_all(keys: &[String]) -> String {
+    if keys.is_empty() {
+        return "no key is a single value in all of them".into();
+    }
+    format!("all of them have {}", listed(keys, MOST_KEYS))
 }
 
 /// The keys with a single value in every item.
@@ -724,7 +731,7 @@ pub(crate) fn check_actions(places: &Places, layout: &Layout) -> Result<()> {
         return Ok(());
     };
     let message = "in a template, lines with {{ }} can depend on their place";
-    Err(Problem::new("template-action", message, "").at(tree.place(start)))
+    Err(Problem::new("template-action", message, "move the lines in an editor").at(tree.place(start)))
 }
 
 /// A file that is also valid YAML can have actions in comments and texts. Half of a condition or a loop must not move, and

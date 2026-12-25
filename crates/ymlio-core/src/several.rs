@@ -174,7 +174,7 @@ impl Tree<'_> {
             let value = self.resolve(found.value)?;
             if self.node(value).kind == Kind::Scalar && !self.is_tagged(value, "null") {
                 let message = format!("{} is {}, so it has no entries", path.name(), self.describe(value));
-                return Err(Problem::new("not-a-map", message, "").at(self.place_of(value)));
+                return Err(Problem::new("not-a-map", message, "leave out the [*] behind it").at(self.place_of(value)));
             }
         }
         let way = Way {

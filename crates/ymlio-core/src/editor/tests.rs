@@ -547,6 +547,7 @@ fn braces_without_a_place_for_quotes_are_written_as_before() {
 #[test]
 fn a_text_stays_a_text() {
     use ReadAs::{LikeBefore, Text, Yaml};
+    const MARK: &str = "the --- in front is left out, because YAML reads it as the start of a document";
     for (text, value, read_as, expected, note) in [
         (
             "a: \"3.9\"\n",
@@ -796,6 +797,15 @@ fn a_text_stays_a_text() {
             "",
         ),
         ("a: 1\n", "abc #123", Text, "a: \"abc #123\"\n", ""),
+        ("a: 1\n", "--- 8080", LikeBefore, "a: 8080\n", MARK),
+        ("a: 1\n", "--- x\ny", LikeBefore, "a: x\n  y\n", MARK),
+        ("{\"a\": 1}\n", "--- x", LikeBefore, "{\"a\": \"x\"}\n", MARK),
+        // a text keeps it, and whoever writes YAML knows it
+        ("a: b\n", "--- x", LikeBefore, "a: \"--- x\"\n", ""),
+        ("a: 1\n", "--- x", Text, "a: \"--- x\"\n", ""),
+        ("a: 1\n", "--- 5", Yaml, "a: 5\n", ""),
+        ("a: 1\n", "--- [x]", LikeBefore, "a: [x]\n", ""),
+        ("a: 1\n", "---\n5\n", LikeBefore, "a: 5\n", ""),
         ("a: x\n", "\"y\"", Text, "a: \"\\\"y\\\"\"\n", ""),
         ("a: x\n", "", Text, "a: \"\"\n", ""),
         ("a: \"x\"\n", "[a, b]", Yaml, "a: [a, b]\n", ""),

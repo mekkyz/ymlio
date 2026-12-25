@@ -165,6 +165,8 @@ fn reading(judges: &[Judge], text: &str) {
         let files = [Checked {
             name: "a.yml".into(),
             findings: report.findings,
+            likely: report.likely,
+            values: report.values,
         }];
         for format in [Format::Text, Format::Json, Format::GitHub, Format::Sarif] {
             let written = format.write(&files);

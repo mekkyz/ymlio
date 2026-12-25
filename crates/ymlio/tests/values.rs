@@ -932,7 +932,7 @@ fn values_of_a_template_are_changed_and_its_code_is_not() {
     assert!(!place.path("out").exists());
     place
         .run(&["lint", "chart.yaml"])
-        .expect(0, "", &["template, not checked"]);
+        .expect(0, "", &["template, not everything is checked"]);
 }
 
 /// For Helm this is an action, and Ansible needs quotes around it.
@@ -991,7 +991,7 @@ fn braces_without_quotes_are_a_template_action() {
     assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     place
         .run(&["lint", "t.yaml"])
-        .expect(0, "", &["t.yaml: template, not checked (line 2"]);
+        .expect(0, "", &["t.yaml: template, not everything is checked (line 2"]);
     let ran = place.run(&["get", "broken.yaml", "a"]);
     ran.expect(
         2,
@@ -1851,4 +1851,33 @@ fn only_one_document_is_deleted_at_a_time() {
     // without a kind and a name
     let ran = place.run(&["delete", "f.yml", "--document", "1", "--whole"]);
     ran.says(0, &["note: f.yml: document 1 is deleted\n"]);
+}
+
+#[test]
+fn a_note_says_how_the_printed_text_differs_from_the_file() {
+    let text = "# the log\nx: &log {size: 1}\nweb:\n  log: *log\ndb:\n  <<: *log\n  tty: true\n  # the end\n";
+    let place = Workplace::new(&[("a.yml", text), ("plain.yml", "a:\n  # one\n  b: 1\n")]);
+    let alias = |line: u32| {
+        format!("note: a.yml: line {line}: the alias *log is written out in full here, but not in the file\n")
+    };
+    let whole = "x: {size: 1}\nweb:\n  log: {size: 1}\ndb:\n  <<: {size: 1}\n  tty: true\n";
+    let around = "note: a.yml: the comments at the top and at the end are left out here\n";
+    place.run(&["get", "a.yml", ""]).expect(0, whole, &[around, &alias(4)]);
+    place
+        .run(&["get", "a.yml", "web"])
+        .expect(0, "log: {size: 1}\n", &[&alias(4)]);
+    place
+        .run(&["get", "a.yml", "web", "--where", "x.size=1"])
+        .expect(0, "log: {size: 1}\n", &[&alias(4)]);
+    // nothing is different here
+    for (file, path, expected) in [
+        ("a.yml", "web.log.size", "1\n"),
+        ("a.yml", "web.log", "{size: 1}\n"),
+        ("plain.yml", "", "a:\n  # one\n  b: 1\n"),
+    ] {
+        let ran = place.run(&["get", file, path]);
+        assert_eq!((ran.output.as_str(), ran.messages.as_str()), (expected, ""), "{path}");
+    }
+    let json = place.run(&["get", "a.yml", "", "--format", "json"]);
+    assert_eq!((json.code, json.messages.as_str()), (0, ""));
 }

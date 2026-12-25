@@ -35,7 +35,8 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 
 - A change may never damage a file or change something that nobody asked for. If ymlio is not sure, it stops and says why.
 - Every change in behaviour has a test that fails without it.
-- No file may make the program panic. The library has no `unsafe` code and only one dependency, the second parser.
+- No file may make the program panic. The library has no `unsafe` code and only two
+  dependencies: the second parser, and one that looks for the patterns of a schema.
 - Explain a new dependency in one line in `Cargo.toml`.
 - Messages say where, what and how to go on, in everyday words.
 - Write names in full. Comments are one short line, and only where the code does not say it.

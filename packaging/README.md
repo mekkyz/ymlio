@@ -6,7 +6,8 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages. A test fails without it.
+   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
+   `pyproject.toml`, from which pre-commit takes it. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
    [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
@@ -33,7 +34,7 @@ A release always appears on GitHub. The repository variable `PUBLISH_TO` names t
 | `pypi` | PyPI | a "pending publisher" with `mekkyz/ymlio`, `release.yml` and the environment `release`, done |
 | `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
 | `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
-| `image` | the container image on GitHub | make it public once, under "Packages". This cannot be undone |
+| `image` | the [container images](#container-images) on GitHub | make it public once, under "Packages". This cannot be undone |
 
 Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
@@ -58,6 +59,45 @@ done
 ```
 
 After the first release that used it, the permission stays.
+
+## Make the built-in schemas again
+
+`ymlio validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
+of Kubernetes, change them there and in the name in `built_in.rs`:
+
+<!-- not run: needs the internet -->
+```sh
+python3 packaging/schemas.py
+```
+
+The schemas have the Apache License 2.0. Its text and the names of the projects are in
+[crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+
+## The licences of the crates
+
+The program has other people's crates inside, and parts of Rust and Zig. Most of their licences ask that the text goes along, so every package
+has the file `THIRD-PARTY-LICENSES`. [licences.py](licences.py) writes it for each release from `Cargo.lock` and the sources of the crates,
+so nobody has to keep it up to date:
+
+<!-- not run: needs the crates for all systems -->
+```sh
+python3 packaging/licences.py out/THIRD-PARTY-LICENSES
+```
+
+It stops at a crate without a text and at a licence that it does not know. With `--check`, it looks into a program and names each crate that is
+not in the file. The tests do both, and [start-test.sh](start-test.sh) checks the packages of a release.
+
+What Rust and Zig put into the program is in [compiler-licences.txt](compiler-licences.txt), made by hand. If the check names a crate that
+is not in `Cargo.lock`, the standard library of Rust has a new one, and it belongs in there.
+
+## Container images
+
+[Dockerfile](../Dockerfile) makes two images. `latest` and `1.2.3` hold only the program. `alpine` and `1.2.3-alpine` also have a shell, because
+a job of GitLab runs inside of its image. Compressed, the first one has about 5 MB and the second one 9 MB. git would nearly double that,
+so a job that needs it runs `apk add git`.
+
+The tests build both and start them with [test-image.sh](test-image.sh), as GitLab does it. [test.yml](../.github/workflows/test.yml) shows how
+to do that on your own computer.
 
 ## Record the view again
 

@@ -282,6 +282,7 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
+        line_marks: OnceLock::new(),
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
     };
@@ -566,6 +567,7 @@ pub(crate) fn end_before(text: &str, at: usize) -> usize {
 }
 
 /// The text with blanks in place of the comments, so every other character keeps its place.
+#[cfg(feature = "second-opinion")]
 pub(crate) fn without_comments<'text>(tree: &Tree<'text>) -> std::borrow::Cow<'text, str> {
     let spans: Vec<Span> = tree.comments().map(|comment| comment.span).collect();
     masked(tree.text, &spans)

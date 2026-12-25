@@ -171,6 +171,8 @@ fn every_text_can_be_checked_and_explained() {
             let checked = [Checked {
                 name: "a.yml".into(),
                 findings: report.findings,
+                likely: report.likely,
+                values: report.values,
             }];
             assert_eq!(Format::Text.write(&checked).lines().count(), count, "{text:?}");
             assert_eq!(Format::GitHub.write(&checked).lines().count(), count, "{text:?}");

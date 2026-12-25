@@ -90,11 +90,14 @@ struct Operation<'p> {
     value: Option<NodeId>,
 }
 
+const OPERATIONS: &str = "the names are add, remove, replace, move, copy and test";
+
 fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
     let place = tree.place_of(id);
-    let wrong = |message: String| Err(Problem::new("wrong-patch", message, "").at(place));
+    let wrong = |message: String, hint: &str| Err(Problem::new("wrong-patch", message, hint).at(place));
     if tree.node(id).kind != Kind::Map {
-        return wrong(format!("an operation is a map and not {}", tree.describe(id)));
+        let message = format!("an operation is a map and not {}", tree.describe(id));
+        return wrong(message, "write it as {op: replace, path: /a/b, value: 1}");
     }
     let field = |name: &str| -> Result<Option<NodeId>> {
         let mut found = tree
@@ -111,25 +114,31 @@ fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
         if tree.node(value).kind == Kind::Scalar && tree.is_tagged(value, "str") {
             return Ok(Some(tree.value(value).into_owned()));
         }
-        Err(Problem::new("wrong-patch", format!("{name} has to be a text"), "").at(place))
+        Err(Problem::new("wrong-patch", format!("{name} has to be a text"), "put it in quotes").at(place))
     };
     let Some(name) = text("op")? else {
-        return wrong("the operation has no op".into());
+        return wrong("the operation has no op".into(), OPERATIONS);
     };
     let Some(path) = text("path")? else {
-        return wrong(format!("the operation {name} has no path"));
+        return wrong(
+            format!("the operation {name} has no path"),
+            "add one such as path: /a/b",
+        );
     };
     let from = text("from")?.map(|from| Path::from_pointer(&from)).transpose()?;
     let value = field("value")?;
     match name.as_str() {
-        "add" | "replace" | "test" if value.is_none() => return wrong(format!("the operation {name} has no value")),
-        "move" | "copy" if from.is_none() => return wrong(format!("the operation {name} has no from")),
-        "add" | "replace" | "test" | "move" | "copy" | "remove" => {}
-        _ => {
-            return wrong(format!(
-                "there is no operation {name}, the names are add, remove, replace, move, copy and test"
-            ));
+        "add" | "replace" | "test" if value.is_none() => {
+            return wrong(format!("the operation {name} has no value"), "add one such as value: 1");
         }
+        "move" | "copy" if from.is_none() => {
+            return wrong(
+                format!("the operation {name} has no from"),
+                "add the old place, such as from: /a/b",
+            );
+        }
+        "add" | "replace" | "test" | "move" | "copy" | "remove" => {}
+        _ => return wrong(format!("there is no operation {name}"), OPERATIONS),
     }
     Ok(Operation {
         tree,
@@ -435,7 +444,8 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
         (Kind::List, Some(position)) => Some(position),
         (Kind::List, None) => {
             let message = format!("there is nothing at {path}: an item of a list needs a number or -");
-            return Err(Problem::new("no-such-item", message, ""));
+            let hint = "the first item is 0, and - adds one at the end";
+            return Err(Problem::new("no-such-item", message, hint));
         }
         _ => {
             let message = format!(
@@ -443,7 +453,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
                 places.tree.describe(collection)
             );
             let place = places.tree.place_of(collection);
-            return Err(Problem::new("not-a-map", message, "").at(place));
+            return Err(Problem::new("not-a-map", message, "replace this one with a map or a list first").at(place));
         }
     };
     if let Some(alias) = found.alias.or((collection != found.value).then_some(found.value)) {

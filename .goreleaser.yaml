@@ -8,6 +8,7 @@ before:
     # The program itself writes the manual pages and the completion scripts.
     - cargo build --locked --package ymlio
     - python3 packaging/shell-files.py target/debug/ymlio out
+    - python3 packaging/licences.py out/THIRD-PARTY-LICENSES
 
 builds:
   - builder: rust
@@ -41,6 +42,12 @@ archives:
     files:
       - src: LICENSE
         info: { mtime: "{{ .CommitDate }}" }
+      - src: crates/ymlio/schemas/{LICENSE,NOTICE}
+        dst: schemas
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: out/THIRD-PARTY-LICENSES
+        dst: THIRD-PARTY-LICENSES
+        info: { mtime: "{{ .CommitDate }}" }
       - src: README.md
         info: { mtime: "{{ .CommitDate }}" }
       - src: CHANGELOG.md
@@ -62,7 +69,7 @@ nfpms:
       ymlio splits, combines, changes and checks YAML files. Every line that was
       not touched stays the same, comments too.
     homepage: https://ymlio.com
-    license: MIT
+    license: MIT AND Apache-2.0
     section: utils
     priority: optional
     mtime: "{{ .CommitDate }}"
@@ -73,6 +80,15 @@ nfpms:
     contents:
       - src: LICENSE
         dst: /usr/share/doc/ymlio/copyright
+        file_info: { mode: 0644 }
+      - src: crates/ymlio/schemas/LICENSE
+        dst: /usr/share/doc/ymlio/schemas/LICENSE
+        file_info: { mode: 0644 }
+      - src: crates/ymlio/schemas/NOTICE
+        dst: /usr/share/doc/ymlio/schemas/NOTICE
+        file_info: { mode: 0644 }
+      - src: out/THIRD-PARTY-LICENSES
+        dst: /usr/share/doc/ymlio/THIRD-PARTY-LICENSES
         file_info: { mode: 0644 }
       - src: out/completion/ymlio.bash
         dst: /usr/share/bash-completion/completions/ymlio

@@ -10,14 +10,17 @@ mod mistakes;
 mod recover;
 mod scalar;
 pub(crate) mod template;
+pub(crate) mod ways;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
 pub use json::Json;
+#[cfg(feature = "second-opinion")]
+pub(crate) use json::without_comments;
 pub(crate) use json::{
     UNCLEAR, closed_comments, end_before, first_bracket, has_action, has_comments, is_commented, is_other_number,
-    masked, parse_json, parse_json_value, parse_part, without_comments,
+    masked, parse_json, parse_json_value, parse_part,
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -331,6 +334,8 @@ struct Parser<'text> {
     other_branch: Option<usize>,
     /// True if this is only one branch of a larger text.
     is_branch: bool,
+    /// The number of the first line, larger in a branch.
+    first_line: usize,
     position: usize,
     line: usize,
     line_start: usize,
@@ -388,6 +393,7 @@ impl<'text> Parser<'text> {
             starts: HashMap::new(),
             other_branch: None,
             is_branch: false,
+            first_line: 1,
             position: 0,
             line: 1,
             line_start: 0,
@@ -447,6 +453,7 @@ impl<'text> Parser<'text> {
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
+            line_marks: OnceLock::new(),
             large_maps: OnceLock::new(),
             large_lists: OnceLock::new(),
         }

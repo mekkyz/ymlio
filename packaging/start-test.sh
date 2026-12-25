@@ -3,7 +3,7 @@
 set -euo pipefail
 
 files=$(cd "$1" && pwd) version=$2
-script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
+root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -40,11 +40,18 @@ check() { # TEXT PROGRAM...
   echo "$text: fine"
 }
 
+licences() { # TEXT FOLDER PROGRAM
+  grep -q "Apache License" "$2/schemas/LICENSE" || { echo "$1: the licence of the schemas is missing"; exit 1; }
+  grep -q "Kubernetes" "$2/schemas/NOTICE" || { echo "$1: the NOTICE of the schemas is missing"; exit 1; }
+  "$python" "$root/packaging/licences.py" --check "$3" "$2/THIRD-PARTY-LICENSES"
+}
+
 # Windows has no unzip.
 python=$(command -v python3 || command -v python)
 name=ymlio-$version-$system-$processor
 if [ "$ending" = zip ]; then "$python" -m zipfile -e "$files/$name.zip" .; else tar -xzf "$files/$name.tar.gz"; fi
 check archive "./$name/$program"
+licences archive "$name" "$name/$program"
 
 # a small server with the files of the release
 port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' | tr -d '\r')
@@ -53,16 +60,19 @@ cp -R "$files" site/latest/download
 "$python" -m http.server --bind 127.0.0.1 --directory site "$port" >/dev/null 2>&1 &
 trap 'kill "$!" || true; rm -rf "$work"' EXIT
 curl --silent --retry 20 --retry-connrefused --retry-delay 1 -o answer "http://127.0.0.1:$port/latest/download/checksums.txt"
-YMLIO_RELEASES=http://127.0.0.1:$port YMLIO_FOLDER=$work/installed sh "$script"
+YMLIO_RELEASES=http://127.0.0.1:$port YMLIO_FOLDER=$work/installed sh "$root/install.sh"
 check install.sh "./installed/$program"
 
 tar -xf "$files/registries.tar"
 mkdir -p "node_modules/@ymlio"
 cp -R registries/npm/cli "registries/npm/$node-$chip" node_modules/@ymlio/
 check npm node node_modules/@ymlio/cli/bin/ymlio.js
+licences npm "node_modules/@ymlio/$node-$chip" "node_modules/@ymlio/$node-$chip/$program"
 
 "$python" -m venv environment
 bin=environment/bin
 [ -d "$bin" ] || bin=environment/Scripts
 "$bin/python" -m pip install --quiet --no-index --find-links registries/pypi ymlio
 check wheel "$bin/$program"
+folder=$("$bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))' | tr -d '\r')
+licences wheel "$folder/ymlio-$version.dist-info/licenses" "$bin/$program"

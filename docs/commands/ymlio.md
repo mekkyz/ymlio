@@ -41,6 +41,8 @@ every path with its value.
 - [log](ymlio-log.md): who changed a value, when and why, from git
 - [diff](ymlio-diff.md): what is different in meaning
 - [lint](ymlio-lint.md): mistakes, and values that programs read differently than people
+- [validate](ymlio-validate.md): do files fit Kubernetes, Compose, GitHub or your own schema?
+- [lsp](ymlio-lsp.md): the findings of lint and validate in your editor, while you type
 
 ### More
 

@@ -58,7 +58,8 @@ entries are on one line and have comments, `sort` stops, because it is not clear
 
 ## Many files at once
 
-A folder still means its `.yml` and `.yaml` files. A pattern that ends with `.json` or one of the other endings finds JSON files:
+A folder still means its `.yml` and `.yaml` files, and `get` and `paths` say in a note if it has JSON files too. A pattern that ends with
+`.json` or one of the other endings finds them:
 
 <!-- run
 mkdir -p packages/web packages/api
