@@ -79,7 +79,7 @@ impl Settings {
         Settings::of_name(name).filter(|settings| settings.can_read(text))
     }
 
-    /// False for a text that is a map or a list in YAML, which stays YAML as in 1.0, and for one that is no INI.
+    /// False for a text that is a map or a list in YAML, and for one that is no INI.
     pub fn can_read(self, text: &str) -> bool {
         let tree = crate::parse(text);
         // MESSAGE=hello: world is no map, and [server] alone is no list

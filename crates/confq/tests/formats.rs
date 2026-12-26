@@ -418,15 +418,9 @@ fn a_note_names_the_languages_that_fit_a_pipe() {
 #[test]
 fn the_tab_key_knows_the_languages() {
     let place = Workplace::new(&[]);
-    for words in [
-        ["__complete", "get", "-", "--language", "t"],
-        ["__complete", "", "", "", ""],
-    ] {
-        let ran = place.run(&words);
-        if words[1] == "get" {
-            assert_eq!(ran.output, "toml\t\ntf\t\ntfvars\t\n:0\n");
-        }
-    }
+    let ran = place.tab(&["get", "-", "--language", "t"]);
+    assert_eq!(ran.output, "toml\ntf\ntfvars\n");
+    place.tab(&["", "", "", ""]).says(0, &[]);
 }
 
 /// The repairs are for YAML and JSON, and a line of another language can look like a mistake in YAML.

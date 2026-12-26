@@ -317,7 +317,7 @@ fn a_sentence_says_how_to_reach_hcl() {
             .says(2, &["there are no .yml", &format!("{tip}'tf/**/*.tf'")]);
     }
     place.run(&["get", "tf/**/*.tf", name]).expect(0, "ami-1\n", &[]);
-    // a folder with YAML answers as before
+    // a folder means its YAML files
     place.run(&["lint", "infra"]).says(0, &["1 file"]);
     place
         .run(&["get", "tf/mian.tf", name])

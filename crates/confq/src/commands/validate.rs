@@ -118,7 +118,7 @@ fn run(call: &Call) -> Result<Answer> {
     if let Some(word) = words.iter().find(|word| is_markdown_pattern(word)) {
         return Err(needs_whole(&call.command(), word));
     }
-    let names = names(call, &words, false, &mut failures);
+    let names = names(call, &words, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
         return Err(Failure::new("there are no .yml or .yaml files to look at")

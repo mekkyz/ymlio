@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the session for README.md. Usage: python3 packaging/record-view.py CONFQ SESSION.cast"""
+"""Records the session for the start page of the website. Usage: python3 packaging/record-view.py CONFQ SESSION.cast"""
 
 import codecs
 import fcntl

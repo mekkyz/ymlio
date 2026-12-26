@@ -13,7 +13,7 @@ use confq_core::reader::Meaning;
 use confq_core::{Kind, NodeId, Tree, parse_named, parse_only_json, second_opinion};
 use std::collections::BTreeMap;
 
-/// No TOML, but lists in YAML, and such a file is read as YAML as in version 1.0.
+/// No TOML, but lists in YAML, and such a file is read as YAML.
 const YAML: [&str; 7] = [
     "invalid/table/empty-implicit-table.toml",
     "invalid/table/empty.toml",

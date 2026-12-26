@@ -4,8 +4,8 @@ use super::key::Key;
 use super::name::{clean, escape, halves, is_git, is_run, unescape};
 use std::fmt;
 
-const HEADER: &str = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this folder repairs it.\n\
-     ymlio run 1\nstate ";
+const HEADER: &str = "# This file is from confq. If no confq is running, one was stopped in the middle: the next run in this folder repairs it.\n\
+     confq run 1\nstate ";
 
 /// Shows that a content is still the same, but does not protect against somebody who wants to fool it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

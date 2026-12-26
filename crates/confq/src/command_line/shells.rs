@@ -3,7 +3,6 @@
 use super::call::is_simple;
 use clap_complete::engine::{CompletionCandidate, complete};
 use clap_complete::env::{Elvish, EnvCompleter, Fish, Powershell, Shells, Zsh};
-use confq_core::program::PROGRAM;
 use std::ffi::OsString;
 use std::io::{Result, Write};
 use std::path::Path;
@@ -11,18 +10,9 @@ use std::path::Path;
 pub(super) const ALL: Shells = Shells(&[&Bash, &Elvish, &Fish, &QuotedPowershell, &Zsh]);
 
 /// The command line up to the cursor.
-fn line() -> &'static str {
-    if PROGRAM.is_old() { "_YMLIO_LINE" } else { "_CONFQ_LINE" }
-}
-
+const LINE: &str = "_CONFQ_LINE";
 /// The last piece of it, which bash replaces.
-fn piece() -> &'static str {
-    if PROGRAM.is_old() {
-        "_YMLIO_PIECE"
-    } else {
-        "_CONFQ_PIECE"
-    }
-}
+const PIECE: &str = "_CONFQ_PIECE";
 
 struct Bash;
 
@@ -43,7 +33,6 @@ impl EnvCompleter for Bash {
         completer: &str,
         script: &mut dyn Write,
     ) -> Result<()> {
-        let (line, piece) = (line(), piece());
         writeln!(
             script,
             r#"_{name}() {{
@@ -51,7 +40,7 @@ impl EnvCompleter for Bash {
     COMPREPLY=()
     while IFS= read -r candidate; do
         COMPREPLY+=("$candidate")
-    done < <({line}="${{COMP_LINE:0:COMP_POINT}}" {piece}="$2" {variable}=bash {completer} -- "${{COMP_WORDS[@]}}")
+    done < <({LINE}="${{COMP_LINE:0:COMP_POINT}}" {PIECE}="$2" {variable}=bash {completer} -- "${{COMP_WORDS[@]}}")
     if [[ ${{#COMPREPLY[@]}} -eq 1 && ${{COMPREPLY[0]}} != */ ]]; then
         compopt +o nospace 2> /dev/null
     fi
@@ -84,7 +73,7 @@ fi"#
 
 /// The typed words. Those from bash are useless, because it also splits them at `:`, `=` and quotes.
 pub(super) fn words_of_bash() -> Option<Vec<String>> {
-    let line = std::env::var(line()).ok()?;
+    let line = std::env::var(LINE).ok()?;
     Some(split(&line).into_iter().map(|word| word.value).collect())
 }
 
@@ -248,7 +237,7 @@ struct Typed {
 impl Typed {
     fn from_environment() -> Typed {
         let read = |name| std::env::var(name).unwrap_or_default();
-        Typed::new(&read(line()), &read(piece()))
+        Typed::new(&read(LINE), &read(PIECE))
     }
 
     fn new(line: &str, piece: &str) -> Typed {

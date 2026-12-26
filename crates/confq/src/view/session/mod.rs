@@ -14,7 +14,7 @@ use crate::language::is_markdown_name;
 use confq_core::lint::{Finding, Rule};
 use confq_core::preview::{Preview, Side};
 use confq_core::why::Why;
-use confq_core::{Problem, Repair, Result, parse};
+use confq_core::{Problem, Repair, Result};
 use saving::stamp_of;
 use std::collections::HashSet;
 use std::path::{Path as FilePath, PathBuf};
@@ -158,8 +158,7 @@ pub(super) struct Session {
 impl Session {
     pub(super) fn new(file: Option<PathBuf>, name: String, text: String) -> Result<Session> {
         let json = language_of(&name).json();
-        // a file that is YAML as a whole was opened before too
-        let is_top_of_page = is_markdown_name(&name) && !parse(&text).problems().is_empty();
+        let is_top_of_page = is_markdown_name(&name);
         let (text, page) = if is_top_of_page {
             let (yaml, page) = parts_of(&name, &text);
             (yaml.to_string(), page.to_string())

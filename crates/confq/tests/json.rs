@@ -202,10 +202,10 @@ fn a_pattern_with_the_ending_finds_json_files() {
     let ran = place.run(&["lint", "a/**/node_modules/**/*.json"]);
     ran.says(0, &["no findings in 1 file"]);
     assert!(!ran.messages.contains("left out"), "{}", ran.messages);
-    // combine takes every file, as before
+    // combine takes every file
     let ran = place.run(&["combine", "a/**/*.json", "--stdout"]);
     assert!(ran.code == 0 && ran.output.contains("7.0"), "{}", ran.messages);
-    // a folder means its YAML files, as before
+    // a folder means its YAML files
     place.run(&["paths", "a"]).expect(0, "a/x.yml:1\tversion\t5\n", &[]);
     place
         .run(&["paths", "a/**/*"])

@@ -366,7 +366,7 @@ fn json_has_the_note_with_a_fixed_code() {
     }
     assert_eq!(note.get("line").number(), "15");
     assert_eq!(notes(&ran.messages).len(), 1);
-    // without one, the output is the same as before
+    // without one, the field is missing
     let ran = place.run(&[&["set", "k8s.yml", "metadata.namespace", "a"], &shop[..]].concat());
     let Json::Map(fields) = read_json(&ran.output) else {
         panic!("{}", ran.output);

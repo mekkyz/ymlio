@@ -14,7 +14,6 @@ import tempfile
 import zipfile
 
 NAME = "confq"
-OLD_NAME = "ymlio"  # before version 1.4
 PYPI_NAME = "confq-cli"  # PyPI does not allow confq
 DESCRIPTION = "Change YAML, JSON and TOML files without touching anything else in them"
 HOMEPAGE = "https://confq.dev"
@@ -112,8 +111,7 @@ def npm(version, programs, output):
             f"./bin/{NAME}.js": f"./bin/{NAME}.js",
             "./package.json": "./package.json",
         },
-        # npx only starts a package with two commands if both are the same file
-        bin=dict.fromkeys((NAME, OLD_NAME), f"bin/{NAME}.js"),
+        bin={NAME: f"bin/{NAME}.js"},
         engines={"node": ">=18"},
         keywords=["yaml", "json", "toml", "config", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
@@ -124,19 +122,6 @@ def npm(version, programs, output):
         for name in files:
             write(main / name, (source / name).read_bytes(), 0o755 if name.startswith("bin") else 0o644)
     write(main / "README.md", (ROOT / "README.md").read_bytes())
-    old = output / "old-cli"
-    npm_package(
-        old,
-        version,
-        f"The new name is @{NAME}/cli, which this package installs",
-        ["bin"],
-        name=f"@{OLD_NAME}/cli",
-        bin=dict.fromkeys((OLD_NAME, NAME), f"bin/{OLD_NAME}.js"),
-        engines={"node": ">=18"},
-        dependencies={f"@{NAME}/cli": version},
-    )
-    write(old / "bin" / f"{OLD_NAME}.js", f'#!/usr/bin/env node\nrequire("@{NAME}/cli/bin/{NAME}.js");\n', 0o755)
-    write(old / "README.md", (ROOT / "README.md").read_bytes())
 
 
 def module(version):
@@ -146,26 +131,20 @@ def module(version):
         yield f"{NAME}/{name}", content.replace(b'VERSION = "0.0.0"', f'VERSION = "{version}"'.encode()), 0o644
 
 
-def wheel(name, version, target, binary, data, output):
-    """Both names have both commands, because pip removes the files of an old version after it has installed what it needs."""
+def wheel(version, target, binary, data, output):
     tags = TARGETS[target][2]
-    start = f"{name.replace('-', '_')}-{version}"
+    start = f"{PYPI_NAME.replace('-', '_')}-{version}"
     info = f"{start}.dist-info"
     wheel_tags = "".join(f"Tag: py3-none-{tag}\n" for tag in tags.split("."))
     licenses = "".join(f"License-File: {path}\n" for path in LICENSE_FILES)
-    about = DESCRIPTION if name == PYPI_NAME else f"The new name is {PYPI_NAME}, and this package has the same two commands"
     metadata = (
-        f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nSummary: {about}\n"
+        f"Metadata-Version: 2.4\nName: {PYPI_NAME}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
         f"License-Expression: {LICENSE}\n{licenses}Requires-Python: >=3.8\n"
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
-        # the package with the old name never had a module
-        *(module(version) if name == PYPI_NAME else ()),
-        *(
-            (f"{start}.data/scripts/{binary.replace(NAME, command)}", data, 0o755)
-            for command in (NAME, OLD_NAME)
-        ),
+        *module(version),
+        (f"{start}.data/scripts/{binary}", data, 0o755),
         (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),
         *((f"{info}/licenses/{path}", source.read_bytes(), 0o644) for path, source in LICENSE_FILES.items()),
@@ -194,8 +173,7 @@ def main():
     programs = {target: program(folder, version, target) for target in TARGETS}
     npm(version, programs, output / "npm")
     for target, (binary, data) in programs.items():
-        for name in (PYPI_NAME, OLD_NAME):
-            wheel(name, version, target, binary, data, output / "pypi")
+        wheel(version, target, binary, data, output / "pypi")
 
 
 if __name__ == "__main__":

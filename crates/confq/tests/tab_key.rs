@@ -9,12 +9,9 @@ use workplace::{COMPOSE, Workplace};
 fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let values = |words: &[&str]| -> Vec<String> {
-        let ran = place.run(&[&["__complete"], words].concat());
+        let ran = place.tab(words);
         ran.says(0, &[]);
-        let lines = ran.output.lines().filter(|line| *line != ":0");
-        lines
-            .map(|line| line.split('\t').next().unwrap_or_default().to_string())
-            .collect()
+        ran.output.lines().map(String::from).collect()
     };
     assert_eq!(values(&["com"]), ["combine", "completion", "compose.yml"]);
     assert_eq!(

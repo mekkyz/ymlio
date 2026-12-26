@@ -630,7 +630,7 @@ fn the_older_values_come_from_git() {
 
 #[test]
 fn a_simple_terminal_gets_questions_and_answers() {
-    for variables in [[("TERM", "dumb")], [("CONFQ_PLAIN", "1")], [("YMLIO_PLAIN", "1")]] {
+    for variables in [[("TERM", "dumb")], [("CONFQ_PLAIN", "1")]] {
         let wish = Wish {
             variables: &variables,
             ..Wish::default()

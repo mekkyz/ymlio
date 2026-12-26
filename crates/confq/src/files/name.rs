@@ -11,10 +11,10 @@ const LONGEST_PART: usize = 255;
 const FORBIDDEN_ON_WINDOWS: &str = "<>:\"|?*";
 
 /// The lock and the notes of a run, only there while one works or after a kill.
-pub(super) const CONTROL_FILE: &str = ".ymlio-unfinished";
+pub(super) const CONTROL_FILE: &str = ".confq-unfinished";
 
 /// Always the same name, so that the next run removes it after a kill.
-pub(super) const OWNER_TEST: &str = ".ymlio-0000000000000000-0.new";
+pub(super) const OWNER_TEST: &str = ".confq-0000000000000000-0.new";
 
 /// The name without `./`, or what is wrong with it.
 pub(super) fn clean(name: &str, windows: bool) -> Result<String, Problem> {
@@ -151,12 +151,12 @@ pub(super) fn random() -> String {
 
 /// Holds the new content of a file until it gets its place.
 pub(super) fn new_copy(name: &str, run: &str, number: usize) -> String {
-    beside(name, &format!(".ymlio-{run}-{number}.new"))
+    beside(name, &format!(".confq-{run}-{number}.new"))
 }
 
 /// Holds the old content until everything is written.
 pub(super) fn old_copy(name: &str, run: &str, number: usize) -> String {
-    beside(name, &format!(".ymlio-{run}-{number}.old"))
+    beside(name, &format!(".confq-{run}-{number}.old"))
 }
 
 fn beside(name: &str, other: &str) -> String {
@@ -172,7 +172,7 @@ pub fn is_own(name: &str) -> bool {
         return true;
     }
     let middle = name
-        .strip_prefix(".ymlio-")
+        .strip_prefix(".confq-")
         .and_then(|rest| rest.strip_suffix(".new").or(rest.strip_suffix(".old")));
     middle
         .and_then(|middle| middle.split_once('-'))
@@ -244,7 +244,7 @@ mod tests {
             ("nullable/aux-1.yml", "nullable/aux-1.yml"),
             ("system:node.yml", "system:node.yml"),
             ("-o.yml", "-o.yml"),
-            (".ymlio-notes.yml", ".ymlio-notes.yml"),
+            (".confq-notes.yml", ".confq-notes.yml"),
             (&longest, &longest),
         ] {
             assert_eq!(clean(name, false).as_deref(), Ok(expected), "{name:?}");
@@ -299,8 +299,8 @@ mod tests {
             ("a/.GIT/hooks/x", "data of git"),
             (".git", "data of git"),
             ("GIT~1/config", "data of git"),
-            (".ymlio-unfinished", "used by confq itself"),
-            ("a/.YMLIO-0123456789abcdef-1.old", "used by confq itself"),
+            (".confq-unfinished", "used by confq itself"),
+            ("a/.CONFQ-0123456789abcdef-1.old", "used by confq itself"),
             (&long, "longer than 255 bytes"),
         ] {
             let problem = clean(name, false).unwrap_err();
@@ -385,17 +385,17 @@ mod tests {
         );
         assert_eq!(
             old_copy("a/b/c.yml", "0123456789abcdef", 7),
-            "a/b/.ymlio-0123456789abcdef-7.old"
+            "a/b/.confq-0123456789abcdef-7.old"
         );
         for name in [
-            ".ymlio-0123456789abcdef-.old",
-            ".ymlio-0123456789abcdef-1.yml",
-            ".ymlio-0123456789ABCDEF-1.old",
-            ".ymlio-123-1.old",
-            ".ymlio-0123456789abcdef-1x.old",
-            ".ymlio-.old",
-            "x.ymlio-0123456789abcdef-1.old",
-            ".ymlio",
+            ".confq-0123456789abcdef-.old",
+            ".confq-0123456789abcdef-1.yml",
+            ".confq-0123456789ABCDEF-1.old",
+            ".confq-123-1.old",
+            ".confq-0123456789abcdef-1x.old",
+            ".confq-.old",
+            "x.confq-0123456789abcdef-1.old",
+            ".confq",
         ] {
             assert!(!is_own(name), "{name}");
         }

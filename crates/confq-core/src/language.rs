@@ -10,11 +10,11 @@ use crate::tree::{NodeId, Tree};
 pub enum Language {
     /// YAML or JSON.
     Yaml(Json),
-    /// TOML, as in `Cargo.toml`. A text that only YAML can read is read as YAML, as in 1.0.
+    /// TOML, as in `Cargo.toml`. A text that only YAML can read is read as YAML.
     Toml,
-    /// HCL, as in Terraform. A map or a list of YAML is read as YAML, as in 1.0.
+    /// HCL, as in Terraform. A map or a list of YAML is read as YAML.
     Hcl(Hcl),
-    /// `.env`, INI and the files of git. A map or a list of YAML is read as YAML, as in 1.0.
+    /// `.env`, INI and the files of git. A map or a list of YAML is read as YAML.
     Settings(Settings),
 }
 

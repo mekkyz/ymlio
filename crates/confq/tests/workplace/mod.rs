@@ -89,6 +89,12 @@ impl Workplace {
         command
     }
 
+    /// What the tab key offers for the last of these words, as the script for bash asks.
+    pub(crate) fn tab(&self, words: &[&str]) -> Ran {
+        let mut command = self.command(&[&["--", "confq"], words].concat());
+        self.finish(command.env("CONFQ_COMPLETE", "bash").output().unwrap())
+    }
+
     pub(crate) fn run(&self, arguments: &[&str]) -> Ran {
         self.finish(self.command(arguments).output().unwrap())
     }

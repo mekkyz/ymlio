@@ -79,7 +79,7 @@ fn folder() -> Option<PathBuf> {
     } else {
         absolute("XDG_STATE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
     };
-    place.map(|place| place.join("ymlio"))
+    place.map(|place| place.join("confq"))
 }
 
 #[cfg(test)]
@@ -99,10 +99,10 @@ pub(super) mod tests {
     #[test]
     fn a_key_is_made_once_and_stays() {
         let folder = crate::files::tests::TestFolder::new();
-        let file = folder.join("state/ymlio/key");
+        let file = folder.join("state/confq/key");
         let key = Key::at(&file).unwrap();
         assert!(Key::at(&file).unwrap() == key && Key::at(&folder.join("other")).unwrap() != key);
-        assert_eq!(folder.names(), ["other", "state", "state/ymlio", "state/ymlio/key"]);
+        assert_eq!(folder.names(), ["other", "state", "state/confq", "state/confq/key"]);
         fs::write(&file, "half").unwrap();
         assert!(Key::at(&file).is_some_and(|new| new != key));
         fs::write(folder.join("file"), "").unwrap();

@@ -7,8 +7,7 @@ use crate::{lint, schema};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-/// The second one is the name before version 1.4.
-const MARKS: [&str; 2] = ["confq:", "ymlio:"];
+const MARK: &str = "confq:";
 
 #[derive(Debug)]
 pub(super) struct Exceptions<Rule> {
@@ -33,7 +32,7 @@ impl<Rule: AnyRule> Exceptions<Rule> {
             lines: HashMap::new(),
             wrong_names: Vec::new(),
         };
-        if !MARKS.iter().any(|mark| tree.text().contains(mark)) {
+        if !tree.text().contains(MARK) {
             return exceptions;
         }
         let marks: &[char] = if tree.is_json() {
@@ -123,7 +122,7 @@ fn first_line<Rule: AnyRule>(tree: &Tree, finding: &Finding<Rule>) -> usize {
 /// What follows the name in a comment such as `# confq: ignore`. `None` for any other comment.
 pub fn behind_mark(comment: &str) -> Option<&str> {
     let comment = comment.trim_start();
-    MARKS.iter().find_map(|mark| comment.strip_prefix(mark))
+    comment.strip_prefix(MARK)
 }
 
 /// `None` for any other comment.

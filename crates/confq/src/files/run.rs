@@ -160,7 +160,7 @@ impl<'a> Session<'a> {
                 self.is_unfinished = true;
                 let message =
                     format!("{name} tells of a stopped run of {PROGRAM}, but you did not write it on this computer");
-                let hint = "nothing is undone, look at it, then remove it and all files that start with .ymlio- there";
+                let hint = "nothing is undone, look at it, then remove it and all files that start with .confq- there";
                 return Err(Problem::new("unfinished", message, hint));
             }
             Left::Unknown => {
@@ -730,7 +730,7 @@ fn remove_if_there(folder: &Folder, name: &str) -> IoResult<()> {
 pub(super) fn of_another_user(control: &str) -> Problem {
     let message = format!("a run of another user works here or was stopped in the middle of writing, see {control}");
     let hint =
-        format!("run {PROGRAM} once as this user, or remove this file and all others that start with .ymlio- there");
+        format!("run {PROGRAM} once as this user, or remove this file and all others that start with .confq- there");
     Problem::new("unfinished", message, hint)
 }
 
@@ -741,7 +741,7 @@ fn with_rest(mut problem: Problem, rest: Vec<Problem>) -> Problems {
     }
     let causes: Vec<String> = rest.iter().map(|problem| problem.message.clone()).collect();
     problem.message.push_str(&format!(
-        "\nthe old state could not be restored completely: {}\nthe old files are named .ymlio-*.old, the next run there tries it again",
+        "\nthe old state could not be restored completely: {}\nthe old files are named .confq-*.old, the next run there tries it again",
         causes.join(", ")
     ));
     problem.into()

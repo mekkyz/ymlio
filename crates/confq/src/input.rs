@@ -14,7 +14,7 @@ use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
 use confq_core::text::on_one_line;
 use confq_core::{
-    Json, Kind, Language, PartFormat, Problem, Settings, Tree, is_yaml_name, other_languages, parse_only_json, text,
+    Json, Language, PartFormat, Problem, Settings, Tree, is_yaml_name, other_languages, parse_only_json, text,
 };
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
@@ -204,35 +204,25 @@ impl Source {
         })
     }
 
-    /// Does the work with the whole file, as 1.0 did. If that fails, with the YAML at the top of a Markdown file.
+    /// Does the work with a file, and in a Markdown file with the YAML at its top.
     pub(crate) fn work_on<Done>(
         call: &Call,
         name: &str,
         work: impl Fn(&Source) -> Result<Done>,
     ) -> Result<(Source, Done)> {
-        let source = Source::read(call, name)?;
-        let source = match work(&source) {
-            // a test of a patch that failed is an answer
-            Err(failure) if is_markdown_name(name) && !failure.is_difference => source.only_top_after(failure)?,
-            done => return Ok((source, done?)),
-        };
+        let source = Source::read_one(call, name)?;
         let done = work(&source)?;
         Ok((source, done))
     }
 
-    /// For the second try. If there is no YAML at the top, but the whole file has keys, the first failure was right.
-    pub(crate) fn only_top_after(self, first: Failure) -> Result<Source> {
-        if !matches!(top(&self.text), Top::Yaml(_)) && self.has_keys() {
-            return Err(first);
+    /// One file that was named. An error for a Markdown file without YAML at the top.
+    pub(crate) fn read_one(call: &Call, name: &str) -> Result<Source> {
+        let source = Source::read(call, name)?;
+        if is_markdown_name(name) {
+            source.only_top()
+        } else {
+            Ok(source)
         }
-        self.only_top()
-    }
-
-    fn has_keys(&self) -> bool {
-        self.tree().is_ok_and(|tree| {
-            let root = tree.documents().first().and_then(|document| document.root);
-            root.is_some_and(|root| tree.node(root).kind == Kind::Map)
-        })
     }
 
     /// One of many files. `None` for a Markdown file without YAML at the top.
@@ -245,14 +235,6 @@ impl Source {
             return Ok(None);
         }
         source.only_top().map(Some)
-    }
-
-    /// An error if there is nothing for the interactive view to show, as in a Markdown file without YAML at the top.
-    pub(crate) fn check_for_view(self) -> Result<()> {
-        match self.tree().err().filter(|_| is_markdown_name(&self.name)) {
-            Some(failure) => self.only_top_after(failure).map(drop),
-            None => Ok(()),
-        }
     }
 
     /// An error if a Markdown file has no YAML at the top.
@@ -288,25 +270,6 @@ impl Source {
         Err(Failure::new(message).in_file(self.shown_name()))
     }
 
-    /// Says if a change is in the text of a Markdown file, as in 1.0.
-    pub(crate) fn note_change_below(&self, after: &str) {
-        if !is_markdown_name(&self.name) || self.text == after {
-            return;
-        }
-        let ((yaml, page), (new_yaml, new_page)) = (parts_of(&self.name, &self.text), parts_of(&self.name, after));
-        let has_no_top = top(&self.text) == Top::Nothing;
-        if has_no_top || page != new_page {
-            let message = if has_no_top || yaml == new_yaml {
-                "this changes the text of the page, not the YAML at the top"
-            } else if after.ends_with(page) {
-                "after this change, the YAML at the top starts or ends at another line"
-            } else {
-                "this changes the YAML at the top and the text of the page"
-            };
-            say_note(format!("{}: {message}", self.name));
-        }
-    }
-
     /// What is not read. Empty if all of the text is.
     pub(crate) fn below(&self) -> &str {
         self.text.get(self.yaml().len()..).unwrap_or_default()
@@ -329,16 +292,10 @@ impl Source {
 
     /// For what cannot work with only the YAML at the top of a Markdown file.
     pub(crate) fn whole_tree(&self, what: &str) -> Result<Tree<'_>> {
-        self.tree().map_err(|failure| self.or_needs_whole(failure, what))
-    }
-
-    /// The failure, or for a Markdown file that the command needs all of it.
-    pub(crate) fn or_needs_whole(&self, failure: Failure, what: &str) -> Failure {
         if is_markdown_name(&self.name) {
-            self.needs_whole(what)
-        } else {
-            failure
+            return Err(self.needs_whole(what));
         }
+        self.tree()
     }
 
     /// See [`needs_whole`].
@@ -585,26 +542,6 @@ pub(crate) fn broken_one<'file>(files: impl IntoIterator<Item = (&'file str, &'f
     files.into_iter().find_map(|(name, text)| valid(name, text).err())
 }
 
-/// Leaves out the line that versions before 1.0 wrote at the top.
-pub(crate) fn without_old_header(text: &str) -> &str {
-    let is_header = |line: &str| {
-        let version = line
-            .strip_prefix("# This file is generated by ymlio v")
-            .and_then(|rest| {
-                rest.trim_end_matches([' ', '\t'])
-                    .strip_suffix(". Do not edit manually.")
-            });
-        version.is_some_and(|version| {
-            !version.is_empty() && version.bytes().all(|byte| byte == b'.' || byte.is_ascii_digit())
-        })
-    };
-    let end = text.find(['\n', '\r']).unwrap_or(text.len());
-    match text.split_at_checked(end) {
-        Some((first, rest)) if is_header(first) => rest,
-        _ => text,
-    }
-}
-
 pub(crate) fn is_same_file(one: impl AsRef<Path>, two: impl AsRef<Path>) -> bool {
     #[cfg(unix)]
     {
@@ -665,21 +602,6 @@ pub(crate) fn joined(folder: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_header_of_old_versions_is_left_out() {
-        let header = "# This file is generated by ymlio v0.1.5. Do not edit manually.";
-        for (text, expected) in [
-            (format!("{header}\na: 1\n"), "\na: 1\n"),
-            (format!("{header}  \r\na: 1\n"), "\r\na: 1\n"),
-            (header.to_string(), ""),
-        ] {
-            assert_eq!(without_old_header(&text), expected);
-        }
-        for text in [format!("{header} Really.\na: 1\n"), "a: 1\n".into(), String::new()] {
-            assert_eq!(without_old_header(&text), text);
-        }
-    }
 
     #[test]
     fn the_yaml_at_the_top_has_to_end_where_it_did() {

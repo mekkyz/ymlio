@@ -7,7 +7,6 @@ use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, read_content};
 use crate::input::{
     STANDARD_INPUT, Source, broken_one, decode, explain, is_same_file, is_yaml_text, note_stopped, settle,
-    without_old_header,
 };
 use crate::output::{print_text, say, say_note, say_notes, some_of};
 use crate::places::{Named, document_name};
@@ -340,24 +339,23 @@ fn lost_with(before: &str, after: &str, inputs: &[FoundFile], has_documents: boo
     if before.trim().is_empty() || before == after {
         return Some(Lost::default());
     }
-    let has_old_header = without_old_header(before).len() < before.len();
     let (before, after) = (confq_core::parse(before), confq_core::parse(after));
     if !before.problems().is_empty() || before.is_template() {
-        return has_old_header.then(Lost::default);
+        return None;
     }
     let (entries, comments) = if has_documents {
-        (lost_documents(&before, &after, has_old_header)?, Vec::new())
+        (lost_documents(&before, &after)?, Vec::new())
     } else {
-        let entries = lost_entries(&before, &after, inputs, has_old_header)?;
+        let entries = lost_entries(&before, &after, inputs)?;
         (entries, lost_comments(&before, &after))
     };
     Some(Lost { entries, comments })
 }
 
-fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile], is_result: bool) -> Option<Vec<String>> {
+fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile]) -> Option<Vec<String>> {
     let keys = keys_at_top(before);
     // short keys look like the keys of any other file, so at least one entry has to be the same
-    if !is_result && !has_file_names(before) && !has_same_entry(before, after, &keys) {
+    if !has_file_names(before) && !has_same_entry(before, after, &keys) {
         return None;
     }
     let names_of = |file: &FoundFile| [file.name.clone(), short_key(&file.name, !is_yaml_name(&file.name))];
@@ -392,10 +390,10 @@ fn has_same_entry(before: &Tree, after: &Tree, keys: &[String]) -> bool {
     })
 }
 
-fn lost_documents(before: &Tree, after: &Tree, is_result: bool) -> Option<Vec<String>> {
+fn lost_documents(before: &Tree, after: &Tree) -> Option<Vec<String>> {
     if before.documents().len() < 2 && after.documents().len() < 2 {
         let (old, new) = (keys_at_top(before), keys_at_top(after));
-        let is_result = is_result || has_same_entry(before, after, &old);
+        let is_result = has_same_entry(before, after, &old);
         return is_result.then(|| old.into_iter().filter(|key| !new.contains(key)).collect());
     }
     let (old, new) = (documents_of(before), documents_of(after));
@@ -405,7 +403,7 @@ fn lost_documents(before: &Tree, after: &Tree, is_result: bool) -> Option<Vec<St
         let mut others = new.iter().filter(|(_, content)| content == text);
         others.any(|(other, _)| other == name || !is_name_known(name))
     };
-    if !is_result && !old.iter().any(is_the_same) {
+    if !old.iter().any(is_the_same) {
         return None;
     }
     let has_twin = |(name, text): &(String, String)| {
@@ -450,7 +448,7 @@ fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
     let between = before.comments().filter(is_between);
     let texts = between.map(|comment| before.raw(comment.span));
     texts
-        .filter(|text| !kept.contains(text) && !without_old_header(text).is_empty())
+        .filter(|text| !kept.contains(text))
         .map(|text| format!("the comment {}", confq_core::shown_comment(text)))
         .collect()
 }

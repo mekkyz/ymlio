@@ -3,7 +3,7 @@
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, joined, settle, valid_part, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, joined, settle, valid_part};
 use crate::language::parse_named;
 use crate::output::{say, say_notes};
 use crate::places::Named;
@@ -27,12 +27,9 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     if !is_trial {
         settle(&named.file)?;
     }
-    let whole = Source::read(call, &named.file)?;
-    let body = without_old_header(&whole.text);
-    let header = whole.text.get(..whole.text.len() - body.len()).unwrap_or_default();
     let source = Source {
+        text: Source::read(call, &named.file)?.text,
         name: named.file.clone(),
-        text: body.to_string(),
         ..Source::default()
     };
     let tree = source.tree_for_parts(call, options.format)?;
@@ -81,16 +78,16 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
             return Err(Failure::new(message).in_file(source.shown_name()).tip(tip));
         }
     }
-    let text = format!("{header}{}", back.changed.text);
+    let text = &back.changed.text;
     for change in &back.parts {
         say(describe(folder, change));
     }
     say_notes(&source.name, &back.changed.notes);
     if is_trial {
-        Changes::new(&whole.text, &text).print(&source.name)?;
+        Changes::new(&source.text, text).print(&source.name)?;
         return Ok(Answer::Fine);
     }
-    save(&source.name, &whole.text, &text)?;
+    save(&source.name, &source.text, text)?;
     Ok(Answer::Fine)
 }
 

@@ -181,8 +181,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --no-self-update
           # as in a release, so the program has the list that licences.py checks
           cargo auditable build --locked --package confq --target x86_64-unknown-linux-musl
-          mkdir -p target/image/linux/amd64/schemas target/image/old
-          ln -sfn confq target/image/old/ymlio
+          mkdir -p target/image/linux/amd64/schemas
           cp target/x86_64-unknown-linux-musl/debug/confq LICENSE target/image/linux/amd64
           cp crates/confq/schemas/LICENSE crates/confq/schemas/NOTICE target/image/linux/amd64/schemas
           python3 packaging/licences.py target/image/linux/amd64/THIRD-PARTY-LICENSES

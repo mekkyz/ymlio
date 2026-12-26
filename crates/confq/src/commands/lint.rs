@@ -4,18 +4,18 @@ use super::findings::{findings_arguments, format, ignored, names, say_summary, w
 use super::many::{is_several, say_without_yaml};
 use super::{Entry, Group, dry_run, option, repairs};
 use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
-use crate::command_line::{Call, shell_word};
+use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{
     NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
 };
 use crate::language::{is_markdown_name, parse_named};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::{is_markdown_pattern, tip_for_hcl, tip_for_toml};
+use crate::search::{tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
 use confq_core::lint::{
-    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_in, notes_about, text_to_mark, value_text,
+    Checked, Format, Rule, github_notices, likely_text, lint_in, notes_about, text_to_mark, value_text,
 };
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
@@ -104,15 +104,7 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     let mut failures = Vec::new();
-    // 1.0 found none, so a finding in one would be a new stop for a call that names other files too
-    let has_markdown = words.iter().all(|word| is_markdown_pattern(word));
-    for word in words.iter().filter(|word| !has_markdown && is_markdown_pattern(word)) {
-        let word = shell_word(word);
-        say_note(format!(
-            "{word} only finds Markdown files in a call without other files"
-        ));
-    }
-    let names = names(call, &words, has_markdown, &mut failures);
+    let names = names(call, &words, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
         let of_folder = |tip: fn(&str) -> Option<String>| words.iter().find_map(|word| tip(word)).unwrap_or_default();
@@ -136,9 +128,7 @@ fn run(call: &Call) -> Result<Answer> {
         let language = language_of(name);
         let json = language.json();
         let mut yaml = content.as_slice();
-        // a named file that 1.0 could read is checked as a whole, as in 1.0
         if is_markdown_name(name)
-            && (has_markdown || !is_yaml(&content, json, &ignored))
             && let Ok(text) = text::decode(&content)
         {
             match top(text) {
@@ -251,11 +241,6 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(say_summary(&checked, names.len() - left_out, ""))
 }
 
-fn is_yaml(content: &[u8], json: Json, ignored: &[Rule]) -> bool {
-    let is_right = |report: Report| !report.findings.iter().any(|finding| finding.rule.is_error());
-    lint_as(content, json, ignored).is_ok_and(is_right)
-}
-
 /// Writes a repair and shows it. The rest of the command looks at the file after that.
 fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
     let is_number = |number: &usize| *number > 0;
@@ -267,7 +252,7 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
     let mut source = Source::read(call, name)?;
     let language = language_of(name);
     let json = language.json();
-    if is_markdown_name(name) && !is_yaml(source.text.as_bytes(), json, &[]) {
+    if is_markdown_name(name) {
         let Ok(only_top) = source.only_top() else {
             say_note(format!(
                 "{name}: only the YAML at the top of a Markdown file can be repaired, nothing was written"

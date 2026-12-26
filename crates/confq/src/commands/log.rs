@@ -69,6 +69,9 @@ fn run(call: &Call) -> Result<Answer> {
     if named.file == STANDARD_INPUT {
         return Err(Failure::wrong_use("standard input has no history, name a file"));
     }
+    if is_markdown_name(&named.file) {
+        return Err(needs_whole(&call.command(), &named.file).in_file(&named.file));
+    }
     let (has_json, hides_values) = (wants_json(call)?, call.has(NO_VALUES));
     if hides_values && call.has("patch") {
         return Err(Failure::wrong_use(
@@ -103,8 +106,7 @@ fn run(call: &Call) -> Result<Answer> {
         request.path = Some(path.to_string());
     } else if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let tree = source.any_tree();
-        let tree = tree.map_err(|failure| source.or_needs_whole(failure, &call.command()))?;
+        let tree = source.any_tree()?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
             // the key appears twice, so only the line is exact
@@ -217,9 +219,6 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
     let similar = problem.hint.strip_prefix("did you mean ");
     match problem.code {
         "wrong-path" | "wrong-time" | "wrong-number" => return Failure::wrong_use(problem.message).tip(problem.hint),
-        "unreadable" if is_markdown_name(&named.file) => {
-            return needs_whole(&call.command(), &named.file).in_file(&named.file);
-        }
         "merge-key" => {
             let tip = call.did_you_mean(&typed, similar.unwrap_or_default());
             return Failure::new(problem.message).tip(tip);

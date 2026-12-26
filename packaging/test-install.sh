@@ -23,12 +23,6 @@ for target in linux-x86_64 linux-aarch64 darwin-x86_64 darwin-aarch64 windows-x8
   esac
 done
 (cd "$release" && sha256sum -- * > "$work/checksums.txt" && mv "$work/checksums.txt" .)
-# a release from before the new name
-older=$work/site/good/download/v0.9.0
-mkdir "$older" "$work/ymlio-0.9.0-linux-x86_64"
-printf '#!/bin/sh\necho older\n' > "$work/ymlio-0.9.0-linux-x86_64/ymlio"
-tar -czf "$older/ymlio-0.9.0-linux-x86_64.tar.gz" -C "$work" ymlio-0.9.0-linux-x86_64
-(cd "$older" && sha256sum ./*.gz | sed 's, \./, ,' > checksums.txt)
 ln -s ../download/v1.0.0 "$work/site/good/latest/download"
 cp -RL "$work/site/good" "$work/site/changed"
 find "$work/site/changed" -name '*linux-x86_64.tar.gz' -exec sh -c 'printf x >> "$1"' sh {} \;
@@ -104,17 +98,10 @@ for shell in sh bash "busybox sh"; do
   rm -rf "$home"
   try 0 "confq 1.0.0 is now in" "new, with $shell" good "$shell"
   installed linux-x86_64 "$home/.local/bin/confq"
-  installed linux-x86_64 "$home/.local/bin/ymlio"
 done
 try 0 "confq 1.0.0 is now in" "again, over the old one" good sh
 try 0 "with space/confq" "a certain version and folder" good sh CONFQ_VERSION=v1.0.0 "CONFQ_FOLDER=$home/with space"
 installed linux-x86_64 "$home/with space/confq"
-rm -rf "$home"
-try 0 "ymlio 0.9.0 is now in" "an older version, with the older variables" good sh YMLIO_VERSION=0.9.0 "YMLIO_FOLDER=$home/older"
-installed older "$home/older/ymlio"
-if [ -e "$home/older/confq" ]; then problem "an older version has the new name"; else fine "  and it has only its own name"; fi
-try 0 "confq 1.0.0 is now in" "the new version over the older one" good sh "CONFQ_FOLDER=$home/older" YMLIO_FOLDER=/nowhere
-installed linux-x86_64 "$home/older/ymlio"
 try 1 "could not load" "a version that does not exist" good sh CONFQ_VERSION=9.9.9
 
 rm -rf "$home"
@@ -136,7 +123,6 @@ for pair in "Linux aarch64 linux-aarch64" "Darwin arm64 darwin-aarch64" "Darwin 
   try 0 "confq 1.0.0 is now in" "as $name $processor" good sh
   case $target in windows-*) program=confq.exe ;; *) program=confq ;; esac
   installed "$target" "$home/.local/bin/$program"
-  installed "$target" "$home/.local/bin/${program/confq/ymlio}"
 done
 pretend Linux x86_64
 mkdir -p "$home/.local/bin/confq"

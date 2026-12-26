@@ -74,10 +74,6 @@ pub(crate) fn front_page(ink: Ink) -> String {
          {PROGRAM} COMMAND --help says more about a command. Data and messages never mix.\n",
         ink.paint(Colour::Grey, "Paths, input and exit codes")
     ));
-    let mut page = PROGRAM.typed_in(&page);
-    if PROGRAM.is_old() {
-        page.push_str("\nSince version 1.4, ymlio is called confq. The command ymlio keeps working.\n");
-    }
     page
 }
 
@@ -102,7 +98,7 @@ pub(crate) fn show(names: &[String]) -> Result<Answer> {
 fn page(name: &str, ink: Ink) -> Option<String> {
     let mut root = command();
     root.build();
-    let page = PROGRAM.typed_in(&root.find_subcommand_mut(name)?.render_help().to_string());
+    let page = root.find_subcommand_mut(name)?.render_help().to_string();
     let lines: Vec<String> = page
         .trim_end()
         .lines()

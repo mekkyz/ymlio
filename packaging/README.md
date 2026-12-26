@@ -13,7 +13,16 @@ same files and the programs have started on Linux, macOS and Windows.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
    [release a version](https://github.com/mekkyz/confq/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
    the tag and starts the release. Pushing a tag such as `v1.2.3` yourself does the same.
-4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new confq into
+4. When the release is public, write its version into the files for Homebrew and Scoop, and commit `Formula` and `bucket` to `main`. Both
+   programs read them there, so people get the new version only after this. The release cannot do it, because `main` asks for a review:
+
+<!-- not run: needs a release -->
+```sh
+curl -fsSL https://github.com/mekkyz/confq/releases/latest/download/checksums.txt -o target/checksums.txt
+python3 packaging/store-files.py 1.2.3 target/checksums.txt . Formula bucket
+```
+
+5. Measure the [comparison](../docs/comparison.md) again. Write the new confq into
    [tools.json](../comparison/tools.json): the version, the address, the checksum and the path in `program`. Start the workflow
    [comparison](../.github/workflows/comparison.yml), and then put the numbers of its `results.json` into the page:
 
@@ -33,34 +42,29 @@ python3.12 comparison/merge.py --write-page target/comparison/merges/results.jso
 
 If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
-## The old name of the repository
-
-Nobody may ever make a new repository with the name `mekkyz/ymlio`. It would switch off all redirects: links, clones, downloads, pre-commit and
-the install script of older versions.
-
 ## Places
 
-A release always appears on GitHub. The repository variable `PUBLISH_TO` names the other places, such as `crates npm pypi homebrew`:
+A release always appears on GitHub. The repository variable `PUBLISH_TO` names the other places, such as `crates npm pypi image`:
 
 | Word | Place | What it needs |
 |---|---|---|
-| `crates` | crates.io | "trusted publishing" for `confq-core`, `confq` and `ymlio` |
+| `crates` | crates.io | "trusted publishing" for `confq-core` and `confq` |
 | `npm` | npm | the permission [below](#npm) |
-| `pypi` | PyPI | a publisher with `mekkyz/confq`, `release.yml` and the environment `release`, for `confq-cli` and `ymlio` |
-| `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
-| `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
-| `image` | the [container images](#container-images) on GitHub | the word has to be there before the first tag, because no release has built images so far. After it, make both `confq` and `ymlio` public once, under "Packages". This cannot be undone |
+| `pypi` | PyPI | a publisher with `mekkyz/confq`, `release.yml` and the environment `release`, for `confq-cli` |
+| `apt` | `mekkyz/apt` with the files of [apt](apt) | the secret `APT_DEPLOY_KEY`, and a signing key |
+| `image` | the [container images](#container-images) on GitHub | after the first release with this word, make `confq` public once, under "Packages". This cannot be undone |
 
 Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
 
+Homebrew and Scoop read [Formula](../Formula) and [bucket](../bucket) on the branch `main` of this repository, so they need no word here.
+
 For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
-`manifests/m/mekkyz/confq/VERSION`, for each version. `winget/ymlio` belongs into `manifests/m/mekkyz/ymlio/VERSION`.
+`manifests/m/mekkyz/confq/VERSION`, for each version.
 
 ## npm
 
-The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system. `@ymlio/cli` only needs `@confq/cli`, for people
-who installed it before version 1.4.
+The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system.
 
 The permission needs a package that exists, so a new one gets a small first version by hand.
 
@@ -70,7 +74,7 @@ npm 11.15 or newer and asks for the second factor:
 <!-- not run: changes the packages on npm -->
 ```sh
 npm login
-for name in @confq/{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64,win32-arm64,cli} @ymlio/cli; do
+for name in @confq/{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64,win32-arm64,cli}; do
   npm trust github "$name" --repo mekkyz/confq --file release.yml --env release --allow-publish --yes
 done
 ```
@@ -79,7 +83,7 @@ After the first release that used it, the permission stays.
 
 ## The modules for Python and JavaScript
 
-They have no packages of their own: `import confq` is in the package on PyPI, and `require("@confq/cli")` in the one on npm. So they need no
+They have no packages of their own: `import confq` is in the package `confq-cli` on PyPI, which does not allow the name `confq`, and `require("@confq/cli")` in the one on npm. So they need no
 other name and no other permission. [registries.py](registries.py) puts them into the packages with the version of the program, and
 [start-test.sh](start-test.sh) changes a file with both on every system before anything is public.
 
@@ -95,19 +99,7 @@ node --test packaging/npm/cli.test.js
 ```
 
 The job `modules` of [test.yml](../.github/workflows/test.yml) runs all their tests on Linux, macOS and Windows, with the oldest versions of
-Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too. `ymlio` on PyPI has
-no module, because it never had one.
-
-## The packages with the name from before version 1.4
-
-An update of `ymlio` has to bring confq, so these come out with each 1.x:
-
-- crates.io: `ymlio` starts the crate `confq`. [crate.py](old-names/crate.py) writes it.
-- PyPI: the package is `confq-cli`, because PyPI does not allow `confq`. `ymlio` has the same programs and does not need it. pip removes the
-  old files after it has installed what a package needs, and pipx and uv only show the commands of the package itself.
-- npm: `@ymlio/cli` needs `@confq/cli`.
-- Homebrew: `formula_renames.json` moves an installed ymlio. Scoop and winget have the same files under both names.
-- `ghcr.io/mekkyz/ymlio` has an image of its own, because people copy `/ymlio` out of it.
+Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too.
 
 ## Make the built-in schemas again
 
@@ -145,9 +137,9 @@ is not in `Cargo.lock`, the standard library of Rust has a new one, and it belon
 
 ## Container images
 
-[Dockerfile](../Dockerfile) makes two images. `latest` and `1.2.3` hold only the program. `alpine` and `1.2.3-alpine` also have a shell, because
-a job of GitLab runs inside of its image. Compressed, the first one has about 5 MB and the second one 9 MB. git would nearly double that,
-so a job that needs it runs `apk add git`.
+[Dockerfile](../Dockerfile) makes two images. `latest` and `1.2.3` hold only the program. `alpine` and `1.2.3-alpine` also have a shell,
+because a job of GitLab runs inside of its image. Compressed, the first one has about 6 MB and the second one 10 MB. git would add about 6
+MB, so a job that needs it runs `apk add git`.
 
 The tests build both and start them with [test-image.sh](test-image.sh), as GitLab does it. [test.yml](../.github/workflows/test.yml) shows how
 to do that on your own computer.
@@ -164,13 +156,13 @@ agg --font-family "DejaVu Sans Mono" --font-size 28 --last-frame-duration 1.2 ta
 ```
 
 The start page of the website shows the same recording as a video, which is smaller and can be stopped. The still picture is the
-second 14 of it:
+second 15 of it:
 
 <!-- not run: needs ffmpeg and cwebp -->
 ```sh
 ffmpeg -i docs/pictures/view.gif -vf "pad=1382:824:color=0x1d1f21,format=yuv420p" -r 10 -c:v libx264 -preset veryslow -crf 30 \
   -tune animation -movflags +faststart -an website/public/recording.mp4
-ffmpeg -ss 14 -i website/public/recording.mp4 -frames:v 1 target/recording.png
+ffmpeg -ss 15 -i website/public/recording.mp4 -frames:v 1 target/recording.png
 cwebp -lossless target/recording.png -o website/public/recording.webp
 ```
 

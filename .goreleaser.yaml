@@ -9,9 +9,6 @@ before:
     - cargo build --locked --package confq
     - python3 packaging/shell-files.py target/debug/confq out
     - python3 packaging/licences.py out/THIRD-PARTY-LICENSES
-    # The command before version 1.4 is the same program, which looks at its name.
-    - mkdir -p out/old
-    - ln -sfn confq out/old/ymlio
 
 builds:
   - &build
@@ -37,10 +34,6 @@ builds:
     targets:
       - x86_64-pc-windows-gnu
       - aarch64-pc-windows-gnullvm
-  # Windows has no links that everybody may make, so the old name is a program of its own there.
-  - <<: *windows
-    id: windows-old
-    binary: ymlio
 
 archives:
   - &archive
@@ -54,10 +47,6 @@ archives:
     builds_info:
       mtime: "{{ .CommitDate }}"
     files:
-      - src: out/old/ymlio
-        dst: .
-        strip_parent: true
-        info: { mtime: "{{ .CommitDate }}" }
       - src: LICENSE
         info: { mtime: "{{ .CommitDate }}" }
       - src: crates/confq/schemas/{LICENSE,NOTICE}
@@ -78,7 +67,7 @@ archives:
         info: { mtime: "{{ .CommitDate }}" }
   - <<: *archive
     id: windows
-    ids: [windows, windows-old]
+    ids: [windows]
     formats: [zip]
     files:
       - src: LICENSE
@@ -119,20 +108,7 @@ nfpms:
     rpm: { buildhost: confq }
     # for "confq log" and the older values in the view
     suggests: [git]
-    # An update takes the package from before the new name away, and its commands stay.
-    overrides:
-      deb:
-        replaces: [ymlio (<< 1.4.0)]
-        conflicts: [ymlio (<< 1.4.0)]
-      rpm:
-        replaces: [ymlio < 1.4.0]
-        provides: [ymlio]
-      apk:
-        replaces: [ymlio]
     contents:
-      - src: confq
-        dst: /usr/bin/ymlio
-        type: symlink
       - src: LICENSE
         dst: /usr/share/doc/confq/copyright
         file_info: { mode: 0644 }
@@ -148,37 +124,19 @@ nfpms:
       - src: out/completion/confq.bash
         dst: /usr/share/bash-completion/completions/confq
         file_info: { mode: 0644 }
-      - src: out/completion/ymlio.bash
-        dst: /usr/share/bash-completion/completions/ymlio
-        file_info: { mode: 0644 }
       - src: out/completion/confq.fish
         dst: /usr/share/fish/vendor_completions.d/confq.fish
-        file_info: { mode: 0644 }
-      - src: out/completion/ymlio.fish
-        dst: /usr/share/fish/vendor_completions.d/ymlio.fish
         file_info: { mode: 0644 }
       - src: out/completion/_confq
         dst: /usr/share/zsh/vendor-completions/_confq
         file_info: { mode: 0644 }
         packager: deb
-      - src: out/completion/_ymlio
-        dst: /usr/share/zsh/vendor-completions/_ymlio
-        file_info: { mode: 0644 }
-        packager: deb
       - src: out/completion/_confq
         dst: /usr/share/zsh/site-functions/_confq
         file_info: { mode: 0644 }
         packager: rpm
-      - src: out/completion/_ymlio
-        dst: /usr/share/zsh/site-functions/_ymlio
-        file_info: { mode: 0644 }
-        packager: rpm
       - src: out/completion/_confq
         dst: /usr/share/zsh/site-functions/_confq
-        file_info: { mode: 0644 }
-        packager: apk
-      - src: out/completion/_ymlio
-        dst: /usr/share/zsh/site-functions/_ymlio
         file_info: { mode: 0644 }
         packager: apk
       - src: out/man/*.gz

@@ -213,6 +213,22 @@ fn a_change_has_a_note_only_for_a_warning() {
     ran.says(0, &[&format!("line 9: {hidden}")]);
 }
 
+/// Only the comment in the first line is about the whole file.
+#[test]
+fn a_warning_beside_a_value_counts_below_a_comment_at_the_top() {
+    for (text, is_warned) in [
+        ("# The shop\nreplicas: 5 # never less than 3\n", true),
+        ("# never less than 3\nreplicas: 5 # three pods\n", false),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let ran = place.run(&["set", "a.yml", "replicas", "2", "-n"]);
+        let has_note = ran
+            .messages
+            .contains("line 2: this comment looks like a warning: # never less than 3");
+        assert_eq!((ran.code, has_note), (0, is_warned), "{}", ran.messages);
+    }
+}
+
 #[test]
 fn many_files_have_only_a_few_notes() {
     let files: Vec<String> = (1..=8).map(|number| format!("k/{number}.yml")).collect();

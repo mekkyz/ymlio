@@ -41,8 +41,8 @@ written when everything fits. If FILE was changed in the meantime, or the editor
 ended with an error, FILE stays as it is and your text is kept as FILE.edited.
 
 FILE:LINE is the value on this line. If several documents (---) have the path,
---document chooses one. In a template (Helm, Jinja), only parts without a
-template action can be edited.",
+--document chooses one. In a template with lines such as {{- if }}, no part
+with an action can be edited.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   confq edit compose.yml services.web
@@ -216,7 +216,6 @@ fn save(part: &Part, edited: &[u8], after: &After) -> Result<Answer> {
         return Err(keep_text(part, edited, failure));
     }
     say_notes(name, &after.notes);
-    source.note_change_below(&after.text);
     say_saved(name, &source.text, &after.text);
     Ok(Answer::Fine)
 }

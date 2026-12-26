@@ -75,9 +75,7 @@ fn plural_is(count: usize, word: &str) -> String {
 }
 
 fn is_plain(options: &Options) -> bool {
-    // the second one is the name before version 1.4
-    let variable = std::env::var("CONFQ_PLAIN").or_else(|_| std::env::var("YMLIO_PLAIN"));
-    let is_wanted = variable.is_ok_and(|value| !value.is_empty() && value != "0");
+    let is_wanted = std::env::var("CONFQ_PLAIN").is_ok_and(|value| !value.is_empty() && value != "0");
     options.is_plain || is_wanted || std::env::var("TERM").is_ok_and(|terminal| terminal == "dumb")
 }
 

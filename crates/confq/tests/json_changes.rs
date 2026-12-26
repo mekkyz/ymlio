@@ -781,11 +781,22 @@ fn an_argument_that_is_no_text_is_an_error_in_json_too() {
 }
 
 #[test]
-fn errors_of_other_commands_and_after_a_list_stay_on_standard_error() {
+fn every_command_has_errors_in_json_but_not_after_a_list() {
     let place = place();
     place.write("k8s/bad.yml", "a: [1\n");
-    let lint = place.run(&["lint", "nothing.yml", "--format", "json"]);
-    assert!(!lint.output.contains("errors"), "{}", lint.output);
+    for words in [
+        &["lint", "nothing.yml"][..],
+        &["validate", "nothing.yml"],
+        &["log", "nothing.yml"],
+        &["diff", "nothing.yml", "nothing.yml"],
+        &["check", "nothing.yml", "k8s"],
+    ] {
+        let ran = place.run(&[words, &["--format", "json"]].concat());
+        assert_eq!(ran.code, 2, "{words:?} {}", ran.messages);
+        let errors = read_json(&ran.output);
+        let message = errors.get("errors").list()[0].get("message").text().to_string();
+        assert!(message.contains("nothing.yml"), "{words:?} {message}");
+    }
     let get = place.run(&["get", "k8s", "kind", "--format", "json"]);
     get.says(2, &["bad.yml:1: "]);
     assert_eq!(read_json(&get.output).list().len(), 2);

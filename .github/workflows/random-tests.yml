@@ -54,7 +54,7 @@ jobs:
       - name: With other files than yesterday
         run: |
           echo "On your computer: CONFQ_SEED=$CONFQ_SEED cargo test"
-          cargo test --locked --no-fail-fast --package confq-core --test found --test json --test json_parts --test random_texts
+          cargo test --locked --no-fail-fast --package confq-core --test found --test json --test json_parts --test own_comments --test random_texts
           cargo test --locked --no-fail-fast --package confq --test markdown --test several_changes
         env:
           CONFQ_SEED: ${{ github.run_number }}

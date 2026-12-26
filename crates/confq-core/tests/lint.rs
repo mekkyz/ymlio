@@ -1037,13 +1037,11 @@ fn comments_allow_a_rule() {
     expect(&[
         ("a: no # confq: ignore boolean-word\nb: no\n", &["2:4 boolean-word"]),
         ("# confq: ignore boolean-word\na: no\nb: no\n", &["3:4 boolean-word"]),
-        // the name before version 1.4
-        ("a: no # ymlio: ignore boolean-word\nb: no\n", &["2:4 boolean-word"]),
         (
-            "# ymlio: ignore file lost-zero\na: [no, 1.10] # confq: ignore boolean-word\n",
+            "# confq: ignore file lost-zero\na: [no, 1.10] # confq: ignore boolean-word\n",
             &[],
         ),
-        ("a: 1\na: 2 #ymlio:ignore duplicate-key # why\n", &[]),
+        ("a: 1\na: 2 #confq:ignore duplicate-key # why\n", &[]),
         (
             "x:\n  # confq: ignore boolean-word\n  # this is for Ansible\n  a: no\n  b: no\n",
             &["5:6 boolean-word"],
@@ -1115,7 +1113,7 @@ fn comments_allow_a_rule() {
 fn a_wrong_name_in_an_exception_is_an_error() {
     for (text, message, hint) in [
         (
-            "a: 1\nb: 2 # ymlio: ignore booleanword\n",
+            "a: 1\nb: 2 # confq: ignore booleanword\n",
             "line 2, column 6: there is no rule \"booleanword\", the rules are boolean-word, lost-zero,",
             "did you mean boolean-word",
         ),

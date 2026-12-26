@@ -1270,7 +1270,7 @@ fn a_shared_map_does_not_hide_an_entry() {
     assert_eq!(place.all(), before);
 }
 
-/// The files of ESPHome and Home Assistant have such lines, and 1.0 could work with them.
+/// The files of ESPHome and Home Assistant have such lines.
 #[test]
 fn a_merge_key_can_have_a_tag_of_another_program() {
     let device = "<<: !include common.yaml\nname: a\n";

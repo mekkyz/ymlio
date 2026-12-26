@@ -77,7 +77,7 @@ fn the_first_page_says_enough_for_the_usual_changes() {
 fn no_help_has_more_than_52_lines() {
     let place = Workplace::new(&[]);
     for name in COMMANDS {
-        // these two are longer since 1.0 and may not grow
+        // these two are longer and may not grow
         let most = match *name {
             "split" => 60,
             "combine" => 57,
@@ -429,7 +429,6 @@ fn a_text_with_line_breaks_cannot_fake_a_message() {
         vec!["check", "a.yml", "parts", "--format", "json"],
         vec!["combine", "parts", "--into", "a.yml"],
         vec!["combine", "parts", "--into", "a.yml", "--delete", "-n"],
-        vec!["__complete", "get", "a.yml", ""],
     ] {
         let ran = place.run(&arguments);
         let all = ran.output + &ran.messages;
@@ -594,7 +593,7 @@ fn a_link_to_an_endless_file_does_not_fill_the_memory() {
         let message = "b.yml cannot be read: this file does not end";
         place.run(&arguments).expect(2, "", &[message]);
     }
-    place.run(&["__complete", "get", "b.yml", "a"]).says(0, &[]);
+    place.tab(&["get", "b.yml", "a"]).says(0, &[]);
 }
 
 #[test]
@@ -632,14 +631,14 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
         ran.expect(0, output, &[&note, "no findings in 0 files"]);
         assert_eq!(ran.messages.matches("probably").count(), 1, "{}", ran.messages);
     }
-    // like JSON, it has the findings alone, so an old call gets the same output
+    // like JSON, it has the findings alone
     let sarif = |name: &str| place.run(&["lint", name, "--format", "sarif"]);
     sarif("c/b.yaml").says(0, &["note: c/b.yaml:4:3: "]);
     assert!(sarif("c/b.yaml").output == sarif("c/a.yaml").output);
     place
         .run(&["lint", "c/b.yaml", "--ignore", "syntax"])
         .says(0, &["not everything is checked"]);
-    // with whole values alone, it is read as a normal file, as in version 1.0
+    // with whole values alone, it is read as a normal file
     let values = Workplace::new(&[("a.yaml", "name: {{ .Values.name }}\nimage x\n")]);
     let ran = values.run(&["lint", "a.yaml"]);
     assert!(

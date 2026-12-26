@@ -1,4 +1,4 @@
-//! The mistakes of version 0.1.5, with the same files and commands.
+//! Mistakes that must never come back, most of them from taking files apart.
 
 #[cfg(test)]
 mod workplace;

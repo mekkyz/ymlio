@@ -203,7 +203,7 @@ fn a_path_can_be_copied_from_the_file() {
     let set = ["set", "*.toml", &format!("{path}.nix"), "0.29", "--where", path];
     place.run(&set).says(0, &["changed"]);
     assert_eq!(place.read("b.toml"), text.replace("0.27", "0.29"));
-    // in YAML, a ' stays a part of the key, as in 1.0
+    // in YAML, a ' stays a part of the key
     place.run(&["get", "a.yml", "'a'"]).expect(0, "1\n", &[]);
 }
 
@@ -767,7 +767,7 @@ fn a_mistyped_file_a_folder_and_combine_know_toml() {
     let message = "error: nothing was added to two/Cargo.toml: this is TOML, and files can only be added to YAML\n";
     place.run(&extend).expect(2, "", &[message]);
     assert_eq!(place.read("two/Cargo.toml"), TWO);
-    // YAML with this name gets its files as before
+    // YAML with this name gets its files
     place.write("b.toml", "b: 1\n");
     place
         .run(&["combine", "a.yml", "-o", "b.toml", "--extend"])

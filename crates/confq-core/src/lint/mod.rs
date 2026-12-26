@@ -565,7 +565,7 @@ fn lint_settings(content: &[u8], settings: Settings, ignored: &[Rule]) -> Report
     report
 }
 
-/// For a template. A wrong rule name in a comment only gets a note, because in version 1.0 nobody read it.
+/// For a template. A wrong rule name in a comment only gets a note too.
 fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report {
     let exceptions = Exceptions::read(template);
     let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(template, finding);

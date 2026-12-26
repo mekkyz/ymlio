@@ -64,7 +64,7 @@ pub(super) fn ignored<Rule: FromStr<Err = Problem>>(call: &Call) -> Result<Vec<R
 }
 
 /// Every file once, sorted by name. What cannot be read is a failure, but the other files are still checked.
-pub(super) fn names(call: &Call, words: &[String], has_markdown: bool, failures: &mut Vec<Failure>) -> Vec<String> {
+pub(super) fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
     let mut names = Vec::new();
     let excluded: Vec<String> = call.values("exclude").iter().map(|name| name.trim().into()).collect();
     for word in words {
@@ -72,7 +72,7 @@ pub(super) fn names(call: &Call, words: &[String], has_markdown: bool, failures:
             names.push(word.clone());
             continue;
         }
-        let found = find_most_yaml(call, word, &excluded, has_markdown, failures);
+        let found = find_most_yaml(call, word, &excluded, true, failures);
         names.extend(found.into_iter().map(|file| file.place));
     }
     names.sort();

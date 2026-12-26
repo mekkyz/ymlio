@@ -46,7 +46,7 @@ fn the_value_is_a_text_in_every_kind_of_file() {
         "{}",
         place.read("a.yml")
     );
-    // a dash as VALUE is a text, as in 1.0
+    // a dash as VALUE is a text
     place.run_with("x", &["set", "a.toml", "db.password", "-"]).says(0, &[]);
     assert!(
         place.read("a.toml").contains("password = '-'"),

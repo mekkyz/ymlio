@@ -5,7 +5,7 @@ use super::{Entry, Group, dry_run, force, json_format, language, option, switch,
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Action, Options, Outcome, Planned, Written};
-use crate::input::{STANDARD_INPUT, Source, is_same_file, joined, settle, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, is_same_file, joined, settle};
 use crate::output::{plural, print_bytes, print_text, say, say_notes};
 use crate::places::Named;
 use crate::writing::{past, private_mode, write_all};
@@ -100,8 +100,7 @@ fn run(call: &Call) -> Result<Answer> {
     if !is_trial && !call.has("stdout") {
         settle(&named.file)?;
     }
-    let mut source = Source::read(call, &named.file)?;
-    source.text = without_old_header(&source.text).to_string();
+    let source = Source::read(call, &named.file)?;
     let tree = source.tree_for_parts(call, options.format)?;
     let plan = options.plan(call, &source, &tree, &only)?;
     if plan.files().is_empty() && plan.folders().is_empty() {

@@ -623,7 +623,7 @@ fn a_table_or_a_list_can_take_the_place_of_a_text() {
             vec!["b was a text and is a list now, --text writes a text".into()]
         )
     );
-    // these are no TOML, so they are texts as before
+    // these are no TOML, so they are texts
     for value in ["{ version", "[draft] title", "{a: 1}", "1.5", "true"] {
         let (line, notes) = typed(text, "b", value);
         assert_eq!((line, notes), (format!("b = '{value}'"), vec![]), "{value}");

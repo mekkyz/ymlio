@@ -4,7 +4,7 @@ use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, re
 use super::{Entry, Group, NO_VALUES, json_format, language, no_values, wants_json, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, joined, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, joined};
 use crate::output::{plural, print_bytes, say, say_tip};
 use crate::places::Named;
 use clap::{Arg, Command, ValueHint};
@@ -87,8 +87,7 @@ fn run(call: &Call) -> Result<Answer> {
     let (has_json, has_values) = (wants_json(call)?, !call.has(NO_VALUES));
     let named = Named::read(&word);
     let options = PartOptions::of(call, &word, &named)?;
-    let mut source = Source::read(call, &named.file)?;
-    source.text = without_old_header(&source.text).to_string();
+    let source = Source::read(call, &named.file)?;
     let tree = source.tree_for_parts(call, options.format)?;
     let plan = options.plan(call, &source, &tree, &[])?;
     open_folder(call, &folder, true)?;

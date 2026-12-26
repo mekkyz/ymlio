@@ -2,11 +2,7 @@
 # Installs confq into ~/.local/bin. CONFQ_VERSION=1.2.3 and CONFQ_FOLDER=/some/folder choose another version and folder.
 set -eu
 
-# the names of the variables before version 1.4
-CONFQ_VERSION=${CONFQ_VERSION:-${YMLIO_VERSION:-}}
-CONFQ_FOLDER=${CONFQ_FOLDER:-${YMLIO_FOLDER:-}}
-CONFQ_RELEASES=${CONFQ_RELEASES:-${YMLIO_RELEASES:-}}
-
+version=${CONFQ_VERSION:-}
 releases=${CONFQ_RELEASES:-https://github.com/mekkyz/confq/releases}
 
 fail() {
@@ -61,16 +57,15 @@ main() {
     processor=aarch64
   fi
 
-  for program in "confq$suffix" "ymlio$suffix"; do
-    [ ! -d "$folder/$program" ] || fail "$folder/$program is a folder, remove it or choose another place with CONFQ_FOLDER"
-  done
+  program=$folder/confq$suffix
+  [ ! -d "$program" ] || fail "$program is a folder, remove it or choose another place with CONFQ_FOLDER"
 
   temporary=$(mktemp -d)
   trap 'rm -rf "$temporary"' EXIT
   trap 'exit 1' HUP INT TERM
 
-  if [ -n "$CONFQ_VERSION" ]; then
-    address=$releases/download/v${CONFQ_VERSION#v}
+  if [ -n "$version" ]; then
+    address=$releases/download/v${version#v}
   else
     address=$releases/latest/download
   fi
@@ -78,8 +73,6 @@ main() {
   line=$(grep -- "-$system-$processor\.$ending\$" "$temporary/checksums.txt") || fail "the release has no program for $system-$processor"
   expected=${line%% *}
   archive=${line##* }
-  # versions before 1.4 are called ymlio
-  name=${archive%%-*}
   version=${archive#*-}
   version=${version%%-*}
 
@@ -94,17 +87,10 @@ main() {
   esac
   mkdir -p "$folder"
   # Copied next to the old program first, then swapped in one step.
-  cp "$temporary/${archive%".$ending"}/$name$suffix" "$folder/.confq.new"
+  cp "$temporary/${archive%".$ending"}/confq$suffix" "$folder/.confq.new"
   chmod 755 "$folder/.confq.new"
-  mv -f "$folder/.confq.new" "$folder/$name$suffix"
-  if [ "$name" = confq ]; then
-    # The old command is the same program, which looks at its name. Windows gets a copy.
-    if [ -n "$suffix" ] || ! ln -s confq "$folder/.confq.new" 2>/dev/null; then
-      cp "$folder/confq$suffix" "$folder/.confq.new"
-    fi
-    mv -f "$folder/.confq.new" "$folder/ymlio$suffix"
-  fi
-  echo "$name $version is now in $folder/$name$suffix"
+  mv -f "$folder/.confq.new" "$program"
+  echo "confq $version is now in $program"
 
   case :$PATH: in
     *":$folder:"*) ;;

@@ -7,9 +7,7 @@ import re
 import subprocess
 import sys
 
-COMPLETION = {"bash": "{}.bash", "zsh": "_{}", "fish": "{}.fish", "powershell": "{}.ps1"}
-# The program also has the name from before version 1.4.
-NAMES = ("confq", "ymlio")
+COMPLETION = {"bash": "confq.bash", "zsh": "_confq", "fish": "confq.fish", "powershell": "confq.ps1"}
 
 
 def said(program, *arguments):
@@ -58,15 +56,12 @@ def main():
     program, output = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2])
     for folder in ("man", "completion"):
         (output / folder).mkdir(parents=True, exist_ok=True)
-    for name in NAMES:
-        for shell, file in COMPLETION.items():
-            script = said(program.with_name(name), "completion", shell)
-            (output / "completion" / file.format(name)).write_bytes(script.encode())
+    for shell, file in COMPLETION.items():
+        (output / "completion" / file).write_bytes(said(program, "completion", shell).encode())
     front = said(program, "--help")
     commands = [name for name in re.findall(r"^  ([a-z]+)  ", front, re.MULTILINE) if name != "help"]
     pages = {"confq": front_page(front, commands)}
     pages.update({f"confq-{command}": command_page(command, said(program, "help", command)) for command in commands})
-    pages.update({name.replace("confq", "ymlio"): f".so man1/{name}.1\n" for name in pages})
     for name, text in pages.items():
         # no time in it, so that two builds give the same bytes
         (output / "man" / f"{name}.1.gz").write_bytes(gzip.compress(text.encode(), 9, mtime=0))

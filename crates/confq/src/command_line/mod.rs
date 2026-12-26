@@ -20,20 +20,14 @@ use std::process::ExitCode;
 
 /// Runs the command line. Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.
 pub fn run() -> ExitCode {
-    let mut given = std::env::args_os();
-    PROGRAM.set(&given.next().unwrap_or_default());
-    let given: Vec<_> = given.collect();
+    let given: Vec<_> = std::env::args_os().skip(1).collect();
     let arguments: Vec<String> = given.iter().map(|word| word.to_string_lossy().into_owned()).collect();
     let has_json_errors = commands::prints_errors_as_json(&arguments);
     // git gives the names of a file and of its branches, and they are only shown
     let is_from_git =
         arguments.first().is_some_and(|word| word == "merge") && arguments.iter().any(|word| word == "--git");
     if !is_from_git && given.iter().any(|word| word.to_str().is_none()) {
-        return show(
-            &Failure::new("an argument is not UTF-8 text"),
-            PROGRAM.name(),
-            has_json_errors,
-        );
+        return show(&Failure::new("an argument is not UTF-8 text"), PROGRAM, has_json_errors);
     }
     if completion::answer_shell(&arguments) {
         return ExitCode::SUCCESS;

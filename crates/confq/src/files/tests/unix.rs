@@ -261,7 +261,7 @@ fn a_permission_that_goes_in_the_middle_is_repaired_by_the_next_run() {
             "no permission for",
             "locked/b.yml",
             "could not be restored completely",
-            ".ymlio-*.old",
+            ".confq-*.old",
         ],
     );
     expect(

@@ -1220,10 +1220,10 @@ fn a_comment_can_allow_a_value() {
             "a: [no, on, 3.10] # why # confq: ignore boolean-word  \n",
         ),
         (
-            "a: [no, 3.10] # ymlio: ignore lost-zero",
+            "a: [no, 3.10] # confq: ignore lost-zero",
             0,
-            "it on this line with # ymlio: ignore lost-zero, boolean-word",
-            "a: [no, 3.10] # ymlio: ignore lost-zero, boolean-word",
+            "it on this line with # confq: ignore lost-zero, boolean-word",
+            "a: [no, 3.10] # confq: ignore lost-zero, boolean-word",
         ),
         (
             "a: 1\na: 2\n",
@@ -2217,7 +2217,7 @@ fn other_languages_have_their_findings_and_no_answer_shows_a_value() {
         ("main.tf", "a = \"hunter2\"\na = 1.10\nb = 1 +\n"),
         ("x.tfvars", "version = 1.10\nkey = \"hunter2\n"),
         ("one.tf", "a {\n  version = 1.10\n}\n"),
-        // as in 1.0
+        // YAML with such a name
         ("web.env", "port:\n  - no\n"),
     ] {
         place.write(name, text);

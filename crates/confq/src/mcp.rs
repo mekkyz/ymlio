@@ -319,8 +319,6 @@ impl Server {
 /// Runs this program again, for one call.
 fn start(folder: &Path, request: &Request, sender: &Sender<Event>) -> io::Result<Child> {
     let mut command = Command::new(own_file()?);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::arg0(&mut command, PROGRAM.name());
     command
         .args(["--tool", &request.tool])
         .current_dir(folder)

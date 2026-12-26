@@ -140,7 +140,7 @@ fn a_file_that_was_changed_after_the_kill_stays() {
     assert_eq!(folder.text("c.yml"), "from somebody else");
     // only a.yml had its new content already, so only its old content would be lost
     let names = folder.names();
-    let copies: Vec<&String> = names.iter().filter(|name| name.starts_with(".ymlio")).collect();
+    let copies: Vec<&String> = names.iter().filter(|name| name.starts_with(".confq")).collect();
     assert_eq!(copies.len(), 1, "{names:?}");
     assert_eq!(folder.text(copies[0]), "old a");
     assert!(
@@ -167,9 +167,9 @@ fn half_a_copy_is_never_put_back() {
 fn foreign_files_are_never_removed() {
     let folder = TestFolder::new();
     let foreign = [
-        ".ymlio-0123456789abcdef-0.old",
-        ".ymlio-0123456789abcdef-1.new",
-        ".ymlio-notes.tmp",
+        ".confq-0123456789abcdef-0.old",
+        ".confq-0123456789abcdef-1.new",
+        ".confq-notes.tmp",
     ];
     for name in foreign {
         folder.add(name, "mine");

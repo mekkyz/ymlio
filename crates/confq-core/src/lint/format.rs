@@ -243,7 +243,7 @@ fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
     {{
       "tool": {{
         "driver": {{
-          "name": "ymlio",
+          "name": "confq",
           "semanticVersion": "{}",
           "informationUri": "https://github.com/mekkyz/confq",
           "rules": [

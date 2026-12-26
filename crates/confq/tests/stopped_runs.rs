@@ -56,7 +56,7 @@ fn killed_in_the_middle(start: &[&str]) -> Workplace {
         child.kill().unwrap();
         child.wait().unwrap();
         // near its end the run has written all files and still has its copies of the old ones
-        let is_left = place.path("v/.ymlio-unfinished").exists();
+        let is_left = place.path("v/.confq-unfinished").exists();
         if is_left && (0..count).any(|number| place.read(&name(number)).starts_with("a: 1")) {
             return place;
         }
@@ -83,7 +83,7 @@ fn the_same_command_after_a_kill_changes_all_files() {
     place
         .run(&["set", "v/f0000.yml", "a", "777"])
         .expect(0, "", &["its changes are undone", "changed v/f0000.yml"]);
-    assert!(!place.path("v/.ymlio-unfinished").exists());
+    assert!(!place.path("v/.confq-unfinished").exists());
 }
 
 #[cfg(unix)]
@@ -106,7 +106,7 @@ fn a_script_that_saves_after_a_kill_undoes_the_changes_first() {
         "{}",
         ran.output
     );
-    assert!(!place.path("v/.ymlio-unfinished").exists() && place.read("v/f0000.yml").starts_with("a: 1"));
+    assert!(!place.path("v/.confq-unfinished").exists() && place.read("v/f0000.yml").starts_with("a: 1"));
 }
 
 #[cfg(unix)]
@@ -174,7 +174,7 @@ fn a_killed_split_is_repaired_before_the_parts_are_read() {
         child.kill().unwrap();
         child.wait().unwrap();
         let last = place.path(&format!("out/key{}.yml", count - 1));
-        if !place.path("out/.ymlio-unfinished").exists() || last.exists() {
+        if !place.path("out/.confq-unfinished").exists() || last.exists() {
             continue;
         }
         let ran = place.run(&["combine", "out", "--stdout"]);
@@ -188,11 +188,11 @@ fn a_killed_split_is_repaired_before_the_parts_are_read() {
 /// A repository can hold the notes of a stopped run too.
 #[test]
 fn notes_that_come_with_a_repository_change_nothing() {
-    let header = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this \
-                  folder repairs it.\nymlio run 1\nstate back   \nrun 0123456789abcdef\n";
+    let header = "# This file is from confq. If no confq is running, one was stopped in the middle: the next run in this \
+                  folder repairs it.\nconfq run 1\nstate back   \nrun 0123456789abcdef\n";
     // the length and the fingerprint of "x\n"
     let notes = format!("{header}file\t0\t-\t2:08f0de07b58d2b17\t.env\nproof 0123456789abcdef\n");
-    let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "x\n"), (".ymlio-unfinished", &notes)]);
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "x\n"), (".confq-unfinished", &notes)]);
     let before = place.all();
     for arguments in [
         vec!["set", "a.yml", "a", "2"],
@@ -230,7 +230,7 @@ fn several_runs_into_one_folder_never_mix_their_files() {
         let written: Vec<String> = (0..40).map(|key| place.read(&format!("out/key{key}.yml"))).collect();
         assert!(written.iter().all(|content| *content == written[0]), "{written:?}");
         let all = place.names();
-        assert!(!all.iter().any(|name| name.contains(".ymlio")), "{all:?}");
+        assert!(!all.iter().any(|name| name.contains(".confq")), "{all:?}");
     }
 }
 

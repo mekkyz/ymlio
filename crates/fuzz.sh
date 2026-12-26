@@ -7,11 +7,11 @@ export SECONDS_FOR_EACH=$1 LOGS=$PWD/target/fuzz
 mkdir -p "$LOGS"
 
 run() { # FOLDER TARGET
-  local log=$LOGS/$2.txt corpus=$1/corpus/$2 code=0
+  local log=$LOGS/$2.txt corpus=$1/corpus/$2 found=${1%/fuzz}/tests/found/$2 code=0
   local texts=("$corpus")
   mkdir -p "$corpus"
   # what was found before is a good start
-  [ ! -d "crates/confq-core/tests/found/$2" ] || texts+=("crates/confq-core/tests/found/$2")
+  [ ! -d "$found" ] || texts+=("$found")
   # nothing here is unsafe but libyaml, and without the sanitizer the usual Rust is enough and twice as fast
   cargo fuzz run --sanitizer none --fuzz-dir "$1" "$2" "${texts[@]}" -- \
     -max_total_time="$SECONDS_FOR_EACH" -timeout=30 -dict=crates/confq-core/fuzz/yaml.dict -print_final_stats=1 \

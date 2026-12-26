@@ -1361,7 +1361,6 @@ fn a_place_in_a_folder_leads_back_to_its_value() {
     }
 }
 
-/// As in 1.0, where a script could read it.
 #[test]
 fn only_an_item_of_a_list_has_its_column_in_a_list_of_changes() {
     let text = "a: 5\nb: {c: 1}\nl: [1, 2]\nm:\n  x: 1\nn:\n  - y: 1\n  - [1]\n  - 5\n";

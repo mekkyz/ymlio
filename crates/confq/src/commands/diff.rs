@@ -120,6 +120,11 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
             return Ok(Answer::Fine);
         }
     };
+    // a change in the text of a page counts too
+    if is_markdown_name(name) || is_markdown_name(new_name) {
+        Changes::new(&old.text, &new.text).print_lines(name)?;
+        return Ok(Answer::Fine);
+    }
     match compare_files(&old, &new) {
         Ok(report) if report.differences.is_empty() => print_bytes(b"  only the layout or comments are different\n")?,
         Ok(report) => print_report(&report, has_values)?,
@@ -136,7 +141,7 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
     Ok(Answer::Fine)
 }
 
-/// Compares the whole files, as 1.0 did. If that fails, only the YAML at the top of a Markdown file is read.
+/// Of a Markdown file, only the YAML at the top is compared.
 fn compare_any(old: Source, new: Source) -> Result<Report> {
     // standard input is the same kind of file as the other one
     let is_markdown = |name: &str, other: &str| {
@@ -144,10 +149,6 @@ fn compare_any(old: Source, new: Source) -> Result<Report> {
         is_markdown_name(if is_unknown { other } else { name })
     };
     let (old_is, new_is) = (is_markdown(&old.name, &new.name), is_markdown(&new.name, &old.name));
-    let compared = compare_files(&old, &new);
-    if compared.is_ok() || !old_is && !new_is {
-        return compared;
-    }
     let old = if old_is { old.only_top()? } else { old };
     let new = if new_is { new.only_top()? } else { new };
     let report = compare_files(&old, &new)?;

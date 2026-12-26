@@ -79,7 +79,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
             return Err(explain(&call, &named.file, &error));
         }
         if is_markdown_name(&named.file) {
-            Source::read(&call, &named.file)?.check_for_view()?;
+            Source::read_one(&call, &named.file)?;
         }
         (options.line, options.column) = named.line.map_or((None, None), |(line, column)| (Some(line), column));
         open(Path::new(&named.file), &options)?;
@@ -183,7 +183,7 @@ fn unknown_command(name: &str, arguments: &[String]) -> Failure {
             _ => command,
         };
         let words: Vec<_> = arguments.iter().skip(1).map(|word| shell_word(word)).collect();
-        let words: Vec<_> = [PROGRAM.name(), command]
+        let words: Vec<_> = [PROGRAM, command]
             .into_iter()
             .map(String::from)
             .chain(words)

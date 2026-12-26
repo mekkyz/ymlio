@@ -607,19 +607,14 @@ fn the_page_about_lint_has_every_rule() {
     }
 }
 
-/// The numbers belong to one version, and this one can still have the old name.
+/// The numbers belong to one version.
 #[test]
 fn the_comparison_names_the_version_that_was_measured() {
     let read = |name: &str| fs::read_to_string(project().join(name)).unwrap();
     let tools = read("comparison/tools.json");
     let tool = tools.split("\"confq\": {").nth(1).unwrap().split('}').next().unwrap();
     let version = tool.split("\"version\": \"").nth(1).unwrap().split('"').next().unwrap();
-    let old = if tool.contains("\"program\": \"ymlio") {
-        ", which was called ymlio then"
-    } else {
-        ""
-    };
-    let sentence = format!("Measured is version {version} of confq{old}.");
+    let sentence = format!("Measured is version {version} of confq.");
     assert!(read("docs/comparison.md").contains(&sentence), "{sentence}");
 }
 

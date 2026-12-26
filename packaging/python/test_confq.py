@@ -40,7 +40,7 @@ def install(*arguments, python=sys.executable):
 
 # only a release writes the right file
 registries.LICENSE_FILES["THIRD-PARTY-LICENSES"] = ROOT / "LICENSE"
-registries.wheel("confq-cli", VERSION, TARGET, PROGRAM, (ROOT / "target" / "debug" / PROGRAM).read_bytes(), WHEELS)
+registries.wheel(VERSION, TARGET, PROGRAM, (ROOT / "target" / "debug" / PROGRAM).read_bytes(), WHEELS)
 install("--target", str(SITE))
 sys.path.insert(0, str(SITE))
 import confq
@@ -563,7 +563,7 @@ class Wheels(Case):
     def test_six_wheels_with_the_module(self):
         for output in ["one", "two"]:
             for target in registries.TARGETS:
-                registries.wheel("confq-cli", VERSION, target, PROGRAM, target.encode(), self.folder / output)
+                registries.wheel(VERSION, target, PROGRAM, target.encode(), self.folder / output)
         wheels = sorted((self.folder / "one").iterdir())
         tags = [tag for _, _, tag in registries.TARGETS.values()]
         self.assertEqual([wheel.name for wheel in wheels], sorted(f"confq_cli-{VERSION}-py3-none-{tag}.whl" for tag in tags))

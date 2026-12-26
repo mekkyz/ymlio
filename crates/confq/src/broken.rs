@@ -1,4 +1,5 @@
-//! Explains a broken file: the cause in plain words and a possible repair, which only `confq lint --repair` writes.
+//! Explains a broken file: the cause in plain words and a possible repair. `confq lint --repair`, the interactive view and an
+//! editor can write it.
 
 use crate::command_line::shell_word;
 use crate::input::{is_known_name, language_of};

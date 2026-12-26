@@ -43,6 +43,4 @@ runs:
         options=()
         if [ -n "$EXCLUDE" ]; then options+=(--exclude "$EXCLUDE"); fi
         if [ -n "$IGNORE" ]; then options+=(--ignore "$IGNORE"); fi
-        # versions before 1.4 only have the old name
-        program=$(command -v confq || command -v ymlio)
-        "$program" lint --format github ${options[@]+"${options[@]}"} -- "${files[@]}"
+        confq lint --format github ${options[@]+"${options[@]}"} -- "${files[@]}"

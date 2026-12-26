@@ -39,7 +39,7 @@ they choose entries: with the path 'services[*].image', --without
 
 FILE:LINE is the value on this line, and --path prints the path that leads
 there. If several documents (---) have the path, --document chooses one. In a
-template (Helm, Jinja), only values without a template action can be printed.",
+template with lines such as {{- if }}, no value with an action can be printed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   confq get compose.yml services.web.image
@@ -78,17 +78,14 @@ fn run(call: &Call) -> Result<Answer> {
             "--comments prints the comments with a value, and --path prints no value",
         ));
     }
-    if let Some(question) = Question::of(call, &named, true)? {
-        return question.answer(|question| {
-            if has_json {
-                answer_as_json(question, false, |entries, file| {
-                    entries.with_comments(has_comments);
-                    add_as_json(entries, file.name, file.tree, &file.found)
-                })
-            } else {
-                print_several(call, question)
-            }
-        });
+    if let Some(question) = &Question::of(call, &named, true)? {
+        if has_json {
+            return answer_as_json(question, false, |entries, file| {
+                entries.with_comments(has_comments);
+                add_as_json(entries, file.name, file.tree, &file.found)
+            });
+        }
+        return print_several(call, question);
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;

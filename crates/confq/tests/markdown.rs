@@ -58,43 +58,27 @@ fn get_paths_and_why_read_the_yaml_at_the_top() {
     input.says(2, &["error: standard input:10"]);
 }
 
-/// Every call that worked with 1.0 has to give the same answer.
+/// Also if the page below could be read as YAML.
 #[test]
-fn a_file_that_is_yaml_as_a_whole_is_read_as_a_whole_first() {
-    let list = "---\ntitle: a\nlist: [1]\n---\n- one\n- two\n";
-    let twice = "---\ntitle: a\n---\ntitle: b\n";
-    let lines = "---\ntitle: a\n---\n- |\n  one\n  two\n";
-    let action = "---\ntitle: a\n---\n{{< figure >}}\n";
+fn only_the_yaml_at_the_top_is_read() {
     let place = Workplace::new(&[
-        ("list.md", list),
-        ("twice.md", twice),
-        ("lines.md", lines),
-        ("action.md", action),
-        ("words.md", "Some words\n"),
+        ("list.md", "---\ntitle: a\nlist: [1]\n---\n- one\n- two\n"),
+        ("twice.md", "---\ntitle: a\n---\ntitle: b\n"),
+        ("action.md", "---\ntitle: a\n---\n{{< figure >}}\n"),
     ]);
     for (arguments, output) in [
-        (
-            vec!["paths", "list.md"],
-            "title\ta\t1\nlist[0]\t1\t1\n[0]\tone\t2\n[1]\ttwo\t2\n",
-        ),
-        (vec!["paths", "words.md"], "\tSome words\n"),
-        (vec!["get", "list.md", "[1]"], "two\n"),
-        (vec!["get", "list.md:5"], "one\n"),
-        (vec!["get", "twice.md", "title", "--document", "2"], "b\n"),
-        (vec!["get", "twice.md", "[*]"], "a\nb\n"),
-        // these end with an error if the page is read too
+        (vec!["paths", "list.md"], "title\ta\nlist[0]\t1\n"),
         (vec!["get", "twice.md", "title"], "a\n"),
-        (vec!["get", "lines.md", "[*]"], "a\n"),
-        (vec!["get", "action.md", "[*]"], "a\n"),
-        (vec!["paths", "action.md", "[*]"], "title\ta\t1\n"),
+        (vec!["get", "twice.md", "[*]"], "a\n"),
+        (vec!["paths", "action.md", "[*]"], "title\ta\n"),
     ] {
-        let ran = place.run(&arguments);
-        assert_eq!(
-            (ran.code, ran.output.as_str()),
-            (0, output),
-            "{arguments:?}\n{}",
-            ran.messages
-        );
+        place.run(&arguments).expect(0, output, &[]);
+    }
+    for (arguments, message) in [
+        (vec!["get", "list.md:5"], "line 5 is below the YAML at the top"),
+        (vec!["get", "twice.md", "title", "--document", "2"], "error: twice.md"),
+    ] {
+        place.run(&arguments).expect(2, "", &[message]);
     }
 }
 
@@ -106,7 +90,6 @@ fn messages_say_what_is_missing_at_the_top() {
         ("open.md", "---\ntitle: a\n\nHello: a: page\n"),
         ("words.md", "# Title\n\nWords\n"),
         ("wrong.md", "---\ntitle: a: b\n---\n# Title\n\nsecret: hunter2: x\n"),
-        // these can be read as a whole
         ("keys.md", "title: a\n"),
         ("begun.md", "---\ntitle: a\n"),
         ("blank.md", "\n---\ntitle: a\n---\n"),
@@ -139,19 +122,19 @@ fn messages_say_what_is_missing_at_the_top() {
             vec!["error: words.md: this Markdown file has no YAML at the top\n"],
         ),
         (
-            vec!["get", "keys.md", "titel"],
-            vec!["did you mean confq get keys.md title"],
+            vec!["get", "keys.md", "title"],
+            vec!["error: keys.md: this Markdown file has no YAML at the top\n"],
         ),
         (
-            vec!["get", "begun.md", "titel"],
-            vec!["did you mean confq get begun.md title"],
+            vec!["get", "begun.md", "title"],
+            vec!["error: begun.md: the YAML at the top has no end, a second line with --- is missing\n"],
         ),
         (
-            vec!["why", "blank.md", "titel"],
-            vec!["did you mean confq why blank.md title"],
+            vec!["why", "blank.md", "title"],
+            vec!["error: blank.md: this Markdown file has no YAML at the top\n"],
         ),
         (
-            vec!["paths", "keys.md", "title[*]"],
+            vec!["paths", "post.md", "title[*]"],
             vec!["title is a single value, so it has no entries"],
         ),
         (
@@ -187,10 +170,8 @@ fn the_tab_key_offers_the_keys_at_the_top() {
         ("post.md", "tags[", "tags.0\ttags.1"),
         ("page.md", "t", "title"),
     ] {
-        let output = place.run(&["__complete", "get", name, word]).output;
-        let words = output.lines().filter_map(|line| line.split('\t').next());
-        let words: Vec<_> = words.filter(|word| *word != ":0").collect();
-        assert_eq!(words.join("\t"), expected);
+        let output = place.tab(&["get", name, word]).output;
+        assert_eq!(output.lines().collect::<Vec<_>>().join("\t"), expected);
     }
 }
 
@@ -413,7 +394,7 @@ fn lint_repairs_only_the_yaml_at_the_top() {
 #[test]
 fn a_command_that_needs_the_whole_file_says_so() {
     let place = Workplace::new(&[("a.md", &post())]);
-    for command in ["split", "check"] {
+    for command in ["split", "check", "log"] {
         let ran = place.run(&[command, "a.md"]);
         let message = format!(
             "error: a.md: confq {command} cannot read only the YAML at the top of a Markdown file\n\n  tip: confq paths a.md"
@@ -456,8 +437,8 @@ fn lint_has_no_notes_about_the_text_of_a_page() {
         ),
     ]);
     let ran = place.run(&["lint", "page.md"]);
-    ran.expect(0, "", &["note: page.md: template, not everything is checked (line 4 "]);
-    assert_eq!(ran.messages.matches("note: ").count(), 1, "{}", ran.messages);
+    ran.says(1, &["1 finding in 1 file"]);
+    assert!(ran.output.starts_with("page.md:2:10: "), "{}", ran.output);
     let ran = place.run(&["lint", "t*.md"]);
     ran.expect(
         0,
@@ -479,99 +460,64 @@ fn a_pattern_leaves_out_installed_packages() {
 }
 
 #[test]
-fn a_change_is_done_as_before_if_the_whole_file_is_yaml() {
-    let below = "note: a.md: this changes the text of the page, not the YAML at the top\n";
-    for (text, arguments, after, is_below) in [
-        // these worked with 1.0
-        (
-            "---\na: 1\n---\nb: 1\n",
-            vec!["set", "a.md", "b", "2"],
-            "---\na: 1\n---\nb: 2\n",
-            true,
-        ),
-        (
-            "---\na: 1\n---\n- x\n",
-            vec!["delete", "a.md:4"],
-            "---\na: 1\n---\n[]\n",
-            true,
-        ),
-        (
-            "---\na: 1\n---\nb: 1\n",
-            vec!["set", "a.md", "a", "2"],
-            "---\na: 2\n---\nb: 1\n",
-            false,
-        ),
-        ("# Title\n", vec!["set", "a.md", "a", "1"], "# Title\na: 1\n", true),
-        ("a: 1\n", vec!["set", "a.md", "a", "1"], "a: 1\n", false),
-        (
-            "---\n---\n\n# Title\n",
-            vec!["set", "a.md", "a", "1"],
-            "---\n---\n\n# Title\na: 1\n",
-            true,
-        ),
-        ("---\na: 1\n", vec!["set", "a.md", "a", "2"], "---\na: 2\n", false),
-        // and these did not
+fn a_change_never_touches_the_page_below() {
+    for (text, arguments, after) in [
         (
             "---\na: 1\n---\na: 1\n",
             vec!["set", "a.md", "a", "2"],
             "---\na: 2\n---\na: 1\n",
-            false,
         ),
         (
             "---\na: 1\n---\nb: 1\n",
             vec!["set", "a.md", "c", "2"],
             "---\na: 1\nc: 2\n---\nb: 1\n",
-            false,
         ),
         (
             "---\n---\n\nWords\n",
             vec!["set", "a.md", "a", "1"],
             "---\na: 1\n---\n\nWords\n",
-            false,
+        ),
+        (
+            "---\n---\n\n# Title\n",
+            vec!["set", "a.md", "a", "1"],
+            "---\na: 1\n---\n\n# Title\n",
+        ),
+        (
+            "---\na: 1\n---\na: 1\n",
+            vec!["set", "a.md", "a", "2", "--all-documents"],
+            "---\na: 2\n---\na: 1\n",
         ),
         (
             "---\na: 1\n...\n{% raw %}\n",
             vec!["set", "a.md", "b", "2"],
             "---\na: 1\nb: 2\n...\n{% raw %}\n",
-            false,
-        ),
-        (
-            "---\na: 1\n---\n{% raw %}\n",
-            vec!["set", "a.md", "b", "2"],
-            "---\na: 1\nb: 2\n---\n{% raw %}\n",
-            false,
         ),
     ] {
         let place = Workplace::new(&[("a.md", text)]);
         let ran = place.run(&arguments);
         ran.expect(0, "", &[]);
         assert_eq!(place.read("a.md"), after, "{text:?} {arguments:?}\n{}", ran.messages);
-        assert_eq!(
-            ran.messages.contains(below),
-            is_below,
-            "{text:?} {arguments:?}\n{}",
-            ran.messages
-        );
     }
-    let place = Workplace::new(&[("a.md", "---\na: 1\n---\na: 1\n")]);
-    let both = "note: a.md: this changes the YAML at the top and the text of the page\n";
-    let ran = place.run(&["set", "a.md", "a", "2", "--all-documents"]);
-    ran.expect(0, "", &[both]);
-    assert_eq!(place.read("a.md"), "---\na: 2\n---\na: 2\n");
-    let place = Workplace::new(&[("a.md", "# Title\n\nWords\n")]);
-    place
-        .run(&["set", "a.md", "a", "1"])
-        .expect(2, "", &["error: a.md: this Markdown file has no YAML at the top"]);
+    let no_top = "this Markdown file has no YAML at the top";
+    for (text, message) in [
+        ("# Title\n\nWords\n", no_top),
+        ("a: 1\n", no_top),
+        (
+            "---\na: 1\n",
+            "the YAML at the top has no end, a second line with --- is missing",
+        ),
+    ] {
+        let place = Workplace::new(&[("a.md", text)]);
+        place
+            .run(&["set", "a.md", "a", "1"])
+            .expect(2, "", &[&format!("error: a.md: {message}")]);
+        assert_eq!(place.read("a.md"), text);
+    }
 }
 
 #[test]
-fn a_failed_test_of_a_patch_is_no_reason_to_try_only_the_top() {
-    let text = "---\na: 1\n---\nb: 1\n";
-    let test = "[{op: test, path: /b, value: 2}]";
-    let place = Workplace::new(&[("a.md", text), ("post.md", &post()), ("wrong.yml", "[{op: nothing}]")]);
-    let failed = "error: a.md: operation 1 of the patch: /b has another value than the test wants (line 4)";
-    let ran = place.run_with(test, &["patch", "a.md", "-", "--document", "2"]);
-    ran.expect(1, "", &[failed]);
+fn a_patch_with_a_failed_test_changes_nothing() {
+    let place = Workplace::new(&[("post.md", &post()), ("wrong.yml", "[{op: nothing}]")]);
     let ran = place.run_with("[{op: test, path: /draft, value: no}]", &["patch", "post.md", "-"]);
     ran.expect(
         1,
@@ -581,7 +527,7 @@ fn a_failed_test_of_a_patch_is_no_reason_to_try_only_the_top() {
     place
         .run(&["patch", "post.md", "wrong.yml"])
         .expect(2, "", &["error: wrong.yml:"]);
-    assert_eq!((place.read("a.md"), place.read("post.md")), (text.into(), post()));
+    assert_eq!(place.read("post.md"), post());
 }
 
 #[test]
@@ -655,25 +601,6 @@ fn lint_finds_a_merge_conflict_only_at_the_top() {
     }
 }
 
-/// A new finding would be a new stop for a script.
-#[test]
-fn lint_takes_a_file_that_is_yaml_as_a_whole_as_before() {
-    let place = Workplace::new(&[
-        ("template.md", "---\nversion: 1.10\n---\n{% raw %}\n"),
-        ("page.md", "---\ntitle: a\n---\nversion: 1.10\n"),
-        ("wrong.md", "---\ntitle: a\n---\nversion: 1.10\nwords: a: b\n"),
-    ]);
-    let left_out =
-        "note: template.md: template, not everything is checked (line 4 only becomes YAML when the template runs)";
-    place.run(&["lint", "template.md"]).expect(0, "", &[left_out]);
-    let ran = place.run(&["lint", "page.md"]);
-    ran.says(1, &["1 finding in 1 file"]);
-    assert!(ran.output.starts_with("page.md:4:10: "), "{}", ran.output);
-    let ran = place.run(&["lint", "--ignore", "syntax", "wrong.md"]);
-    ran.says(1, &["1 finding in 1 file"]);
-    assert!(ran.output.starts_with("wrong.md:4:10: "), "{}", ran.output);
-}
-
 #[test]
 fn diff_compares_the_yaml_at_the_top() {
     let draft = post().replace("draft: true", "draft: \"no\" # not yet");
@@ -694,8 +621,7 @@ fn diff_compares_the_yaml_at_the_top() {
         ("post.md", "page.md", 0, "", true),
         ("page.md", "draft.md", 1, changed, true),
         ("top.yml", "draft.md", 1, changed, true),
-        // both can be read as a whole, as in 1.0
-        ("one.md", "two.md", 1, "~ document 2, b: 1 -> 2\n", false),
+        ("one.md", "two.md", 0, "", true),
     ] {
         let ran = place.run(&["diff", old, new]);
         ran.expect(code, output, &[]);
@@ -810,42 +736,22 @@ fn a_template_at_the_top_is_left_out_whatever_is_below() {
 }
 
 #[test]
-fn lint_reads_only_the_top_of_what_a_pattern_finds() {
-    let place = Workplace::new(&[("a.md", "---\nversion: 1.10\n---\n{% raw %}\non: no\n")]);
-    place
-        .run(&["lint", "a.md"])
-        .expect(0, "", &["note: a.md: template, not everything is checked"]);
-    for patterns in [["*.md"].as_slice(), &["*.md", "*.markdown", "a.*.mdx", "?.md"]] {
-        place.write("b.markdown", "---\n---\n");
-        place.write("a.b.mdx", "---\n---\n");
-        let ran = place.run(&[&["lint"], patterns].concat());
-        ran.says(1, &["1 finding in "]);
-        assert!(ran.output.starts_with("a.md:2:10: "), "{}", ran.output);
-    }
-}
-
-/// 1.0 found no Markdown files there, and a finding in one would stop a script.
-#[test]
-fn lint_leaves_out_what_a_pattern_finds_beside_other_files() {
+fn lint_finds_markdown_files_beside_others() {
     let place = Workplace::new(&[
-        ("docs/a.md", "---\ndraft: no\n---\n"),
+        ("docs/a.md", "---\ndraft: no\n---\n{% raw %}\non: no\n"),
         ("docs/b.md", "---\ndraft: false\n---\n"),
-        ("docs/[c].md", "---\ndraft: false\n---\n"),
         ("k8s/a.yml", "a: 1\n"),
     ]);
-    let note = "note: 'docs/*.md' only finds Markdown files in a call without other files\n";
-    for other in ["k8s/a.yml", "k8s", "k8s/*.yml", "docs/b.md", "docs/[c].md"] {
-        for words in [["docs/*.md", other], [other, "docs/*.md"]] {
-            let ran = place.run(&[&["lint"][..], &words].concat());
-            ran.expect(0, "", &[note, "no findings in 1 file\n"]);
-            assert_eq!(ran.messages.matches("note: ").count(), 1, "{}", ran.messages);
-        }
+    for (words, count) in [
+        (vec!["docs/a.md"], "1 finding in 1 file\n"),
+        (vec!["docs/*.md"], "1 finding in 1 of 2 files\n"),
+        (vec!["k8s", "docs/*.md"], "1 finding in 1 of 3 files\n"),
+        (vec!["docs/*.md", "k8s/a.yml"], "1 finding in 1 of 3 files\n"),
+    ] {
+        let ran = place.run(&[&["lint"][..], &words].concat());
+        ran.says(1, &[count]);
+        assert!(ran.output.starts_with("docs/a.md:2:8: "), "{}", ran.output);
     }
-    let ran = place.run_with("a: 1\n", &["lint", "-", "docs/*.md"]);
-    ran.expect(0, "", &[note, "no findings in 1 file\n"]);
-    place
-        .run(&["lint", "docs/*.md"])
-        .says(1, &["1 finding in 1 of 3 files\n"]);
 }
 
 #[cfg(unix)]
@@ -909,12 +815,6 @@ mod editing {
         place
             .run(&["edit", "post.md:9"])
             .expect(2, "", &["error: post.md: line 9 is below the YAML at the top"]);
-        // the whole file is YAML, as in 1.0
-        let text = "---\na: 1\n---\nb: news\n";
-        place.write("post.md", text);
-        let note = "note: post.md: this changes the text of the page, not the YAML at the top\n";
-        place.run(&["edit", "post.md", "b"]).expect(0, "", &[note]);
-        assert_eq!(place.read("post.md"), text.replace("news", "shop"));
     }
 
     #[test]
@@ -927,11 +827,6 @@ mod editing {
             (place.read("post.md"), place.read("post.md.edited")),
             (post(), "title: a\n...\n".into())
         );
-        // written as in 1.0 if the whole file is YAML
-        place.write("post.md", "---\ntitle: b\n---\n");
-        let note = "note: post.md: after this change, the YAML at the top starts or ends at another line\n";
-        place.run(&["edit", "post.md", ""]).expect(0, "", &[note]);
-        assert_eq!(place.read("post.md"), "---\ntitle: a\n...\n---\n");
     }
 
     #[test]

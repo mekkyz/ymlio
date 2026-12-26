@@ -80,21 +80,19 @@ fn run(call: &Call) -> Result<Answer> {
         has_comments: call.has("comments"),
     };
     let is_outline = wants.depth.is_some() || wants.has_comments;
-    if let Some(question) = Question::of(call, &named, false)? {
-        return question.answer(|question| {
-            if !has_json {
-                return print_several(question, wants);
-            }
-            let mut has_names = false;
-            let answer = answer_as_json(question, is_outline, |entries, file| {
-                entries.only_names();
-                entries.with_comments(wants.has_comments);
-                has_names |= file.tree.hides_values();
-                entries.add(file.name, file.tree, &single_values(file.tree, &file.found, wants))
-            });
-            say_hidden(has_names);
-            answer
+    if let Some(question) = &Question::of(call, &named, false)? {
+        if !has_json {
+            return print_several(question, wants);
+        }
+        let mut has_names = false;
+        let answer = answer_as_json(question, is_outline, |entries, file| {
+            entries.only_names();
+            entries.with_comments(wants.has_comments);
+            has_names |= file.tree.hides_values();
+            entries.add(file.name, file.tree, &single_values(file.tree, &file.found, wants))
         });
+        say_hidden(has_names);
+        return answer;
     }
     let choice = Choice::of(call)?;
     let has_place = named.line.is_some() || call.value("path").is_some() || choice.has_document();

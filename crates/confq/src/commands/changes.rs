@@ -328,7 +328,6 @@ impl After {
 pub(super) fn finish(call: &Call, source: &Source, mut after: After, is_trial: bool) -> Result<Answer> {
     say_notes(source.shown_name(), &after.notes);
     say_warnings([(source.shown_name(), after.warnings.as_slice(), after.hides_values)]);
-    source.note_change_below(&after.text);
     // a text that comes through a pipe is a copy
     if source.name != STANDARD_INPUT && after.text != source.text && is_generated(&source.text) {
         say_generated(&[source.shown_name().to_string()]);
@@ -807,7 +806,7 @@ impl Deleted {
             .collect()
     }
 
-    /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
+    /// The order can decide which comments stay, so the other one is tried if a comment gets lost.
     pub(super) fn delete(&self, editor: &mut Editor, is_at_once: bool) -> confq_core::Result<()> {
         if let Some((line, column)) = self.double {
             // no number of a list item changes, because this is an entry of a map

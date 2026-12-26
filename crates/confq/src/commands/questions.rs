@@ -5,7 +5,7 @@ use crate::command_line::{Call, shell_word};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, shown_name};
-use crate::language::{flag_for, is_markdown_name};
+use crate::language::flag_for;
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::{find_yaml_to_show, no_yaml_in};
@@ -22,8 +22,6 @@ pub(super) struct Question<'call> {
     pub(super) address: Address,
     choice: Choice,
     pub(super) is_folder: bool,
-    /// Only the YAML at the top of a Markdown file is read.
-    has_only_top: bool,
 }
 
 /// A value that was found.
@@ -84,20 +82,7 @@ impl<'call> Question<'call> {
             wanted,
             choice,
             is_folder,
-            has_only_top: false,
         }))
-    }
-
-    /// Like [`Source::work_on`]. `print` must not write to standard output before an error.
-    pub(super) fn answer(mut self, print: impl Fn(&Question) -> Result<Answer>) -> Result<Answer> {
-        match print(&self) {
-            Err(failure) if !self.is_folder && is_markdown_name(&self.word) => {
-                Source::read(self.call, &self.word)?.only_top_after(failure)?;
-                self.has_only_top = true;
-                print(&self)
-            }
-            answer => answer,
-        }
     }
 
     /// The same question for another command.
@@ -139,10 +124,8 @@ impl<'call> Question<'call> {
         for name in &files {
             let read = if self.is_folder {
                 Source::read_one_of_many(self.call, name)
-            } else if self.has_only_top {
-                Source::read(self.call, name).and_then(Source::only_top).map(Some)
             } else {
-                Source::read(self.call, name).map(Some)
+                Source::read_one(self.call, name).map(Some)
             };
             let source = match read {
                 Ok(Some(source)) => source,

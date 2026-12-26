@@ -130,7 +130,6 @@ impl Report {
     }
 
     pub(super) fn print(&self, is_written: bool) -> Result<Answer> {
-        // the same output as in 1.0 without one
         let notes = Some(&self.notes).filter(|notes| !notes.is_empty());
         let notes = notes.map(|notes| format!(",\n  \"notes\": {}", list(notes)));
         let text = format!(

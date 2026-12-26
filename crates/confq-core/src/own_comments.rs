@@ -55,7 +55,8 @@ impl Tree<'_> {
             }
             let goes_on = comment.has_own_line && self.goes_on(number);
             let care = raw.lines().map(|line| care_of(line, goes_on)).max();
-            let care = care.filter(|_| !is_code && !is_at_top).unwrap_or(Care::Nothing);
+            let is_about_file = is_at_top && comment.has_own_line;
+            let care = care.filter(|_| !is_code && !is_about_file).unwrap_or(Care::Nothing);
             let texts = lines.into_iter().zip(raw.lines()).map(|(line, raw)| match line {
                 Line::Empty => Some(raw.to_string()),
                 Line::Words(text) => Some(text),

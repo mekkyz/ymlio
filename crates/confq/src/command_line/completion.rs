@@ -1,6 +1,6 @@
 //! Tab completion: commands, flags, files, and the keys of the file on the command line.
 
-use super::{Call, command, shell_word, shells};
+use super::{Call, command, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
 use crate::input::{decode, is_known_name, yaml_of};
@@ -8,16 +8,14 @@ use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
-use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter, complete};
+use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter};
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::{Address, Kind, NodeId, Path, Step, Tree, parse_named};
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::sync::OnceLock;
 
-/// The scripts of version 0.1 ask with this word.
-const OLD_QUESTION: &str = "__complete";
 /// Reading a larger file takes too long for the tab key.
 const LARGEST: u64 = 20 << 20;
 
@@ -25,17 +23,7 @@ const LARGEST: u64 = 20 << 20;
 static WORDS: OnceLock<Vec<String>> = OnceLock::new();
 
 /// The scripts ask with this variable.
-fn variable() -> &'static str {
-    if PROGRAM.is_old() {
-        "YMLIO_COMPLETE"
-    } else {
-        "CONFQ_COMPLETE"
-    }
-}
-
-fn is_asked() -> bool {
-    std::env::var_os(variable()).is_some_and(|value| !value.is_empty())
-}
+const VARIABLE: &str = "CONFQ_COMPLETE";
 
 /// zsh loads the script at the first tab key, and without this line only the second one gets an answer.
 fn first_tab_of_zsh() -> String {
@@ -44,20 +32,7 @@ fn first_tab_of_zsh() -> String {
 
 /// Answers the script of a shell. False if no shell asks.
 pub(super) fn answer_shell(arguments: &[String]) -> bool {
-    if let Some((question, words)) = arguments.split_first()
-        && question == OLD_QUESTION
-    {
-        let _ = WORDS.set(words.to_vec());
-        answer_old_script(words);
-        return true;
-    }
-    // pnpm, and npm on Windows, start both commands under one name, so the question has the right one
-    let typed = PROGRAM.name();
-    if !is_asked() {
-        PROGRAM.set(OsStr::new(if PROGRAM.is_old() { "confq" } else { "ymlio" }));
-    }
-    if !is_asked() {
-        PROGRAM.set(OsStr::new(typed));
+    if std::env::var_os(VARIABLE).is_none_or(|value| value.is_empty()) {
         return false;
     }
     let start = arguments.iter().take_while(|word| *word != "--").count() + 1;
@@ -68,9 +43,9 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
     let _ = WORDS.set(line.iter().skip(1).cloned().collect());
     let shell = CompleteEnv::with_factory(command_with_file)
         .shells(shells::ALL)
-        .var(variable())
-        .bin(PROGRAM.name())
-        .completer(PROGRAM.name());
+        .var(VARIABLE)
+        .bin(PROGRAM)
+        .completer(PROGRAM);
     let folder = std::env::current_dir().ok();
     let words = std::iter::once("confq").chain(questions.iter().chain(&line).map(String::as_str));
     shell.try_complete(words, folder.as_deref()).unwrap_or(true)
@@ -92,28 +67,6 @@ fn command_with_file() -> clap::Command {
         .arg(flag("theme", "The colours").value_parser(["dark", "light", "terminal"]))
 }
 
-/// One line for each candidate, and `:0` at the end.
-fn answer_old_script(words: &[String]) {
-    let line: Vec<OsString> = std::iter::once("confq".into())
-        .chain(words.iter().map(OsString::from))
-        .collect();
-    let last = line.len() - 1;
-    let folder = std::env::current_dir().ok();
-    let found = complete(&mut command_with_file(), line, last, folder.as_deref()).unwrap_or_default();
-    let mut text = String::new();
-    // the old scripts put no quotes around a name, so it could run as a command
-    let is_safe = |candidate: &&CompletionCandidate| {
-        let value = candidate.get_value().to_string_lossy();
-        shell_word(&value) == value
-    };
-    for candidate in found.iter().filter(is_safe) {
-        let help = candidate.get_help().map(ToString::to_string).unwrap_or_default();
-        let help = help.lines().next().unwrap_or_default();
-        text.push_str(&format!("{}\t{help}\n", candidate.get_value().to_string_lossy()));
-    }
-    let _ = print_bytes(format!("{text}:0\n").as_bytes());
-}
-
 pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
     let shells = shells::ALL;
     let Some(found) = shells.completer(shell) else {
@@ -122,9 +75,8 @@ pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
         return Err(call.unknown_word(message, shell, &known));
     };
     let mut script = Vec::new();
-    let name = PROGRAM.name();
     found
-        .write_registration(variable(), name, name, name, &mut script)
+        .write_registration(VARIABLE, PROGRAM, PROGRAM, PROGRAM, &mut script)
         .map_err(|error| Failure::new(format!("the script cannot be written: {error}")))?;
     if shell == "zsh" {
         script.extend_from_slice(first_tab_of_zsh().as_bytes());

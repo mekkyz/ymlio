@@ -10,7 +10,6 @@ printf 'text: no\n' > "$work/small.yml"
 
 docker build --quiet --file "$dockerfile" --tag confq-test "$folder" > /dev/null
 docker build --quiet --file "$dockerfile" --target alpine --tag confq-test:alpine "$folder" > /dev/null
-docker build --quiet --file "$dockerfile" --target old --tag confq-test:old "$folder" > /dev/null
 start=(docker run --rm --network none --volume "$work:/work")
 
 check() { # TEXT FOUND WANTED
@@ -20,10 +19,8 @@ check() { # TEXT FOUND WANTED
 
 version=$("${start[@]}" confq-test --version 2> /dev/null)
 check "the image with only the program" "$("${start[@]}" confq-test get small.yml text)" no
-check "its old name" "$("${start[@]}" --entrypoint /ymlio confq-test --version 2> /dev/null)" "${version/confq/ymlio}"
-check "the image with the old name" "$("${start[@]}" confq-test:old --version 2> /dev/null)" "${version/confq/ymlio}"
 # GitLab gives the name of a shell as the command and sends it the lines of the job. The shell has to find grep too.
-job='set -e; command -v grep > /dev/null; confq --version; ymlio get small.yml text'
+job='set -e; command -v grep > /dev/null; confq --version; confq get small.yml text'
 check "the image with a shell" "$(echo "$job" | "${start[@]}" --interactive confq-test:alpine sh 2> /dev/null)" "$version
 no"
 
@@ -40,5 +37,4 @@ licences() { # IMAGE
 }
 licences confq-test
 licences confq-test:alpine
-licences confq-test:old
 docker image inspect --format '{{index .RepoTags 0}}: {{.Size}} bytes' confq-test confq-test:alpine
