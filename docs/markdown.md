@@ -80,8 +80,8 @@ the top.
 
 - The first line is `---`. The next line with only `---` or `...` is the end, as in YAML itself. A line in a text is no end if it has
   spaces in front.
-- If the second line is missing, the page is an error for every command except `lint`, because somebody may still be writing it. Add the line,
-  or use a smaller pattern.
+- If the second line is missing, the page is an error for every command except `lint` and `merge`, because somebody may still be writing it.
+  Add the line, or use a smaller pattern.
 - A change that would move the end is refused.
 
 A line below the end has no value:
@@ -91,12 +91,14 @@ $ confq get content/first.md:9
 error: content/first.md: line 9 is below the YAML at the top, which ends on line 4
 ```
 
-The page below never counts, also if it could be read as YAML, for example if there are only headings and a list in it.
+The page below does not count, also if it could be read as YAML, for example if there are only headings and a list in it. Only `merge` knows
+no difference.
 
 ## What does not work
 
 - `split`, `check`, `combine --into`, `log`, `validate` and the key `h` of the [interactive view](view.md) need a whole YAML file, so they
   stop at a Markdown file. In an [editor](editors.md), `confq lsp` says nothing about it.
+- `merge` joins the lines of a page as git does, or entry by entry if all of it can be read as YAML.
 - `git diff` [with confq](commands/confq-diff.md) shows the lines of a page, so you see a change in the text too.
 - confq cannot tell that standard input is Markdown, so [`--language markdown`](formats.md#standard-input) says it. `diff` takes the kind
   from the other file: `git show main:content/first.md | confq diff - content/first.md`.

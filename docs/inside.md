@@ -49,7 +49,7 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 | `.env` and INI: what the usual programs agree on | `settings` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
-| Where the YAML at the top of a Markdown file ends | `markdown.rs`. `work_on` in `confq/src/input.rs` says when only this part is read |
+| Where the YAML at the top of a Markdown file ends | `markdown.rs`. `read_one` and `read_one_of_many` in `confq/src/input.rs` take only this part |
 | The interactive view | `confq/src/view` |
 | The server for editors | `confq/src/server` |
 | The history of a value | `confq/src/history` |

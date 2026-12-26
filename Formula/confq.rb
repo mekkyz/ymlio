@@ -27,7 +27,7 @@ class Confq < Formula
 
   def install
     bin.install "confq"
-    man1.install Dir["man/*.gz"]
+    man1.install Dir["man/confq*.gz"]
     bash_completion.install "completion/confq.bash" => "confq"
     zsh_completion.install "completion/_confq"
     fish_completion.install "completion/confq.fish"

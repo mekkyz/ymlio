@@ -15,7 +15,7 @@ Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].image`, `--without` `services[*].restart` leaves the services that have no restart.
 
-`FILE:LINE` is the value on this line, and `--path` prints the path that leads there. If several documents (`---`) have the path, `--document` chooses one. In a template with lines such as `{{-` if `}}`, no value with an action can be printed.
+`FILE:LINE` is the value on this line, and `--path` prints the path that leads there. If several documents (`---`) have the path, `--document` chooses one. In a template with lines such as `{{- if }}`, no value with an action is printed.
 
 ## Examples
 

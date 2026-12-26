@@ -28,8 +28,7 @@ builds:
       - x86_64-apple-darwin
       - aarch64-apple-darwin
     mod_timestamp: "{{ .CommitTimestamp }}"
-  - &windows
-    <<: *build
+  - <<: *build
     id: windows
     targets:
       - x86_64-pc-windows-gnu

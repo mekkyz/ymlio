@@ -39,7 +39,7 @@ they choose entries: with the path 'services[*].image', --without
 
 FILE:LINE is the value on this line, and --path prints the path that leads
 there. If several documents (---) have the path, --document chooses one. In a
-template with lines such as {{- if }}, no value with an action can be printed.",
+template with lines such as '{{- if }}', no value with an action is printed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   confq get compose.yml services.web.image

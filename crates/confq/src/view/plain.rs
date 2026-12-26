@@ -503,6 +503,11 @@ impl Plain<'_> {
     }
 
     fn read_history(&mut self) -> io::Result<Next> {
+        if self.session.is_top_of_page {
+            self.session.say(Tone::Information, super::past::NOT_FOR_A_PAGE);
+            self.say_message()?;
+            return Ok(Next::Wait);
+        }
         let outline = &self.session.outline;
         let (history, file) = (self.options.history, self.session.file());
         let (Some(history), Some(file), Some(path)) = (history, file, outline.path(self.at)) else {

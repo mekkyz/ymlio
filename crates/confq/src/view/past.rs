@@ -255,6 +255,9 @@ impl PastPage {
     }
 }
 
+/// The history knows only whole files.
+pub(super) const NOT_FOR_A_PAGE: &str = "the older values of a Markdown file are not shown here";
+
 fn one_line(value: &str) -> String {
     super::outline::first_line(value.trim_end())
 }
@@ -266,8 +269,7 @@ impl<S: Surface> View<S> {
             return self.session.say(Tone::Information, "there are no older values here");
         };
         if self.session.is_top_of_page {
-            let text = "the older values of a Markdown file are not shown here";
-            return self.session.say(Tone::Information, text);
+            return self.session.say(Tone::Information, NOT_FOR_A_PAGE);
         }
         let Some(here) = self.session.here else { return };
         let Some(path) = outline.path(here) else {

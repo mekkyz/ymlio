@@ -191,16 +191,22 @@ fn run(call: &Call) -> Result<Answer> {
         schema.as_deref().map_or("the built-in schema", shown_name),
         &judges.notes(),
     );
+    let is_without_schema = checked.is_empty() && remarks.has_only_other_files();
+    let mut result = Failure::all(failures);
+    if result.is_ok() && is_without_schema {
+        let failure = Failure::new("no file has a schema, so nothing was compared");
+        result = Err(failure.tip("--schema FILE names one"));
+    }
+    if format == Format::Json && checked.is_empty() {
+        // the errors take the place of an empty list
+        std::mem::replace(&mut result, Ok(()))?;
+    }
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
     } else {
         print_bytes(excerpts.concat().as_bytes())?;
     }
-    Failure::all(failures)?;
-    if checked.is_empty() && remarks.has_only_other_files() {
-        let failure = Failure::new("no file has a schema, so nothing was compared");
-        return Err(failure.tip("--schema FILE names one"));
-    }
+    result?;
     if checked.is_empty() {
         say("nothing was compared, because no object has a schema");
         return Ok(Answer::Fine);

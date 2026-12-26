@@ -1018,6 +1018,45 @@ fn git_shows_differences_in_meaning() {
     assert_eq!(git(&["diff", "--cached", "-M"]), "confq diff b.yml\n~ x: 1 -> 2\n");
 }
 
+/// The log of a build server is public.
+#[test]
+fn a_page_in_git_shows_no_value_that_is_to_be_hidden() {
+    let page = |token: &str| format!("---\ntitle: a\ntoken: {token}\n---\n# Page\n\nWords: of: a page\n");
+    let place = Workplace::new(&[
+        ("old.md", &page("hunter2")),
+        ("new.md", &page("hunter3")),
+        ("old.env", "PASSWORD=hunter2\n"),
+        ("new.env", "PASSWORD=hunter3\n"),
+    ]);
+    let hash = "0123456789012345678901234567890123456789";
+    let run = |flags: &[&str], name, old, new, new_name| {
+        let words = [name, old, hash, "100644", new, hash, "100644"];
+        let words = [&["diff"], flags, &words, new_name].concat();
+        place.run(&words)
+    };
+    let shown = run(&[], "a.md", "old.md", "new.md", &[]);
+    shown.says(0, &[]);
+    assert!(
+        shown.output.contains("-token: hunter2\n+token: hunter3\n"),
+        "{}",
+        shown.output
+    );
+    for ran in [
+        run(&["--no-values"], "a.md", "old.md", "new.md", &[]),
+        run(
+            &[],
+            ".env",
+            "old.env",
+            "new.env",
+            &["notes.md", "similarity index 90%\n"],
+        ),
+    ] {
+        ran.says(0, &[]);
+        assert!(ran.output.ends_with("\n  the text is different\n"), "{}", ran.output);
+        assert!(!(ran.output + &ran.messages).contains("hunter"));
+    }
+}
+
 /// The name of the temporary file would lead nowhere, because git removes it.
 #[test]
 fn a_message_for_git_names_the_real_file() {

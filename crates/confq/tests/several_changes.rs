@@ -2631,7 +2631,7 @@ fn the_list_after_a_change_has_the_lines_of_the_new_file() {
     let text = "x:\n  a:\n    i: 1\n  b:\n    k: 1\n  c:\n    i: 1\n  d:\n    k: 1\n";
     let place = Workplace::new(&[("f.yml", text)]);
     let set = ["set", "f.yml", "x[*].k", "2"];
-    // a script can read this one, and it stays as in 1.1.0
+    // a script can read this one
     place.write("k/f.yml", text);
     let trial = place.run(&["set", "k", "x[*].k", "2", "--create", "-n"]);
     trial.expect(

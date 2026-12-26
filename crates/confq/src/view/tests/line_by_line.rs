@@ -8,10 +8,14 @@ fn talk(text: &str, lines: &[&str]) -> (String, String) {
 
 /// Another program has written `now` after the view has read `text`.
 fn talk_beside(now: &str, text: &str, lines: &[&str]) -> (String, String) {
+    talk_about("shop.yml", now, text, lines)
+}
+
+fn talk_about(name: &str, now: &str, text: &str, lines: &[&str]) -> (String, String) {
     let folder = new_folder();
-    let file = folder.join("shop.yml");
+    let file = folder.join(name);
     std::fs::write(&file, now).unwrap();
-    let session = Session::new(Some(file.clone()), "shop.yml".into(), text.into()).unwrap();
+    let session = Session::new(Some(file.clone()), name.into(), text.into()).unwrap();
     let options = Options {
         history: Some(stand_in),
         ..Options::default()
@@ -190,6 +194,16 @@ fn a_map_is_taken_apart_and_history_is_read() {
         "{said}"
     );
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_page_has_no_history_here() {
+    let page = "---\ntitle: Tasks\n---\n\n- bake a cake\n";
+    let (said, _) = talk_about("tasks.md", page, page, &["history", "quit"]);
+    assert!(
+        said.contains("older values of a Markdown file are not shown here") && !said.contains("cake"),
+        "{said}"
+    );
 }
 
 #[test]

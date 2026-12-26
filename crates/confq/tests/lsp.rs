@@ -151,11 +151,12 @@ fn the_findings_of_validate_are_there_too() {
     let mut editor = start_in(&place, "", &[]);
     let mut count = 0;
     for name in place.names().iter().filter(|name| !name.ends_with('/')) {
-        let expected = place.run(&["validate", "--format", "json", name]).output;
-        let expected = if expected.is_empty() {
+        let ran = place.run(&["validate", "--format", "json", name]);
+        // an error is no finding, such as for a file without a schema or one that cannot be read
+        let expected = if ran.code == 2 {
             json!([])
         } else {
-            Json::read(&expected)
+            Json::read(&ran.output)
         };
         let uri = address(&place, name);
         editor.open(&uri, "yaml", &place.read(name));

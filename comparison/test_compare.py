@@ -417,8 +417,8 @@ class Tools(StandIns):
                 (row,) = (row for row in compare.examine(text) if row["tool"] == "yqr")
                 self.assertEqual((row["result"], row.get("other lines")), ("right", other_lines))
 
-    def test_confq_joins_the_lines_of_a_text(self):
-        """What confq 1.0.0 did with: confq set f.yml a "one two"."""
+    def test_the_lines_of_a_text_are_joined(self):
+        """What a tool does that joins the lines: a: one two."""
         found = counted("a: one\n  two # c\n", "a: one two # c\n")
         self.assertEqual((found["other lines"], found["same bytes"], found["comments lost"]), (2, False, 0))
 

@@ -231,9 +231,9 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 | a new key below one that is missing too, such as `cache.image` | `create=True` adds all of them |
 
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
-with a `message` and a `line`, which is `None` for a new key. If Kubernetes, Kustomize, Compose, GitHub, GitLab or Helm does not know the
-new key, another note says so and [names the one that was probably meant](changing-values.md#a-new-key-with-a-typing-mistake). Nothing is
-printed.
+with a `message` and a `line`, which is `None` for a new key. If Kubernetes or Compose does not know the new key, or if it looks like a
+typing mistake of a key of GitHub, GitLab, Helm or Kustomize, another note says so and
+[names the one that was probably meant](changing-values.md#a-new-key-with-a-typing-mistake). Nothing is printed.
 
 If a path leads to nothing, the error is a `confq.MissingError`, which is a `ConfqError` too:
 

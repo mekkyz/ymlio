@@ -373,6 +373,11 @@ fn names_and_texts_cannot_change_the_terminal() {
 }
 
 /// A line break in a key or a value must not start a line that looks like one of confq.
+fn has_fake(text: &str) -> bool {
+    let mut lines = text.split(['\n', '\r']);
+    lines.any(|line| line.trim_start().starts_with("FORGED"))
+}
+
 #[test]
 fn a_text_with_line_breaks_cannot_fake_a_message() {
     let keys = "\"x\\nFORGED\\tkey\": {\"x\\rFORGED\": \"x\\nFORGED value\"}\n\"y\\nFORGED\": &a [1, 2]\nkind: \"x\\nFORGED kind\"\n\
@@ -432,11 +437,17 @@ fn a_text_with_line_breaks_cannot_fake_a_message() {
     ] {
         let ran = place.run(&arguments);
         let all = ran.output + &ran.messages;
-        if all
-            .split(['\n', '\r'])
-            .any(|line| line.trim_start().starts_with("FORGED"))
-        {
+        if has_fake(&all) {
             faked.push(format!("{arguments:?} gives\n{all}"));
+        }
+    }
+    // the shell for which the program writes the text, and one that also gets the values
+    for shell in ["bash", "fish"] {
+        let mut tab = place.command(&["--", "confq", "get", "a.yml", ""]);
+        let ran = place.finish(tab.env("CONFQ_COMPLETE", shell).output().unwrap());
+        assert!(ran.output.contains("list"), "{shell}: {}", ran.output);
+        if has_fake(&ran.output) {
+            faked.push(format!("the tab key in {shell} gives\n{}", ran.output));
         }
     }
     assert!(faked.is_empty(), "{}", faked.join("\n"));

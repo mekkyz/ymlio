@@ -353,7 +353,7 @@ $ confq lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-`validate` has the same fields, and these too:
+`validate` has the same fields. These need an explanation:
 
 | Field | What it is |
 |---|---|

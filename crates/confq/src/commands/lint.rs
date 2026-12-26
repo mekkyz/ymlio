@@ -230,6 +230,10 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
+    if format == Format::Json && checked.is_empty() {
+        // the errors take the place of an empty list
+        Failure::all(std::mem::take(&mut failures))?;
+    }
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
     } else {
@@ -299,6 +303,8 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
         say_note(format!("{name}: {reason}, nothing was written"));
         return Ok(());
     };
+    // an error of the check that follows would come too late, because the file is written then
+    lint_in(best.text.as_bytes(), language, &ignored(call)?).map_err(|problem| wrong_comment(name, problem))?;
     let repaired = source.with_yaml(&best.text)?;
     say_explanations(vec![Some(written)]);
     save(name, &source.text, &repaired)

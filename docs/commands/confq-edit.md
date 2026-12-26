@@ -13,7 +13,7 @@ The editor is the one in `$VISUAL` or, without it, in `$EDITOR`. If both are emp
 
 If the text is not valid, you can edit it again or give up. `FILE` is only written when everything fits. If `FILE` was changed in the meantime, or the editor ended with an error, `FILE` stays as it is and your text is kept as `FILE.edited`.
 
-`FILE:LINE` is the value on this line. If several documents (`---`) have the path, `--document` chooses one. In a template with lines such as `{{-` if `}}`, no part with an action can be edited.
+`FILE:LINE` is the value on this line. If several documents (`---`) have the path, `--document` chooses one. In a template with lines such as `{{- if }}`, no part with an action can be edited.
 
 ## Examples
 

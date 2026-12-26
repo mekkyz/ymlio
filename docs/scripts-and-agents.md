@@ -106,8 +106,8 @@ Values are on standard output, messages on standard error, and only `confq edit`
 line, and for an error or a finding often the command that corrects it. All of this [stays the same](stability.md) in every version 1.x. There is more about
 [each field](programs.md#json) and [a second run](programs.md#exit-codes).
 
-If `set`, `patch`, `rename` or `move` writes a key that Kubernetes, Kustomize, Compose, GitHub, GitLab or Helm does not know, the last line
-on standard error says so. The exit code is still 0:
+If `set`, `patch`, `rename` or `move` writes a key that Kubernetes or Compose does not know, or one that looks like a typing mistake of a
+key of GitHub, GitLab, Helm or Kustomize, the last line on standard error says so. The exit code is still 0:
 
 ```console
 $ confq set compose.yml services.db.restrat always

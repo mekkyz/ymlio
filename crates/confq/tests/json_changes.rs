@@ -784,9 +784,19 @@ fn an_argument_that_is_no_text_is_an_error_in_json_too() {
 fn every_command_has_errors_in_json_but_not_after_a_list() {
     let place = place();
     place.write("k8s/bad.yml", "a: [1\n");
+    place.write("wrong_nothing.yml", "a: 1 # confq: ignore nonsense\n");
+    place.write("broken_nothing.yml", "kind: [\n");
+    place.write("page_nothing.md", "---\na: 1\n---\n");
+    place.write("other.yml", "a: 1\n");
+    let other = place.run(&["validate", "other.yml", "--format", "json"]);
+    other.says(2, &["no file has a schema"]);
+    assert!(other.output.starts_with("{\n  \"errors\": ["), "{}", other.output);
     for words in [
         &["lint", "nothing.yml"][..],
+        &["lint", "wrong_nothing.yml"],
         &["validate", "nothing.yml"],
+        &["validate", "broken_nothing.yml"],
+        &["validate", "page_nothing.md"],
         &["log", "nothing.yml"],
         &["diff", "nothing.yml", "nothing.yml"],
         &["check", "nothing.yml", "k8s"],
@@ -795,7 +805,7 @@ fn every_command_has_errors_in_json_but_not_after_a_list() {
         assert_eq!(ran.code, 2, "{words:?} {}", ran.messages);
         let errors = read_json(&ran.output);
         let message = errors.get("errors").list()[0].get("message").text().to_string();
-        assert!(message.contains("nothing.yml"), "{words:?} {message}");
+        assert!(message.contains("nothing."), "{words:?} {message}");
     }
     let get = place.run(&["get", "k8s", "kind", "--format", "json"]);
     get.says(2, &["bad.yml:1: "]);

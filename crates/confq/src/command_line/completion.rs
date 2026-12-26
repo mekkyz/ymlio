@@ -4,11 +4,13 @@ use super::{Call, command, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
 use crate::input::{decode, is_known_name, yaml_of};
+use crate::language::is_markdown_name;
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter};
+use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::{Address, Kind, NodeId, Path, Step, Tree, parse_named};
@@ -136,7 +138,12 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
         .find(is_small)?;
     let file = Named::read(name).file;
     let content = read_content(std::path::Path::new(&file)).ok()?;
-    let tree = parse_named(&file, yaml_of(&file, decode(name, &content).ok()?));
+    let text = decode(name, &content).ok()?;
+    // every command refuses such a page
+    if is_markdown_name(&file) && !matches!(top(text), Top::Yaml(_)) {
+        return None;
+    }
+    let tree = parse_named(&file, yaml_of(&file, text));
     Some(with_file(&tree))
 }
 

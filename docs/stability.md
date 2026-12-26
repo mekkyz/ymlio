@@ -1,6 +1,6 @@
 # What stays stable
 
-confq follows [semantic versioning](https://semver.org), and version 1.7 is the start: a script that works with it works with every later 1.x.
+confq follows [semantic versioning](https://semver.org): a script that works with version 1.7.1 works with every later 1.x.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments

@@ -27,7 +27,8 @@ $ confq get shop.yml 'containers[name=log].image'
 fluent-bit:3.1
 ```
 
-All commands take the same forms. Only `why`, `edit`, `log` and `split --at` need one value, so they refuse `[*]` and `[**]`:
+All commands take the same forms. Only `why`, `edit`, `log` and the `--at` of `split`, `check` and `combine` need one value, so they refuse
+`[*]` and `[**]`, and `move` takes no `[**]`:
 
 | Form | What it finds |
 |---|---|

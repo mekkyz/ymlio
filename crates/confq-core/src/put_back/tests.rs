@@ -92,7 +92,7 @@ fn a_document_between_others_goes_without_a_change_to_them() {
     for (text, expected) in [
         ("a: |+\n  x\n\n---\nb: 1\n...\n---\nc: 1\n", "a: |+\n  x\n\n---\nc: 1\n"),
         ("a: 1\n---\nb: 1\n...\nc: 1\n", "a: 1\n...\nc: 1\n"),
-        // a script can count on this empty line, it was there in 1.1.0
+        // a script can count on this empty line
         ("a: 1\n---\nb: 1\n...\n---\nc: 1\n", "a: 1\n\n---\nc: 1\n"),
         ("a: 1\n---\nb: 1\n---\nc: 1\n", "a: 1\n---\nc: 1\n"),
     ] {

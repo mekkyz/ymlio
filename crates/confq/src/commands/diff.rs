@@ -120,9 +120,15 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
             return Ok(Answer::Fine);
         }
     };
+    let has_passwords = |name| Settings::of_name(name).is_some_and(Settings::has_passwords);
+    let shows_lines = has_values && !has_passwords(name) && !has_passwords(new_name);
+    let print_text = || match shows_lines {
+        true => Changes::new(&old.text, &new.text).print_lines(name),
+        false => print_bytes(b"  the text is different\n"),
+    };
     // a change in the text of a page counts too
     if is_markdown_name(name) || is_markdown_name(new_name) {
-        Changes::new(&old.text, &new.text).print_lines(name)?;
+        print_text()?;
         return Ok(Answer::Fine);
     }
     match compare_files(&old, &new) {
@@ -130,12 +136,7 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
         Ok(report) => print_report(&report, has_values)?,
         Err(failure) => {
             failure.messages.iter().for_each(|message| say_note(&message.text));
-            let has_passwords = |name| Settings::of_name(name).is_some_and(Settings::has_passwords);
-            if has_values && !has_passwords(name) && !has_passwords(new_name) {
-                Changes::new(&old.text, &new.text).print_lines(name)?;
-            } else {
-                print_bytes(b"  the text is different\n")?;
-            }
+            print_text()?;
         }
     }
     Ok(Answer::Fine)
