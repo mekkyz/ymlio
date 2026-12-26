@@ -5,23 +5,23 @@ class Confq < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/mekkyz/confq/releases/download/v1.7.1/confq-1.7.1-darwin-aarch64.tar.gz"
-      sha256 "659550c76d5ba29a29b88bcb12b4cfc5336644f0b1e16e33fa639610666ebdb7"
+      url "https://github.com/mekkyz/confq/releases/download/v1.7.2/confq-1.7.2-darwin-aarch64.tar.gz"
+      sha256 "b4148a655ce15bfa3f76995a2dfcdb8c1f8ebb44ae5110246b39b45795345e4d"
     end
     on_intel do
-      url "https://github.com/mekkyz/confq/releases/download/v1.7.1/confq-1.7.1-darwin-x86_64.tar.gz"
-      sha256 "e6c0110b893c7792325ebf0d8f34507c0afe4062c6d66a1725eb7f796f1e462c"
+      url "https://github.com/mekkyz/confq/releases/download/v1.7.2/confq-1.7.2-darwin-x86_64.tar.gz"
+      sha256 "5bb90c9a35939a36dd94f19eafc67d02ac96f515dfef56d2068f8bd243b05390"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/mekkyz/confq/releases/download/v1.7.1/confq-1.7.1-linux-aarch64.tar.gz"
-      sha256 "dd4686539c226988115019adf1e5b8f1f923968aff566932ceb613288ac3075d"
+      url "https://github.com/mekkyz/confq/releases/download/v1.7.2/confq-1.7.2-linux-aarch64.tar.gz"
+      sha256 "f4750cbe1ccde67318ea89643bd606ddac4646bc605b6f0e1cd944e143299e1f"
     end
     on_intel do
-      url "https://github.com/mekkyz/confq/releases/download/v1.7.1/confq-1.7.1-linux-x86_64.tar.gz"
-      sha256 "1c7e237a3406426aa281edd63466a9543c5f79c38193ad286e82ad2a1e8e6d4e"
+      url "https://github.com/mekkyz/confq/releases/download/v1.7.2/confq-1.7.2-linux-x86_64.tar.gz"
+      sha256 "967cebae11e9857404edf38df4e22968b2b6b55683fd6f8b522c88f8815b1903"
     end
   end
 

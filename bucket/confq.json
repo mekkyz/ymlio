@@ -1,18 +1,18 @@
 {
-    "version": "1.7.1",
+    "version": "1.7.2",
     "description": "Change YAML, JSON and TOML files without touching anything else in them",
     "homepage": "https://confq.dev",
     "license": "MIT,Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/mekkyz/confq/releases/download/v1.7.1/confq-1.7.1-windows-x86_64.zip",
-            "hash": "bf0600a065fc5df1ccde0fadc230a6c966cda1f3e38460d4ea24134afaf99c86",
-            "extract_dir": "confq-1.7.1-windows-x86_64"
+            "url": "https://github.com/mekkyz/confq/releases/download/v1.7.2/confq-1.7.2-windows-x86_64.zip",
+            "hash": "7d09e274ab5aa32ba891524568ce521e6d6e63c6ee5e3d733bc9cb5c956a1ddd",
+            "extract_dir": "confq-1.7.2-windows-x86_64"
         },
         "arm64": {
-            "url": "https://github.com/mekkyz/confq/releases/download/v1.7.1/confq-1.7.1-windows-aarch64.zip",
-            "hash": "8f8f9dab0b1fbda66fdc878c10cfea59b20db7a92d2ae693be004e9b1e2c01dd",
-            "extract_dir": "confq-1.7.1-windows-aarch64"
+            "url": "https://github.com/mekkyz/confq/releases/download/v1.7.2/confq-1.7.2-windows-aarch64.zip",
+            "hash": "34a9d7c019b68d7f1585c59a0683917165740121de4396f069a4530907cfdad1",
+            "extract_dir": "confq-1.7.2-windows-aarch64"
         }
     },
     "bin": "confq.exe",
