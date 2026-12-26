@@ -2,7 +2,7 @@
 
 What changed for users of confq, the newest version first.
 
-## 1.7.1, not released yet
+## 1.7.1, 2026-12-26
 
 ### Added
 

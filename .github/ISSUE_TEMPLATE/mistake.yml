@@ -30,7 +30,7 @@ body:
     attributes:
       label: Both lines of "confq version"
       placeholder: |
-        confq version 1.7.0
+        confq version 1.7.1
         built for windows on x86_64
       render: text
     validations:

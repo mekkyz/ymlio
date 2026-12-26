@@ -65,7 +65,7 @@ repos:
         name: confq lint
         entry: confq lint --
         language: python
-        additional_dependencies: [confq-cli==1.7.0]
+        additional_dependencies: [confq-cli==1.7.1]
         types: [yaml]
 ```
 

@@ -10,4 +10,4 @@ body:
     id: version
     attributes:
       label: The first line of "confq version"
-      placeholder: confq version 1.7.0
+      placeholder: confq version 1.7.1

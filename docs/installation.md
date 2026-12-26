@@ -15,7 +15,7 @@ and delete the program to remove it. You can also choose the version and the fol
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.7.0 CONFQ_FOLDER=~/bin sh
+curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.7.1 CONFQ_FOLDER=~/bin sh
 ```
 
 ### Command not found
@@ -108,10 +108,10 @@ with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
-sudo apt install ./confq_1.7.0_amd64.deb
-sudo dnf install ./confq-1.7.0-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./confq-1.7.0-1.x86_64.rpm
-sudo apk add --allow-untrusted ./confq_1.7.0_x86_64.apk
+sudo apt install ./confq_1.7.1_amd64.deb
+sudo dnf install ./confq-1.7.1-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./confq-1.7.1-1.x86_64.rpm
+sudo apk add --allow-untrusted ./confq_1.7.1_x86_64.apk
 ```
 
 ## mise
@@ -121,7 +121,7 @@ sudo apk add --allow-untrusted ./confq_1.7.0_x86_64.apk
 mise use --global github:mekkyz/confq
 ```
 
-mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/confq@1.7.0`, you get it at once.
+mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/confq@1.7.1`, you get it at once.
 `mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion
@@ -178,7 +178,7 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 
 <!-- not run: needs a release -->
 ```sh
-gh attestation verify confq-1.7.0-linux-x86_64.tar.gz --repo mekkyz/confq
+gh attestation verify confq-1.7.1-linux-x86_64.tar.gz --repo mekkyz/confq
 ```
 
 You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).
