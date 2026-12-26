@@ -156,7 +156,7 @@ jobs:
     needs: sign
     if: contains(vars.PUBLISH_TO, 'npm')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     environment: release
     permissions:
       id-token: write
@@ -166,15 +166,27 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, package-manager-cache: false }
       - run: tar -xf files/registries.tar
-      # The main package comes behind the others, because it needs them.
+      # npm takes a package at once, but shows it only after some minutes. The main package needs the others, so it waits for them.
       - run: |
-          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
-            name=$(node -p "require('./registries/npm/$folder/package.json').name")
-            known=$(npm view "$name@${VERSION_TAG#v}" version 2>/dev/null || true)
-            if [ -n "$known" ]; then echo "$name is already there"; continue; fi
-            # Only the verbose log has the reason if npm refuses the login.
-            npm publish --loglevel=verbose "./registries/npm/$folder"
-          done
+          is_there() { [ -n "$(npm view --prefer-online "@confq/$1@${VERSION_TAG#v}" version 2>/dev/null)" ]; }
+          publish() { # FOLDER...
+            for folder in "$@"; do
+              if is_there "$folder"; then echo "@confq/$folder is already there"; continue; fi
+              # Only the verbose log has the reason if npm refuses the login.
+              npm publish --loglevel=verbose "./registries/npm/$folder"
+            done
+            for folder in "$@"; do
+              tries=0
+              until is_there "$folder"; do
+                tries=$((tries + 1))
+                if [ "$tries" = 60 ]; then echo "::error::npm does not show @confq/$folder yet, so run this job again later"; exit 1; fi
+                sleep "${PAUSE:-20}"
+              done
+              echo "@confq/$folder can be installed"
+            done
+          }
+          publish linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64
+          publish cli
 
   image:
     needs: sign
