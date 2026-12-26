@@ -15,7 +15,8 @@
 confq changes a value in one file or in a whole folder, and your comments, blank lines and order stay where they are. If anything else would
 change, it writes nothing. It is made for people, scripts and AI agents.
 
-- **Change values** in YAML, [JSON with comments](https://confq.dev/docs/json/), [TOML](https://confq.dev/docs/toml/) and
+- **Change values** in YAML, [JSON with comments](https://confq.dev/docs/json/), [TOML](https://confq.dev/docs/toml/),
+  [Terraform](https://confq.dev/docs/terraform/), [`.env`](https://confq.dev/docs/env/) and [INI](https://confq.dev/docs/ini/) files and in
   [the top of a Markdown file](https://confq.dev/docs/markdown/), all with paths such as `services.web.image`.
 - **Find mistakes**: a broken file with [a possible repair](https://confq.dev/docs/problems/),
   [values that programs read differently](https://confq.dev/docs/surprising-values/), and
@@ -25,7 +26,7 @@ change, it writes nothing. It is made for people, scripts and AI agents.
 - **Use it where you work**: in the terminal, [in an editor](https://confq.dev/docs/editors/), from [Python](https://confq.dev/docs/python/) or
   [JavaScript](https://confq.dev/docs/javascript/), and [in GitHub Actions](https://confq.dev/docs/github-actions/).
 
-YAML files can use every command, [TOML files not all of them yet](https://confq.dev/docs/toml/#what-does-not-work-yet).
+YAML files can use every command. [One table](https://confq.dev/docs/formats/) shows what works in the other formats.
 
 ## Install
 
@@ -119,3 +120,5 @@ internet. [How confq keeps your file as it is](https://confq.dev/docs/how-it-wor
 [contributing](https://github.com/mekkyz/confq/blob/main/CONTRIBUTING.md), [report a vulnerability](https://github.com/mekkyz/confq/blob/main/SECURITY.md),
 licence: [MIT](https://github.com/mekkyz/confq/blob/main/LICENSE), the schemas inside it
 [Apache 2.0 and MIT](https://github.com/mekkyz/confq/tree/main/crates/confq/schemas)
+
+confq began in 2023 as ymlio, a small program in Go. In December 2026 it was rewritten in Rust and got its new name.
