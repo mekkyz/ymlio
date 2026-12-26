@@ -1409,17 +1409,23 @@ mod tests {
     #[test]
     fn many_deletes_give_the_same_text_as_one_after_the_other() {
         use crate::toml::Dialect;
-        const HCL: [&str; 4] = [
+        const HCL: [&str; 6] = [
+            "# mine\na = 1\n# b\nb \"x\" {}\n\n# c\nc = 1\n# name\nname = 2\n",
             "# mine\na = 1\n\n# b\nb \"x\" \"y\" {\n\n  a = 1 # one\n\n  c {\n    x = 1\n  }\n  c {\n    x = 2\n    a = 2\n  }\n\n  c {}\n\n}\n\nb \"x\" \"z\" { a = 1 }\nd = [1, 2]\n",
             "a {\n  x = {\n    a = 1\n    c = \"b\", x = 3\n    # name\n    name = [1, 2, 3]\n  }\n  l = [\n    1, # one\n    { a = 1, x = 2 },\n  ]\n}\na {\n  x = 1\n}\n",
             "a {\n  a {\n    a { x = 1 }\n    a { x = 2 }\n  }\n  a {\n    x = 1\n\n    # last\n  }\n}\n\n\na { x = 1 }\n\n# end\n",
             "a = <<E\n  x\nE\nx = <<-E\n  a\n  E\n\n/* c */ c = 1\nname = \"a${1}\" // name\n",
+            "l = {\n  /* a */ a = 1\n  x = <<E\n  x\nE\n  c = 1, /* name */ name = 2, // two\n}\n",
         ];
-        const MORE: [&str; 6] = [
+        const MORE: [&str; 10] = [
+            "# mine\na = 1\n# b\nb = 2\n# c\nc = 3\n[d]\n# x\nx = 1\n# name\nname = 1\n",
             "# mine\na = 1\nb = 2\n\n# c\nc = 3\n\n\nd = 4 # d\n\n# e\n\ne = 5\nf = 6\n\n# end\n",
             "[t]\n\na = 1\n\nb = 2\nc = 3\n\n\n# d\nd = 4\n\n[u]\na = 1\n# below\n[v]\n# w\n\n# x\n[w.a]\nb = 1\n\n\n",
             "l = [1, 2, # two\n  3, 4,\n  # five\n  5,\n  6, 7 # seven\n]\nm = [ 1 , 2 , 3 ]\nn = [\n  1,\n\n  2\n]\n",
+            "l = [\n  # one\n  1 # 1\n  , 2,\n  3 # 3\n  , 4 # 4\n  ,\n  5\n]\n",
             "a = { b.c = 1, b.d = 2, e = 3, f.g.h = 4, f.g.i = 5 }\nb.a.c = 1\nb.a.d = 2\n\nb.b = 1\n",
+            "a = { b.c = 1, x = 2, b.a = 3 }\nc = [{ a.x = 1, b.c.a = 2, a.c = 3, b.x = 4, b.c.x = 5 }, {\n  a.x = 1, # one\n\n  # x\n  x = 2, a.c = 3,\n  # name\n  name = 4, # four\n  a.a = 5\n}]\n",
+            "a = {\n  # c\n  b.c = 1 # 1\n  # x\n  , # more\n  x = 2 # 2\n  # a\n  , b.a = 3,\n  # name\n  name = 4 # 4\n  # x\n  ,\n  b.x = 5 # 5\n  , y = 6, d.c = 7,\n  d.a = 8 }\n",
             "[[i]]\nx = 1\n\n[[i]]\nx = 2\n[i.y]\nz = 1\n# z\n\n[[i]]\n# only\n\n[k.i]\nx = 1\n\n[k]\nx = 2\n",
             "\r\n[a]\r\nx = 1\r\n\r\n\r\n[b]\r\ny = [1, 2]\r\nz = { a = 1, b = 2 }\r\n",
         ];
@@ -1433,7 +1439,25 @@ mod tests {
             "[**].name",
             "[**].c",
         ];
-        let mut count = 0;
+        // a comment beside or above two entries of a line only stays if both go at once
+        fn is_like(dialect: Dialect, one: &str, many: &str) -> bool {
+            use crate::TokenKind::{Break, Comment, Space};
+            let tokens = |text: &str, are_comments: bool| -> Vec<String> {
+                let tree = dialect.parse(text).valid().unwrap();
+                let tokens = tree.tokens().iter().filter(|token| match token.kind {
+                    Break | Space => false,
+                    kind => (kind == Comment) == are_comments,
+                });
+                tokens.map(|token| tree.raw(token.span).to_string()).collect()
+            };
+            let (fewer, more) = (tokens(one, true), tokens(many, true));
+            let mut rest = more.iter();
+            one == many
+                || fewer.len() < more.len()
+                    && fewer.iter().all(|comment| rest.any(|other| other == comment))
+                    && tokens(one, false) == tokens(many, false)
+        }
+        let (mut count, mut same) = (0, 0);
         let toml = MORE.iter().chain(&TOML).map(|text| (Dialect::Toml, text));
         let hcl = HCL.iter().map(|text| (Dialect::Hcl(crate::Hcl::Plain), text));
         for (dialect, text) in toml.chain(hcl) {
@@ -1450,15 +1474,26 @@ mod tests {
                         done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
                         let done = editor.finish().unwrap();
                         let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
-                        count += done.changes.len();
                         Ok::<_, (usize, String, &str)>((done.text, done.changes, notes))
                     });
-                    assert_eq!(one, many, "{places:?} in {text:?}");
-                    assert_eq!(one, some, "{places:?} in {text:?}");
+                    for other in [some, many] {
+                        let (one, other) = match (&one, &other) {
+                            (Ok(one), Ok(other)) => (one, other),
+                            _ => {
+                                assert_eq!(one, other, "{places:?} in {text:?}");
+                                continue;
+                            }
+                        };
+                        assert_eq!((&one.1, &one.2), (&other.1, &other.2), "{places:?} in {text:?}");
+                        let is_like = is_like(dialect, &one.0, &other.0);
+                        assert!(is_like, "{places:?} in {text:?}: {:?} and {:?}", one.0, other.0);
+                        same += usize::from(one.0 == other.0);
+                        count += 1;
+                    }
                 }
             }
         }
-        assert!(count > 1000, "{count} places");
+        assert!(count > 1000 && count - same < count / 10, "{same} of {count}");
     }
 
     #[test]

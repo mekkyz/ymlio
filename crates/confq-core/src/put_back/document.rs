@@ -22,7 +22,7 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
             .comments_between(region.start as usize, region.end as usize)
             .is_empty();
         is_empty && !has_comment && document.has_start_mark && !document.has_end_mark
-    }) && !Places::new(&value_tree).has_directives(0);
+    }) && value_tree.first_root().is_some();
     let mut edits: Vec<Edit> = places.closing(last).into_iter().collect();
     // something in front, so that the first line is ---
     let mut stream = String::from(if is_filled { "" } else { " " });
@@ -37,7 +37,16 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
     } else {
         stream.strip_prefix(' ').unwrap_or(&stream)
     };
-    edits.push(edit(text.len(), text.len(), format!("{start}{written}")));
+    let is_closed = tree.documents().last().is_some_and(|document| document.has_end_mark);
+    let mark = places.last_end_mark(text.len()).filter(|_| is_closed);
+    let has_comment_below = |mark: usize| !places.comments_between(line_end(text, mark), text.len()).is_empty();
+    // a comment below the ... would belong to the new document
+    let border = if mark.is_some_and(has_comment_below) {
+        format!("...{}", places.newline)
+    } else {
+        String::new()
+    };
+    edits.push(edit(text.len(), text.len(), format!("{start}{border}{written}")));
     let mut expected = Expected::like(places);
     if is_filled {
         expected.documents.pop();
@@ -49,7 +58,7 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
 }
 
 /// Up to where a document is removed.
-pub(crate) fn end_of_removal(places: &Places, number: usize) -> usize {
+pub(super) fn end_of_removal(places: &Places, number: usize) -> usize {
     let (text, documents) = (places.text, places.tree.documents());
     let region = places.region(number);
     let mut end = region.span.end as usize;
@@ -88,9 +97,17 @@ fn is_below_open_text(places: &Places, number: usize) -> bool {
     last.is_some_and(|text| places.keeps_empty_lines(text) && places.end(text) >= start)
 }
 
-pub(crate) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
-    let (text, start) = (places.text, places.region(number).span.start as usize);
+/// `is_closed` is true if the document above has a `...` of its own in its part.
+pub(super) fn remove_document(places: &Places, number: usize, is_closed: bool) -> Result<(String, Checked)> {
+    let (text, region) = (places.text, places.region(number).span);
+    let start = region.start as usize;
     let mut end = end_of_removal(places, number);
+    if is_closed
+        && end < region.end as usize
+        && let Ok(removed) = remove(places, number, &[edit(start, region.end as usize, "...")])
+    {
+        return Ok(removed);
+    }
     if number == 0 && is_blank_line(text, end) {
         // the line with ... goes as a whole
         end = next_line(text, end);

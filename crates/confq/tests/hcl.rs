@@ -38,6 +38,18 @@ fn values_are_read_and_changed_by_blocks_and_labels() {
 }
 
 #[test]
+fn a_comment_above_two_items_stays_if_both_are_deleted() {
+    let text = "ports = [\n  # ask Ada\n  80, 81,\n  443\n]\n";
+    let place = Workplace::new(&[("a.tfvars", text), ("a.toml", text)]);
+    for file in ["a.tfvars", "a.toml"] {
+        place
+            .run(&["delete", file, "ports[0]", "ports[1]"])
+            .says(0, &["1 line removed"]);
+        assert_eq!(place.read(file), text.replace("  80, 81,\n", ""));
+    }
+}
+
+#[test]
 fn the_list_of_changes_has_the_line_and_what_changed() {
     let place = place();
     let ami = "resource.aws_instance.web.ami";

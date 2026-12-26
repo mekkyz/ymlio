@@ -1,8 +1,8 @@
 //! Gives a table or a list new contents. What stays the same keeps its lines and its comments.
 
 use super::data::Data;
-use super::delete::delete_one;
-use super::edit::{self, Value, change, indent_of, root};
+use super::delete::{delete_all, one_key_instead};
+use super::edit::{self, Value, change, entries_in_brackets, indent_of, key_of, root};
 use super::form::is_tables;
 use super::packages::{has_requirements, name_in};
 use super::scalar::{Quotes, Type, type_of, written};
@@ -20,6 +20,7 @@ use crate::sequence::common;
 use crate::suggest::path_of;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -35,6 +36,8 @@ struct Replacing<'new, 'text> {
     /// JSON has only texts for dates, and some programs write 1.0 as 1.
     is_from_json: bool,
     newline: &'text str,
+    /// What goes in brackets. It goes at once at the end, because which comments stay depends on the entries beside it.
+    gone: Vec<Path>,
 }
 
 /// A step that leads from an old list to a new one. The numbers are those of the old items.
@@ -82,9 +85,11 @@ fn replace_at(tree: &Tree, path: &Path, (old, true_path): (NodeId, Path), value:
         places: (place.clone(), true_path),
         is_from_json: value.has_free_form,
         newline: first_break(tree.text()),
+        gone: Vec::new(),
     };
     replacing.all_in_place(&place, new)?;
     replacing.value(&place, new)?;
+    replacing.delete_gone()?;
     let text = replacing.text;
     let after = parse_toml(&text).valid()?;
     let found = after.find(0, &place)?.value;
@@ -179,9 +184,82 @@ impl<'new> Replacing<'new, '_> {
         spelling(tree, old, self.is_from_json) == spelling(self.new, new, self.is_from_json)
     }
 
-    fn delete(&mut self, path: &Path) -> Result<()> {
-        self.text = delete_one(Dialect::Toml, &self.text, path)?.text;
+    fn delete(&mut self, path: &Path, is_in_brackets: bool) -> Result<()> {
+        if is_in_brackets {
+            self.gone.push(path.clone());
+            return Ok(());
+        }
+        // the numbers of list items change
+        self.delete_gone()?;
+        self.text = delete_all(Dialect::Toml, &self.text, std::slice::from_ref(path))?;
         Ok(())
+    }
+
+    fn delete_gone(&mut self) -> Result<()> {
+        let mut gone = std::mem::take(&mut self.gone);
+        if gone.is_empty() {
+            return Ok(());
+        }
+        // from the end, so that the numbers in front stay right
+        let start = |tree: &Tree, path: &Path| tree.find(0, path).map_or(0, |found| tree.node(found.value).span.start);
+        self.now(|tree| {
+            gone.sort_by_cached_key(|path| Reverse(start(tree, path)));
+            Ok(())
+        })?;
+        self.text = delete_all(Dialect::Toml, &self.text, &gone)?;
+        Ok(())
+    }
+
+    /// Adds an item to a list. The numbers of the ones behind it change.
+    fn insert(&mut self, list: &Path, place: usize, item: NodeId) -> Result<()> {
+        let value = self.formed(Value::read(self.raw(item), first_break(&self.text))?);
+        self.text = edit::insert(&self.text, list, place, value)?;
+        let depth = list.steps().len();
+        for path in &mut self.gone {
+            let is_inside = path.steps().starts_with(list.steps());
+            let steps = path.steps().iter().enumerate().map(|(number, step)| match step {
+                Step::Index(index) if is_inside && number == depth && *index >= place => Step::Index(index + 1),
+                step => step.clone(),
+            });
+            *path = steps.collect();
+        }
+        Ok(())
+    }
+
+    /// True if a key comes in a table such as `a` in `{ a.b = 1 }` and the last one there goes. `new` has the new contents of the table.
+    fn takes_place(&self, path: &Path, new: NodeId) -> Result<bool> {
+        let around = path.split_last().map(|(around, _)| around).unwrap_or_default();
+        self.now(|tree| {
+            let table = tree.find(0, &around)?.value;
+            let own = tree.find(0, path).ok().map(|found| found.value);
+            let mut others = entries_in_brackets(tree, table).into_iter().rev();
+            let last = others.find(|(_, value)| !own.is_some_and(|own| tree.is_within(*value, own)));
+            Ok(is_longer_key(tree, table) && last.is_some_and(|(_, last)| self.goes(tree, table, last, new)))
+        })
+    }
+
+    /// Writes a new key beside the last one of its table, which goes later.
+    fn add_behind_last(&mut self, path: &Path, text: &str) -> Result<()> {
+        let value = Value::read(text, first_break(&self.text))?;
+        self.text = edit::add_behind_last(&self.text, path, value)?;
+        Ok(())
+    }
+
+    /// True if the new contents of a table have no place for one of its values.
+    fn goes(&self, tree: &Tree, table: NodeId, value: NodeId, mut new: NodeId) -> bool {
+        let inside = std::iter::successors(Some(value), |id| tree.parent(*id)).take_while(|id| *id != table);
+        let keys: Vec<NodeId> = inside.filter_map(|id| key_of(tree, id)).collect();
+        for key in keys.into_iter().rev() {
+            // another value comes in the place of a whole table
+            if self.new.children(new).next().is_none() {
+                return false;
+            }
+            match by_name(self.new, new).get(&*tree.value(key)) {
+                Some(value) => new = *value,
+                None => return true,
+            }
+        }
+        false
     }
 
     /// Sets a value or adds it. `is_free` is true if confq chooses its form.
@@ -255,6 +333,7 @@ impl<'new> Replacing<'new, '_> {
             Entries,
             Items,
             InPlace(String),
+            OneKey(String),
             Again,
         }
         let way = self.now(|tree| {
@@ -264,6 +343,9 @@ impl<'new> Replacing<'new, '_> {
                 _ if self.is_same(tree, old, new) => Way::Nothing,
                 (Kind::List, Kind::List) if is_inline && self.new.children(new).next().is_none() => {
                     Way::InPlace("[]".into())
+                }
+                (_, kind) if is_longer_key(tree, old) && (kind != Kind::Map || by_name(self.new, new).is_empty()) => {
+                    Way::OneKey(self.raw(new).to_string())
                 }
                 (Kind::Map, Kind::Map) => Way::Entries,
                 (Kind::List, Kind::List) if is_inline || is_tables(self.new, new) => Way::Items,
@@ -276,8 +358,19 @@ impl<'new> Replacing<'new, '_> {
             Way::Entries => self.entries(path, new),
             Way::Items => self.items(path, new),
             Way::InPlace(text) => self.set(path, &text, self.is_from_json),
+            Way::OneKey(text) => {
+                let is_inside = path.steps().len() > self.places.0.steps().len();
+                let around = self.new.parent(new).filter(|_| is_inside);
+                let takes_place = around.map(|around| self.takes_place(path, around)).transpose()?;
+                if takes_place == Some(true) {
+                    self.text = delete_all(Dialect::Toml, &self.text, std::slice::from_ref(path))?;
+                    return self.add_behind_last(path, &text);
+                }
+                self.text = one_key_instead(&self.text, path, Value::read(&text, first_break(&self.text))?)?;
+                Ok(())
+            }
             Way::Again => {
-                self.delete(path)?;
+                self.delete(path, false)?;
                 self.set(path, self.raw(new), self.is_from_json)
             }
         }
@@ -299,7 +392,7 @@ impl<'new> Replacing<'new, '_> {
 
     fn entries(&mut self, path: &Path, new: NodeId) -> Result<()> {
         let kept = by_name(self.new, new);
-        let (other, gone) = self.now(|tree| {
+        let (other, gone, is_longer_key, is_in_brackets) = self.now(|tree| {
             let map = tree.find(0, path)?.value;
             let old = by_name(tree, map);
             let is_other = |(name, value): &(String, NodeId)| {
@@ -311,18 +404,22 @@ impl<'new> Replacing<'new, '_> {
             let names = tree.entries(map).map(|(key, _)| tree.value(key).into_owned());
             let gone: Vec<String> = names.filter(|name| !kept.contains_key(name.as_str())).collect();
             let is_there = |(name, value): (String, NodeId)| (old.contains_key(name.as_str()), name, value);
-            Ok((new.filter(is_other).map(is_there).collect::<Vec<_>>(), gone))
+            let other: Vec<_> = new.filter(is_other).map(is_there).collect();
+            let is_in_brackets = tree.origin(map) == Some(Origin::Inline) || is_in_brackets(tree, map);
+            Ok((other, gone, is_longer_key(tree, map), is_in_brackets))
         })?;
         for (is_there, name, value) in other {
             let here = path.join(Step::Key(name));
             if is_there {
                 self.value(&here, value)?;
+            } else if is_longer_key && self.takes_place(&here, new)? {
+                self.add_behind_last(&here, self.raw(value))?;
             } else {
                 self.set(&here, self.raw(value), self.is_from_json)?;
             }
         }
         for name in gone {
-            self.delete(&path.join(Step::Key(name)))?;
+            self.delete(&path.join(Step::Key(name)), is_in_brackets)?;
         }
         // the last entry of [a.b] takes a with it
         if kept.is_empty() && self.now(|tree| Ok(tree.find(0, path).is_err()))? {
@@ -344,11 +441,8 @@ impl<'new> Replacing<'new, '_> {
         for step in steps.into_iter().rev() {
             match step {
                 ListStep::Change(number, item) => self.value(&path.join(Step::Index(number)), item)?,
-                ListStep::Delete(number) => self.delete(&path.join(Step::Index(number)))?,
-                ListStep::Insert(number, item) => {
-                    let value = self.formed(Value::read(self.raw(item), first_break(&self.text))?);
-                    self.text = edit::insert(&self.text, path, number, value)?;
-                }
+                ListStep::Delete(number) => self.delete(&path.join(Step::Index(number)), is_inline)?,
+                ListStep::Insert(number, item) => self.insert(path, number, item)?,
             }
         }
         Ok(())
@@ -417,6 +511,16 @@ impl<'new> Replacing<'new, '_> {
         let (old, new) = (entries(tree, old), entries(self.new, new));
         old.intersection(&new).count() * 2 >= old.len().max(new.len()).max(1)
     }
+}
+
+fn is_in_brackets(tree: &Tree, value: NodeId) -> bool {
+    let mut around = std::iter::successors(tree.parent(value), |id| tree.parent(*id));
+    around.any(|id| tree.origin(id) == Some(Origin::Inline))
+}
+
+/// True for a table such as `a` in `{ a.b = 1 }`.
+fn is_longer_key(tree: &Tree, table: NodeId) -> bool {
+    tree.origin(table) == Some(Origin::Dotted) && is_in_brackets(tree, table)
 }
 
 /// The values of a map with their names.

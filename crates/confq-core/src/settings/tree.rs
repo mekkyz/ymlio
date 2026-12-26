@@ -7,7 +7,7 @@ use crate::lines::slice;
 use crate::parser::Json;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::text::{BYTE_ORDER_MARK, Span, break_length};
+use crate::text::{BYTE_ORDER_MARK, Lines, Span, break_length};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, Token, TokenKind, Tree};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -18,14 +18,7 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
     let mut problems = Vec::new();
     let reading = settings.read(text).unwrap_or_else(|problem| {
         problems.push(problem);
-        Reading {
-            text,
-            entries: Vec::new(),
-            sections: Vec::new(),
-            includes: Vec::new(),
-            useless: Vec::new(),
-            has_passwords: false,
-        }
+        Reading::new(text, false)
     });
     let mut nodes = Nodes::with_capacity(text.len() / 16);
     let root = nodes.add(node(Kind::Map, Style::Block, Span::new(0, text.len())));
@@ -190,6 +183,20 @@ impl Tree<'_> {
         Some(Note::new(doubt).at(reading.place(entry.span)))
     }
 
+    /// Where the keys of a `.env` file start that are only there because a quote is missing. The wanted name can be a hidden one, which
+    /// has a problem of its own.
+    pub(crate) fn wrong_names(&self, wanted: &str) -> Result<Vec<u32>> {
+        let Some(reading) = self.reading_of_settings() else {
+            return Ok(Vec::new());
+        };
+        reading.check_new_name(wanted)?;
+        let Some(second) = &reading.second else {
+            return Ok(Vec::new());
+        };
+        let wrong = reading.entries.iter().filter(|entry| !second.has_name_of(entry));
+        Ok(wrong.map(|entry| entry.key_span.start).collect())
+    }
+
     /// The section, if a key beside it has the same name.
     pub(crate) fn section_beside_key(&self, map: NodeId, name: &str) -> Option<Found> {
         self.key_and_section_of(map, name).map(|(_, section)| section)
@@ -237,36 +244,37 @@ impl Tree<'_> {
         }
     }
 
-    /// The lines in which no program finds a name.
+    /// The lines in which no program finds a name, also not if a missing quote stood there.
     pub(crate) fn useless_lines(&self) -> Vec<Span> {
-        self.reading_of_settings()
-            .map(|reading| reading.useless)
-            .unwrap_or_default()
-    }
-
-    /// Values whose quote is closed in another value, each with the line where that is.
-    pub(crate) fn open_quotes(&self) -> Vec<(Span, usize)> {
-        let reading = self.reading_of_settings().filter(|_| self.is_env());
-        let Some(reading) = reading else {
+        let Some(mut reading) = self.reading_of_settings() else {
             return Vec::new();
         };
-        let open = reading
-            .entries
-            .iter()
-            .filter(|entry| entry.is_closed_too_late(self.text));
-        let with_line = open.filter_map(|entry| {
-            let value = entry.value?;
-            let more = slice_of(self.text, value).matches('\n').count();
-            Some((
-                Span::new(value.start as usize - 1, value.start as usize),
-                reading.place(entry.span).line + more,
-            ))
-        });
-        with_line.collect()
+        if let Some(second) = &reading.second {
+            let find = |line: &Span| second.useless.binary_search_by_key(&line.start, |other| other.start);
+            reading.useless.retain(|line| find(line).is_ok());
+        }
+        reading.useless
     }
 
-    fn is_env(&self) -> bool {
-        self.settings().is_some_and(Settings::is_env)
+    /// Quotes that are probably closed by the wrong one, each with a message and what helps.
+    pub(crate) fn wrong_quotes(&self) -> Vec<(Span, String, &'static str)> {
+        let Some(second) = self.reading_of_settings().and_then(|reading| reading.second) else {
+            return Vec::new();
+        };
+        let lines = Lines::new(self.text);
+        let found = second.open.iter().map(|open| {
+            let line = lines.line(open.end.start as usize);
+            let (message, fix) = if open.is_sure {
+                let message =
+                    format!("The quote that opens here is closed only on line {line}, probably by the wrong one.");
+                (message, "Add the missing quote.")
+            } else {
+                let message = format!("It is not clear if the value in this quote really goes on to line {line}.");
+                (message, "Check the quotes on both lines.")
+            };
+            (open.quote, message, fix)
+        });
+        found.collect()
     }
 
     /// Names that are there twice, each with its line and what programs do then.

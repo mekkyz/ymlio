@@ -2,6 +2,28 @@
 
 What changed for users of confq, the newest version first.
 
+## 1.7.2, not released yet
+
+### Changed
+
+- If a quote in a `.env` file [is missing](docs/env.md#a-missing-quote), `lint`, `get`, `set`, `delete` and `rename` name both lines: the
+  one where the value starts and the one with the quote that closes it.
+- If several entries on one line in brackets go in one call of `delete`, the comments above and beside this line stay in TOML and Terraform
+  files, because they can be about more than one of them.
+- In Terraform files, a comment such as `// one` or `/* one */` goes with its item in a list or a map, as `# one` did before.
+
+### Fixed
+
+- `set` and `rename` do not write a name into a `.env` file a second time if it is there already below a missing quote, and `set` and
+  `delete` take no lines with other names away there. They change nothing and name the lines.
+- In a `.env` file, an empty name such as `TOKEN=` directly below a private key without quotes is a name of its own, and not a part of the
+  key.
+- In a TOML table such as `{ a.b = 1, x = 2, a.c = 3 }`, `get` shows `a`, and `delete` takes `a`, `x` or a part of `a` out.
+- A comment below a line `...` stays with its document if `combine --into` adds another document. A second run with the same documents
+  changes nothing more.
+- In a file with several kinds of line breaks, `combine --into` keeps the ones of all lines that did not change.
+- `split` takes a document apart that is only a text after `|` or `>` at the start of the line and has a comment below its `...`.
+
 ## 1.7.1, 2026-12-26
 
 ### Added

@@ -483,6 +483,12 @@ fn a_file_without_blocks_gets_values() {
             "a[+]",
             "a = [\n  2, # c\n  1\n]\n",
         ),
+        (
+            Hcl::Variables,
+            "a = [\n  2 /* c */ ]\n",
+            "a[+]",
+            "a = [\n  2, 1 /* c */ ]\n",
+        ),
         (Hcl::Variables, "a = 1 /* b\n*/\n", "b", "a = 1 /* b\n*/\nb = 1\n"),
         (
             Hcl::Terraform,
@@ -803,6 +809,82 @@ fn several_blocks_are_deleted_with_the_lines_between_them() {
     ] {
         assert_eq!(delete(text, at), expected, "{text:?}");
     }
+}
+
+#[test]
+fn what_stands_behind_a_long_text_in_brackets_can_be_deleted() {
+    for (text, at, expected) in [
+        (
+            "a = {\n  b = <<E\n  x\nE\n  c = 1 }\n",
+            "a.c",
+            "a = {\n  b = <<E\n  x\nE\n  }\n",
+        ),
+        (
+            "a = {\n  b = <<E\n  x\nE\n  c = <<E\n  y\nE\n, }\n",
+            "a.c",
+            "a = {\n  b = <<E\n  x\nE\n, }\n",
+        ),
+        ("a = [<<E\n  x\nE\n, 1]\n", "a[1]", "a = [<<E\n  x\nE\n]\n"),
+        (
+            "a = [<<E\n  x\nE\n,\n  1 # c\n, ]\n",
+            "a[1]",
+            "a = [<<E\n  x\nE\n,\n  # c\n]\n",
+        ),
+        ("a = [<<E\n  x\nE\n, 1\n, 2]\n", "a[1]", "a = [<<E\n  x\nE\n, 2]\n"),
+        ("a = [1, /* c */ 2 // two\n]\n", "a[1]", "a = [1, /* c */ // two\n]\n"),
+        ("a = [1\n, 2 // two\n, 3]\n", "a[1]", "a = [1\n// two\n, 3]\n"),
+    ] {
+        let tree = parse_hcl(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path(at)).unwrap();
+        assert_eq!(editor.finish().unwrap().text, expected, "{at} in {text}");
+    }
+}
+
+#[test]
+fn every_kind_of_comment_goes_with_its_item() {
+    for comment in ["# one", "// one", "/* one */", "/* one */ // more"] {
+        for (text, expected) in [
+            ("z = [\n  # above\n  1, COMMENT\n  2\n]\n", "z = [\n  2\n]\n"),
+            (
+                "z = [\n  // above\n  1 COMMENT\n  # rest\n  ,\n  2\n]\n",
+                "z = [\n  # rest\n  2\n]\n",
+            ),
+            // the line of 2 stays
+            ("z = [\n  1, /* two */ 2\n]\n", "z = [\n  /* two */ 2\n]\n"),
+        ] {
+            let text = text.replace("COMMENT", comment);
+            let tree = parse_hcl(&text).valid().unwrap();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.delete(0, &path("z[0]")).unwrap();
+            assert_eq!(editor.finish().unwrap().text, expected, "{text}");
+        }
+    }
+    // this one goes on below
+    let text = "z = [\n  1, /* one\n  more */\n  2\n]\n";
+    let tree = parse_hcl(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.delete(0, &path("z[0]")).unwrap();
+    assert_eq!(editor.finish().unwrap().text, "z = [\n  /* one\n  more */\n  2\n]\n");
+}
+
+#[test]
+fn the_comments_of_a_line_with_several_items_stay_if_all_of_them_go() {
+    let text =
+        "z = [\n  # about the two\n  1, 2, # both\n  5\n]\nm = {\n  # about the two\n  a = 1, b = 2,\n  c = 5\n}\n";
+    let expected = "z = [\n  # about the two\n  # both\n  5\n]\nm = {\n  # about the two\n  c = 5\n}\n";
+    let tree = parse_hcl(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let places = ["z[1]", "z[0]", "m.a", "m.b"].map(|at| (0, path(at)));
+    editor.delete_in_documents(&places).unwrap();
+    assert_eq!(editor.finish().unwrap().text, expected);
+    let nested = "m = {\n  n = {\n    # about the two\n    a = 1, b = 2,\n    c = 5\n  }\n}\n";
+    let tree = parse_hcl(nested).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let value = "{\"n\": {\"c\": 5}}";
+    editor.set(0, &path("m"), value, SetOptions::default()).unwrap();
+    let changed = editor.finish().unwrap().text;
+    assert_eq!(changed, nested.replace("    a = 1, b = 2,\n", ""));
 }
 
 #[test]

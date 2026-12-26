@@ -24,12 +24,12 @@ python3 packaging/store-files.py 1.2.3 target/checksums.txt . Formula bucket
 
 5. Measure the [comparison](../docs/comparison.md) and [the merges](../docs/merge.md#confq-or-mergiraf) again. Write the new confq into
    [tools.json](../comparison/tools.json) and [merges.json](../comparison/merges.json): the version, the address, the checksum and the path
-   in `program`. Start the workflow [comparison](../.github/workflows/comparison.yml), and then put the numbers of the two `results.json`
-   into the pages:
+   in `program`. Start the workflow [comparison](../.github/workflows/comparison.yml), get its files with `gh run download`, and put
+   the numbers into the pages. If you gave a `seed`, replace `comparison/files.json` with the one of the workflow first:
 
 <!-- not run: needs the results of the workflow -->
 ```sh
-python3.12 comparison/compare.py --write-page comparison/results.json
+python3.12 comparison/compare.py --write-page comparison/target/comparison/results.json
 python3.12 comparison/merge.py --write-page merges/results.json
 ```
 

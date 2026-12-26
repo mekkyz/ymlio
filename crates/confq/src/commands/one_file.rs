@@ -444,8 +444,8 @@ impl Changing<'_> {
             }
             return Ok(None);
         }
-        let is_at_once = self.request.has_star() || self.tree.is_toml();
-        deleted.delete(&mut editor, is_at_once).map_err(in_file)?;
+        let has_star = self.request.has_star();
+        deleted.delete(&mut editor, self.tree, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
         values.extend(self.new_orders(&after.changes));
         let written = self.tree.read_again(&after.text);

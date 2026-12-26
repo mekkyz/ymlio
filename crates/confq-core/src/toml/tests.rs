@@ -65,6 +65,14 @@ fn delete(text: &str, at: &str) -> String {
     editor.finish().unwrap().text
 }
 
+fn delete_several(text: &str, places: &[&str]) -> String {
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let places: Vec<_> = places.iter().map(|at| (0, path(at))).collect();
+    editor.delete_in_documents(&places).unwrap();
+    editor.finish().unwrap().text
+}
+
 fn get(text: &str, at: &str) -> String {
     let shown = parse_toml(text).valid().unwrap().get(0, &path(at)).unwrap();
     shown.single.unwrap_or(shown.text)
@@ -238,9 +246,655 @@ fn longer_keys_in_brackets_are_deleted_alone() {
     assert_eq!(delete(text, "a.b.d"), "a = { b.c = 1, e = 3 }\n");
     assert_eq!(delete(text, "a.b.c"), "a = { b.d = 2, e = 3 }\n");
     assert_eq!(delete(text, "a.e"), "a = { b.c = 1, b.d = 2 }\n");
-    let tree = parse_toml("a = { b.c = 1, x = 2, b.d = 3 }\n").valid().unwrap();
-    let problem = Editor::new(&tree).unwrap().delete(0, &path("a.b.d")).unwrap_err();
-    assert_eq!(problem.code, "no-place");
+}
+
+#[test]
+fn the_parts_of_a_table_can_stand_apart_in_brackets() {
+    let short = "z = { a.b = 1, x = 2, a.c = 3 }\n";
+    let long = "z = {\n  # one\n  a.b = 1, # 1\n\n  # two\n  x = 2, # 2\n  # three\n  a.c = [\n    3,\n  ], # 3\n}\n";
+    let list = "z = [{ a.b = 1, x = 2, a.c = 3 }, { x = 1, a.b.c = 2, a.d = 3, a.b.e = 4, y = 5 }]\n";
+    let inner = "z.y = { a.b = { c.d = 1, x = 2, c.e = 3 }, x = 4, a.c = 5 }\n";
+    for (text, at, expected) in [
+        (short, "z.x", "z = { a.b = 1, a.c = 3 }\n"),
+        (short, "z.a.b", "z = { x = 2, a.c = 3 }\n"),
+        (short, "z.a.c", "z = { a.b = 1, x = 2 }\n"),
+        (short, "z.a", "z = { x = 2 }\n"),
+        (
+            long,
+            "z.x",
+            "z = {\n  # one\n  a.b = 1, # 1\n\n  # three\n  a.c = [\n    3,\n  ], # 3\n}\n",
+        ),
+        (long, "z.a", "z = {\n\n  # two\n  x = 2, # 2\n}\n"),
+        (
+            list,
+            "z[0].x",
+            "z = [{ a.b = 1, a.c = 3 }, { x = 1, a.b.c = 2, a.d = 3, a.b.e = 4, y = 5 }]\n",
+        ),
+        (
+            list,
+            "z[1].a.b",
+            "z = [{ a.b = 1, x = 2, a.c = 3 }, { x = 1, a.d = 3, y = 5 }]\n",
+        ),
+        (list, "z[1].a", "z = [{ a.b = 1, x = 2, a.c = 3 }, { x = 1, y = 5 }]\n"),
+        (
+            inner,
+            "z.y.a.b.x",
+            "z.y = { a.b = { c.d = 1, c.e = 3 }, x = 4, a.c = 5 }\n",
+        ),
+        (inner, "z.y.a.b.c", "z.y = { a.b = { x = 2 }, x = 4, a.c = 5 }\n"),
+        (inner, "z.y.a", "z.y = { x = 4 }\n"),
+    ] {
+        assert_eq!(delete(text, at), expected, "{at} in {text}");
+    }
+    let changed = |at: &str, value: &str| set(short, at, value);
+    assert_eq!(changed("z.a", "{ c = 4 }"), "z = { x = 2, a.c = 4 }\n");
+    assert_eq!(changed("z", "{\"x\": 2}"), "z = { x = 2 }\n");
+    assert_eq!(changed("z", "{\"a\": 1, \"x\": 2}"), "z = { x = 2, a = 1 }\n");
+}
+
+const APART: [&[&str]; 9] = [
+    &["a.b", "x", "a.c"],
+    &["x", "a.b", "y", "a.c"],
+    &["a.b", "x", "a.c", "y"],
+    &["a.b.c", "a.d", "a.b.e", "x"],
+    &["a.b", "c.d.e", "a.f", "c.g", "c.d.h"],
+    &["a.b", "x", "a.c", "y", "a.d", "a.e"],
+    &["x", "a.b", "a.c"],
+    &["a.b", "a.c", "x"],
+    &["a.b", "a.c"],
+];
+
+/// Tables in brackets with these keys in many layouts, each with its path.
+fn tables_in_brackets(keys: &[&str]) -> Vec<(String, &'static str)> {
+    let layouts = [
+        ("{ ", [", ", ", "], " }"),
+        ("{", [",", ","], ",}"),
+        ("{\n  ", [",\n  ", ",\n  "], "\n}"),
+        ("{\n  ", [", ", ",\n  "], ",\n}"),
+        ("{ ", [",\r\n  ", ", "], " }"),
+        ("{ ", ["\n  , ", "\n  , "], "\n}"),
+        ("{\n  # one\n  ", [", # two\n  # three\n  ", ", "], " # four\n}"),
+        ("{\n\n  ", [" # one\n  , ", ",\n\n  # two\n\n  "], ", # three\n\n}"),
+        ("{\n  ", ["\n  # one\n  , ", " # two\n  # three\n  , "], " # four\n}"),
+        (
+            "{\n  # one\n  ",
+            ["\n  # two\n  ,\n  ", " # three\n  , # four\n  "],
+            "\n  # five\n}",
+        ),
+        ("{ ", [",\n  ", " # one\n, "], "\n  # two\n}"),
+    ];
+    let values = [
+        "1",
+        "[\n    1, # in it\n  ]",
+        "{ a.b = 1, x = 2, a.c = 3 }",
+        "\"\"\"\n, # }\"\"\"",
+    ];
+    let mut texts = Vec::new();
+    for (number, (start, between, end)) in layouts.into_iter().enumerate() {
+        let mut text = start.to_string();
+        for (index, key) in keys.iter().enumerate() {
+            if index > 0 {
+                text += between[index % 2];
+            }
+            text += &format!("{key} = {}", values[(number + index) % values.len()]);
+        }
+        text += end;
+        texts.push((format!("z = {text}\n"), "z"));
+        texts.push((format!("z = [{{ x = 1 }}, {text}]\n"), "z[1]"));
+    }
+    texts
+}
+
+/// The comments of [`tables_in_brackets`], and the text without them.
+fn split_comments(text: &str) -> (Vec<&str>, String) {
+    let words = ["# one", "# two", "# three", "# four", "# five"];
+    let comments = text
+        .lines()
+        .filter_map(|line| words.iter().find(|word| line.contains(**word)));
+    let rest = words.iter().fold(text.to_string(), |text, word| text.replace(word, ""));
+    let lines = rest.lines().map(str::trim_end).filter(|line| !line.is_empty());
+    (comments.copied().collect(), lines.collect::<Vec<_>>().join("\n"))
+}
+
+#[test]
+fn a_longer_key_in_brackets_is_deleted_like_a_short_one() {
+    let mut count = 0;
+    for keys in APART {
+        for (text, place) in tables_in_brackets(keys) {
+            for key in keys {
+                for (dot, _) in key.match_indices('.').chain([(key.len(), "")]) {
+                    let name = key.get(..dot).unwrap();
+                    let is_part = |key: &&&str| **key == name || key.starts_with(&format!("{name}."));
+                    let mut expected = text.replace('.', "_");
+                    for part in keys.iter().filter(is_part) {
+                        expected = delete(&expected, &format!("{place}.{}", part.replace('.', "_")));
+                    }
+                    let deleted = delete(&text, &format!("{place}.{name}"));
+                    // the bracket stays on its line if the parts of a table stand apart
+                    let deleted = deleted.replace('.', "_").replace(",\r\n  }", " }");
+                    if **key == *name {
+                        assert_eq!(deleted, expected, "{name} in {text}");
+                    } else {
+                        // the comments of a whole table can stay if one of its parts shares its line
+                        let ((left, rest), (needed, expected)) = (split_comments(&deleted), split_comments(&expected));
+                        assert_eq!(rest, expected, "{name} in {text}");
+                        assert!(needed.iter().all(|comment| left.contains(comment)), "{name} in {text}");
+                    }
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert!(count > 500, "{count}");
+}
+
+/// The same text with short keys, as in `a_b` for `a.b`, has to lose the same.
+fn deleted_with_long_and_short_keys(text: &str, at: &str, expected: &str) {
+    assert_eq!(delete(text, at), expected, "{at} in {text}");
+    let short = |text: &str| text.replace("a.", "a_");
+    assert_eq!(delete(&short(text), &short(at)), short(expected), "{at} in {text}");
+}
+
+#[test]
+fn all_parts_of_a_table_are_the_table() {
+    for (text, all, expected) in [
+        (
+            "z = {\n  # b\n  a.b = 1,\n  a.c = 2, x = 3,\n}\n",
+            &["z.a.b", "z.a.c"][..],
+            "z = {\n  # b\n  x = 3,\n}\n",
+        ),
+        (
+            "z = {\n  # b\n  a.n.b = 1,\n  a.n.c = 2, x = 3,\n}\n",
+            &["z.a.n.b", "z.a.n.c"],
+            "z = {\n  # b\n  x = 3,\n}\n",
+        ),
+        (
+            "z = {\n  # b\n  a.n.b = 1, # 1\n\n  a.c = 2, # 2\n  x = 3,\n}\n",
+            &["z.a.n", "z.a.c"],
+            "z = {\n  x = 3,\n}\n",
+        ),
+        (
+            "z = { x = 1,\n  # b\n  a.b = 2,\n  # y\n  y = 3,\n  # c\n  a.c = 4 }\n",
+            &["z.a.b", "z.a.c"],
+            "z = { x = 1,\n  # y\n  y = 3,\n  # c\n  }\n",
+        ),
+    ] {
+        let backwards: Vec<&str> = all.iter().rev().copied().collect();
+        assert_eq!(delete(text, "z.a"), expected, "{text}");
+        assert_eq!(delete_several(text, all), expected, "{text}");
+        assert_eq!(delete_several(text, &backwards), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_comment_in_front_of_a_comma_stays() {
+    let first = "z = {\n  a.b = 1\n  , a.c = 2\n  # ask Ada before you change x\n  , x = 3\n}\n";
+    let below = "z = {\n  # b\n  a.b = 1 # 1\n  # about the rest\n  , # and more\n  a.c = 2, x = 3\n}\n";
+    let beside = "z = {\n  # b\n  a.b = 1 # 1\n  # c\n  , a.c = 2 # 2\n  # x\n  , x = 3 # 3\n}\n";
+    let alone = "z = [\n  1 # 1\n  # two\n  ,\n  # above\n  2 # 2\n  # three\n  ,\n  3\n]\n";
+    for (text, at, expected) in [
+        (
+            first,
+            "z.a.c",
+            "z = {\n  a.b = 1\n  # ask Ada before you change x\n  , x = 3\n}\n",
+        ),
+        (
+            first,
+            "z.a.b",
+            "z = {\n  a.c = 2\n  # ask Ada before you change x\n  , x = 3\n}\n",
+        ),
+        (
+            first,
+            "z.x",
+            "z = {\n  a.b = 1\n  , a.c = 2\n  # ask Ada before you change x\n}\n",
+        ),
+        (
+            "z = {\n  a.b = 1, a.c = 2\n  # x\n  , x = 3\n}\n",
+            "z.a.c",
+            "z = {\n  a.b = 1\n  # x\n  , x = 3\n}\n",
+        ),
+        (
+            "z = { a.b = 1, a.c = 2\n  # x\n  , x = 3 }\n",
+            "z.a.c",
+            "z = { a.b = 1\n  # x\n  , x = 3 }\n",
+        ),
+        (
+            "z = { a.b = 1 # 1\n  # x\n  , x = 3 }\n",
+            "z.a.b",
+            "z = { # 1\n  # x\n  x = 3 }\n",
+        ),
+        (
+            below,
+            "z.a.b",
+            "z = {\n  # about the rest\n  # and more\n  a.c = 2, x = 3\n}\n",
+        ),
+        (
+            beside,
+            "z.a.b",
+            "z = {\n  # b\n  # 1\n  # c\n  a.c = 2 # 2\n  # x\n  , x = 3 # 3\n}\n",
+        ),
+        (
+            beside,
+            "z.a.c",
+            "z = {\n  # b\n  a.b = 1 # 1\n  # c\n  # 2\n  # x\n  , x = 3 # 3\n}\n",
+        ),
+        (
+            beside,
+            "z.x",
+            "z = {\n  # b\n  a.b = 1 # 1\n  # c\n  , a.c = 2 # 2\n  # x\n  # 3\n}\n",
+        ),
+        (alone, "z[1]", "z = [\n  1 # 1\n  # two\n  ,\n  # three\n  3\n]\n"),
+        (
+            "z = {\n  a.b = 1,\n  a.c = 2 # 2\n  , x = 3\n}\n",
+            "z.a.c",
+            "z = {\n  a.b = 1,\n  # 2\n  x = 3\n}\n",
+        ),
+    ] {
+        deleted_with_long_and_short_keys(text, at, expected);
+    }
+    let apart = "z = {\n  a.b = 1, # b\n  x = 2,\n  a.c = 3, y = 4 }\n";
+    let without_y = apart.replace(", y = 4", "");
+    assert_eq!(delete(apart, "z.y"), without_y);
+    assert_eq!(delete(&without_y, "z.a.c"), without_y.replace("a.c = 3 ", ""));
+    let apart = "z = {\n  a.b = 1, # b\n  x = 2, # x\n  a.c = 3,\n  y = 4 }\n";
+    assert_eq!(delete(apart, "z.y"), apart.replace("y = 4 ", ""));
+    let apart = "z = {\n  a.b = 1\n  , y = 2\n  # ask Ada before you change c\n  , a.c = 3\n}\n";
+    assert_eq!(delete(apart, "z.y"), apart.replace("  , y = 2\n", ""));
+}
+
+#[test]
+fn a_comment_in_front_of_a_comma_stays_if_the_table_around_it_goes() {
+    let beside = "z = {\n  a.b = 1\n  # ask Ada before you change x\n  , a.c = 2,\n  x = 3\n}\n";
+    let alone = beside.replace(", a.c", ",\n  a.c");
+    let expected = "z = {\n  # ask Ada before you change x\n  x = 3\n}\n";
+    for text in [beside, &alone] {
+        for places in [&["z.a"][..], &["z.a.b", "z.a.c"], &["z.a.c", "z.a.b"]] {
+            assert_eq!(delete_several(text, places), expected, "{places:?} in {text}");
+        }
+        // the ones beside its parts go with a table
+        let more = text.replace("a.b = 1", "a.b = 1 # 1").replace("2,", "2, # 2");
+        assert_eq!(delete(&more, "z.a"), expected, "{more}");
+        assert_eq!(set(&more, "z", "{\"x\": 3}"), expected, "{more}");
+    }
+}
+
+#[test]
+fn the_comments_of_a_line_with_several_entries_stay_if_all_of_them_go() {
+    let list = "z = [\n  # ask Ada\n  1, 2, # both\n  3,\n]\n";
+    let table = "z = {\n  # ask Ada\n  x = 1, a.b = 2, # both\n  c = 3\n}\n";
+    for (text, places, value, expected) in [
+        (list, ["z[0]", "z[1]"], "[3]", "z = [\n  # ask Ada\n  # both\n  3,\n]\n"),
+        (
+            table,
+            ["z.x", "z.a.b"],
+            "{\"c\": 3}",
+            "z = {\n  # ask Ada\n  # both\n  c = 3\n}\n",
+        ),
+        (
+            "z = {\n  # ask Ada\n  a.b = 1, x = 2,\n  a.c = 3,\n  y = 4\n}\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = {\n  # ask Ada\n  y = 4\n}\n",
+        ),
+        // the line of y or the bracket stays, and nobody knows what the comment is about
+        (
+            "z = {\n  y = 4, a.b = 1,\n  x = 2, # ask Ada\n}\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = {\n  y = 4,\n  # ask Ada\n}\n",
+        ),
+        (
+            "z = { y = 4,\n  # ask Ada\n  a.b = 1,\n  x = 2 }\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = { y = 4,\n  # ask Ada\n  }\n",
+        ),
+        (
+            "z = { y = 4, a.b = 1,\n  x = 2,\n  # c\n  a.c = 3, # 3\n}\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = { y = 4,\n  # c\n  # 3\n}\n",
+        ),
+        (
+            "z = {\n  # b\n  a.b = 1,\n  x = 2,\n  a.c = 3, y = 4\n}\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = {\n  # b\n  y = 4\n}\n",
+        ),
+        // each comment that goes here is about an entry with its line for itself
+        (
+            "z = {\n  y = 4,\n  a.b = 1, # b\n  x = 2 }\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = {\n  y = 4,\n  }\n",
+        ),
+        (
+            "z = {\n  # one\n  x = 1,\n  a.b = 2, y = 4,\n}\n",
+            ["z.a", "z.x"],
+            "{\"y\": 4}",
+            "z = {\n  y = 4,\n}\n",
+        ),
+        (
+            "z = {\n  # one\n  x = 1, # 1\n  # two\n  a.b = 2, # 2\n\n  # three\n  c = 3\n}\n",
+            ["z.a", "z.x"],
+            "{\"c\": 3}",
+            "z = {\n\n  # three\n  c = 3\n}\n",
+        ),
+    ] {
+        let mut places = places;
+        for _ in 0..2 {
+            if !text.contains('[') || places == ["z[1]", "z[0]"] {
+                assert_eq!(delete_several(text, &places), expected, "{places:?} in {text}");
+            }
+            places.reverse();
+        }
+        assert_eq!(set(text, "z", value), expected, "{value} in {text}");
+    }
+    // something is in front of the first one and another entry behind the last one
+    for (text, expected) in [
+        (
+            "z = { a = 1,\n  b = 2, # why 2\n  c = 3 }\n",
+            "z = {\n  # why 2\n  c = 3 }\n",
+        ),
+        (
+            "z = {\n  y = 4, a = 1,\n  b = 2, # why 2\n  c = 3\n}\n",
+            "z = {\n  y = 4,\n  # why 2\n  c = 3\n}\n",
+        ),
+    ] {
+        assert_eq!(delete_several(text, &["z.a", "z.b"]), expected, "{text}");
+        assert_eq!(delete_several(text, &["z.b", "z.a"]), expected, "{text}");
+    }
+    let deep = "z = [\n  {\n    # ask Ada\n    a.b = 1, x = 2,\n    c = 3\n  },\n  4\n]\n";
+    let expected = "z = [\n  {\n    # ask Ada\n    c = 3\n  },\n]\n";
+    assert_eq!(set(deep, "z", "[{\"c\": 3}]"), expected);
+    // new items in front of them change the numbers
+    let named = "z = [{ name = \"a\", x = 1 }, { name = \"b\", x = 2, a.c = 3 }]\n";
+    let value = "[{\"name\": \"c\"}, {\"name\": \"a\"}, {\"name\": \"d\"}, {\"name\": \"b\"}]";
+    let expected = "z = [{ name = \"c\" }, { name = \"a\" }, { name = \"d\" }, { name = \"b\" }]\n";
+    assert_eq!(set(named, "z", value), expected);
+}
+
+#[test]
+fn a_table_that_shares_a_line_in_brackets_keeps_its_comments() {
+    let first = "z = {\n  # b\n  a.b = 1,\n  a.c = 2, x = 3,\n}\n";
+    let last = "z = { a.b = 1,\n  a.c = 2, # why 2\n  x = 3 }\n";
+    let inside = "z = {\n  # b\n  a.b = 1, # 1\n  # c\n  a.c = 2, x = 3,\n}\n";
+    let alone = "z = {\n  # b\n  a.b = 1, a.c = 2, # 2\n\n  # d\n  a.d = 4,\n  x = 3,\n}\n";
+    for (text, expected) in [
+        (first, "z = {\n  # b\n  x = 3,\n}\n"),
+        (last, "z = {\n  # why 2\n  x = 3 }\n"),
+        (inside, "z = {\n  # b\n  # 1\n  # c\n  x = 3,\n}\n"),
+        (alone, "z = {\n  x = 3,\n}\n"),
+    ] {
+        assert_eq!(delete(text, "z.a"), expected, "{text}");
+        assert_eq!(set(text, "z", "{\"x\": 3}"), expected, "{text}");
+    }
+    // a.b has a line for itself, but the table has not
+    assert_eq!(delete(first, "z.a.b"), first.replace("  # b\n  a.b = 1,\n", ""));
+}
+
+#[test]
+fn a_new_key_takes_the_place_of_the_last_one_of_a_table_in_brackets() {
+    let one = "z = {\n  # ask Ada before you change it\n  a.b = 1, # in the vault\n  x = 2,\n}\n";
+    let deep = "z = {\n  # b\n  a.b.c = 1,\n  a.d = 2, # ask Ada\n}\n";
+    let two = "z = {\n  # b\n  a.b = 1, # 1\n  # c\n  a.c.d = 2, a.c.e = 3 # 3\n}\n";
+    for (text, at, value, old, new) in [
+        (one, "z.a", "{\"c\": 1}", "a.b = 1", "a.c = 1"),
+        (one, "z.a", "{ c = 1 }", "a.b = 1", "a.c = 1"),
+        (one, "z.a", "{ c = 1, d = 2 }", "a.b = 1,", "a.c = 1, a.d = 2,"),
+        (one, "z.a", "{}", "a.b = 1", "a = {}"),
+        (one, "z", "{\"a\": {\"c\": 1}, \"x\": 2}", "a.b = 1", "a.c = 1"),
+        (one, "z", "{\"a\": 5, \"x\": 2}", "a.b = 1", "a = 5"),
+        (one, "z", "{\"a\": {}, \"x\": 2}", "a.b = 1", "a = {}"),
+        (two, "z.a.c", "{\"f\": 4}", "a.c.d = 2, a.c.e = 3", "a.c.f = 4"),
+        (two, "z.a.c", "{\"d\": 2, \"f\": 4}", "a.c.e = 3", "a.c.f = 4"),
+        (two, "z.a.c", "{}", "a.c.d = 2, a.c.e = 3", "a.c = {}"),
+        (two, "z.a", "{\"b\": 1, \"f\": 4}", "a.c.d = 2, a.c.e = 3", "a.f = 4"),
+        (
+            deep,
+            "z.a",
+            "{\"b\": {}}",
+            "  # b\n  a.b.c = 1,\n  a.d = 2",
+            "  a.b = {}",
+        ),
+        (
+            deep,
+            "z",
+            "{\"a\": {\"b\": 5}}",
+            "  # b\n  a.b.c = 1,\n  a.d = 2",
+            "  a.b = 5",
+        ),
+        // the order of the new keys does not matter
+        (
+            two,
+            "z.a",
+            "{\"f\": 4, \"b\": 1, \"c\": {\"d\": 2}}",
+            "a.c.e = 3",
+            "a.f = 4",
+        ),
+        (
+            two,
+            "z.a",
+            "{\"b\": 1, \"c\": {\"d\": 2}, \"f\": 4}",
+            "a.c.e = 3",
+            "a.f = 4",
+        ),
+        (
+            two,
+            "z.a",
+            "{\"f\": 4}",
+            "  # b\n  a.b = 1, # 1\n  # c\n  a.c.d = 2, a.c.e = 3",
+            "  # c\n  a.f = 4",
+        ),
+        (
+            "z = { a.b = 1, x = 2, a.c = 3 }\n",
+            "z.a",
+            "{\"d\": 4}",
+            "{ a.b = 1, x = 2, a.c = 3 }",
+            "{ x = 2, a.d = 4 }",
+        ),
+        (
+            "z = { a.b = 1, x = 2, a.c = 3 }\n",
+            "z.a",
+            "{}",
+            "{ a.b = 1, x = 2, a.c = 3 }",
+            "{ x = 2, a = {} }",
+        ),
+    ] {
+        assert_eq!(text.matches(old).count(), 1, "{old} in {text}");
+        assert_eq!(set(text, at, value), text.replace(old, new), "{at} {value} in {text}");
+    }
+    for value in ["{\"f\": 4, \"b\": 1, \"c\": {}}", "{\"b\": 1, \"c\": {}, \"f\": 4}"] {
+        let expected = two.replace("a.c.d = 2, a.c.e = 3 # 3", "a.c = {}, # 3\n  a.f = 4");
+        assert_eq!(set(two, "z.a", value), expected, "{value}");
+    }
+    // the last key stays, so the new one gets a line of its own
+    let changed = set(one, "z.a", "{\"b\": 1, \"c\": 3}");
+    assert_eq!(changed, one.replace("  x = 2", "  a.c = 3,\n  x = 2"));
+    for keys in APART {
+        for (text, place) in tables_in_brackets(keys) {
+            let changed = set(&text, &format!("{place}.a"), "{\"new\": 5}");
+            let mut parts: Vec<&str> = keys.iter().filter(|key| key.starts_with("a.")).copied().collect();
+            let last = parts.pop().unwrap();
+            let tree = parse_toml(&text).valid().unwrap();
+            let value = tree.find(0, &path(&format!("{place}.{last}"))).unwrap().value;
+            let span = tree.node(value).span.range();
+            let start = text.get(..span.start).unwrap().rfind(last).unwrap();
+            let mut expected = text.clone();
+            expected.replace_range(start..span.end, "a.new = 5");
+            for part in parts {
+                expected = delete(&expected, &format!("{place}.{part}"));
+            }
+            let ((left, rest), (needed, expected)) = (split_comments(&changed), split_comments(&expected));
+            assert_eq!(rest, expected, "{text}");
+            assert!(
+                needed.iter().all(|comment| left.contains(comment)),
+                "{changed} from {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_lines_beside_a_deleted_key_in_brackets_stay() {
+    for (text, at, expected) in [
+        (
+            "z = {\n  a.b = 1, a.c = 2,\n  y = 3, # y\n}\n",
+            "z.a.c",
+            "z = {\n  a.b = 1,\n  y = 3, # y\n}\n",
+        ),
+        (
+            "z = {\n  a.b = 1, a.c = 2,\n  # y\n  y = 3,\n}\n",
+            "z.a.c",
+            "z = {\n  a.b = 1,\n  # y\n  y = 3,\n}\n",
+        ),
+        (
+            "z = {\r\n  a.b = 1 , a.c = 2, # two\r\n  y = 3\r\n}\r\n",
+            "z.a.c",
+            "z = {\r\n  a.b = 1, # two\r\n  y = 3\r\n}\r\n",
+        ),
+        ("z = { a.b = 1,\n  y = 3 }\n", "z.a.b", "z = {\n  y = 3 }\n"),
+        ("z = { a.b = 1, # b\n  y = 3 }\n", "z.a.b", "z = { # b\n  y = 3 }\n"),
+        ("z = { a.b = 1\n  ,\n  y = 3 }\n", "z.a.b", "z = {\n  y = 3 }\n"),
+        ("z = [1, 2,\n  3]\n", "z[1]", "z = [1,\n  3]\n"),
+        // the line of the bracket or of the comma changes in any case
+        ("z = { a.b = 1,\n  y = 3 }\n", "z.y", "z = { a.b = 1 }\n"),
+        ("z = { a.b = 1, # b\n  y = 3 }\n", "z.y", "z = { a.b = 1, # b\n  }\n"),
+        (
+            "z = { a.b = 1\n, a.c = 2\n, y = 3 }\n",
+            "z.a.b",
+            "z = { a.c = 2\n, y = 3 }\n",
+        ),
+        (
+            "z = { a.b = 1\n, a.c = 2\n, y = 3 }\n",
+            "z.a.c",
+            "z = { a.b = 1\n, y = 3 }\n",
+        ),
+        (
+            "z = { a.b = 1\n, a.c = 2\n, y = 3 }\n",
+            "z.y",
+            "z = { a.b = 1\n, a.c = 2\n}\n",
+        ),
+    ] {
+        deleted_with_long_and_short_keys(text, at, expected);
+    }
+}
+
+#[test]
+fn a_table_with_longer_keys_in_brackets_is_shown_as_lines() {
+    let long = "z = {\n  # b\n  a.b = 1, # 1\n\n  # c, d\n  a . \"c.d\" = [\n    2, # 2\n  ] # 3\n  ,\n  # x\n  x = 4, a.e.f = { g.h = 5 }, # 5\n  # end\n}\n";
+    for (text, at, expected) in [
+        ("z = { a.b = 1, x = 2, a.c = 3 }\n", "z.a", "b = 1\nc = 3\n"),
+        ("z = { a.b = 1\n  ,\n  a.c = 3 }\n", "z.a", "b = 1\nc = 3\n"),
+        ("y = { a.b.c = 1 }\n", "y.a", "b.c = 1\n"),
+        ("y = { a.b.c = 1 }\n", "y.a.b", "c = 1\n"),
+        (
+            "z = [1, { a.b.c = 1, a.b.d = 2, a.e = 3 }]",
+            "z[1].a",
+            "b.c = 1\nb.d = 2\ne = 3\n",
+        ),
+        (
+            "z = { a.b = 1\r\n  # c\r\n  , a.c = 2 # 2\r\n}\r\n",
+            "z.a",
+            "b = 1\r\n# c\r\nc = 2 # 2\r\n",
+        ),
+        (
+            long,
+            "z.a",
+            "b = 1 # 1\n\n# c, d\n\"c.d\" = [\n    2, # 2\n  ] # 3\ne.f = { g.h = 5 } # 5\n",
+        ),
+        (long, "z.a.e", "f = { g.h = 5 } # 5\n"),
+        (long, "z.a.e.f.g", "h = 5\n"),
+    ] {
+        assert_eq!(get(text, at), expected, "{at} in {text}");
+    }
+    let in_brackets = "z = {\n  # b\n  a.b = 1, # 1\n\n  # c\n  a.c = [\n    2,\n  ], # 2\n  # x\n  x = 3,\n  a.\"d\".e = 4 , # 4\n}\n";
+    let below_header = "[z]\n# b\na.b = 1 # 1\n\n# c\na.c = [\n    2,\n  ] # 2\n# x\nx = 3\na.\"d\".e = 4  # 4\n";
+    for at in ["z.a", "z.a.d"] {
+        assert_eq!(get(in_brackets, at), get(below_header, at), "{at}");
+    }
+    for keys in APART {
+        for (text, place) in tables_in_brackets(keys) {
+            let below = |table: &&str| keys.iter().any(|key| key.starts_with(&format!("{table}.")));
+            for table in ["a", "a.b", "c", "c.d"].into_iter().filter(below) {
+                let at = format!("{place}.{table}");
+                assert_eq!(json_of(&get(&text, &at), ""), json_of(&text, &at), "{at} in {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_key_in_brackets_changes_as_few_lines_as_possible() {
+    for (text, at, old, new) in [
+        ("z = { a.b = 1, x = 2, a.c = 3 }\n", "z.new", " }", ", new = 5 }"),
+        ("z = { a.b = 1, x = 2, a.c = 3 }\n", "z.a.new", " }", ", a.new = 5 }"),
+        (
+            "z = {\n  a.b = 1,\n  x = 2, a.c = [\n    3\n  ]\n}\n",
+            "z.new",
+            "  ]\n",
+            "  ],\n  new = 5\n",
+        ),
+        (
+            "z = { a.b = 1,\n  x = 2,\n  a.c = 3, # three\n}\n",
+            "z.new",
+            "# three\n",
+            "# three\n  new = 5,\n",
+        ),
+        (
+            "z = { a.b = 1,\n  x = 2,\n  a.c = 3, # three\n}\n",
+            "z.a.new",
+            "# three\n",
+            "# three\n  a.new = 5,\n",
+        ),
+        (
+            "z = { a.b = 1,\n  x = 2, a.c = 3,\n}\n",
+            "z.new",
+            "3,\n",
+            "3,\n  new = 5,\n",
+        ),
+        // the line of c has no comma yet
+        (
+            "z = {\n  a.b = 1,\n  x = 2,\n  a.c = 3 # three\n}\n",
+            "z.new",
+            "x = 2,\n",
+            "x = 2,\n  new = 5,\n",
+        ),
+        (
+            "z = { a.b = 1,\n  x = 2, a.c = 3,\n  a.d = 4 }\n",
+            "z.new",
+            "3,\n",
+            "3,\n  new = 5,\n",
+        ),
+        (
+            "z = {\n  a.b = 1,\n  a.c = 3 # three\n}\n",
+            "z.new",
+            "3 # three\n",
+            "3, # three\n  new = 5\n",
+        ),
+        (
+            "z = {\n  a.b = 1, a.c = 3, x = 2,\n}\n",
+            "z.a.new",
+            "a.c = 3",
+            "a.c = 3, a.new = 5",
+        ),
+    ] {
+        assert_eq!(text.matches(old).count(), 1, "{old} in {text}");
+        assert_eq!(set(text, at, "5"), text.replace(old, new), "{at} in {text}");
+    }
+    for keys in APART {
+        for (text, place) in tables_in_brackets(keys) {
+            for (around, name) in [("", "new"), (".a", "a.new")] {
+                let changed = set(&text, &format!("{place}{around}.new"), "5");
+                let new_lines: Vec<&str> = changed.lines().collect();
+                let lost = text.lines().filter(|line| !new_lines.contains(line)).count();
+                let at = |key: &str| changed.find(&format!("{key} = ")).unwrap();
+                let mut beside = keys.iter().filter(|key| around.is_empty() || key.starts_with("a."));
+                let is_last = beside.all(|key| at(key) < at(name));
+                assert!(lost == 0 || lost == 1 && is_last, "{name} in {changed}");
+            }
+        }
+    }
 }
 
 #[test]

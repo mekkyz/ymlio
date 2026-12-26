@@ -141,8 +141,8 @@ dry run, nothing was written
 `delete` takes the comment directly above a name with it. If another name follows on the next line, the comment stays, because it can be the
 heading of all of them. If a name is there twice, `delete .env:12` deletes the one on line 12.
 
-`lint` finds a name that is there twice, a quote that is never closed or only by the one of another value, the marks of a merge conflict,
-and lines in which no program finds a name. It says nothing about lines that only some programs can read.
+`lint` finds a name that is there twice, a quote that is never closed or probably [only by the wrong one](#a-missing-quote), the marks of a
+merge conflict, and lines in which no program finds a name. It says nothing about lines that only some programs can read.
 
 `diff` compares the values and not the lines, so another order or other quotes are no difference:
 
@@ -191,9 +191,52 @@ Quotes that are there stay. For new quotes, a note says that `docker run --env-f
 form, as for a value with `'` and `"` in it, nothing is written. A line that programs read in different ways, such as `A="b"c`, is not
 changed either. `get` shows the text in the file, and one note if programs make something else of it.
 
-A new value stands directly behind the `=`, also in place of `A= b`, because bash runs that `b` as a command and shows it in its error. If a
-quote is probably never closed, `set` and `delete` do not change this value and name its lines. For a name below it, a note says that bash
-reads it as a part of the value.
+A new value stands directly behind the `=`, also in place of `A= b`, because bash runs that `b` as a command and shows it in its error.
+
+## A missing quote
+
+Without its second quote, a value goes on to the next quote, which belongs to something else. The names in between are only a part of it:
+
+<!-- file: open.env -->
+```ini
+HOST="db
+PORT=1
+USER="shop"
+```
+
+```console
+$ confq set open.env PORT 2
+error: open.env: PORT is on line 2, but the quote on line 1 is closed only on line 3, probably by the wrong one
+
+  tip: close the quote on line 1 first
+```
+
+If a line inside of a value looks like `NAME=value` or `NAME: value`, confq reads the file in two ways, as it is and as if the value ended
+above this line. The way that comes first to something that a right file never has is the wrong one:
+
+- a text behind the quote that closes a value over several lines, such as `shop` above,
+- a quote that is never closed,
+- a line without a name that starts with a quote or has only one, such as the last line of a private key in quotes,
+- a line of a private key or of JSON directly below a value that ends with `NAME=`.
+
+If only a single quote such as the one in `SIZE=5"` is strange, it is not clear which way is right. In both cases, the value is in doubt:
+
+- `lint` names the line where it starts and the line of the quote that closes it.
+- `set` and `delete` do not change it.
+- `get`, `set`, `delete` and `rename` do not take a name that is hidden in it, and name its line. If the same name stands outside of it too,
+  only `get` takes that one, and a note says so.
+- All other names can be changed as usual.
+
+confq says that a quote is probably the wrong one only if bash finds no end for one either and no other line can have the open one. If a
+value in doubt is right, the comment `# confq: ignore syntax` above it turns the finding of `lint` off, and you change the value by hand.
+
+If the first way is right, all lines are a part of the value, as in a private key or in a small INI file in quotes. So `set` adds a name
+from there as a new one. This can be wrong if the next quote stands at the end of a line by chance, as in the comment `# size 5"`, so a note
+names the last line of the old value if `set` or `delete` removes a line such as `NAME=value` in it.
+
+If the closing quote stands directly behind `NAME=`, also in a comment, `set` and `delete` never change the value, because this quote can
+still be the first one of that name. If no other quote follows an open one at all, nothing in the file can be changed, and the message names
+its line.
 
 In the middle of a value without quotes, only bash knows a quote. After `A=it's`, it reads the lines below as a part of `A`, up to the next
 `'`, and its error message can show a password from there. If you change such a line below, a note names the line with the quote.

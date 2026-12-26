@@ -367,6 +367,32 @@ pub(super) fn insert(text: &str, list: &Path, place: usize, value: Value) -> Res
     step(&tree, adding.edits()?, expected)
 }
 
+/// Adds a key directly behind the last one of a table such as `a` in `{ a.b = 1 }`.
+pub(super) fn add_behind_last(text: &str, path: &Path, value: Value) -> Result<String> {
+    let tree = parse_toml(text).valid()?;
+    let missing = path.steps().last().map(std::slice::from_ref).unwrap_or_default();
+    let path_around = path.split_last().map(|(around, _)| around).unwrap_or_default();
+    let around = tree.find(0, &path_around)?.value;
+    let last = entries_in_brackets(&tree, around)
+        .last()
+        .map(|(last, _)| last.end as usize);
+    let mut expected = Data::of(&tree, root(&tree)?);
+    expected.set(path, value.data.clone());
+    let adding = Adding {
+        tree: &tree,
+        whole: &Whole::new(&tree),
+        around,
+        missing,
+        value,
+        place: None,
+        newline: first_break(text),
+        path_around,
+    };
+    let last = last.ok_or_else(|| cannot_add(&adding.path_around))?;
+    let new = format!(", {}.{}", longer_key(&tree, around), adding.pair(" ")?);
+    step(&tree, Adding::insert(last, new), expected)
+}
+
 /// The values that change in one round. None of them is in another one.
 #[derive(Default)]
 struct Areas {
@@ -1579,16 +1605,8 @@ impl Adding<'_, '_, '_> {
             let at = line_end(text, last.span.end as usize);
             return Ok(Adding::insert(at, format!("{}{indent}{prefix}.{pair}", self.newline)));
         }
-        let Some(last) = tree.children(self.around).last() else {
-            return Err(cannot_add(&self.path_around));
-        };
-        let is_inside = |id: &NodeId| tree.origin(*id) == Some(Origin::Dotted);
-        let tables = std::iter::successors(Some(self.around), |id| tree.parent(*id)).take_while(is_inside);
-        let keys = tables.filter_map(|table| key_of(tree, table));
-        let mut keys: Vec<_> = keys.map(|key| written_key(&tree.value(key))).collect();
-        keys.reverse();
-        let at = last_end(tree, last);
-        Ok(Adding::insert(at, format!(", {}.{}", keys.join("."), self.pair(" ")?)))
+        let pair = format!("{}.{}", longer_key(tree, self.around), self.pair(" ")?);
+        self.behind_last(&pair).ok_or_else(|| cannot_add(&self.path_around))
     }
 
     fn in_brackets(&self) -> Result<Vec<Edit>> {
@@ -1604,35 +1622,63 @@ impl Adding<'_, '_, '_> {
             let new = format!("{}{pair},{}", indent_of(text, start), self.newline);
             return Ok(Adding::insert(start_with_comments(tree, span), new));
         }
-        let Some(last) = tree.below(self.around).filter(|id| *id != self.around).last() else {
-            let at = node.span.start as usize + 1;
-            if node.kind == Kind::Map && comments_in(tree, node.span).is_empty() {
-                let span = Span::new(at, node.span.end as usize - 1);
-                let text = format!(" {pair} ");
-                return Ok(vec![Edit { span, text }]);
-            }
-            return Ok(Adding::insert(at, pair));
-        };
-        let child = std::iter::successors(Some(last), |id| tree.parent(*id))
-            .find(|id| tree.parent(*id) == Some(self.around))
-            .unwrap_or(last);
-        let key = (node.kind == Kind::Map).then(|| key_of(tree, child)).flatten();
-        let start = tree.node(key.unwrap_or(child)).span.start as usize;
-        let end = last_end(tree, child);
+        if let Some(edits) = self.behind_last(&pair) {
+            return Ok(edits);
+        }
+        let at = node.span.start as usize + 1;
+        if node.kind == Kind::Map && comments_in(tree, node.span).is_empty() {
+            let span = Span::new(at, node.span.end as usize - 1);
+            let text = format!(" {pair} ");
+            return Ok(vec![Edit { span, text }]);
+        }
+        Ok(Adding::insert(at, pair))
+    }
+
+    /// Behind the last entry, on a line of its own if that entry has one. `None` if there is no entry.
+    fn behind_last(&self, pair: &str) -> Option<Vec<Edit>> {
+        let (tree, text) = (self.tree, self.tree.text());
+        let entries = entries_in_brackets(tree, self.around);
+        let &(last, value) = entries.last()?;
+        let (start, end) = (last.start as usize, last.end as usize);
         let comma = comma_behind(tree, end);
-        let line = hcl::comments_end(tree, comma.unwrap_or(end));
         if tree.is_hcl() && comma.is_none() && hcl::ends_with_mark(slice(text, start, end)) {
             let indent = indent_of(text, start);
-            return Ok(Adding::insert(end, format!("{}{indent}, {pair}", self.newline)));
+            return Some(Adding::insert(end, format!("{}{indent}, {pair}", self.newline)));
         }
-        if !is_first_on_line(text, start) || line >= node.span.end as usize {
-            return Ok(Adding::insert(end, format!(", {pair}")));
+        // in { a.b = 1, x = 2, a.c = 3 }, x is the last key, but not the last entry
+        let last_child = tree.children(self.around).last()?;
+        let mut last_key = last_child;
+        while tree.origin(last_key) == Some(Origin::Dotted) {
+            last_key = tree.children(last_key).last()?;
         }
-        let new = format!("{}{}{pair}", self.newline, indent_of(text, start));
-        Ok(match comma {
-            Some(_) => Adding::insert(line, format!("{new},")),
-            None if line == end => Adding::insert(end, format!(",{new}")),
-            None => [Adding::insert(end, ",".into()), Adding::insert(line, new)].concat(),
+        let around = |id| std::iter::successors(Some(id), |id| tree.parent(*id));
+        let child = around(value).find(|id| tree.parent(*id) == Some(self.around))?;
+        let is_last = |value: NodeId| tree.is_within(value, child) || tree.is_within(value, last_child);
+        let mut starts = entries.iter().rev().filter(|(_, value)| is_last(*value));
+        let first_on_line = starts.find(|(entry, _)| is_first_on_line(text, entry.start as usize));
+        let Some((first, _)) = first_on_line else {
+            return Some(Adding::insert(end, format!(", {pair}")));
+        };
+        let new = format!("{}{}{pair}", self.newline, indent_of(text, first.start as usize));
+        let brackets = around(self.around).find(|id| tree.origin(*id) != Some(Origin::Dotted))?;
+        let line_behind = |at: usize| {
+            let line = hcl::comments_end(tree, at);
+            let rest = slice(text, at, line).trim_start();
+            let is_free = rest.is_empty() || rest.starts_with(['#', '/']);
+            (is_free && line < tree.node(brackets).span.end as usize).then_some(line)
+        };
+        let line_of_key = line_end(text, tree.node(last_key).span.end as usize);
+        let mut beside_key = entries.iter().rev().map(|(entry, _)| *entry);
+        let beside_key = beside_key.find(|entry| (entry.start as usize) < line_of_key)?;
+        // behind a comma, no other line has to change
+        let commas = [comma, comma_behind(tree, beside_key.end as usize)];
+        if let Some(line) = commas.into_iter().flatten().find_map(line_behind) {
+            return Some(Adding::insert(line, format!("{new},")));
+        }
+        Some(match line_behind(end).filter(|_| comma.is_none()) {
+            Some(line) if line == end => Adding::insert(end, format!(",{new}")),
+            Some(line) => [Adding::insert(end, ",".into()), Adding::insert(line, new)].concat(),
+            None => Adding::insert(end, format!(", {pair}")),
         })
     }
 }
@@ -1685,6 +1731,16 @@ fn space_of<'text>(tree: &Tree<'text>, line: &Statement) -> &'text str {
     }
 }
 
+/// All keys that lead to a table such as `b` in `{ a.b.c = 1 }`, with their dots.
+pub(super) fn longer_key(tree: &Tree, table: NodeId) -> String {
+    let tables = std::iter::successors(Some(table), |id| tree.parent(*id));
+    let tables = tables.take_while(|id| tree.origin(*id) == Some(Origin::Dotted));
+    let keys = tables.filter_map(|table| key_of(tree, table));
+    let mut keys: Vec<_> = keys.map(|key| written_key(&tree.value(key))).collect();
+    keys.reverse();
+    keys.join(".")
+}
+
 /// The key of a value.
 pub(super) fn key_of(tree: &Tree, value: NodeId) -> Option<NodeId> {
     let map = tree.parent(value)?;
@@ -1692,7 +1748,7 @@ pub(super) fn key_of(tree: &Tree, value: NodeId) -> Option<NodeId> {
 }
 
 /// The start of the line or the entry `a.b.c = 1`, from the start of any of its keys.
-pub(super) fn start_behind_dots(tree: &Tree, start: u32) -> usize {
+fn start_behind_dots(tree: &Tree, start: u32) -> usize {
     let before = tree.tokens().partition_point(|token| token.span.start < start);
     let before = tree.tokens().get(..before).unwrap_or_default().iter().rev();
     let mut before = before.filter(|token| token.kind != crate::TokenKind::Space);
@@ -1704,34 +1760,33 @@ pub(super) fn start_behind_dots(tree: &Tree, start: u32) -> usize {
     first as usize
 }
 
-/// The end of a value in brackets, also of one with longer keys.
-fn last_end(tree: &Tree, id: NodeId) -> usize {
-    let mut last = id;
-    while tree.origin(last) == Some(Origin::Dotted) {
-        let Some(child) = tree.children(last).last() else { break };
-        last = child;
+/// What is between the commas of a map or a list in brackets, or the entries of a table such as `a` in `{ a.b = 1, x = 2, a.c = 3 }`.
+/// Each one is there with its value, in the order of the text.
+pub(super) fn entries_in_brackets(tree: &Tree, around: NodeId) -> Vec<(Span, NodeId)> {
+    let mut entries = Vec::new();
+    if tree.node(around).kind == Kind::List {
+        entries.extend(tree.children(around).map(|item| (tree.node(item).span, item)));
     }
-    tree.node(last).span.end as usize
+    let mut tables = vec![around];
+    while let Some(table) = tables.pop() {
+        for (key, value) in tree.entries(table) {
+            if tree.origin(value) == Some(Origin::Dotted) {
+                tables.push(value);
+            } else {
+                let start = start_behind_dots(tree, tree.node(key).span.start);
+                entries.push((Span::new(start, tree.node(value).span.end as usize), value));
+            }
+        }
+    }
+    entries.sort_by_key(|(span, _)| *span);
+    entries
 }
 
 /// The end of the comma that follows, also behind blanks and comments.
 pub(super) fn comma_behind(tree: &Tree, at: usize) -> Option<usize> {
-    comma_behind_from(tree, at, |at| at)
-}
-
-/// The same if `skip` leads over parts that are gone.
-pub(super) fn comma_behind_from(tree: &Tree, mut at: usize, skip: impl Fn(usize) -> usize) -> Option<usize> {
     use crate::TokenKind::{Break, Comma, Comment, Space};
-    loop {
-        at = skip(at);
-        let next = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
-        let next = tree.tokens().get(next)?;
-        let (start, end) = (next.span.start as usize, next.span.end as usize);
-        match next.kind {
-            _ if skip(start) > start => at = start,
-            Space | Break | Comment => at = end,
-            Comma => return Some(end),
-            _ => return None,
-        }
-    }
+    let next = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
+    let mut tokens = tree.tokens().iter().skip(next);
+    let next = tokens.find(|token| !matches!(token.kind, Space | Break | Comment))?;
+    (next.kind == Comma).then_some(next.span.end as usize)
 }

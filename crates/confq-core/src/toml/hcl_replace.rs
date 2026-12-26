@@ -1,7 +1,7 @@
 //! Gives a block of HCL new contents. What stays the same keeps its lines and its comments.
 
 use super::data::Data;
-use super::delete::delete_one;
+use super::delete::{delete_all, delete_one};
 use super::edit::{self, change, new_value, root};
 use super::{Dialect, Origin, hcl, hcl_add};
 use crate::change::Action;
@@ -283,9 +283,9 @@ impl Replacing<'_, '_> {
             }
         }
         let kept: Vec<String> = names(self.new, new);
-        for name in old.into_iter().filter(|name| !kept.contains(name)) {
-            self.delete(&path.join(Step::Key(name)))?;
-        }
+        let gone = old.into_iter().filter(|name| !kept.contains(name));
+        let gone: Vec<Path> = gone.map(|name| path.join(Step::Key(name))).collect();
+        self.text = delete_all(self.dialect, &self.text, &gone)?;
         Ok(())
     }
 

@@ -1960,6 +1960,38 @@ fn an_env_file_gives_a_value_only_to_get() {
     change(&set("PORT", "[1]")).fails(".env: PORT: a .env file holds only single texts", "null", false);
 }
 
+/// The message names both lines, also for `update` and with `create`.
+#[test]
+fn a_name_inside_of_an_open_quote_is_not_added() {
+    let text = string("HOST='hunter1\nPORT=1\nUSER='hunter2'\nPOTR=1\n");
+    let message = ".env: PORT is on line 2, but the quote on line 1 is closed only on line 3, probably by the \
+                   wrong one, close the quote on line 1 first";
+    // bash finds an end for every quote
+    let unclear = string("HOST='hunter1\nPORT=1\nUSER=' # hunter2'\nPOTR=1\n");
+    let other_message = ".env: PORT is on line 2, but it is not clear if the value on line 1 really goes on to \
+                         line 3, check the quotes on line 1 and on line 3 first";
+    let step = || set("PORT", "\"hunter3\"");
+    for (text, message, step) in [
+        (&text, message, step()),
+        (&unclear, other_message, step()),
+        (
+            &text,
+            message,
+            r#"{"update": "", "values": {"POTR": "2", "PORT": "hunter3"}}"#.into(),
+        ),
+    ] {
+        for creates in [true, false] {
+            let fields = format!(
+                "\"file\": \".env\", \"text\": {text}, \"document\": null, \"do\": \"change\", \"steps\": [{step}], \
+                 \"create\": {creates}, \"change_type\": false, \"parse\": false"
+            );
+            let answer = ask(&Workplace::new(&[]), &fields);
+            answer.fails(message, "1", false);
+            assert_eq!(answer.at("error.code"), "not-possible");
+        }
+    }
+}
+
 /// An expression and a block have the form of the JSON of Terraform, so a script can write back what it has read.
 #[test]
 fn a_file_of_terraform_goes_through_a_script_and_back() {

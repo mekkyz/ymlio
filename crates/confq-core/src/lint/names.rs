@@ -1,7 +1,7 @@
 //! Findings in `.env` and INI files. A message names the key and never shows a line.
 
-use super::{Finding, Rule};
-use crate::settings::Settings;
+use super::{Finding, Rule, sentence};
+use crate::settings::{Settings, is_conflict_mark};
 use crate::text::{Lines, Span};
 use crate::tree::Tree;
 
@@ -24,8 +24,8 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
     if let Some(problem) = tree.problems().first() {
         let at = problem.place.map_or(0, |place| place.offset);
         let (message, fix) = if tree.settings().is_some_and(Settings::is_env) {
-            let message = "The quote at the start of this value is never closed, so no program reads what is meant.";
-            (message.to_string(), "Add the missing quote.")
+            let message = format!("{}, so no program reads what is meant", problem.message);
+            (sentence(&message), "Add the missing quote.")
         } else {
             (
                 format!("The file cannot be read as INI: {}.", problem.message),
@@ -35,11 +35,7 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
         add(Rule::Syntax, Span::new(at, at + 1), message, fix);
     }
     for span in tree.useless_lines() {
-        let line = tree.raw(span);
-        let is_conflict = ["<<<<<<<", "=======", ">>>>>>>"]
-            .iter()
-            .any(|mark| line.starts_with(mark));
-        let (message, fix) = if is_conflict {
+        let (message, fix) = if is_conflict_mark(tree.raw(span)) {
             (
                 "This line is left from a merge conflict.",
                 "Keep one of the two sides and delete the marks.",
@@ -52,9 +48,8 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
         };
         add(Rule::Syntax, span, message.into(), fix);
     }
-    for (span, line) in tree.open_quotes() {
-        let message = format!("The quote that opens here is closed on line {line}, where another value starts.");
-        add(Rule::Syntax, span, message, "Add the missing quote.");
+    for (span, message, fix) in tree.wrong_quotes() {
+        add(Rule::Syntax, span, message, fix);
     }
     for (span, message) in tree.repeated_names() {
         add(Rule::DuplicateKey, span, message, "Delete the one that is wrong.");

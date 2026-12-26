@@ -25,7 +25,7 @@ use crate::text::{MOST_SHOWN, Place, listed, shown_name};
 use crate::tree::{NodeId, Tree};
 use crate::write::parse_plain;
 use document::{add_document, end_of_removal, remove_document};
-use part::{AllPut, changed_part, check_aliases_around, check_lost_anchors, normal_part, put_all};
+use part::{AllPut, changed_part, check_aliases_around, check_lost_anchors, empty_document, normal_part, put_all};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// How the text was split, and how to treat missing files.
@@ -107,6 +107,7 @@ impl Tree<'_> {
             parts: Vec::new(),
             changes: Vec::new(),
             notes: Vec::new(),
+            closed: HashSet::new(),
         };
         match options.split.format {
             PartFormat::Yaml => {
@@ -147,6 +148,8 @@ struct Work<'w> {
     parts: Vec<PartChange>,
     changes: Vec<Change>,
     notes: Vec<Note>,
+    /// Changed documents whose part ends with a `...` of its own.
+    closed: HashSet<usize>,
 }
 
 impl<'w> Work<'w> {
@@ -187,6 +190,9 @@ impl<'w> Work<'w> {
                 continue;
             }
             let source = &part.file.part;
+            if part.is_whole_document {
+                self.closed.insert(source.document);
+            }
             self.parts.push(PartChange {
                 name: part.file.name.clone(),
                 action: PartAction::Replaced,
@@ -203,11 +209,11 @@ impl<'w> Work<'w> {
         self.notes.extend(followers(places, &planned.plan, &text));
         self.text = text;
         self.checked += checked;
-        if is_exact { Ok(()) } else { self.polish() }
+        if is_exact { Ok(()) } else { self.polish(None) }
     }
 
-    /// Adjusts the layout so that a second run finds nothing to do.
-    fn polish(&mut self) -> Result<()> {
+    /// Adjusts the layout so that a second run finds nothing to do. `added` is the file of a new last document.
+    fn polish(&mut self, added: Option<&File>) -> Result<()> {
         let tree = parse_plain(&self.text);
         let places = Places::new(&tree);
         let Ok(planned) = plan(&places, &self.options.split) else {
@@ -217,9 +223,11 @@ impl<'w> Work<'w> {
         let replaced: HashSet<&str> = self.parts.iter().map(|part| part.name.as_str()).collect();
         for (index, (file, cut)) in planned.plan.files().iter().zip(&planned.cuts).enumerate() {
             let is_replaced = replaced.contains(file.name.as_str());
-            let Some(given) = self.given.get(&file.name).filter(|_| is_replaced) else {
-                continue;
+            let given = match added {
+                Some(_) => added.filter(|_| index + 1 == planned.cuts.len()),
+                None => self.given.get(&file.name).copied().filter(|_| is_replaced),
             };
+            let Some(given) = given else { continue };
             let part = changed_part(&places, index, file, cut.as_ref(), &given.text)
                 .ok()
                 .flatten();
@@ -300,8 +308,13 @@ impl<'w> Work<'w> {
     fn note_lost_comments(&mut self, before: &Places, missing: &[PartChange]) {
         for change in missing {
             if change.path.is_empty() {
-                let start = before.region(change.document).span.start as usize;
-                let gone = before.comments_between(start, end_of_removal(before, change.document));
+                let region = before.region(change.document).span;
+                let end = if self.is_closed_above(change.document) {
+                    region.end as usize
+                } else {
+                    end_of_removal(before, change.document)
+                };
+                let gone = before.comments_between(region.start as usize, end);
                 let note = delete::note_around(before, change.document, gone, &change.name);
                 self.notes.extend(note);
                 continue;
@@ -322,7 +335,7 @@ impl<'w> Work<'w> {
             let tree = self.read(&text);
             let places = Places::new(&tree);
             let removed = if change.path.is_empty() {
-                remove_document(&places, change.document)
+                remove_document(&places, change.document, self.is_closed_above(change.document))
             } else {
                 let found = template::target(&places, change.document, &change.path);
                 found.and_then(|found| {
@@ -471,10 +484,15 @@ impl<'w> Work<'w> {
             normal_part(&places, &file.text, self.plan.origins().is_by_document, false)?
         };
         let origins = self.plan.origins();
+        let is_below_directives =
+            origins.is_by_document && places.has_directives(tree.documents().len().saturating_sub(1));
         let (document, path, text, checked) = if origins.is_by_document {
             if file.is_text {
                 let message = "only YAML files can be documents of a stream";
                 return Err(Problem::new("not-yaml", message, ""));
+            }
+            if value.is_empty() && !self.has_removed() {
+                return Err(empty_document("write null, or delete the file"));
             }
             let (text, checked) = add_document(&places, &value)?;
             (tree.documents().len(), Path::default(), text, checked)
@@ -494,7 +512,23 @@ impl<'w> Work<'w> {
         self.note_added(name, document, path, value);
         self.text = text;
         self.checked += checked;
-        Ok(())
+        // the part has lines with % of its own, or none
+        if is_below_directives {
+            self.polish(Some(file))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn is_closed_above(&self, document: usize) -> bool {
+        document
+            .checked_sub(1)
+            .is_some_and(|above| self.closed.contains(&above))
+    }
+
+    /// The names of the parts lead to other entries then.
+    fn has_removed(&self) -> bool {
+        self.parts.iter().any(|part| part.action == PartAction::Removed)
     }
 
     /// Splits the result again and compares the names.
@@ -528,9 +562,8 @@ impl<'w> Work<'w> {
             .map(|file| file.name.clone())
             .filter(|name| !self.given.contains_key(name))
             .collect();
-        let was_deleted = self.parts.iter().any(|part| part.action == PartAction::Removed);
         let is_list = self.plan.origins().folders.get("").is_some_and(|origin| origin.is_list);
-        if (is_by_document || is_list) && was_deleted && !others.is_empty() {
+        if (is_by_document || is_list) && self.has_removed() && !others.is_empty() {
             let message =
                 "the parts have other numbers in their names now, split again and remove the old parts that it names";
             self.notes.push(Note::new(message));

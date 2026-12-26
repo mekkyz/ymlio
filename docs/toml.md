@@ -402,6 +402,20 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
   brackets nor a line `[name]` of its own goes too, and a note says so if its name was not only a part of `[name.other]`.
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
   the start of the file stay.
+- In brackets, a comment only goes with an entry that has its lines for itself: the ones directly above it and the one at the end of its
+  line. All comments stay if a bracket, another entry or the comma in front is on the same line, also if the other entry goes in the same
+  call, or if its own comma is on the line of the next entry or of the closing bracket. A comment on a line of its own between a value and
+  its comma always stays. The lines beside the entry only change if a comma has to go or if the closing bracket moves up.
+- Parts of a table that stand side by side, such as those of `a` in `{ a.b = 1, a.c = 2 }`, count as one entry for this. So all their
+  comments stay if a bracket or another entry is on one of their lines. If several entries go in one call and no comment stands between
+  them, their comments also stay if something is in front of the first one on its line, or if the closing bracket is on the line of the
+  last one.
+- The parts of a table can stand apart, also in brackets. In `{ a.b = 1, x = 2, a.c = 3 }`, `get` with `a` shows the lines `b = 1` and
+  `c = 3`, as below a header, and `delete` with `a` takes both parts and leaves `{ x = 2 }`.
+- A new key of such a table `a` goes behind its last part. A new key of the table around it goes to the end too, but below the line of `x`
+  if the last line would have to change for it and the line of `x` would not.
+- If `set` gives such a table `a` new contents without its last key, the first new key takes the place of this key, so the comments above
+  and beside it stay. In brackets, `{}` for all of `a` takes the place of its last part.
 - confq reads TOML 1.1. A program that only knows 1.0 can refuse a file that confq accepts.
 - `log` and `diff` write a key such as `"cfg(unix)"` with its quotes. All commands take a path with or without them.
 - In `log`, an item such as `"attrs==24.1"` is known by its number, and not by the name in front of the `=` as in YAML.
@@ -425,7 +439,6 @@ Before a file is written, the new text is read twice, by confq and by
 - `set` with hundreds of paths in one call is slow, because each one is checked on its own: twice the paths take four times as long.
   `set` with `[*]` or `[**]` is quick, and so is `delete`.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
-- In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, neither `x` nor anything in `a` can be deleted.
 - A broken file is explained with its line, but no repair is shown.
 
 ---

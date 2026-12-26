@@ -26,6 +26,7 @@ const OPEN_CODES: &[&str] = &[
     "not-a-list",
     "not-a-map",
     "not-a-table",
+    "open-quote",
     "other-action",
     "other-package",
     "other-type",
@@ -154,7 +155,14 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
     // the whole text would show the old one
     let hides_tip = names_the_right_one || message.cause.code == "other-package";
     for tip in &message.tips {
-        if tip.starts_with("if it is mounted into a container") {
+        if [
+            "if it is mounted into a container",
+            "close the quote ",
+            "check the quotes ",
+        ]
+        .iter()
+        .any(|start| tip.starts_with(start))
+        {
             text.push_str(&format!(", {tip}"));
         } else if tip.starts_with("--create adds") {
             text.push_str(&format!(", {create} adds it as a new key"));

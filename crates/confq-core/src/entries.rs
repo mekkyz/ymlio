@@ -463,7 +463,7 @@ impl<'text> Places<'text> {
     }
 
     /// There can be several `...` between two documents.
-    fn last_end_mark(&self, before: usize) -> Option<usize> {
+    pub(crate) fn last_end_mark(&self, before: usize) -> Option<usize> {
         let tokens = self.tree.tokens();
         let count = tokens.partition_point(|token| (token.span.start as usize) < before);
         let mut earlier = tokens.get(..count).unwrap_or_default().iter().rev();

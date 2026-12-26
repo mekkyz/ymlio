@@ -6,7 +6,7 @@ mod pieces;
 mod tests;
 
 pub(crate) use json::{JsonPart, Line, Remark};
-pub(crate) use pieces::{Piece, Pieces};
+pub(crate) use pieces::{Above, Piece, Pieces};
 
 use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places, is_gap};
@@ -106,20 +106,15 @@ impl<'p, 't> Cutter<'p, 't> {
     }
 
     pub(crate) fn document(&mut self, number: usize) -> Result<Cut<'t>> {
-        self.document_in(number, false)
+        self.document_with(number, Above::Directives)
     }
 
-    /// Without `%` lines, so that the value can be placed in another text.
-    pub(crate) fn value_of_document(&mut self, number: usize) -> Result<Cut<'t>> {
-        self.document_in(number, true)
-    }
-
-    fn document_in(&mut self, number: usize, is_for_value: bool) -> Result<Cut<'t>> {
+    pub(crate) fn document_with(&mut self, number: usize, above: Above) -> Result<Cut<'t>> {
         let places = self.places;
         let region = places.region(number).span;
         let comments = places.comments_between(region.start as usize, region.end as usize);
         let root = places.root(number).filter(|root| !places.is_absent(*root));
-        let cut = self.part(places.pieces_of_document(number, is_for_value), root, comments)?;
+        let cut = self.part(places.pieces_of_document(number, above), root, comments)?;
         Ok(Cut {
             value: places.root(number),
             ..cut

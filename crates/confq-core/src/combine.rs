@@ -1,7 +1,7 @@
 //! Combines files into one map or into one stream of documents.
 
 use crate::change::{Action, Change, Changed, apply};
-use crate::cut::Cutter;
+use crate::cut::{Above, Cutter};
 use crate::editor::{adapted_breaks, common_break, entry_text};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
@@ -259,7 +259,10 @@ impl Combiner<'_> {
         let Some(number) = filled.first() else {
             return Ok((String::new(), false));
         };
-        Ok((Cutter::new(&places).value_of_document(*number)?.text, false))
+        Ok((
+            Cutter::new(&places).document_with(*number, Above::Comments)?.text,
+            false,
+        ))
     }
 
     fn check_aliases(&mut self, tree: &Tree, file_name: &str) -> Result<()> {

@@ -408,6 +408,13 @@ fn documents_stand_on_their_own() {
             "%TAG !e! tag:e.com,2000:\n---\na: !e!b c\n...\n---\nd\n",
             vec!["%TAG !e! tag:e.com,2000:\n---\na: !e!b c\n", "d\n"],
         ),
+        (
+            "%YAML 1.2 # y\n---\n...\n---\nb: 2\n",
+            vec!["%YAML 1.2 # y\n---\n", "b: 2\n"],
+        ),
+        // below such a text the comment would become a part of it
+        ("|\n...\n# c\n", vec!["# c\n|\n"]),
+        ("--- >\nx\n...\n# c\n", vec!["# c\n>\nx\n"]),
     ] {
         let tree = parse(text).valid().unwrap();
         let places = Places::new(&tree);

@@ -433,15 +433,48 @@ fn a_new_value_stands_directly_behind_the_sign() {
 
 #[test]
 fn a_quote_that_is_probably_never_closed_stops_a_change() {
+    const CLOSED_ON_3: &str = "the quote on line 1 is closed only on line 3, probably by the wrong one";
     let place = Workplace::new(&[(".env", "")]);
     for (text, words) in [
         (
             "Z=1\nA=\"x\nB=1\nC=\"y\"\nD=1\n",
-            "its quote is open from line 2 to line 4, and programs do not agree on text behind the closing quote",
+            "the quote on line 2 is closed only on line 4, probably by the wrong one\n\n  tip: close the quote on line 2 \
+             first\n",
+        ),
+        ("A='x\nB=1\nexport C='\nMIIB\nEND'\nD=1\n", CLOSED_ON_3),
+        ("A = \"x\nB = 1\nC = \"\nMIIB\nEND\"\nD = 1\n", CLOSED_ON_3),
+        // a quote of the other kind hides one
+        ("A=\"x\nB=1\nC=\"\nMIIB\nZm9v=\"\nD='ab\"12'\n", CLOSED_ON_3),
+        // the same lines are strange with and without the quote
+        ("A=\"x\nB=1\nC=\"$B\"/y\nD=\"#fff\"\n", CLOSED_ON_3),
+        ("A=\"x\nB=1\nC=\"\nD='y'\nE='z'\"\nF=1\n", CLOSED_ON_3),
+        // the quote on line 5 can be the one without an end too
+        (
+            "A='x\nB=1\nC='\nk=1\nE='\nD=\"'\"\n",
+            "it is not clear if the value on line 1 really goes on to line 3",
+        ),
+        // bash finds an end for every quote
+        (
+            "A=\"x\nB=1\nC=\"\nZm9v=\"\nD=\" # y\"\n",
+            "it is not clear if the value on line 1 really goes on to line 3\n\n  tip: check the quotes on line 1 and on \
+             line 3 first\n",
         ),
         (
+            "A=\"[s]\nB=\"x\"\nC=1\"\nD=1\n",
+            "it is not clear if the value on line 1 really goes on to line 2",
+        ),
+        (
+            "A=\"x\nB=\"\n-----BEGIN KEY-----\nMIIB+/x\n-----END KEY-----\nD=1\n",
+            "it is not clear if the value on line 1 really goes on to line 2",
+        ),
+        // this one can be right, but it can also hide a line of its own
+        (
             "A='x\nB=1\nexport C='\nD=1\n",
-            "its quote is open from line 1 to line 3, and the closing quote stands where the value of another name starts",
+            "its quote is open from line 1 to line 3, and the closing quote stands where the value of another name can start",
+        ),
+        (
+            "A=\"x\nB=1\ny\"z\nD=1\n",
+            "its quote is open from line 1 to line 3, and programs do not agree on text behind the closing quote",
         ),
         (
             "A=\"x\\\"\nB=2\"\n",
@@ -463,15 +496,284 @@ fn a_quote_that_is_probably_never_closed_stops_a_change() {
     let run = place.run(&["delete", ".env", "A"]);
     run.says(0, &["4 lines removed"]);
     assert!(!run.messages.contains("note"), "{}", run.messages);
-    let settings = "A=\"x=1\ny=2\"\nB=1\n";
     let note = "line 1: the old value went on to line 2, also over a line that looks like another name";
-    for (change, after) in [
-        (&["delete", ".env", "A"][..], "B=1\n"),
-        (&["set", ".env", "A", "z"], "A=\"z\"\nB=1\n"),
+    for settings in [
+        "A=\"x=1\ny=2\"\nB=1\n",
+        "A=\"x = 1\ny = 2\"\nB=1\n",
+        "A=\"[s]\ny = \"\nB=1\n",
     ] {
-        place.write(".env", settings);
-        place.run(change).says(0, &[note]);
+        for (change, after) in [
+            (&["delete", ".env", "A"][..], "B=1\n"),
+            (&["set", ".env", "A", "z"], "A=\"z\"\nB=1\n"),
+        ] {
+            place.write(".env", settings);
+            place.run(change).says(0, &[note]);
+            assert_eq!(place.read(".env"), after);
+        }
+    }
+}
+
+#[test]
+fn a_name_inside_of_an_open_quote_is_not_added_a_second_time() {
+    const OPEN: &str = "HOST=\"hunter1\nPORT=1\nUSER=\"hunter2\"\nPOTR=1\n";
+    let place = Workplace::new(&[(".env", OPEN), ("api/.env", "POTR=1\n")]);
+    let message = |name: &str, line: usize| {
+        format!(
+            "{name} is on line {line}, but the quote on line 1 is closed only on line 3, probably by the wrong \
+             one\n\n  tip: close the quote on line 1 first\n"
+        )
+    };
+    for (change, name, line) in [
+        // without this, PORT looks like a typo of POTR
+        (&["set", ".env", "PORT", "hunter3"][..], "PORT", 2),
+        (&["set", ".env", "USER", "hunter3"], "USER", 3),
+        (&["set", ".env", "PORT", "hunter3", "--create"], "PORT", 2),
+        (&["set", ".env", "POTR", "2", "PORT", "hunter3"], "PORT", 2),
+        (&["set", ".env", "NEW", "2", "USER", "hunter3", "--dry-run"], "USER", 3),
+        (
+            &["set", ".env", "PORT", "hunter3", "--create", "--where", "POTR=1"],
+            "PORT",
+            2,
+        ),
+        (
+            &["set", "**/.env*", "PORT", "hunter3", "--create", "--where", "POTR"],
+            "PORT",
+            2,
+        ),
+        (&["rename", ".env", "POTR", "PORT"], "POTR cannot be renamed: PORT", 2),
+        (&["rename", ".env", "HOST", "USER"], "HOST cannot be renamed: USER", 3),
+        (&["rename", ".env:4", "USER"], "POTR cannot be renamed: USER", 3),
+        (
+            &["rename", "**/.env*", "POTR", "PORT"],
+            "POTR cannot be renamed: PORT",
+            2,
+        ),
+    ] {
+        let run = place.run(change);
+        run.says(2, &[&format!("error: .env: {}", message(name, line))]);
+        assert!(!run.messages.contains("hunter"), "{}", run.messages);
+        assert_eq!(place.read(".env"), OPEN, "{change:?}");
+        assert_eq!(place.read("api/.env"), "POTR=1\n", "{change:?}");
+    }
+    let lint = place.run(&["lint", ".env"]);
+    let words = ".env:1:6: The quote that opens here is closed only on line 3, probably by the wrong one.";
+    assert!(
+        lint.says(1, &["1 finding"]).output.starts_with(words),
+        "{}",
+        lint.output
+    );
+    // a name that stands below too has a message of its own
+    let double = format!("{OPEN}PORT=2\nPORT=3\n");
+    place.write(".env", &double);
+    for change in [
+        &["set", ".env", "PORT", "4"][..],
+        &["set", ".env", "PORT", "4", "--create"],
+    ] {
+        place
+            .run(change)
+            .says(2, &["error: .env: the key PORT appears twice, on line 5 and on line 6"]);
+        assert_eq!(place.read(".env"), double);
+    }
+    let closed = OPEN.replace("hunter1", "hunter1\"");
+    place.write(".env", &closed);
+    place
+        .run(&["set", ".env", "PORT", "2"])
+        .says(0, &[".env:2  PORT  changed"]);
+    assert_eq!(place.read(".env"), closed.replace("PORT=1", "PORT=2"));
+}
+
+/// It can be a text of the other kind that closes it, and the misreading can go on below it.
+#[test]
+fn the_quote_that_is_missing_is_named_and_no_other_one() {
+    let place = Workplace::new(&[]);
+    for (text, name, line, last) in [
+        ("A='x\nB=1\nC=\"Hello\nit's fine\nbye\"\nD=1\n", "B", 2, 4),
+        ("A=\"x\nB=1\nC='\n5\" wide\n'\nD=1\n", "B", 2, 4),
+        (
+            "A=\"x\nB=1\nC=\"\nMIIB\nZm9vYmFy=\"\nUSER=1\nD=\"y\"\nE=1\n",
+            "USER",
+            6,
+            3,
+        ),
+    ] {
+        let words = format!(
+            "{name} is on line {line}, but the quote on line 1 is closed only on line {last}, probably by the \
+             wrong one\n\n  tip: close the quote on line 1 first\n"
+        );
+        place.write(".env", text);
+        for change in [&["set", ".env", name, "2"][..], &["rename", ".env", "A", name]] {
+            let run = place.run(change);
+            run.says(2, &[&words]);
+            assert!(!run.messages.contains("Zm9v"), "{}", run.messages);
+            assert_eq!(place.read(".env"), text, "{change:?}");
+        }
+        // no other line, because it belongs to a value as soon as the quote is there
+        let lint = place.run(&["lint", ".env"]);
+        let words =
+            format!(".env:1:3: The quote that opens here is closed only on line {last}, probably by the wrong one.");
+        assert!(
+            lint.says(1, &["1 finding "]).output.starts_with(&words),
+            "{}",
+            lint.output
+        );
+    }
+}
+
+#[test]
+fn a_value_in_doubt_is_not_called_wrong_if_bash_reads_the_file() {
+    const OPEN: &str = "HOST=\"db\nPORT=1\nSIZE=5\" wide\nD=1\n";
+    let place = Workplace::new(&[(".env", OPEN)]);
+    let words = "it is not clear if the value on line 1 really goes on to line 3\n\n  tip: check the quotes on line 1 and on \
+                 line 3 first\n";
+    place
+        .run(&["set", ".env", "PORT", "2"])
+        .says(2, &["PORT is on line 2, but ", words]);
+    place
+        .run(&["delete", ".env", "HOST"])
+        .says(2, &["HOST cannot be changed safely: ", words]);
+    let lint = place.run(&["lint", ".env"]);
+    let words = ".env:1:6: It is not clear if the value in this quote really goes on to line 3. Check the quotes on both lines.";
+    assert!(
+        lint.says(1, &["1 finding "]).output.starts_with(words),
+        "{}",
+        lint.output
+    );
+    assert_eq!(place.read(".env"), OPEN);
+    place.run(&["set", ".env", "D", "2"]).says(0, &[".env:4  D  changed"]);
+    // bash joins these texts, and other programs find PORT on line 2
+    place.write(".env", "CONFIG=\"[s]\nPORT=\"$X\"\nHOST=y\"\nB=1\n");
+    place.run(&["set", ".env", "PORT", "2"]).says(
+        2,
+        &["PORT is on line 2, but it is not clear if the value on line 1 really goes on to line 2"],
+    );
+}
+
+/// Only one quote is missing, but nobody knows on which of the two lines.
+#[test]
+fn every_line_that_can_have_the_open_quote_is_named() {
+    let place = Workplace::new(&[(".env", "")]);
+    let unclear = |line: usize, last: usize| {
+        format!(".env:{line}:3: It is not clear if the value in this quote really goes on to line {last}.")
+    };
+    place.write(".env", "A=\"B=\nC=\"\nD=\"\nE=1\nF=\"y\"\n");
+    let lint = place.run(&["lint", ".env"]);
+    lint.says(1, &["2 findings "]);
+    assert!(lint.output.contains(&unclear(1, 2)) && lint.output.contains(&unclear(3, 5)));
+    for (name, line, last) in [("A", 1, 2), ("D", 3, 5)] {
+        let words = format!("it is not clear if the value on line {line} really goes on to line {last}");
+        place.run(&["delete", ".env", name]).says(2, &[&words]);
+    }
+    for (text, line, words) in [
+        (
+            "A=\"B=\nC=\"\nD=\"\nMIIB\nE=1\n",
+            3,
+            "this value or of the one on line 1 is",
+        ),
+        (
+            "A=\"x\nB=1\nC=\"\nMIIB\nZm9v=\"\n",
+            1,
+            "this value or of the one on line 5 is",
+        ),
+        ("A=\"B=\nC=\"\nD=\"\nMIIB\nZm9v==\n", 3, "this value is"),
+    ] {
+        place.write(".env", text);
+        let words = format!("he quote at the start of {words} never closed");
+        place
+            .run(&["set", ".env", "E", "2"])
+            .says(2, &[&format!("error: .env: line {line}, column 3: t{words}\n")]);
+        let lint = place.run(&["lint", ".env"]).says(1, &["1 finding "]).output.clone();
+        let start = format!(".env:{line}:3: T{words}, so no program reads what is meant. Add the missing quote.");
+        assert!(lint.starts_with(&start), "{lint}");
+    }
+}
+
+#[test]
+fn a_name_that_is_hidden_in_an_open_quote_too_is_not_changed() {
+    const OPEN: &str = "PORT=1\nHOST=\"hunter1\nPORT=2\nUSER=\"hunter2\"\nD=1\n";
+    let place = Workplace::new(&[(".env", OPEN)]);
+    let words = "PORT is on line 3 too, but the quote on line 2 is closed only on line 4, probably by the wrong one\n\n  \
+                 tip: close the quote on line 2 first\n";
+    for change in [
+        &["set", ".env", "PORT", "3"][..],
+        &["set", ".env:1", "3"],
+        &["delete", ".env", "PORT"],
+        &["delete", ".env:1"],
+        &["rename", ".env", "PORT", "E"],
+        &["rename", ".env:1", "E"],
+    ] {
+        place.run(change).says(2, &[words]);
+        assert_eq!(place.read(".env"), OPEN, "{change:?}");
+    }
+    place.run(&["set", ".env", "D", "2"]).says(0, &[".env:5  D  changed"]);
+    let note = "note: .env: line 1: the name is there once more in a value, and it is not clear where the quote of that value is closed";
+    place.run(&["get", ".env", "PORT"]).expect(0, "1\n", &[note]);
+}
+
+/// Every command names its line, also in one of many files.
+#[test]
+fn a_name_that_is_hidden_in_an_open_quote_is_not_called_missing() {
+    const OPEN: &str = "HOST=\"db\nPORT=1\nKEY=\"\nMIIBozCC/x\nMIIEvQIBADANBgkqhkiG\nZm9vYmFyYmF6cXV4Zm8=\"\nD=\"x\"\n";
+    let place = Workplace::new(&[("a/.env", OPEN), ("b/.env", "PORT=2\n")]);
+    let words =
+        "error: a/.env: PORT is on line 2, but the quote on line 1 is closed only on line 3, probably by the wrong one";
+    for change in [
+        &["get", "a/.env", "PORT"][..],
+        &["delete", "a/.env", "PORT"],
+        &["rename", "a/.env", "PORT", "X"],
+        &["rename", "a/.env", "PORT", "D"],
+        &["set", "**/.env", "PORT", "3"],
+        &["delete", "**/.env", "PORT"],
+        &["rename", "**/.env", "PORT", "X"],
+    ] {
+        place.run(change).says(2, &[words]);
+        assert_eq!(place.read("a/.env"), OPEN, "{change:?}");
+        assert_eq!(place.read("b/.env"), "PORT=2\n", "{change:?}");
+    }
+    // a line of the private key is no name
+    let run = place.run(&["delete", "a/.env", "NOPE"]);
+    run.says(2, &["a/.env: there is nothing at NOPE: the keys are HOST\n"]);
+}
+
+/// It looks like a comment above the next name.
+#[test]
+fn the_last_line_of_a_value_can_start_like_a_comment() {
+    let place = Workplace::new(&[]);
+    for (before, after) in [
+        ("A=\"x\n# y\"\nB=1\nC=1\n", "A=\"x\n# y\"\nC=1\n"),
+        ("A='x\n# y'\n# z\nB=1\n\nC=1\n", "A='x\n# y'\n\nC=1\n"),
+    ] {
+        place.write(".env", before);
+        place.run(&["delete", ".env", "B"]).says(0, &["changed .env"]);
         assert_eq!(place.read(".env"), after);
+    }
+}
+
+#[test]
+fn a_name_inside_of_a_closed_value_is_a_new_one() {
+    let place = Workplace::new(&[]);
+    for text in [
+        "KEY=\"-----BEGIN KEY-----\nMIIBozCC\nPORT=\n-----END KEY-----\"\nB=1\n",
+        "JSON='{\n  \"a\": \"\nPORT=1\n\"}'\nB=1\n",
+        "SCRIPT=\"\nPORT=1\nrun $PORT\n\" # c\nB=1\n",
+        "CONFIG=\"[s]\nPORT=1\nHOST=\"\nB=1\n",
+        "TEMPLATE='HOST=\nPORT=' # it's\nB=1\n# don't\n",
+        "A=\"x\nPORT=\ny\"z\nB=1\n",
+        // a comment has a quote too
+        "TEMPLATE=\"HOST=\nPORT=\"\n# the disk is 5\"\nB=1\n",
+        // the quote behind B has another kind
+        "TEMPLATE='HOST=\nPORT='\nB=1\nSIZE=5\"\n",
+    ] {
+        place.write(".env", text);
+        place.run(&["lint", ".env"]).says(0, &["no findings"]);
+        for (change, after) in [
+            (&["set", ".env", "PORT", "2"][..], format!("{text}PORT=2\n")),
+            (&["set", ".env", "PORT", "2", "--create"], format!("{text}PORT=2\n")),
+            (&["rename", ".env", "B", "PORT"], text.replace("\nB=1", "\nPORT=1")),
+        ] {
+            place.write(".env", text);
+            place.run(change).says(0, &["changed .env"]);
+            assert_eq!(place.read(".env"), after, "{change:?}");
+        }
     }
 }
 

@@ -1,11 +1,12 @@
 //! Shows a value as TOML of its own.
 
 use super::data::Data;
-use super::edit::start_with_comments;
+use super::edit::{comma_behind, entries_in_brackets, start_with_comments};
 use super::hcl::{comments_end, shown_block, without_margin};
 use super::{Origin, parse_hcl, parse_toml};
+use crate::TokenKind;
 use crate::cut::Shown;
-use crate::lines::{line_start_of_text, next_line, slice};
+use crate::lines::{first_break, is_blank_line, is_first_on_line, line_start_of_text, next_line, slice};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::proof::mistake;
@@ -51,7 +52,7 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
             notes: Vec::new(),
         });
     }
-    let text = lines(tree, value);
+    let text = lines_in_brackets(tree, value).unwrap_or_else(|| lines(tree, value));
     // a list of tables needs a name, so it keeps its own
     let expected = match (node.kind, path.steps().last().and_then(|step| step.as_key())) {
         (Kind::List, Some(name)) => Data::Map(BTreeMap::from([(name.to_string(), Data::of(tree, value))])),
@@ -173,4 +174,61 @@ fn lines(tree: &Tree, value: NodeId) -> String {
     } else {
         shown + "\n"
     }
+}
+
+/// The keys of a table such as `a` in `{ a.b = 1, x = 2, a.c = 3 }`, each on a line of its own. `None` outside of brackets.
+fn lines_in_brackets(tree: &Tree, value: NodeId) -> Option<String> {
+    let (text, newline) = (tree.text(), first_break(tree.text()));
+    let mut around = std::iter::successors(Some(value), |id| tree.parent(*id));
+    let brackets = around.find(|id| tree.origin(*id) != Some(Origin::Dotted))?;
+    if tree.origin(brackets) != Some(Origin::Inline) {
+        return None;
+    }
+    let depth = tree.key_depth(value) - tree.key_depth(brackets);
+    let first_key = |entry: Span| {
+        let tokens = tree.tokens();
+        let first = tokens.partition_point(|token| token.span.start < entry.start);
+        let tokens = tokens.iter().skip(first).filter(|token| token.kind != TokenKind::Space);
+        // each key that goes has a dot
+        tokens.map(|token| token.span.start as usize).nth(2 * depth)
+    };
+    let mut shown = String::new();
+    let entries = entries_in_brackets(tree, brackets);
+    let mut entries = entries.into_iter().map(|(span, id)| (span, tree.is_within(id, value)));
+    let mut next = entries.next();
+    while let Some((entry, is_part)) = next {
+        next = entries.next();
+        if !is_part {
+            continue;
+        }
+        let end = entry.end as usize;
+        shown.push_str(slice(text, first_key(entry)?, end));
+        let last = tree.node(brackets).span.end as usize - 1;
+        let behind = without_comma(tree, end, next.map_or(last, |(next, _)| next.start as usize));
+        let (beside, below) = behind.split_once('\n').unwrap_or((&behind, ""));
+        shown.push_str(beside.trim_end());
+        shown.push_str(newline);
+        // the last piece is only the start of the line of the next key
+        let below = below
+            .rsplit_once('\n')
+            .filter(|_| next.is_some_and(|(_, is_part)| is_part));
+        for line in below.iter().flat_map(|(below, _)| below.split('\n')) {
+            shown.push_str(line.trim());
+            shown.push_str(newline);
+        }
+    }
+    Some(shown)
+}
+
+/// What is between two entries in brackets, without their comma.
+fn without_comma(tree: &Tree, start: usize, end: usize) -> String {
+    let text = tree.text();
+    let (first, last) = match comma_behind(tree, start) {
+        Some(comma) if is_first_on_line(text, comma - 1) && is_blank_line(text, comma) => {
+            (line_start_of_text(text, comma), next_line(text, comma))
+        }
+        Some(comma) => (comma - 1, comma),
+        None => (end, end),
+    };
+    format!("{}{}", slice(text, start, first), slice(text, last, end))
 }

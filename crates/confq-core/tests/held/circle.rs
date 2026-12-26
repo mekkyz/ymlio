@@ -208,9 +208,7 @@ fn change_a_part(
         Err(problem) if is_old_somewhere && problem.code == "unknown-alias" => return,
         Err(problem) => panic!("the same parts do not go back a second time: {problem}, {what}"),
     };
-    // a comment behind `...` belongs to the next document at first, and moves to its own one
-    let is_behind_the_end = yaml(value).documents().iter().any(|document| document.has_end_mark) && value.contains('#');
-    if !is_old_somewhere && !is_behind_the_end {
+    if !is_old_somewhere {
         assert_eq!(again.changed.text, *after, "a second time, {what}");
     }
 }

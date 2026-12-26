@@ -173,7 +173,11 @@ jobs:
             for folder in "$@"; do
               if is_there "$folder"; then echo "@confq/$folder is already there"; continue; fi
               # Only the verbose log has the reason if npm refuses the login.
-              npm publish --loglevel=verbose "./registries/npm/$folder"
+              status=0
+              npm publish --loglevel=verbose "./registries/npm/$folder" > publish.log 2>&1 || status=$?
+              cat publish.log
+              # A run before this one can have published it a minute ago.
+              if [ "$status" != 0 ] && ! grep -q "previously published" publish.log; then exit 1; fi
             done
             for folder in "$@"; do
               tries=0

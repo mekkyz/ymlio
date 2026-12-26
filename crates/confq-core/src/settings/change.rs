@@ -308,6 +308,7 @@ impl<'text> Open<'text> {
                 let entry = entry.and_then(|at| Some((at, self.reading.entries.get(at)?)));
                 let (at, entry) =
                     entry.ok_or_else(|| Problem::new("no-such-key", format!("there is no {name}"), ""))?;
+                self.reading.check_entry(entry)?;
                 if self.settings.is_env() {
                     self.check_end(at, false)?;
                 }
@@ -401,20 +402,22 @@ impl<'text> Open<'text> {
         let value = entry
             .value
             .filter(|_| self.settings.is_env() && entry.quote.is_some())?;
-        let more = slice_of(self.text, value).matches('\n').count();
-        let (doubt, place) = (entry.doubt.filter(|_| more > 0)?, self.reading.place(entry.span));
-        let message = format!(
-            "{name} cannot be changed safely: its quote is open from line {} to line {}, and {doubt}",
-            place.line,
-            place.line + more
-        );
+        let (first, last) = (self.reading.place(entry.span).line, self.last_line(value));
+        let doubt = entry.doubt.filter(|_| last > first)?;
+        let message =
+            format!("{name} cannot be changed safely: its quote is open from line {first} to line {last}, and {doubt}");
         Some(Problem::new("unsure-value", message, BY_HAND))
+    }
+
+    fn last_line(&self, value: Span) -> usize {
+        let end = value.end as usize;
+        self.reading.place(Span::new(end, end)).line
     }
 
     /// What goes with the old value, and could be something else for somebody.
     fn note_replaced(&self, entry: &Entry, old: &str) -> Option<Note> {
-        if entry.has_other_name(self.text) {
-            let last = self.reading.place(entry.span).line + old.matches('\n').count();
+        if let Some(value) = entry.value.filter(|_| entry.has_other_name(self.text)) {
+            let last = self.last_line(value);
             return Some(Note::new(format!(
                 "the old value went on to line {last}, also over a line that looks like another name"
             )));
@@ -477,6 +480,7 @@ impl<'text> Open<'text> {
     fn add(&self, path: &Path, value: &str, creates: bool) -> Result<(Edit, Vec<Note>)> {
         let (settings, reading, text) = (self.settings, &self.reading, self.text);
         let name = name_of(path);
+        reading.check_new_name(&name)?;
         let (written, mut notes) = settings.written(&name, value)?;
         notes.push(Note::new(format!("{name} is a new key")));
         let (section, key) = self.home(path, creates)?;
@@ -711,11 +715,15 @@ fn delete_entry(open: &Open, at: usize) -> Result<(String, Vec<Note>)> {
         let message = format!("{} is on the line of its section", open.path_of_entry(at));
         return Err(Problem::new("unsure-value", message, BY_HAND).at(reading.place(entry.span)));
     }
+    reading.check_entry(entry)?;
     open.check_end(at, true)?;
     let next = reading.entries.get(at + 1);
     let is_followed = next.is_some_and(|next| next.span.start == entry.span.end);
     let mut notes = Vec::new();
-    let start = match comments_above(settings, text, entry.span.start as usize) {
+    let above = comments_above(settings, text, entry.span.start as usize);
+    // the last line of a value can start with a # too
+    let above = above.map(|start| start.max(reading.end_above(entry)));
+    let start = match above.filter(|start| *start < entry.span.start as usize) {
         Some(_) if is_followed => {
             let message = "the comment above stays, because it can be about the lines below it too";
             notes.push(Note::new(message));
@@ -939,6 +947,13 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
         Problem::new("wrong-key", message, "").at(reading.place(first.span))
     };
     for at in entries {
+        let entry = reading.entries.get(*at).ok_or_else(other_data)?;
+        // the value stays as it is, so its end does not matter
+        if reading.second.as_ref().is_none_or(|second| second.has_name_of(entry)) {
+            reading.check_twin(entry)?;
+        } else {
+            reading.check_entry(entry)?;
+        }
         open.check_end(*at, false)?;
     }
     if !settings.is_usual_name(name) {
@@ -959,6 +974,8 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
         let line = reading.place(other.span).line;
         return Err(stop(format!("{} is there already, on line {line}", other.key)));
     }
+    let checked = reading.check_new_name(name);
+    checked.map_err(|problem| problem.during(format!("{old} cannot be renamed")))?;
     let renamed = entries.iter().filter_map(|at| reading.entries.get(*at));
     let edits: Vec<Edit> = renamed.map(|entry| edit(entry.key_span, name.to_string())).collect();
     let after = apply(open.text, &edits)?;

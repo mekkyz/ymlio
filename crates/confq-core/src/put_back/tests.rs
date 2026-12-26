@@ -84,6 +84,66 @@ fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
 }
 
 #[test]
+fn a_document_with_its_own_three_dots_needs_nothing_of_a_deleted_one() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let gone = ("document-2.yml", "gone");
+    let (head, end) = ("%YAML 1.2\n---\n", "%YAML 1.2\n---\nc: 3\n");
+    let second = "---\nb: 2\n... # b\n# about b\n...\n";
+    let dots = "... # b\n# about b\n...\n";
+    for (text, first, expected) in [
+        (
+            format!("{head}a: 1\n{second}{end}"),
+            format!("{head}a: 5\n...\n"),
+            format!("{head}a: 5\n...\n{end}"),
+        ),
+        (
+            format!("{head}a: 1\n{second}"),
+            format!("{head}a: 5\n...\n"),
+            format!("{head}a: 5\n"),
+        ),
+        // otherwise the line of the second one stays
+        (
+            format!("{head}a: 1\n{second}{end}"),
+            format!("{head}a: 5\n"),
+            format!("{head}a: 5\n{dots}{end}"),
+        ),
+        (
+            format!("a: 1\n{second}{end}"),
+            "a: 5\n...\n".into(),
+            format!("a: 5\n{dots}{end}"),
+        ),
+    ] {
+        let found = back(&text, &options, &[("document-1.yml", &first), gone]).unwrap();
+        assert_eq!(found.changed.text, expected, "{first:?} in {text:?}");
+        let note = "note: this comment goes too, because it was in document-2.yml: # about b";
+        let is_gone = !expected.contains("# about b");
+        assert_eq!(report(&found).contains(note), is_gone, "{first:?} in {text:?}");
+    }
+}
+
+#[test]
+fn a_new_part_can_come_with_a_removal() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let gone = ("document-1.yml", "gone");
+    let text = "a: 1\n---\nb: 1\n...\n%YAML 1.2\n---\n";
+    let found = back(text, &options, &[gone, ("document-3.yml", "c: 1\n")]).unwrap();
+    assert_eq!(found.changed.text, "b: 1\n...\n---\nc: 1\n");
+    let found = back(
+        "a: 1\n---\nb: 1\n---\nc: 1\n",
+        &options,
+        &[gone, ("document-4.yml", "")],
+    )
+    .unwrap();
+    assert_eq!(found.changed.text, "b: 1\n---\nc: 1\n---\n");
+}
+
+#[test]
 fn a_document_between_others_goes_without_a_change_to_them() {
     let options = PutBackOptions {
         deletes_missing: true,
@@ -1141,6 +1201,13 @@ fn what_cannot_go_back_is_explained() {
             "document-2.yml: there is no value in the file, but a document needs one",
         ),
         (
+            "nothing in a new document",
+            "a: 1\n---\nb: 1\n...\n# t\n",
+            whole,
+            vec![("document-3.yml", "---\n")],
+            "the new file document-3.yml cannot be added: there is no value in the file, but a document needs one",
+        ),
+        (
             "only a comment in a document without ---",
             "a: 1\n---\nb: 1\n",
             whole,
@@ -1254,25 +1321,325 @@ fn a_second_time_nothing_changes() {
             "# a\n... # b\n%TAG ! !x\n---\n# end\n",
             "a: 1\n...\n# a\n# b\n%TAG ! !x\n---\n# end\n",
         ),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "document-2.yml",
+            "# c\n\n...\n\nd: 4\n",
+            "a: 1\n...\n---\n# c\n\nd: 4\n",
+        ),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "document-2.yml",
+            "... # c\n\nd: 4\n",
+            "a: 1\n...\n---\n# c\nd: 4\n",
+        ),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 2\n---\nc: 3\n",
+            "document-2.yml",
+            "d: 4\n...\n# end\n",
+            "a: 1\n...\n---\nd: 4\n# end\n---\nc: 3\n",
+        ),
+        (
+            "a: 1\n...\n# c\n%YAML 1.2\n---\n# d\n---\nc: 3\n",
+            "document-2.yml",
+            "%YAML 1.2\n---\n... # a\n# b\n",
+            "a: 1\n...\n%YAML 1.2\n---\n# a\n# b\n---\nc: 3\n",
+        ),
+        (
+            "%YAML 1.2\n---\na: 1\n---\nb: 2\n",
+            "document-1.yml",
+            "d: 4\n...\n# end\n",
+            "d: 4\n# end\n---\nb: 2\n",
+        ),
+        (
+            "%YAML 1.2\n---\na: 1\n---\nb: 2\n",
+            "document-1.yml",
+            "---\n# off\n...\n# end\n",
+            "---\n# off\n# end\n---\nb: 2\n",
+        ),
+        // line by line, the new comment would get into the document above
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nx: 1\n...\n# t\n",
+            "document-2.yml",
+            "# new\n# t\n%YAML 1.1\n---\ny: 2\n",
+            "a: 1\n...\n# new\n# t\n%YAML 1.1\n---\ny: 2\n...\n",
+        ),
+        // the empty line belongs to the comment above the key
+        ("# d\n\nb:\n\n", "b.yml", "# new\n# d\n\n", "# new\n# d\nb:\n\n"),
         // the only \r\n goes with the old value
         ("a: 1\r\n  2\nb: *x", "a.yml", "", "a:\nb: *x"),
         ("a: |", "b.yml", "1\n", "a: |\nb: 1"),
         ("a: 1\nb: 2", "b.yml", "|\n  x\n    \n", "a: 1\nb: |\n  x\n    \n"),
     ] {
-        let options = PutBackOptions::default();
-        let tree = parse(text).valid().unwrap();
-        let plan = tree.plan_split(&options.split).unwrap();
-        let mut files: Vec<File> = plan
-            .files()
-            .iter()
-            .filter(|file| file.name != name)
-            .map(|file| File::yaml(&file.name, &file.part.text))
-            .collect();
-        files.push(File::yaml(name, content));
-        let first = tree.put_back(&files, &options).unwrap().changed;
-        assert_eq!(first.text, expected, "{text:?}");
-        assert_eq!(first.notes, [], "{text:?}");
-        let second = parse(&first.text).put_back(&files, &options).unwrap();
-        assert_eq!((second.changed.text, second.parts), (first.text, vec![]), "{text:?}");
+        assert_eq!(put_twice(text, SplitBy::Auto, name, content), expected, "{text:?}");
     }
+}
+
+/// The text after the first time. The second time changes nothing.
+fn put_twice(text: &str, by: SplitBy, name: &str, content: &str) -> String {
+    let split = SplitOptions {
+        by,
+        ..Default::default()
+    };
+    let options = PutBackOptions {
+        split,
+        ..Default::default()
+    };
+    let tree = parse(text).valid().unwrap();
+    let plan = tree.plan_split(&split).unwrap();
+    let mut files: Vec<File> = plan
+        .files()
+        .iter()
+        .filter(|file| file.name != name)
+        .map(|file| File::yaml(&file.name, &file.part.text))
+        .collect();
+    files.push(File::yaml(name, content));
+    let first = tree.put_back(&files, &options).unwrap().changed;
+    assert_eq!(first.notes, [], "{text:?}");
+    let second = parse(&first.text).put_back(&files, &options).unwrap();
+    assert_eq!(second.changed.text, first.text, "{text:?}");
+    assert_eq!(second.parts, [], "{text:?}");
+    first.text
+}
+
+#[test]
+fn a_part_replaces_a_document_with_its_lines_with_percent_signs() {
+    for (text, name, content, expected) in [
+        // the empty line of the file becomes a part of the text
+        (
+            "%YAML 1.2\n---\nb: |\n  t\n\n",
+            "document-1.yml",
+            "%YAML 1.2\n---\nb: |+\n  u\n\n...\n",
+            "%YAML 1.2\n---\nb: |+\n  u\n\n",
+        ),
+        (
+            "%YAML 1.2\n---\nnote: |\n  t\n\n...\n---\nc: 3\n",
+            "document-1.yml",
+            "%YAML 1.2\n---\nnote: |+\n  u\n\n...\n",
+            "%YAML 1.2\n---\nnote: |+\n  u\n\n...\n---\nc: 3\n",
+        ),
+        // the comment behind the ... goes
+        (
+            "%YAML 1.2\n---\nb: 2\n...\n# r\n",
+            "document-1.yml",
+            "%YAML 1.2\n---\n- 1\n...\n",
+            "%YAML 1.2\n---\n- 1\n...\n",
+        ),
+        (
+            "%YAML 1.2\n---\nb: 2\n...\n# r\n",
+            "document-1.yml",
+            "%YAML 1.2\n---\n- 1\n",
+            "%YAML 1.2\n---\n- 1\n...\n",
+        ),
+        (
+            "%YAML 1.2\n---\nb: 2\n\n...\n# only\n",
+            "document-1.yml",
+            "%YAML 1.2\n---\nb: 5\n...\n",
+            "%YAML 1.2\n---\nb: 5\n\n...\n",
+        ),
+        (
+            "a: 1\n...\n# t\n%YAML 1.2\n# in\n---\nx\n\n...\n# only\n",
+            "document-2.yml",
+            "y\n...\n",
+            "a: 1\n...\n---\ny\n\n...\n",
+        ),
+        // the line with % goes, and what the part has below its --- stays
+        (
+            "a: 1\n...\n%YAML 1.2\n---\n\n# d\nx\n...\n# only\n",
+            "document-2.yml",
+            "---\n# d\ny\n...\n",
+            "a: 1\n...\n---\n# d\ny\n...\n",
+        ),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "document-2.yml",
+            "--- # m\n\n# d\nd: 4\n...\n",
+            "a: 1\n...\n--- # m\n\n# d\nd: 4\n",
+        ),
+        // the comment that is still there stays where it is
+        (
+            "%YAML 1.2\n---\nb: 2\n...\n\n# only\n\n# two\n",
+            "document-1.yml",
+            "%YAML 1.2\n---\nb: 2\n\n# two\n",
+            "%YAML 1.2\n---\nb: 2\n...\n\n\n# two\n",
+        ),
+        // only an empty line is new, which has no place next to the ... of the file
+        (
+            "# h\n...\n%YAML 1.2\n---\nb: 2\n",
+            "document-1.yml",
+            "# h\n\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# h\n...\n%YAML 1.2\n---\nb: 2\n",
+        ),
+        // no line break at the end
+        (
+            "# h\n...\n%YAML 1.2\n---\nb: 2",
+            "document-1.yml",
+            "- 1\n...\n",
+            "...\n- 1",
+        ),
+        // below such a text the comment would become a part of it
+        (
+            "%YAML 1.2\n---\nx\n---\nc: 3\n",
+            "document-1.yml",
+            "# d\n|\n...\n# end\n",
+            "# end\n# d\n|\n---\nc: 3\n",
+        ),
+        (
+            "%YAML 1.2\n---\nx\n---\nc: 3\n",
+            "document-1.yml",
+            "|\n# text\n...\n# end\n",
+            "# end\n|\n# text\n---\nc: 3\n",
+        ),
+        // also without such lines, if no other way is left
+        (
+            "\u{feff}  b: 2\n# below\n",
+            "document-1.yml",
+            "z: 1\nb: 2\n# below\n",
+            "\u{feff}z: 1\nb: 2\n# below\n",
+        ),
+        // nothing but comments
+        (
+            "%YAML 1.2\n---\nx\n---\nc: 3\n",
+            "document-1.yml",
+            "%YAML 1.2\n# in\n---\n...\n# end\n",
+            "%YAML 1.2\n# in\n---\n# end\n---\nc: 3\n",
+        ),
+    ] {
+        assert_eq!(
+            put_twice(text, SplitBy::Document, name, content),
+            expected,
+            "{content:?} in {text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_part_brings_its_own_lines_with_percent_signs() {
+    let text = "a: 1\n...\n%YAML 1.2\n---\n";
+    for (new, expected) in [
+        ("b: 5\n", "---\nb: 5\n"),
+        ("b: 5\n...\n", "---\nb: 5\n"),
+        ("%YAML 1.2\n---\nb: 5\n...\n", "%YAML 1.2\n---\nb: 5\n"),
+        (
+            "# c\n%TAG !e! tag:e.com,2000:\n# d\n---\nb: !e!x 5\n",
+            "# c\n%TAG !e! tag:e.com,2000:\n# d\n---\nb: !e!x 5\n",
+        ),
+    ] {
+        assert_eq!(
+            put_twice(text, SplitBy::Document, "document-2.yml", new),
+            format!("a: 1\n...\n{expected}"),
+            "{new:?}"
+        );
+    }
+    // the same value in another document keeps its spaces
+    let text = "b:   5\n...\n%YAML 1.2\n---\n";
+    let text = put_twice(text, SplitBy::Document, "document-2.yml", "b: 5\n");
+    assert_eq!(text, "b:   5\n...\n---\nb: 5\n");
+    // a new entry only gets its place
+    let text = "%YAML 1.2\n---\na: 1\n\n";
+    let found = back(text, &PutBackOptions::default(), &[("b.yml", "# c\n# d\n")]).unwrap();
+    assert_eq!(found.changed.text, "%YAML 1.2\n---\na: 1\nb:\n  # c\n  # d\n\n");
+}
+
+#[test]
+fn a_new_text_at_the_first_column_stays_further_right() {
+    let text = put_twice("a: 1\n", SplitBy::Document, "document-2.yml", "|\ntext\n");
+    assert_eq!(text, "a: 1\n---\n|\n  text\n");
+}
+
+#[test]
+fn empty_lines_below_a_last_comment_stay() {
+    let text = "%YAML 1.2\n---\na: 1\n...\n\n# t\n\n\n";
+    for (content, expected) in [
+        ("%YAML 1.2\n---\na: 1\n# t\n\n\n...\n", text),
+        (
+            "%YAML 1.2\n---\na: 5\n# t\n\n\n...\n",
+            "%YAML 1.2\n---\na: 5\n...\n\n# t\n\n\n",
+        ),
+        (
+            "%YAML 1.2\n---\na: 5\n# t\n\n\n",
+            "%YAML 1.2\n---\na: 5\n...\n\n# t\n\n\n",
+        ),
+        // somebody deleted them
+        ("%YAML 1.2\n---\na: 1\n# t\n", "%YAML 1.2\n---\na: 1\n...\n\n# t\n"),
+        // the last line is another one
+        ("%YAML 1.2\n---\na: 1\n# u\n\n\n", "%YAML 1.2\n---\na: 1\n...\n\n# u\n"),
+    ] {
+        assert_eq!(
+            put_twice(text, SplitBy::Document, "document-1.yml", content),
+            expected,
+            "{content:?}"
+        );
+    }
+    // only the layout above the comment is new
+    for (text, content, expected) in [
+        ("a: 1\n...\n# t\n\n", "a: 1\n\n# t\n\n", "a: 1\n\n# t\n...\n\n"),
+        ("a: 1\n...\n# t\n", "a: 1\n\n# t\n", "a: 1\n\n# t\n...\n"),
+        ("a: 1\n...\n# t\n\n", "a: 1\n  # t\n\n", "a: 1\n  # t\n...\n\n"),
+    ] {
+        let after = put_twice(text, SplitBy::Document, "document-1.yml", content);
+        assert_eq!(after, expected, "{content:?} in {text:?}");
+    }
+    // these are a part of the text
+    let text = put_twice("|+\n  x\n\n", SplitBy::Document, "document-1.yml", "# c\n|+\n  x\n\n");
+    assert_eq!(text, "# c\n|+\n  x\n\n");
+}
+
+/// A part has only one kind.
+#[test]
+fn a_line_that_is_not_changed_keeps_its_line_break() {
+    let percent = "%YAML 1.2\n---\na: 1\r\nb: 2\r\nc: 3\r\n";
+    for (text, content, expected) in [
+        (percent, "%YAML 1.2\n---\na: 1\nb: 2\nc: 3\n...\n", percent.to_string()),
+        (
+            percent,
+            "%YAML 1.2\n---\na: 1\nb: 5\nc: 3\n...\n",
+            percent.replace("b: 2", "b: 5"),
+        ),
+        (
+            "a: 1\nb: 2\r\nc: 3\nd: 4\r\ne: 5\n",
+            "a: 9\nb: 2\nc: 3\nd: 4\ne: 5\n",
+            "a: 9\nb: 2\r\nc: 3\nd: 4\r\ne: 5\n".to_string(),
+        ),
+    ] {
+        let after = put_twice(text, SplitBy::Document, "document-1.yml", content);
+        assert_eq!(after, expected, "{content:?} in {text:?}");
+    }
+}
+
+#[test]
+fn a_comment_below_three_dots_stays_above_a_new_document() {
+    for (text, new, expected) in [
+        ("a: 1\n...\n# t\n", "b: 2\n", "a: 1\n...\n# t\n...\n---\nb: 2\n"),
+        (
+            "a: 1\n... # t",
+            "b: 2\n...\n# end\n",
+            "a: 1\n... # t\n---\nb: 2\n# end\n",
+        ),
+        ("a: 1\n...\n", "b: 2\n", "a: 1\n...\n---\nb: 2\n"),
+        // it is closed already
+        ("a: 1\n...\n# t\n...\n", "b: 2\n", "a: 1\n...\n# t\n...\n---\nb: 2\n"),
+        (
+            "a: 1\r\n...\r\n# t\r\n",
+            "b: 2\n",
+            "a: 1\r\n...\r\n# t\r\n...\r\n---\r\nb: 2\r\n",
+        ),
+    ] {
+        assert_eq!(
+            put_twice(text, SplitBy::Document, "document-2.yml", new),
+            expected,
+            "{text:?}"
+        );
+    }
+    // the last document is open, and the comment is its own
+    let text = "a: 1\n...\n---\nb: 2\n# c\n";
+    assert_eq!(
+        put_twice(text, SplitBy::Document, "document-3.yml", "d: 4\n"),
+        format!("{text}---\nd: 4\n")
+    );
+    // an empty document is only filled with a value
+    assert_eq!(
+        put_twice("a: 1\n---\n", SplitBy::Document, "document-2.yml", "# only\n"),
+        "a: 1\n---\n---\n# only\n"
+    );
 }

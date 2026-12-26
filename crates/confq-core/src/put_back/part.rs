@@ -1,14 +1,14 @@
 //! Writes changed parts into the text.
 
-use crate::change::{Edit, apply};
-use crate::combine::without_blank_ends;
-use crate::cut::{Cut, Cutter, Pieces};
+use crate::change::Edit;
+use crate::combine::{push_document, without_blank_ends};
+use crate::cut::{Above, Cut, Cutter, Pieces};
 use crate::editor::{adapted_breaks, check_value, put_edits};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
 use crate::lines::{
-    count_breaks, count_spaces, is_blank_line, is_line_start, lines, move_left, next_line, skip_blanks, slice,
+    count_breaks, count_spaces, is_blank_line, is_line_start, line_end, lines, move_left, next_line, slice,
     without_break,
 };
 use crate::merge::merge;
@@ -17,8 +17,8 @@ use crate::problem::{Problem, Result};
 use crate::put::{Put, Value, WAYS, comment_in_brackets, edit, no_way, text_in_brackets};
 use crate::split::{SplitOptions, filled_documents, path_of_text, plan};
 use crate::template;
-use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree};
+use crate::text::{BYTE_ORDER_MARK, Span, line_start};
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{
     Spot, double_quoted, double_quoted_lines, is_unsafe, literal, parse_plain, quoted_if_needed, single_quoted,
 };
@@ -32,10 +32,14 @@ pub(super) struct ChangedPart<'p, 't> {
     cut: Option<&'p Cut<'t>>,
     /// The file content in the form that a split would produce.
     pub(super) wanted: String,
+    /// The same without the empty lines at its end that the document has.
+    without_empty_lines: Option<String>,
     /// The same with aliases restored, for YAML.
     folded: Folded,
     /// Only the layout differs, not the data or the comments.
     pub(super) is_layout_only: bool,
+    /// The part says with a `...` where its document ends, so nothing of the old one stays.
+    pub(super) is_whole_document: bool,
 }
 
 /// `None` if nothing changed, not even the layout.
@@ -64,22 +68,30 @@ pub(super) fn changed_part<'p, 't>(
                 old,
                 cut: None,
                 wanted: given.into(),
+                without_empty_lines: None,
                 folded,
                 is_layout_only: false,
+                is_whole_document: false,
             }));
         }
         None => {}
     }
-    if adapted_breaks(given, places.newline) == source.text {
+    let given = adapted_breaks(given, places.newline);
+    if given == source.text {
         return Ok(None);
     }
-    let keeps_directives = source.path.is_empty() && places.has_directives(source.document);
-    let mut wanted = normal_part(places, given, source.path.is_empty(), keeps_directives)?;
-    if keeps_directives && source.document > 0 {
-        wanted = without_first_end_marks(&wanted)?;
+    let is_document = source.path.is_empty();
+    let keeps_directives = is_document && places.has_directives(source.document);
+    let wanted = normal_part(places, &given, is_document, keeps_directives)?;
+    let mut wanted = with_same_end(&source.text, wanted);
+    let mut without_empty_lines = None;
+    if is_document {
+        let longer = with_empty_lines(&source.text, &given, wanted.clone());
+        if longer != wanted {
+            without_empty_lines = Some(std::mem::replace(&mut wanted, longer));
+        }
     }
-    let wanted = with_same_end(&source.text, wanted);
-    if wanted == source.text {
+    if wanted == source.text || is_as_added(&source.text, &wanted, places.newline) {
         return Ok(None);
     }
     // the first --- goes with the lines with % above it
@@ -87,11 +99,8 @@ pub(super) fn changed_part<'p, 't>(
     let document = places.tree.documents().get(source.document);
     let keeps_mark = !loses_mark && document.is_some_and(|document| document.has_start_mark);
     let is_gone = || wanted.is_empty() || !keeps_mark && parse_plain(&wanted).first_root().is_none();
-    if source.path.is_empty() && is_gone() {
-        let message = "there is no value in the file, but a document needs one";
-        return Err(Problem::new(
-            "empty-document",
-            message,
+    if is_document && is_gone() {
+        return Err(empty_document(
             "write null, or delete the file if the document should go",
         ));
     }
@@ -112,27 +121,16 @@ pub(super) fn changed_part<'p, 't>(
         old,
         cut,
         wanted,
+        without_empty_lines,
         folded,
         is_layout_only,
+        is_whole_document: keeps_directives && has_end_mark(&parse_plain(&given)),
     }))
 }
 
-/// Between two documents the comments above such a `...` would belong to the first one.
-fn without_first_end_marks(value: &str) -> Result<String> {
-    let tree = parse_plain(value);
-    let start = tree.documents().first().map_or(0, |document| document.span.start);
-    let marks = tree.tokens().iter();
-    let marks = marks.filter(|token| token.kind == TokenKind::DocumentEnd && token.span.start < start);
-    let removal = |mark: &Token| {
-        let (start, end) = (mark.span.start as usize, mark.span.end as usize);
-        let end = if is_blank_line(value, end) {
-            next_line(value, end)
-        } else {
-            skip_blanks(value, end)
-        };
-        edit(start, end, "")
-    };
-    apply(value, &marks.map(removal).collect::<Vec<_>>())
+pub(super) fn empty_document(tip: &str) -> Problem {
+    let message = "there is no value in the file, but a document needs one";
+    Problem::new("empty-document", message, tip)
 }
 
 /// Only if that does not change the value.
@@ -163,6 +161,26 @@ fn with_same_end(part: &str, wanted: String) -> String {
     if is_same { short.to_string() } else { wanted }
 }
 
+/// Keeps the empty lines at the end of a part as long as the line above them is still the last one.
+fn with_empty_lines(part: &str, given: &str, wanted: String) -> String {
+    const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
+    let end = slice(part, line_start(part, part.trim_end_matches(BLANK).len()), part.len());
+    let (comment, below) = end.split_at(next_line(end, 0));
+    let mark = given.trim_end_matches(BLANK).strip_suffix("...");
+    let has_same_end = given.ends_with(end) || mark.is_some_and(|given| given.ends_with(end));
+    if has_same_end && wanted.ends_with(comment) {
+        wanted + below
+    } else {
+        wanted
+    }
+}
+
+/// A new document can have its text further right than its part.
+fn is_as_added(part: &str, wanted: &str, newline: &str) -> bool {
+    let mut added = String::new();
+    push_document(&mut added, wanted, newline).is_ok() && added == part
+}
+
 /// Uses the line breaks of the surrounding text and drops `---` and blank lines at the ends.
 pub(super) fn normal_part(places: &Places, text: &str, is_document: bool, keeps_directives: bool) -> Result<String> {
     let text = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
@@ -179,15 +197,24 @@ pub(super) fn normal_part(places: &Places, text: &str, is_document: bool, keeps_
     }
     let is_mark = |kind: TokenKind| matches!(kind, TokenKind::DocumentStart | TokenKind::DocumentEnd);
     let has_marks = tree.tokens().iter().any(|token| is_mark(token.kind));
-    let is_plain = !has_marks && tree.documents().len() <= 1;
-    let keeps_marks = keeps_directives && !tree.documents().is_empty();
     let value = match filled.first() {
-        Some(number) if !is_plain && !keeps_marks => Cutter::new(&part).value_of_document(*number)?.text,
-        None if !is_plain => String::new(),
-        _ => text.clone(),
+        _ if !has_marks && tree.documents().len() <= 1 => text.clone(),
+        Some(number) => {
+            let above = if keeps_directives {
+                Above::StartMark
+            } else {
+                Above::Comments
+            };
+            Cutter::new(&part).document_with(*number, above)?.text
+        }
+        None => String::new(),
     };
     let value = without_blank_ends(&value, places.newline);
     Ok(if is_document { value } else { at_first_column(value) })
+}
+
+fn has_end_mark(tree: &Tree) -> bool {
+    tree.tokens().iter().any(|token| token.kind == TokenKind::DocumentEnd)
 }
 
 /// A change behind an alias would change the anchor.
@@ -310,13 +337,18 @@ pub(super) fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOpt
     })
 }
 
-/// Prefers the exact file, then the same data with all comments, then the same data.
+/// Prefers the exact file, then the same data with all comments, then the same data. If only the layout differs, the empty lines at the
+/// end can be missing, but nothing else.
 fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Vec<Edit>> {
     let Some(part) = changed.get(index) else {
         return Err(no_way());
     };
-    let (mut whole, mut good, mut first_problem) = (None, None, None);
-    for way in 0..2 * WAY_COUNT {
+    let (mut whole, mut good, mut nearly, mut first_problem) = (None, None, None, None);
+    for way in 0..DOCUMENT_WAY + 2 {
+        let writes_document = way >= DOCUMENT_WAY;
+        if writes_document && whole.is_some() && !part.is_whole_document {
+            break;
+        }
         let proven = part.edits(places, way).and_then(|edits| {
             let mut alone = vec![Vec::new(); changed.len()];
             if let Some(own) = alone.get_mut(index) {
@@ -328,9 +360,17 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
             Ok((text, edits)) => {
                 let tree = parse_plain(&text);
                 let after = Places::new(&tree);
+                // the part has one kind of line break, and the lines that stay keep their own
                 let cut = part.cut_from(&after);
-                if cut.as_ref() == Some(&part.wanted) {
+                let is_cut = |wanted: &String| {
+                    let cut = cut.as_ref();
+                    cut.is_some_and(|cut| cut == wanted || adapted_breaks(cut, places.newline) == *wanted)
+                };
+                if is_cut(&part.wanted) || writes_document && !part.is_layout_only {
                     return Ok(edits);
+                }
+                if nearly.is_none() && part.without_empty_lines.as_ref().is_some_and(is_cut) {
+                    nearly = Some(edits.clone());
                 }
                 if whole.is_none() && cut.is_some_and(|cut| part.has_all_of(&cut)) {
                     whole = Some(edits.clone());
@@ -342,7 +382,7 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
         }
     }
     if part.is_layout_only {
-        return Ok(Vec::new());
+        return Ok(nearly.unwrap_or_default());
     }
     whole.or(good).ok_or_else(|| first_problem.unwrap_or_else(no_way))
 }
@@ -382,6 +422,9 @@ fn prove_all(
 /// Way 0 goes line by line. After all ways they repeat with trailing comments indented.
 const WAY_COUNT: usize = 1 + WAYS.len();
 
+/// The last two ways write the whole document at once.
+const DOCUMENT_WAY: usize = 2 * WAY_COUNT;
+
 impl ChangedPart<'_, '_> {
     fn value_tree(&self) -> String {
         if self.file.mark.is_none() {
@@ -399,6 +442,9 @@ impl ChangedPart<'_, '_> {
     }
 
     fn edits(&self, places: &Places, way: usize) -> Result<Vec<Edit>> {
+        if way >= DOCUMENT_WAY {
+            return self.document_edits(places, way > DOCUMENT_WAY);
+        }
         let Some(way) = way.checked_sub(1) else {
             return self.line_edits(places).ok_or_else(no_way);
         };
@@ -428,14 +474,23 @@ impl ChangedPart<'_, '_> {
         if is_block != places.is_block_collection(self.old) || !self.fits_as_it_is(places, &tree) {
             return None;
         }
+        let text = self.with_start_mark(places, self.folded.text.clone());
+        merge(places, &cut.pieces, &cut.with_aliases, &text)
+    }
+
+    /// True if the lines with % above the document are a part of the text.
+    fn has_directives(&self, places: &Places) -> bool {
         let source = &self.file.part;
-        let had_mark = source.document > 0 && source.path.is_empty() && places.has_directives(source.document);
-        if had_mark && !tree.documents().first().is_some_and(|document| document.has_start_mark) {
-            // it separates the documents, also without the lines with %
-            let text = format!("---{}{}", places.newline, self.folded.text);
-            return merge(places, &cut.pieces, &cut.with_aliases, &text);
+        source.path.is_empty() && places.has_directives(source.document)
+    }
+
+    /// The --- separates the documents, also without the lines with %.
+    fn with_start_mark(&self, places: &Places, text: String) -> String {
+        let has_mark = |tree: &Tree| tree.documents().first().is_some_and(|document| document.has_start_mark);
+        if self.file.part.document == 0 || !self.has_directives(places) || has_mark(&parse_plain(&text)) {
+            return text;
         }
-        merge(places, &cut.pieces, &cut.with_aliases, &self.folded.text)
+        format!("---{}{text}", places.newline)
     }
 
     /// False if the value has to be written differently in brackets.
@@ -526,7 +581,41 @@ impl ChangedPart<'_, '_> {
     }
 
     /// Comments above the key stay if they are the same.
-    fn whole_edits(&self, places: &Places, mut value: String, way: usize) -> Result<Vec<Edit>> {
+    fn whole_edits(&self, places: &Places, value: String, way: usize) -> Result<Vec<Edit>> {
+        let (mut edits, value) = self.without_head(places, value)?;
+        check_value(&parse_plain(&value), "")?;
+        let (area_end, removals) = self.area_end(places);
+        edits.extend(removals);
+        let way = WAYS.get(way).copied().ok_or_else(no_way)?;
+        let put = Put {
+            area_end: Some(area_end),
+            ..Put::new(places, self.old)
+        };
+        edits.extend(put_edits(&put, &value, way)?);
+        Ok(edits)
+    }
+
+    /// The whole document at once, with its lines with %. For anything smaller, the proof refuses this.
+    fn document_edits(&self, places: &Places, takes_blank_lines: bool) -> Result<Vec<Edit>> {
+        let (mut edits, value) = self.without_head(places, self.folded.text.clone())?;
+        let value = self.with_start_mark(places, value);
+        let (area_end, removals) = self.area_end(places);
+        edits.extend(removals);
+        let region = places.region(self.file.part.document);
+        edits.push(if takes_blank_lines {
+            edit(region.content_start, region.content_end, value)
+        } else if is_line_start(places.text, area_end) {
+            edit(region.content_start, area_end, value)
+        } else {
+            // the last line of a file can be without a line break
+            let end = line_end(places.text, area_end);
+            edit(region.content_start, end, without_break(&value))
+        });
+        Ok(edits)
+    }
+
+    /// Removes the comments above the value from the text or from the value.
+    fn without_head(&self, places: &Places, mut value: String) -> Result<(Vec<Edit>, String)> {
         let pieces = &self.cut.ok_or_else(no_way)?.pieces;
         let head = pieces.list.get(..pieces.head).unwrap_or_default();
         // the comments behind an empty value go with it
@@ -555,24 +644,23 @@ impl ChangedPart<'_, '_> {
                 });
             }
         }
-        check_value(&parse_plain(&value), "")?;
+        Ok((edits, value))
+    }
+
+    /// The end of the old value with the comments after it, and the removals of those behind a `...`.
+    fn area_end(&self, places: &Places) -> (usize, Vec<Edit>) {
         let range = self.comment_range(places);
         let content_end = places.end_of_content(self.old);
         let mut area_end = places.end(self.old);
+        let mut removals = Vec::new();
         for comment in places.comments_between(area_end, range.end as usize) {
             if comment.span.start as usize >= content_end {
-                edits.push(places.removal(comment.span, 0));
+                removals.push(places.removal(comment.span, 0));
             } else {
                 area_end = comment.span.end as usize;
             }
         }
-        let way = WAYS.get(way).copied().ok_or_else(no_way)?;
-        let put = Put {
-            area_end: Some(area_end),
-            ..Put::new(places, self.old)
-        };
-        edits.extend(put_edits(&put, &value, way)?);
-        Ok(edits)
+        (area_end, removals)
     }
 
     fn cut_from(&self, after: &Places) -> Option<String> {

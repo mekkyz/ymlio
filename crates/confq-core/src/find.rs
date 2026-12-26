@@ -89,6 +89,7 @@ impl Tree<'_> {
                 let here = part(depth + 1);
                 let message = match problem.message.strip_prefix(THE_KEY) {
                     Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
+                    _ if problem.code == "open-quote" => problem.message,
                     _ => format!("there is nothing at {here}: {}", problem.message),
                 };
                 Problem { message, ..problem }
@@ -310,7 +311,13 @@ impl Tree<'_> {
     }
 
     fn unknown_key(&self, map: NodeId, wanted: &str) -> Problem {
-        let keys: Vec<_> = self.entries(map).filter_map(|(key, _)| self.key_name(key)).collect();
+        let wrong = match self.wrong_names(wanted) {
+            Ok(wrong) => wrong,
+            Err(problem) => return problem,
+        };
+        let keys = self.entries(map).map(|(key, _)| key);
+        let keys = keys.filter(|key| !wrong.contains(&self.node(*key).span.start));
+        let keys: Vec<_> = keys.filter_map(|key| self.key_name(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
         let place = self.place_of(map);
         let hint = match wanted {

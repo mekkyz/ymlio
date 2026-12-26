@@ -41,6 +41,17 @@ pub(crate) struct Pieces<'t> {
     pub(crate) column: usize,
 }
 
+/// What a part keeps from above the value of its document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Above {
+    /// Only the comments, so that the value can be placed in another text.
+    Comments,
+    /// Also the lines with % and the `---` below them.
+    Directives,
+    /// Also a `---` that nothing needs.
+    StartMark,
+}
+
 struct Area {
     start: usize,
     end: usize,
@@ -100,8 +111,7 @@ impl<'t> Places<'t> {
         }
         self.add_comments(&mut pieces, from, start, head_column);
         self.add_comments(&mut pieces, start, mark, self.least_comment_column(start, mark));
-        if self.is_block_text(entry.value) && self.tree.value(entry.value).trim_matches('\n').is_empty() {
-            // below an empty | a comment would become its text, so it goes above
+        if self.takes_comments(entry.value) {
             let below = next_line(self.text, self.header_end(entry.value)).max(value_end);
             if let Some(last) = self.comments_between(below, to).last() {
                 self.add_comments(
@@ -129,15 +139,23 @@ impl<'t> Places<'t> {
         pieces
     }
 
-    /// The lines of a document, without a `---` that nothing needs. `is_for_value` drops `%` lines too.
-    pub(crate) fn pieces_of_document(&self, document: usize, is_for_value: bool) -> Pieces<'t> {
-        let mut region = self.region(document);
-        if is_for_value || self.tree.documents().is_empty() {
-            region.content_start = self.after_start_mark(document);
-        }
+    pub(crate) fn pieces_of_document(&self, number: usize, above: Above) -> Pieces<'t> {
+        let region = self.region(number);
+        let after_mark = self.after_start_mark(number);
+        let marked = self.tree.documents().get(number).filter(|document| match above {
+            Above::Comments => false,
+            Above::Directives => self.has_directives(number),
+            Above::StartMark => document.has_start_mark,
+        });
         let mut pieces = Pieces::default();
-        let (mut start, end) = (region.content_start, region.content_end);
+        let mut start = marked.map_or(after_mark, |document| document.span.start as usize);
+        let end = region.content_end;
         self.add_comments(&mut pieces, region.span.start as usize, start, 0);
+        let root = self.root(number).filter(|root| !self.is_absent(*root));
+        let goes_above = root.is_some_and(|root| self.takes_comments(root));
+        if goes_above {
+            self.add_comments_behind_dots(&mut pieces, region.content_end, region.span.end as usize);
+        }
         pieces.head = pieces.list.len();
         if !is_line_start(self.text, start) {
             // the rest of the line with the ---
@@ -145,14 +163,12 @@ impl<'t> Places<'t> {
             start += break_length(self.text.as_bytes(), start);
         }
         let comments = self.comments_between(start, end);
-        let value_end = self
-            .root(document)
-            .filter(|root| !self.is_absent(*root))
-            .map(|root| self.end(root));
+        let value_end = root.map(|root| self.end(root));
         let last = comments.last().map(|comment| comment.span.end as usize).max(value_end);
-        let has_directives = self.has_directives(document) && !is_for_value;
-        let last = last.or(has_directives.then_some(end)).unwrap_or(start);
-        while start < last && !has_directives && is_blank_line(self.text, start) {
+        // a comment between a line with % and the --- is not the last line
+        let last = last.filter(|last| marked.is_none() || *last > after_mark);
+        let last = last.or(marked.map(|_| end)).unwrap_or(start);
+        while start < last && is_blank_line(self.text, start) {
             start = next_line(self.text, start);
         }
         if slice(self.text, start, skip_blanks(self.text, start)).contains('\t') {
@@ -172,8 +188,16 @@ impl<'t> Places<'t> {
                 },
             );
         }
-        self.add_comments_behind_dots(&mut pieces, region.content_end, region.span.end as usize);
+        if !goes_above {
+            self.add_comments_behind_dots(&mut pieces, region.content_end, region.span.end as usize);
+        }
         pieces
+    }
+
+    /// Below an empty | or a text at the first column, a comment would become a part of the text. So it goes above.
+    fn takes_comments(&self, value: NodeId) -> bool {
+        let is_open = || self.node(value).indent == 0 || self.tree.value(value).trim_matches('\n').is_empty();
+        self.is_block_text(value) && is_open()
     }
 
     /// The lines to edit and where they end. A comment that could belong to the next entry is left out.

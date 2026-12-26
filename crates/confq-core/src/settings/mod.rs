@@ -6,6 +6,7 @@ mod bash;
 mod change;
 mod git;
 mod names;
+mod quotes;
 mod tree;
 
 pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set};
@@ -17,6 +18,9 @@ use crate::change::Edit;
 use crate::lines::{blanks_before, line_end, line_start_of_text, next_line, skip_blanks, slice, text_start};
 use crate::problem::{Problem, Result};
 use crate::text::{Lines, Span};
+use quotes::SecondReading;
+use std::collections::HashSet;
+use std::iter::successors;
 use std::ops::Range;
 
 /// How a file with a `key = value` on each line is read.
@@ -46,7 +50,6 @@ enum Form {
 
 const PASSWORDS: &str = "the message does not show the line, because it could be a password";
 const BY_HAND: &str = "change it by hand";
-const BEHIND_QUOTE: &str = "programs do not agree on text behind the closing quote";
 const COMMENT: &str = "Python takes the comment behind the value as a part of it, most others do not";
 
 #[derive(Clone, Debug)]
@@ -80,6 +83,8 @@ struct Reading<'text> {
     /// Lines in which no program finds a name.
     useless: Vec<Span>,
     has_passwords: bool,
+    /// Only if a quote is probably closed by the wrong one.
+    second: Option<SecondReading<'text>>,
 }
 
 impl Settings {
@@ -157,9 +162,8 @@ impl Settings {
     /// A name that every program can read.
     fn is_usual_name(self, name: &str) -> bool {
         let is_letter = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-        let is_number = |name: &str| name.starts_with(|first: char| first.is_ascii_digit());
         let other: &[u8] = match self.form {
-            Form::Env => return !name.is_empty() && name.bytes().all(is_letter) && !is_number(name),
+            Form::Env => return is_env_name(name),
             Form::Ini | Form::Python => b"-.",
             Form::Npm => b"-.:/@[]",
             Form::Git => return git::is_key(name),
@@ -193,34 +197,70 @@ impl Settings {
     }
 
     fn read(self, text: &str) -> Result<Reading<'_>> {
-        let mut reading = Reading {
-            text,
-            entries: Vec::new(),
-            sections: Vec::new(),
-            includes: Vec::new(),
-            useless: Vec::new(),
-            has_passwords: self.has_passwords,
-        };
+        let mut reading = Reading::new(text, self.has_passwords);
         let mut at = text_start(text);
         while at < text.len() {
             at = match self.form {
-                Form::Env => reading.env_line(at)?,
+                Form::Env => reading
+                    .env_line(at)
+                    .map_err(|problem| reading.with_open_quote_above(problem))?,
                 Form::Git => reading.git_line(at)?,
                 form => reading.ini_line(at, form)?,
             };
+        }
+        if self.is_env() {
+            reading.read_again();
         }
         Ok(reading)
     }
 }
 
-/// What is behind the `=` if a line looks like `NAME=value`.
-fn name_in_line(line: &str) -> Option<&str> {
-    let line = line.trim_start();
-    let line = line.strip_prefix("export ").map_or(line, str::trim_start);
-    let (name, value) = line.split_once('=')?;
-    let is_name = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    let is_name = is_name && !name.is_empty() && !name.starts_with(|first: char| first.is_ascii_digit());
-    is_name.then_some(value)
+/// The name at the start of a line in a `.env` file, and what is behind it.
+fn split_name(line: &str) -> (&str, &str) {
+    let content = line.trim_start();
+    let named = match content.strip_prefix("export") {
+        Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start(),
+        _ => content,
+    };
+    let is_key = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-' | '.');
+    let length = named.find(|letter| !is_key(letter)).unwrap_or(named.len());
+    named.split_at(length)
+}
+
+/// The name of a line such as `NAME=value` or `NAME: value`, its sign and what is behind it.
+fn name_in_line(line: &str) -> Option<(&str, char, &str)> {
+    let (name, rest) = split_name(line);
+    let mut rest = rest.trim_start().chars();
+    let sign = rest
+        .next()
+        .filter(|sign| !name.is_empty() && matches!(sign, '=' | ':'))?;
+    Some((name, sign, rest.as_str()))
+}
+
+/// True for a word that is long and has small and large letters, such as a line of a private key.
+fn is_base64(word: &str) -> bool {
+    let has = |is_kind: fn(&u8) -> bool| word.bytes().any(|byte| is_kind(&byte));
+    has(u8::is_ascii_lowercase) && has(u8::is_ascii_uppercase) && word.len() >= 12 && !word.contains('_')
+}
+
+/// `<<<<<<< HEAD`
+pub(crate) fn is_conflict_mark(line: &str) -> bool {
+    ["<<<<<<<", "=======", ">>>>>>>"]
+        .iter()
+        .any(|mark| line.starts_with(mark))
+}
+
+/// A name that every program can read in a `.env` file.
+fn is_env_name(name: &str) -> bool {
+    let is_letter = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    !name.is_empty() && name.bytes().all(is_letter) && !name.starts_with(|first: char| first.is_ascii_digit())
+}
+
+/// True for `NAME=`, where a value starts, also in a comment. `name =` is more often a line of an INI text.
+fn is_start_of_value(line: &str) -> bool {
+    let line = line.trim_start().trim_start_matches(['#', ' ']);
+    let named = line.trim_end().strip_suffix('=').map(split_name);
+    named.is_some_and(|(name, behind)| is_env_name(name) && behind.is_empty())
 }
 
 /// False for `_authToken npm_x`, where the `=` is missing, but true for a switch such as `save-exact`.
@@ -233,21 +273,36 @@ fn is_switch(content: &str) -> bool {
 }
 
 impl Entry<'_> {
-    /// True for a value in quotes over several lines if one of them looks like `NAME=value`.
-    fn has_other_name(&self, text: &str) -> bool {
+    /// The lines of a value in quotes below its first one, each with its start.
+    fn lines_below<'text>(&self, text: &'text str) -> impl Iterator<Item = (usize, &'text str)> {
         let value = self.value.filter(|_| self.quote.is_some());
-        let lines = value.map_or("", |value| slice_of(text, value)).lines().skip(1);
-        // the end of Base64 has a = too
-        lines
-            .filter_map(name_in_line)
-            .any(|value| !value.trim_start_matches('=').is_empty())
+        let (start, end) = value.map_or((0, 0), |value| (value.start as usize, value.end as usize));
+        let starts = successors(Some(next_line(text, start)), |at| Some(next_line(text, *at)));
+        let starts = starts.take_while(move |at| *at < end);
+        starts.map(move |at| (at, slice(text, at, line_end(text, at).min(end))))
     }
 
-    /// True if the quote is most likely closed by the one that opens another value.
-    fn is_closed_too_late(&self, text: &str) -> bool {
-        let value = self.value.map_or("", |value| slice_of(text, value));
-        let last = value.rsplit_once('\n').and_then(|(_, last)| name_in_line(last));
-        self.doubt == Some(BEHIND_QUOTE) && (last.is_some() || self.has_other_name(text))
+    /// The lines of a value in quotes that look like `NAME=value` or `NAME: value`.
+    fn names_below(&self, text: &str) -> impl Iterator<Item = usize> {
+        let named = self.lines_below(text).filter(|(_, line)| name_in_line(line).is_some());
+        named.map(|(at, _)| at)
+    }
+
+    /// True if a line of a value in quotes looks like `NAME=value`, or if the last one looks like `NAME =`.
+    fn has_other_name(&self, text: &str) -> bool {
+        let mut named = self.lines_below(text).filter_map(|(_, line)| name_in_line(line));
+        // the end of Base64 has a = too
+        named.any(|(_, sign, value)| sign == '=' && !value.trim_start_matches('=').trim().is_empty())
+            || self.ends_with_name(text)
+    }
+
+    /// True if the quote that closes a value over several lines stands behind `NAME=`.
+    fn ends_with_name(&self, text: &str) -> bool {
+        // a private key can have it on a line of its own
+        let has_own_line = |value: Span| slice_of(text, value).ends_with(['\n', '\r']);
+        let last = self.lines_below(text).last().and_then(|(_, line)| name_in_line(line));
+        last.is_some_and(|(_, sign, value)| sign == '=' && value.trim().is_empty())
+            && !self.value.is_some_and(has_own_line)
     }
 
     fn name(&self) -> String {
@@ -266,8 +321,99 @@ impl Entry<'_> {
 }
 
 impl<'text> Reading<'text> {
+    fn new(text: &'text str, has_passwords: bool) -> Reading<'text> {
+        Reading {
+            text,
+            entries: Vec::new(),
+            sections: Vec::new(),
+            includes: Vec::new(),
+            useless: Vec::new(),
+            has_passwords,
+            second: None,
+        }
+    }
+
     fn place(&self, span: Span) -> crate::text::Place {
         Lines::new(self.text).place(self.text, span.start as usize)
+    }
+
+    /// Looks for entries that start or end somewhere else as soon as every quote that is probably missing stands there.
+    fn read_again(&mut self) {
+        self.second = quotes::read_again(self);
+        let Some(second) = &self.second else { return };
+        let known: HashSet<u32> = self.entries.iter().map(|entry| entry.span.start).collect();
+        let hidden = second.entries.iter().filter(|entry| !known.contains(&entry.span.start));
+        let hidden: HashSet<&str> = hidden.map(|entry| entry.key).collect();
+        for entry in &mut self.entries {
+            if !second.has(entry) {
+                entry.doubt.get_or_insert("it is not clear where its quote is closed");
+            } else if hidden.contains(entry.key) {
+                let twin = "the name is there once more in a value, and it is not clear where the quote of that value is closed";
+                entry.doubt.get_or_insert(twin);
+            }
+        }
+    }
+
+    /// Names one more value that can be the one without a second quote, if there is one above.
+    fn with_open_quote_above(&self, problem: Problem) -> Problem {
+        let second = quotes::read_again(self);
+        let above = second.as_ref().and_then(|second| second.open.first());
+        let Some((above, here)) = above.zip(problem.place) else {
+            return problem;
+        };
+        let is_first = above.is_sure;
+        let above = self.place(above.quote);
+        let (place, other) = if is_first { (above, here) } else { (here, above) };
+        let message = format!(
+            "the quote at the start of this value or of the one on line {} is never closed",
+            other.line
+        );
+        Problem { message, ..problem }.at(place)
+    }
+
+    /// Where the entry above this one ends, in both readings.
+    fn end_above(&self, entry: &Entry) -> usize {
+        let second = self.second.iter().flat_map(|second| &second.entries);
+        let ends = self.entries.iter().chain(second).map(|other| other.span.end);
+        let end = ends.filter(|end| *end <= entry.span.start).max();
+        end.map_or(0, |end| end as usize)
+    }
+
+    /// Stops at a name that is not there, but will be as soon as the missing quote stands there.
+    fn check_new_name(&self, name: &str) -> Result<()> {
+        let is_named = |entry: &&Entry| entry.key == name;
+        let is_known = self.entries.iter().any(|entry| is_named(&entry));
+        let Some(second) = self.second.as_ref().filter(|_| !is_known) else {
+            return Ok(());
+        };
+        let Some(hidden) = second.entries.iter().find(is_named) else {
+            return Ok(());
+        };
+        let what = format!("{name} is on line {}, but ", self.place(hidden.span).line);
+        Err(second.problem(self, hidden, "open-quote", &what))
+    }
+
+    /// Stops at an entry that starts or ends somewhere else as soon as the missing quote stands there.
+    fn check_entry(&self, entry: &Entry) -> Result<()> {
+        if let Some(second) = self.second.as_ref().filter(|second| !second.has(entry)) {
+            let what = format!("{} cannot be changed safely: ", entry.key);
+            return Err(second.problem(self, entry, "unsure-value", &what));
+        }
+        self.check_twin(entry)
+    }
+
+    /// Stops at a name that is there once more as soon as the missing quote stands there.
+    fn check_twin(&self, entry: &Entry) -> Result<()> {
+        let Some(second) = &self.second else {
+            return Ok(());
+        };
+        let is_known = |other: &Entry| self.entries.iter().any(|entry| entry.span.start == other.span.start);
+        let mut named = second.entries.iter().filter(|other| other.key == entry.key);
+        let Some(hidden) = named.find(|other| !is_known(other)) else {
+            return Ok(());
+        };
+        let what = format!("{} is on line {} too, but ", entry.key, self.place(hidden.span).line);
+        Err(second.problem(self, hidden, "open-quote", &what))
     }
 
     fn broken<T>(&self, at: usize, message: &str) -> Result<T> {
@@ -282,13 +428,7 @@ impl<'text> Reading<'text> {
         if content.is_empty() || content.starts_with('#') {
             return Ok(next);
         }
-        let named = match content.strip_prefix("export") {
-            Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start(),
-            _ => content,
-        };
-        let is_key = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-' | '.');
-        let length = named.find(|letter| !is_key(letter)).unwrap_or(named.len());
-        let (key, rest) = named.split_at(length);
+        let (key, rest) = split_name(line);
         let key_end = end - rest.len();
         let key_span = Span::new(key_end - key.len(), key_end);
         let sign = rest.trim_start().chars().next();
@@ -339,21 +479,21 @@ impl<'text> Reading<'text> {
 
     /// The last line of a private key without quotes, such as `Zm9vYg==`.
     fn is_end_of_base64(&self, key: &str, value: &str, start: usize) -> bool {
+        let line_above = self
+            .useless
+            .last()
+            .filter(|line| next_line(self.text, line.start as usize) == start);
+        if line_above.is_some_and(|line| slice_of(self.text, *line).contains("-----END")) {
+            return false;
+        }
         let is_first = self.entries.last().is_some_and(|entry| {
             let value = entry.value.map_or("", |value| slice_of(self.text, value));
             value.contains("-----BEGIN") && !value.contains("-----END")
         });
         let above = self.entries.last().filter(|entry| entry.value.is_none() || is_first);
         let above = above.map(|entry| entry.span.end as usize);
-        let useless = self
-            .useless
-            .last()
-            .map(|line| next_line(self.text, line.start as usize));
-        let has_both = |is_kind: fn(&u8) -> bool| key.bytes().any(|byte| is_kind(&byte));
-        let is_mixed = has_both(u8::is_ascii_lowercase) && has_both(u8::is_ascii_uppercase);
-        let is_mixed = is_mixed && key.len() >= 12 && !key.contains('_');
-        let is_below = above == Some(start) || useless == Some(start);
-        is_below && (value.trim_end() == "=" || value.trim_end().is_empty() && (is_mixed || is_first))
+        let is_below = above == Some(start) || line_above.is_some();
+        is_below && (value.trim_end() == "=" || value.trim_end().is_empty() && (is_base64(key) || is_first))
     }
 
     /// True if the name of the line could be a password, because the `=` is missing in front of it.
@@ -374,7 +514,7 @@ impl<'text> Reading<'text> {
         let mut has_escape = false;
         let stop = loop {
             match letters.next() {
-                None => return self.broken(from, "a quote at the start of a value is never closed"),
+                None => return self.broken(from, "the quote at the start of this value is never closed"),
                 Some((_, '\\')) => has_escape |= letters.next().is_some_and(|(_, letter)| letter == quote),
                 Some((at, letter)) if letter == quote => break inside + at,
                 Some(_) => {}
@@ -382,15 +522,13 @@ impl<'text> Reading<'text> {
         };
         let (end, next) = (line_end(self.text, stop + 1), next_line(self.text, stop + 1));
         let behind = slice(self.text, stop + 1, end);
-        let last_line = slice(self.text, line_start_of_text(self.text, stop).max(inside), stop);
+        let last_line = line_start_of_text(self.text, stop);
         let doubt = if behind.starts_with('#') {
             Some("programs do not agree on a # directly behind the closing quote")
         } else if !behind.trim_start().is_empty() && !behind.trim_start().starts_with('#') {
-            Some(BEHIND_QUOTE)
-        } else if last_line.len() < stop - inside && name_in_line(last_line).is_some_and(|rest| rest.trim().is_empty())
-        {
-            // this one opens the value of the next name
-            Some("the closing quote stands where the value of another name starts, so one is probably missing")
+            Some("programs do not agree on text behind the closing quote")
+        } else if last_line > inside && is_start_of_value(slice(self.text, last_line, stop)) {
+            Some("the closing quote stands where the value of another name can start")
         } else if has_escape {
             Some("programs do not agree on \\ before a quote")
         } else {
@@ -448,11 +586,7 @@ impl<'text> Reading<'text> {
         if let Some(header) = content.strip_prefix('[') {
             return self.header(header, Span::new(start, next), from);
         }
-        if ["<<<<<<<", "=======", ">>>>>>>"]
-            .iter()
-            .any(|mark| content.starts_with(mark))
-            || content.starts_with('=')
-        {
+        if is_conflict_mark(content) || content.starts_with('=') {
             self.useless.push(Span::new(start, end));
             return Ok(next);
         }
