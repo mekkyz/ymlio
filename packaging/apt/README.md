@@ -9,4 +9,5 @@ sudo apt install confq
 The release of a tool writes its version into `tools/NAME`, and this push starts the workflow. It downloads the packages from the
 releases, checks that the release workflow of the tool built them, signs the source and puts it on GitHub Pages.
 
-`test.sh` tries all of this on one computer with a throwaway key and changes no settings.
+`test.sh` tries the source, its signature and the installation on one computer, with a throwaway key and packages from a folder. It does not
+try the download, and changes no settings.

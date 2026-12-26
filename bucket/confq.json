@@ -1,0 +1,37 @@
+{
+    "version": "1.7.0",
+    "description": "Change YAML, JSON and TOML files without touching anything else in them",
+    "homepage": "https://confq.dev",
+    "license": "MIT,Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/mekkyz/confq/releases/download/v1.7.0/confq-1.7.0-windows-x86_64.zip",
+            "hash": "a4393af092e5ae4ec6d92e966481ae4e90807b93a3bf249a29cf73a9f0df15a3",
+            "extract_dir": "confq-1.7.0-windows-x86_64"
+        },
+        "arm64": {
+            "url": "https://github.com/mekkyz/confq/releases/download/v1.7.0/confq-1.7.0-windows-aarch64.zip",
+            "hash": "8f162f340e7948508b989f79c7aaf682f1ad5d0ac9037e0de8a03ddda8110f09",
+            "extract_dir": "confq-1.7.0-windows-aarch64"
+        }
+    },
+    "bin": "confq.exe",
+    "checkver": {
+        "github": "https://github.com/mekkyz/confq"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/mekkyz/confq/releases/download/v$version/confq-$version-windows-x86_64.zip",
+                "extract_dir": "confq-$version-windows-x86_64"
+            },
+            "arm64": {
+                "url": "https://github.com/mekkyz/confq/releases/download/v$version/confq-$version-windows-aarch64.zip",
+                "extract_dir": "confq-$version-windows-aarch64"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/checksums.txt"
+        }
+    }
+}
