@@ -48,7 +48,8 @@ What changed for users of confq, the newest version first.
 
 ## 1.7.0, 2026-12-25
 
-The first version. confq changes values in config files without touching anything else in them: comments, blank lines and the order stay.
+The first version in this list. Until version 1.3, confq was called ymlio. It changes values in config files without touching anything else
+in them: comments, blank lines and the order stay.
 
 - `get`, `set`, `delete`, `rename`, `move` and `sort` read and change values with paths such as `services.web.image`, in one file or
   [in a whole folder](docs/changing-values.md), and `edit` and `patch` change one file. If anything else would change, nothing is written.
