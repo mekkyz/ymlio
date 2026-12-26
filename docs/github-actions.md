@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/confq@v1.7.1
+      - uses: mekkyz/confq@v1.7.2
         with:
           files: .
           exclude: vendor,node_modules
@@ -56,7 +56,7 @@ service needs a key such as `restart`, [a script of three lines](programs.md#sto
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
 
 ```yaml
-      - uses: mekkyz/confq@v1.7.1
+      - uses: mekkyz/confq@v1.7.2
       - run: confq check compose.yml services --at services --no-values
 ```
 
@@ -89,7 +89,7 @@ If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-
 ```yaml
 repos:
   - repo: https://github.com/mekkyz/confq
-    rev: v1.7.1
+    rev: v1.7.2
     hooks:
       - id: confq-lint
       - id: confq-check

@@ -236,7 +236,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/confq@v1.7.1
+      - uses: mekkyz/confq@v1.7.2
       - env:
           VERSION: ${{ inputs.version }}
         run: |
