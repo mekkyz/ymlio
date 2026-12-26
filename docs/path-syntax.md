@@ -27,7 +27,7 @@ $ confq get shop.yml 'containers[name=log].image'
 fluent-bit:3.1
 ```
 
-All commands take the same forms:
+All commands take the same forms. Only `why`, `edit`, `log` and `split --at` need one value, so they refuse `[*]` and `[**]`:
 
 | Form | What it finds |
 |---|---|
@@ -65,8 +65,9 @@ containers[0].image	nginx:1.27
 containers[1].image	fluent-bit:3.1
 ```
 
-`get`, `paths`, `set`, `delete`, `rename` and `sort` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`. If a file
-has several documents, it is about all of them. `--where` keeps the entries in which a condition is true, and `--without` the others:
+`get`, `paths`, `set`, `delete`, `rename` and `sort` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`, and `move`
+takes one with `[*]`. If a file has several documents, it is about all of them. `--where` keeps the entries in which a condition is true,
+and `--without` the others:
 
 ```console
 $ confq get --path shop.yml 'containers[*]' --where 'containers[*].image=nginx:1.27'

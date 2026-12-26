@@ -99,7 +99,8 @@ repos:
 - `args: [--ignore, boolean-word, --]` below `confq-lint` turns a rule off. The `--` at the end is for files whose names start with a dash.
 - pre-commit only looks at what you added, so `confq-check` also stops a commit in which you forgot `compose.yml`. Leave it out if you have
   no parts.
-- With `language: system` below a hook, pre-commit takes the confq that is installed on the computer.
+- With `language: unsupported` below a hook, pre-commit takes the confq that is installed on the computer. Before pre-commit 4.4, this was
+  called `system`.
 
 ---
 

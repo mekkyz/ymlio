@@ -80,9 +80,9 @@ the top.
 
 - The first line is `---`. The next line with only `---` or `...` is the end, as in YAML itself. A line in a text is no end if it has
   spaces in front.
-- If the second line is missing, confq can only read the whole file as YAML. If that fails, it says which line is missing. With a pattern,
-  such a page is an error for every command except `lint`, because somebody may still be writing it. Add the line, or use a smaller pattern.
-- A change that would move the end is refused, unless all of the page is read as YAML.
+- If the second line is missing, the page is an error for every command except `lint`, because somebody may still be writing it. Add the line,
+  or use a smaller pattern.
+- A change that would move the end is refused.
 
 A line below the end has no value:
 
@@ -91,52 +91,13 @@ $ confq get content/first.md:9
 error: content/first.md: line 9 is below the YAML at the top, which ends on line 4
 ```
 
-## A page that is YAML by chance
-
-Some pages can be read as YAML as a whole, for example if there are only headings and a list below. If you name such a file, confq reads
-all of it first, as version 1.0 did, so that no script gets another answer. If the call ends with an error, confq does it again with only
-the YAML at the top.
-
-<!-- file: tasks.md -->
-```markdown
----
-title: Tasks
----
-
-# Today
-
-- call Ada
-- bake a cake
-```
-
-```console
-$ confq paths tasks.md
-title	Tasks	1
-[0]	call Ada	2
-[1]	bake a cake	2
-$ confq get tasks.md '[1]'
-bake a cake
-```
-
-With a pattern, only the top is read:
-
-```console
-$ confq get 'tasks*.md' '[*]'
-Tasks
-```
-
-If a change lands in the text of such a page, a note says so. `lint` leaves a page out if it is a template for it, as with a line
-`{% raw %}` below. A pattern checks the top of this page too.
+The page below never counts, also if it could be read as YAML, for example if there are only headings and a list in it.
 
 ## What does not work
 
-- `split`, `check`, `combine --into`, `log` and the key `h` of the [interactive view](view.md) do not know the YAML at the top and stop,
-  unless all of the page can be read as YAML. `validate` compares no Markdown files, and in an [editor](editors.md), `confq lsp` says
-  nothing about them.
-- `lint` finds no Markdown files with a pattern if the call names other files too, because version 1.0 did not check them there. A note says
-  so. Make two calls.
-- `git diff` [with confq](commands/confq-diff.md) shows the lines of a page, unless all of it can be read as YAML. So you see a change in
-  the text too.
+- `split`, `check`, `combine --into`, `log`, `validate` and the key `h` of the [interactive view](view.md) need a whole YAML file, so they
+  stop at a Markdown file. In an [editor](editors.md), `confq lsp` says nothing about it.
+- `git diff` [with confq](commands/confq-diff.md) shows the lines of a page, so you see a change in the text too.
 - confq cannot tell that standard input is Markdown, so [`--language markdown`](formats.md#standard-input) says it. `diff` takes the kind
   from the other file: `git show main:content/first.md | confq diff - content/first.md`.
 - A page without YAML at the top does not get one, and TOML between two lines of `+++` is not read.

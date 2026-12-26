@@ -210,7 +210,7 @@ Sublime Text 4215, and Kate 23.08 and 26.12.
 | In the editor | What it is |
 |---|---|
 | Error | no program can read the file, a key or a value does not [fit its schema](#schemas), or a comment names a rule that does not exist |
-| Warning | programs read a value differently than people, or a character is not allowed, as in [the rules of lint](lint.md) |
+| Warning | programs read a value differently than people, a character is not allowed, or a key is there twice in a TOML or Terraform file, as in [the rules of lint](lint.md) |
 | Information | a note, such as a list without spaces after its dashes, or what is probably wrong in [a template](lint.md#templates), or a schema that cannot be read |
 | Hint | the file is a template of Helm or Jinja, so not everything is checked, or it cannot be read from this line on |
 

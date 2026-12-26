@@ -72,12 +72,8 @@ const facts = {
   <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /><FilePicture isCut /></section>
 
   <section class="proof">
-    <p class="number"><b>25,675</b> YAML files from public projects. One value changed in each. Every other line stayed as it was.</p>
-    <div>
-      <h2 id="safe">Is it safe?</h2>
-      <Safety />
-      <p><a href="https://github.com/mekkyz/confq/tree/real-files/real-files">How these files were tested</a></p>
-    </div>
+    <h2 id="safe">Is it safe?</h2>
+    <Safety />
   </section>
 
   <section class="terminal">
@@ -123,7 +119,6 @@ const facts = {
 
   <footer class="end">
     <span>confq {version}, free and open source</span>
-    <a href={`${base}docs/coming-from-ymlio/`}>confq was called ymlio until version 1.3</a>
     <a href={`${base}docs/`}>Docs</a>
     <a href={`${base}docs/changelog/`}>Changelog</a>
     <a href="https://github.com/mekkyz/confq">GitHub</a>
@@ -133,7 +128,7 @@ const facts = {
 </StarlightPage>
 
 <script>
-  // the playground weighs 500 KB, so it comes when somebody can see it
+  // the playground weighs 650 KB, so it comes when somebody can see it
   const live = document.querySelector(".live iframe") as HTMLIFrameElement;
   new IntersectionObserver(([entry], observer) => {
     if (!entry!.isIntersecting) return;
@@ -264,29 +259,9 @@ const facts = {
   }
 
   .proof {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 27rem;
-    align-items: start;
-    gap: 2rem 4rem;
     margin-top: 0;
     border-top: 1px solid var(--line);
     padding-top: 2.5rem;
-  }
-  .number {
-    max-width: none;
-    font-size: 1.75rem;
-    line-height: 1.25;
-    letter-spacing: -0.01em;
-  }
-  .number b {
-    display: block;
-    color: #0f4c6e;
-    font-size: clamp(4rem, 12vw, 9rem);
-    line-height: 0.95;
-    letter-spacing: -0.045em;
-  }
-  :global([data-theme="dark"]) .number b {
-    color: #7fb6d1;
   }
 
   .guides ul {
@@ -336,8 +311,7 @@ const facts = {
     section {
       margin-top: 3rem;
     }
-    .job,
-    .proof {
+    .job {
       grid-template-columns: minmax(0, 1fr);
     }
     .job > :global(.expressive-code) {

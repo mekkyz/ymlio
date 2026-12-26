@@ -50,7 +50,7 @@ and the file stay side by side, read [what happens when somebody changes the fil
 
 ## Other names for the files
 
-`--name` takes a pattern. It knows `{kind}`, `{name}`, `{namespace}`, `{key}` and `{index}`, and any path in the object, such as
+`--name` takes a pattern. It knows `{kind}`, `{name}`, `{namespace}` and `{index}`, and any path in the object, such as
 `{metadata.labels.app}`. `{kind}` becomes lower case, a name stays as it is. A `/` in the pattern makes folders, and then `kubectl` needs
 `-R` to read them:
 

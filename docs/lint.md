@@ -463,9 +463,10 @@ no findings in 1 file
 
 In a path, `**` means any number of folders, or none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
 
-`--format github` shows the findings [in a pull request on GitHub](github-actions.md), and `--format gitlab` writes the report for [a merge
-request on GitLab](gitlab.md). In both, and with `--format sarif`, `syntax` and `unknown-alias` are errors and all other rules are warnings.
-The exit code is 1 for both kinds. If a file cannot be opened, `lint` names it, checks the others and ends with exit code 2.
+`--format github` shows the findings [in a pull request on GitHub](github-actions.md), and `--format gitlab` writes the report for
+[a merge request on GitLab](gitlab.md). In both, and with `--format sarif`, `syntax` and `unknown-alias` are errors and all other rules are
+warnings, which GitLab calls `major` and `minor`. The exit code is 1 for both kinds. If a file cannot be opened, `lint` names it, checks the
+others and ends with exit code 2.
 
 ## Templates
 
@@ -529,5 +530,5 @@ on each of them. If the line could still be right, it says nothing, and so it do
 - What is wrong without the template too is a finding with exit code 1, as in any other file: a merge conflict that git left, and most
   mistakes above the first line such as `{{- if }}`, such as a missing quote.
 - If the actions in a file are only whole values, as in `name: {{ .Values.name }}`, a missing colon or another mistake in it is a finding
-  with exit code 1 too, as in a normal file.
+  with exit code 1 too, as in a normal file. Then `unknown-alias` and `template-braces` are checked as well, until the mistake is repaired.
 - If a normal file is called a template, such as an Ansible playbook, a value that starts with `{{` needs quotes.

@@ -1,7 +1,7 @@
 # Install confq
 
 Install confq on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `confq version` shows
-whether it worked. Each way also brings the command `ymlio`, the [name until version 1.3](coming-from-ymlio.md).
+whether it worked.
 
 ## Linux and macOS
 
@@ -32,10 +32,12 @@ Apple. Use the script or Homebrew, or allow the file with `xattr -d com.apple.qu
 
 <!-- not run: loads from the internet -->
 ```sh
-brew install mekkyz/tap/confq
+brew tap mekkyz/confq https://github.com/mekkyz/confq
+brew install mekkyz/confq/confq
 ```
 
-`brew upgrade confq` updates it, and `brew uninstall confq` removes it.
+`brew upgrade confq` updates it, and `brew uninstall confq` removes it. The first line needs the whole address, because confq has no
+repository of its own for Homebrew.
 
 ## Windows
 
@@ -43,7 +45,7 @@ With [Scoop](https://scoop.sh), on Windows 10 or newer:
 
 <!-- not run: loads from the internet -->
 ```powershell
-scoop bucket add mekkyz https://github.com/mekkyz/homebrew-tap
+scoop bucket add mekkyz https://github.com/mekkyz/confq
 scoop install mekkyz/confq
 ```
 

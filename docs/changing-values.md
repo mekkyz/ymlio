@@ -108,7 +108,8 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`,
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. If
+a list or a map over several lines becomes one in brackets, the old comment stays too. Without `--yaml`,
 the `#` becomes a part of the text, and a note says so.
 
 If you give no new comment, the old one stays, and then it can be wrong. For a GitHub action such as `uses: actions/checkout@3d3c42e # v7`,
@@ -250,8 +251,9 @@ changed compose.yml (2 lines added, 12 stay exactly as they are)
 
 ### A new key with a typing mistake
 
-Most programs ignore a key that they do not know, so a typing mistake is only found when something does not work. If a new key is not one of
-Kubernetes, Kustomize, Compose, GitHub, GitLab or Helm, a note says so and names the one that was probably meant:
+Most programs ignore a key that they do not know, so a typing mistake is only found when something does not work. If
+Kubernetes or Compose does not know a new key, a note says so and names the one that was probably meant. GitHub, GitLab, Helm and Kustomize
+get this note only for a key that looks like a typing mistake of a known one:
 
 ```console
 $ confq set compose.yml services.db.restrat always
@@ -603,8 +605,9 @@ services:
 - **Anchors:** an entry with an anchor stays above the ones that use it. If a list with an anchor gets a new order, a note names each alias
   of it. A list of maps behind `<<` is not sorted, because the first one wins.
 
-If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted. In
-other files, half of a condition or a loop such as `# {% if debug %}` does not move either.
+If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` are not sorted if the template has
+lines such as `{{- if }}` or values such as `{{ name }}-web`. In other files, half of a condition or a loop such as `# {% if debug %}` does
+not move either.
 
 ## If another tool fits better
 

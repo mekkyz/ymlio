@@ -62,8 +62,8 @@ error: deployment.yaml: the key spec.replicas appears twice, on line 9 and on li
   tip: change it in the template yourself
 ```
 
-You cannot write a new action with `set`, and `split` does not take a template apart, because a cut could separate an `if` from its
-`end`:
+In a template with such lines, you cannot write a new action with `set`, and `split` does not take it apart, because a cut could separate an
+`if` from its `end`:
 
 ```console
 $ confq set deployment.yaml spec.strategy.type '{{ .Values.strategy }}'

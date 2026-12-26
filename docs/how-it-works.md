@@ -37,11 +37,11 @@ its end.
 confq reads the new text again and compares it with the old one. Every value and every comment has to be the same, except for those that
 you wanted to change. After that, a second YAML parser reads the new text too. It is called
 [granit-parser](https://crates.io/crates/granit-parser) and was written by other people, so it does not repeat a mistake of ours. For a TOML
-file, it is [toml_parser](https://crates.io/crates/toml_parser). If
+file, it is [toml_parser](https://crates.io/crates/toml_parser), and for Terraform [hcl-edit](https://crates.io/crates/hcl-edit). If
 something else has changed, or if the two parsers do not agree, you get an error and nothing is written.
 
 In a Helm or Jinja template only one parser checks, because the second one does not know the actions in it. The same goes for a few texts
-that it cannot read. A note says so each time.
+that it cannot read. A note says so each time. For `.env` and INI files, there is no second parser, so only confq reads the new text again.
 
 If a command changes many files, it changes all of them or none. If it is killed in the middle, the next command
 [puts everything back](files.md#if-a-run-is-stopped). A changed file [keeps its owner and its permissions](files.md#permissions-and-links).
@@ -54,9 +54,9 @@ If a command changes many files, it changes all of them or none. If it is killed
 - `split` writes out the aliases that lead to another part. It stops if that makes more than 10 MB plus ten times the size of the file,
   because such files are usually made to fill the memory.
 - `confq diff` shows the first 1000 differences and says that there are more.
-- `confq set` and `confq delete` with `[*]` change 2000 values of one file in less than a second. The same goes for JSON files. If
-  the values themselves have an anchor or are an alias, confq checks each one on its own. Then 1000 of them can take a few seconds, and 2000
-  of them ten seconds or more. The same goes for `delete` in TOML files.
+- `confq set` and `confq delete` with `[*]` change 2000 values of one file in less than a second. The same goes for JSON files. If the
+  values are aliases, or have an anchor that an alias uses, confq checks each one on its own. Then 1000 of them can take a few seconds, and
+  2000 of them ten seconds or more.
 - `confq patch` checks each operation on its own. With 1000 operations for a file of 100 KB, that took 10 to 20 seconds on a laptop.
 
 confq never connects to the internet and has no settings file. It makes no backup either, so git is your way back. To check it on your own

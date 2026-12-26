@@ -60,14 +60,15 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 
 - **A command:** a file in `confq/src/commands` and its line in `commands/mod.rs`. Its page in `docs/commands` is made from the help.
 - **A lint rule:** `Rule` in `lint/mod.rs`, a case in `confq-core/tests/lint.rs`, and its part in [the page about lint](lint.md).
-- **A message:** all messages about broken files are in `confq-core/tests/mistakes.txt`, so a changed word shows up there. The ones of
+- **A message:** all messages about broken YAML files are in `confq-core/tests/mistakes.txt`, so a changed word shows up there. The ones of
   `lint` about templates are in `confq-core/tests/lint.rs`.
 - **A page:** a Markdown file in `docs` and a line in [the overview](README.md).
 
 ## How the promise is tested
 
 - `confq-core/tests/promises.rs` changes difficult texts. It works out the expected data itself and does not ask the library.
-- `confq-core/tests/found.rs` has every text that once broke something. A new one belongs there first, and then comes the repair.
+- The folders `tests/found` in `confq-core` and `confq` have every text that once broke something. A new one belongs there first, and then
+  comes the repair.
 - Random tests change everyday YAML, JSON with comments and pages of Markdown. They compare the text around the change, and a second
   parser reads the result. They use the same files in every run, and `CONFQ_SEED=1 cargo test` takes others.
 - `official_suite.rs`, `toml_suite.rs`, `schema_suite.rs` and `json_patch_suite.rs` in `confq-core/tests` run the tests that other people wrote

@@ -151,7 +151,7 @@ $ confq get compose.yml 'services[*].image' --format json
 `get` and `paths` always print a list, also for one value, and `[]` if there is none. After an error, it is an object with `errors` instead,
 as below. With JSON, `get` leaves out no maps and no lists, and a text over several lines is no error.
 `confq get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value
-behind an alias too.
+behind an alias too. Only for `.env` files, and for others that often hold passwords, such as `.npmrc`, `paths` gives no value.
 
 With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
 
@@ -249,7 +249,7 @@ For `patch`, `path` has the real position too, so a new item at `/ports/-` is `p
 otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
 `changed`. What a later operation removes again is not listed, and there are no lines and no values.
 
-After an error, `get`, `paths` and the commands that print what they changed print the errors in place of the list. Nothing was written then, unless only the
+After an error, every command prints the errors in place of the list. Nothing was written then, unless only the
 list could not be printed, for example into a file on a full disk:
 
 ```console
@@ -269,7 +269,7 @@ knows none. Any other command is only in `tips`: one that shows something, opens
 writes in spite of a stop, such as with `--yaml` or `--text`. The words in `message` and `tips` can change with every version, the fields and
 the exit code do not.
 The same error stands on standard error, for a file that cannot be read also with a possible repair. If a list is on standard output already,
-such as for a folder with one broken file, the errors are only there. So are those of the other commands, as in 1.0.
+such as for a folder with one broken file, the errors are only there.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 
@@ -286,9 +286,9 @@ $ confq diff compose.yml new.yml --format json
 }
 ```
 
-`change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also
-`document`. `old` and `new` have at most 60 characters. A longer text is cut around the first difference, with `…` where something is missing,
-so read the whole value with `confq get`. After 1000 differences the list stops and `complete` is false.
+`change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also `document`. `old`
+and `new` have at most 60 characters of the text. A longer one is cut around the first difference, with `…` where something is missing, so
+read the whole value with `confq get`. After 1000 differences the list stops and `complete` is false.
 
 ```console
 $ confq split compose.yml --at services -o services
@@ -353,7 +353,7 @@ $ confq lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-`validate` has the same fields. The first six are there since 1.0, the others since 1.5:
+`validate` has the same fields, and these too:
 
 | Field | What it is |
 |---|---|
@@ -411,8 +411,8 @@ $ confq log compose.yml services.web.image --format json
 `present` means that the value was there already where the history ends, as in a shallow clone.
 
 `commit` is null for changes that are not committed. A `renamed`, `moved` or `copied` value has its old place in `from`, and a `removed` one
-its new place in `to` if there is one. `old` and `new` are complete here. `skipped` names versions that could not be read, and `ends_at` the
-oldest commits of a shallow clone.
+its new place in `to` if there is one. `old` and `new` are complete here, but have no value for a `.env` file. `skipped` names versions that
+could not be read, and `ends_at` the oldest commits of a shallow clone.
 
 Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
 

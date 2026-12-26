@@ -12,14 +12,13 @@ names them. The other names of a hard link keep the old content, and a note says
 
 ## If a run is stopped
 
-A command that changes many files changes all of them or none. If it is killed in the middle, a file `.ymlio-unfinished` stays in the
-folder, together with copies such as `.ymlio-….old`. Leave them there, because the next command that writes into this folder uses them to
-undo the unfinished change, and says so. A command that only reads does not always mention it. These files and the folder below keep the name
-from before version 1.4, because an older version can work in the same folder at the same time.
+A command that changes many files changes all of them or none. If it is killed in the middle, a file `.confq-unfinished` stays in the
+folder, together with copies such as `.confq-….old`. Leave them there, because the next command that writes into this folder uses them to
+undo the unfinished change, and says so. A command that only reads does not always mention it.
 
-confq only trusts such a file if it wrote it itself. To recognise it, it keeps a random key in `~/.local/state/ymlio`, or in
-`XDG_STATE_HOME` if you have set that. On macOS the key is in `~/Library/Application Support/ymlio` and on Windows in
-`%LOCALAPPDATA%\ymlio`.
+confq only trusts such a file if it wrote it itself. To recognise it, it keeps a random key in `~/.local/state/confq`, or in
+`XDG_STATE_HOME` if you have set that. On macOS the key is in `~/Library/Application Support/confq` and on Windows in
+`%LOCALAPPDATA%\confq`.
 
 ## Two commands at the same time
 

@@ -27,9 +27,6 @@ change, it writes nothing. It is made for people, scripts and AI agents.
 
 YAML files can use every command, [TOML files not all of them yet](https://confq.dev/docs/toml/#what-does-not-work-yet).
 
-confq was called ymlio until version 1.3. The command `ymlio` still works, but `uses: mekkyz/ymlio@` in a workflow for GitHub
-[needs a new line](https://confq.dev/docs/coming-from-ymlio/).
-
 ## Install
 
 <!-- not run: loads the program -->
@@ -37,8 +34,8 @@ confq was called ymlio until version 1.3. The command `ymlio` still works, but `
 curl -fsSL https://confq.dev/install.sh | sh
 ```
 
-Or with `brew install mekkyz/tap/confq`, `npm install --global @confq/cli` or `cargo install --locked confq`.
-[All ways, also for Windows](https://confq.dev/docs/installation/)
+Or with `npm install --global @confq/cli` or `cargo install --locked confq`.
+[All ways, also with Homebrew and for Windows](https://confq.dev/docs/installation/)
 
 ## Take a file apart and put it back
 
@@ -112,9 +109,9 @@ $ confq get compose.yml services.web.image --format json
 
 ## Is it safe?
 
-confq changes only the characters it has to and does not write the whole file again. Before it saves, two independent parsers read the
-new text, in a template only one. If anything else changed, nothing is written. confq never connects to the internet.
-[How confq keeps your file as it is](https://confq.dev/docs/how-it-works/) has the details and the limits.
+confq changes only the characters it has to and does not write the whole file again. Before it saves, two independent parsers read the new
+text, in a template, a `.env` file and an INI file only one. If anything else changed, nothing is written. confq never connects to the
+internet. [How confq keeps your file as it is](https://confq.dev/docs/how-it-works/) has the details and the limits.
 
 ## More
 

@@ -160,7 +160,6 @@ If a conflict is left, the file has the usual marks. If you can solve it with a 
 - `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq`, and
   those for JSON, stay in your own attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without
   the settings they do nothing, except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
-- `merge=ymlio` and the settings `merge.ymlio` from [before version 1.4](coming-from-ymlio.md) keep working. `--uninstall` takes them out too.
 - A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
 - If confq is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
@@ -260,7 +259,7 @@ own:
 confq merge --install --json
 ```
 
-- It is for `*.json` and `*.jsonc`, and for YAML as before. Another repository that has only `--install` still leaves its JSON to git.
+- It is for `*.json` and `*.jsonc`, and for YAML too. Another repository that has only `--install` still leaves its JSON to git.
 - Each entry has to be on a line of its own, as npm and most editors write it, and both sides need the same indentation. Otherwise the marks
   stay.
 - In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.

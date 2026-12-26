@@ -50,8 +50,8 @@ entries are on one line and have comments, `sort` stops, because it is not clear
 
 | File | How it is read |
 |---|---|
-| `.json`, `.jsonc`, `.code-workspace` | as JSON. Without comments, a text that is YAML but not JSON is read as YAML, as before |
-| `.json5` | as JSON5, with the [limits below](#json5). A text that is YAML without brackets is read as YAML, as before |
+| `.json`, `.jsonc`, `.code-workspace` | as JSON. Without comments, a text that is YAML but not JSON is read as YAML |
+| `.json5` | as JSON5, with the [limits below](#json5). A text that is YAML without brackets is read as YAML |
 | `.jsonl`, `.ndjson` | as [JSON Lines](#json-lines), with one value on each line |
 | `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text. If it is JSON with comments, a change that would damage them stops |
 | any other name, such as `.babelrc`, and `-` | as JSON with comments or as JSON Lines if it starts with `{` or `[` and makes no sense as YAML |

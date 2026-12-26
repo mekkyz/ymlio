@@ -2,9 +2,9 @@
 
 confq has the same commands for all of these files, but not every command works in every one.
 
-The name of a file says what it is: `.json`, `.jsonc`, `.json5` and `.jsonl` are JSON, `.toml` is TOML, and `.tf`, `.tofu`, `.tfvars`,
-`.hcl` and `.nomad` are HCL, the language of [Terraform](terraform.md). `.env.local` is a `.env` file and `setup.cfg` an
-[INI file](ini.md). All others are YAML.
+The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson` and `.code-workspace` are JSON, `.toml` is TOML, and
+`.tf`, `.tofu`, `.tfvars`, `.hcl` and `.nomad` are HCL, the language of [Terraform](terraform.md). `.env.local` is a `.env` file and
+`setup.cfg` an [INI file](ini.md). All others are YAML, or JSON [if they look like it](json.md#which-files-are-json).
 
 | Command | YAML | JSON | TOML | HCL | `.env` | INI |
 |---|---|---|---|---|---|---|
@@ -53,8 +53,9 @@ name = "shop"
 version = "1.5.0"   # the same as in the image
 ```
 
-The name is `yaml`, `json`, `jsonc`, `json5`, `jsonl`, `toml`, `hcl`, `tf`, `tfvars`, `env`, `ini`, `gitconfig` or `markdown`. With
-`env`, only `get` shows a value, as for a file. Use `npmrc` for an `.npmrc` file, because there can be a token in it.
+The name is `yaml`, `json`, `jsonc`, `json5`, `jsonl`, `toml`, `hcl`, `tf`, `tfvars`, `env`, `ini`, `gitconfig` or `markdown`. With `env`,
+`paths` and `diff` show no value either, but `set`, `delete` and `rename` print the whole changed file. Use `npmrc` for an `.npmrc` file,
+because there can be a token in it.
 
 In bash and zsh, it also works for two commands:
 

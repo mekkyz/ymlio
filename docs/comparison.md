@@ -158,8 +158,8 @@ dasel -i json --root '$this["include"][1] = "source/**/*.d.ts-new"' < tsconfig.j
 
 ## Where the other tools are better
 
-confq knows YAML, JSON and TOML, and no XML, INI or CSV. It converts nothing, except that `get --format json` prints a value of a
-file as JSON. It has no language for expressions: `--where` can ask if a value is there or if it is a certain one, but confq cannot
+confq knows YAML, JSON, TOML, HCL, `.env` and INI, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
+a file as JSON. It has no language for expressions: `--where` can ask if a value is there or if it is a certain one, but confq cannot
 calculate, compare numbers or put maps together. It has no command for comments either, so you change them in an editor. For all of that,
 take one of these:
 
@@ -167,11 +167,11 @@ take one of these:
   also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project
   uses yq, its layout is no problem. With sed for the change, it is about twice as fast as confq for the three largest files.
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
-- **edikt**: changes a value like confq, and also does it in INI, KDL and `.env` files. It converts between them,
+- **edikt**: changes a value like confq, and also does it in KDL files. It converts between them,
   has conditions, calculates, and changes and adds comments. It needs less memory than confq for small files.
-- **fig**: changes a value like confq, also in JSON5, INI, `.env` and plist files. It adds and changes comments, and converts between
-  these kinds with the comments. For files with thousands of lines it is faster than confq, and it needs less memory. It refuses YAML files
-  with several documents, and here it also refused the two very large ones with one document.
+- **fig**: changes a value like confq, also in plist files. It adds and changes comments, and converts between its kinds of files with the
+  comments. For files with thousands of lines it is faster than confq, and it needs less memory. It refuses YAML files with several
+  documents, and here it also refused the two very large ones with one document.
 - **stury**: changes one value or many like confq. It asks with the language of jq, SQL, JSONPath and others, also in XML, HTML, CSV,
   Parquet and Excel files, and converts between them. It changes comments, merges three versions of a file like `confq merge`, and chooses
   one of several documents by its content. For files with thousands of lines it is several times as fast as confq. It needs more memory
@@ -494,7 +494,7 @@ kubectl-slice -f f.yml -o parts
 
 ## How it was measured
 
-Measured is version 1.3.0 of confq, which was called ymlio then.
+Measured is version 1.3.0 of confq.
 
 This comparison is made by the project of confq. If a tool is not used well here, please
 [tell us](https://github.com/mekkyz/confq/issues), above all if you know a better way with yq.

@@ -411,8 +411,8 @@ If the message is `cannot unmarshal number into Go struct field`, the YAML is fi
 [a value needs quotes](surprising-values.md#cannot-unmarshal-number-into-go-struct-field).
 
 If `confq lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
-of `ports:`. [`confq validate`](commands/confq-validate.md) finds that for Kubernetes, Compose and GitHub, and with `--schema` for other files.
-These tools check more than keys and values, such as an expression in a workflow or a variable that is missing:
+of `ports:`. [`confq validate`](commands/confq-validate.md) finds that for Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm, and with
+`--schema` for other files. These tools check more than keys and values, such as an expression in a workflow or a variable that is missing:
 
 - Docker Compose: `docker compose config --quiet`
 - GitHub workflows: [actionlint](https://github.com/rhysd/actionlint)

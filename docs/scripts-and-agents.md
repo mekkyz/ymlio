@@ -51,7 +51,7 @@ call](#commands-that-only-read), are below.
 | find out why a file does not load | `confq lint compose.yml`, `--repair` writes the repair that it shows, and `--repair=2` the second one, which gives other data |
 | find keys that the program behind the file does not know | `confq validate compose.yml` |
 
-A new key in a map that is there needs no `--create`, but a new key in a folder or with a star does. A text stays a text. In place of
+A new key in a map that is there needs no `--create`, but a new key in a folder does. A text stays a text. In place of
 anything else, and for a new key, `8080` is a number, `true` a switch and `'[a, b]'` a list, and `--text` makes a text of it. A text over
 several lines keeps all of them, but if one could be a map, such as `echo: x`, only with `--text`.
 
@@ -106,8 +106,8 @@ Values are on standard output, messages on standard error, and only `confq edit`
 line, and for an error or a finding often the command that corrects it. All of this [stays the same](stability.md) in every version 1.x. There is more about
 [each field](programs.md#json) and [a second run](programs.md#exit-codes).
 
-If `set`, `patch`, `rename` or `move` writes a key that Kubernetes, Compose, GitHub, GitLab or Helm does not know, the last line on standard
-error says so. The exit code is still 0:
+If `set`, `patch`, `rename` or `move` writes a key that Kubernetes, Kustomize, Compose, GitHub, GitLab or Helm does not know, the last line
+on standard error says so. The exit code is still 0:
 
 ```console
 $ confq set compose.yml services.db.restrat always
@@ -193,7 +193,8 @@ A comment can have a password in it, for example an old value that somebody swit
 In all others, `...` stands for each word that could be a password, such as `hunter2`. A note names the lines of the comments that are not
 shown. This is a good guess and no promise: a password that looks like an everyday word in the middle of a sentence is shown.
 
-A comment in the first line of a file is most often about the whole file, so it gives no note.
+A comment in the first line of a file is most often about the whole file, so it gives no note. But if a comment at the top says that
+the file is generated or not to be edited, a note tells that the change can be lost.
 
 ## Tell an agent about it
 

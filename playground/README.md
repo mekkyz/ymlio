@@ -25,7 +25,7 @@ python3 -m http.server --directory playground/dist
 `build.sh` checks the types and makes one `.js` file from each `.ts` file, with nothing from other packages in it. `library.ts` has the types
 of the answers, which `crates/confq-wasm` writes.
 
-A visitor downloads about 500 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
+A visitor downloads about 650 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
 
 ## Test it
 

@@ -246,12 +246,13 @@ error: app.ini: programs do not agree how the new value of server.port is writte
 
 - A value with ` ;`, `#`, quotes or a line break in it. If the old value is in quotes, `;` and `#` can be in the new one.
 - A value that goes on in the next line, with an indent or a `\`. The files of Python tools do not have this stop.
-- A key that differs from another one only in upper and lower case, because many programs see one key there.
+- A new key that differs from one that is there only in upper and lower case, because many programs see one key there.
 - A key that is there twice. `confq delete app.ini:12` deletes the one on line 12.
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing, but
+  `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does.
 - `diff` and `log` compare a name that is there twice line by line. If a key and a section have the same name, `log` calls
   the key `home (key number 1)`.
 - Standard input (`-`) has no name, so say what it is with [`--language ini`](formats.md#standard-input). Without it, it is read as YAML,

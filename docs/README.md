@@ -62,8 +62,6 @@ Every command with its flags, the same text as in `--help`.
 - [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of confq
 - [Links, permissions and stopped runs](files.md): a file is a link or read-only, or confq was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot
-- [Coming from ymlio](coming-from-ymlio.md): your scripts use the name from before version 1.4
-- [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
 - [Changelog](../CHANGELOG.md): what is new in each version
 
 ## Take part

@@ -9,7 +9,7 @@ const body = (await getEntry("docs", "docs/installation"))?.body ?? "";
 const line = (start: string) => body.match(new RegExp(`^${start} .*$`, "m"))?.[0] ?? found(body, new RegExp(`^.*${start}.*$`, "m"));
 const ways: [label: string, command: string][] = [
   ["Linux, macOS", line("curl")],
-  ["Homebrew", line("brew install")],
+  ["Homebrew", line("brew tap") + "\n" + line("brew install")],
   ["Windows", line("scoop bucket add") + "\n" + line("scoop install")],
   ["npm", line("npm install")],
   ["Cargo", line("cargo install")],

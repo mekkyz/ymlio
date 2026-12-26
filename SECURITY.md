@@ -20,7 +20,8 @@ in a repository that was made for it.
 
 ## Check what is in a release
 
-Two builds of one commit give the same bytes, so you can build a file of a release yourself and compare. The list of all crates is in the
+Two builds of one commit give the same bytes, so you can build a file of a release yourself and compare. Only the `.sbom.json` files have
+the time of the build in them, and in the `.zip` files for Windows, only the files inside are the same. The list of all crates is in the
 `.sbom.json` file next to each archive and in the program itself: `cargo audit bin confq` looks for known vulnerabilities.
 [Check a download](docs/installation.md#check-a-download) shows how to test the checksum and the signature.
 

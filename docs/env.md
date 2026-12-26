@@ -181,7 +181,7 @@ other languages are in between:
 | `A="b\nc"` | `"b\nc"`, with the quotes | `b\nc` | two lines, but `b\nc` for Ruby |
 | `A="b"c` | `"b"c` | `bc` | four different answers |
 | `A: b` | an error | an error | `b` for Ruby, Go, Compose and the package `dotenv` for Node, nothing for Python and `node --env-file` |
-| `A` | the value from outside | nothing | nothing, or an error for Go |
+| `A` | the value from outside | an error | nothing, the value from outside for Docker Compose, or an error for Go |
 
 "Packages" are `dotenv` and `--env-file` for Node, `python-dotenv`, `dotenv` for Ruby, `godotenv`, and the reader of Docker Compose, all in
 their versions of December 2026.
@@ -192,7 +192,8 @@ form, as for a value with `'` and `"` in it, nothing is written. A line that pro
 changed either. `get` shows the text in the file, and one note if programs make something else of it.
 
 A new value stands directly behind the `=`, also in place of `A= b`, because bash runs that `b` as a command and shows it in its error. If a
-quote is probably never closed, `set` and `delete` stop and name the lines, because the names below it would be a part of the value.
+quote is probably never closed, `set` and `delete` do not change this value and name its lines. For a name below it, a note says that bash
+reads it as a part of the value.
 
 In the middle of a value without quotes, only bash knows a quote. After `A=it's`, it reads the lines below as a part of `A`, up to the next
 `'`, and its error message can show a password from there. If you change such a line below, a note names the line with the quote.
@@ -204,13 +205,14 @@ it is, `get` returns every value as a text, and `paths` has no values.
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing.
-  `confq .env` lists the names and does not open the view, because it would show the values.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
+  `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does. `confq .env` lists the names and does
+  not open the view, because it would show the values.
 - `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.
 - Standard input (`-`) has no name, so say what it is with [`--language env`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - A file such as `web.env` that has `PORT: 80` in it, and nothing else, is YAML and is read as YAML.
-- A name with a dot needs quotes in a path, as in `'"spring.port"'`.
+- A name with a dot, such as `spring.port`, can be read, changed and deleted, but not added.
 
 ---
 

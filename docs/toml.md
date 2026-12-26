@@ -183,7 +183,7 @@ JSON and YAML get the form that most files have:
 
 - A new table has a header such as `[tool.black]`, and each table of a list has one such as `[[bin]]`. Packages, authors and a few more stand
   in brackets on one line. If the last table beside the new one is in brackets, the new one is too.
-- A list that is longer than 80 characters has a line for each item.
+- A list that is longer than 80 characters has a line for each item, but not in place of one on a single line.
 - JSON has only texts for dates. A date that is there stays a date, and `1.0` stays a fraction if a program writes it as `1`.
 
 What you write as TOML stays as you write it. A list of numbers or of texts in `"` is JSON too, so in place of another list, the items that
@@ -398,8 +398,8 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
   it takes the place of the text, and a note says so. In YAML, it would stay a text. JSON with `{` does so only for a package, because
   other texts can contain JSON, and a note names `--yaml` for them.
 - `--yaml` reads the value as TOML here, the language of the file, and a map or a list also as JSON or YAML.
-- TOML has no null and no empty place for a table. If the last entry goes and the table has no line `[name]` of its own, the table goes too,
-  and a note says so if its name was not only a part of `[name.other]`.
+- TOML has no null and no empty place for a table. If the last entry goes, a table in brackets stays as `{}`. A table that has neither
+  brackets nor a line `[name]` of its own goes too, and a note says so if its name was not only a part of `[name.other]`.
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
   the start of the file stay.
 - confq reads TOML 1.1. A program that only knows 1.0 can refuse a file that confq accepts.
@@ -415,9 +415,9 @@ Before a file is written, the new text is read twice, by confq and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands,
-  such as `split` and `edit`, and the interactive view say so and change nothing.
-  Only `merge` with three files joins their lines as git does, and says that it could not check them.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
+  `split` and `edit`, and the interactive view say so and change nothing. But `combine` takes the whole file as a text, and `merge` with
+  three files joins its lines as git does, and says that it could not check them.
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.
@@ -425,7 +425,7 @@ Before a file is written, the new text is read twice, by confq and by
 - `set` with hundreds of paths in one call is slow, because each one is checked on its own: twice the paths take four times as long.
   `set` with `[*]` or `[**]` is quick, and so is `delete`.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
-- In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
+- In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, neither `x` nor anything in `a` can be deleted.
 - A broken file is explained with its line, but no repair is shown.
 
 ---

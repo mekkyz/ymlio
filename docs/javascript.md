@@ -232,8 +232,9 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 | a new key below one that is missing too, such as `cache.image` | `{ create: true }` adds all of them |
 
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
-with a `message` and a `line`, which is `null` for a new key. If Kubernetes, Compose, GitHub, GitLab or Helm does not know the new key,
-another note says so and [names the one that was probably meant](changing-values.md#a-new-key-with-a-typing-mistake). Nothing is printed.
+with a `message` and a `line`, which is `null` for a new key. If Kubernetes, Kustomize, Compose, GitHub, GitLab or Helm does not know the
+new key, another note says so and [names the one that was probably meant](changing-values.md#a-new-key-with-a-typing-mistake). Nothing is
+printed.
 
 If a path leads to nothing, the error is a `confq.MissingError`, which is a `ConfqError` too:
 
@@ -359,7 +360,8 @@ date stays a date.
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
-- [`.env` files](env.md) and [INI files](ini.md) work too. `doc.get` gives every value as a string, and in `doc.paths()` the values are `null`.
+- [`.env` files](env.md) and [INI files](ini.md) work too. `doc.get` gives every value as a string, and in `doc.paths()` the values of
+  `.env` files, and of others that often hold passwords, such as `.npmrc`, are `null`.
 - [Terraform files](terraform.md) work too. `doc.get` gives an expression such as `var.size` as the string `"${var.size}"`, and a block always
   in an array, as in the JSON of Terraform. `doc.set` takes the same, and `{ parse: true }` reads a string as HCL.
 - No message shows a value from the file, because it could be a password in a log.

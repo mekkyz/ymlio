@@ -293,11 +293,12 @@ people. Both have to find every value at the same place.
 
 - confq does not format. A new line gets the layout of the line above it, but if its name is longer, the lines above stay as they are.
   `terraform fmt` puts all `=` below each other.
-- All other commands, such as `rename` and `sort`, and the interactive view say that they cannot read these files, and change nothing.
+- All other commands, such as `rename` and `sort`, and the interactive view say that they cannot read these files, and change nothing. But
+  `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does.
 - Standard input (`-`) has no name, so say what it is with [`--language tf`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - The old form from before Terraform 0.12 with names in quotes, such as `"a" = 1` in a block, cannot be read.
-- `.tf.json` files are JSON and no HCL. confq reads them like YAML, because JSON is a part of YAML.
+- `.tf.json` files are JSON and no HCL. confq reads them [as JSON](json.md).
 
 ---
 
