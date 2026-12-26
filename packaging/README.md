@@ -22,22 +22,15 @@ curl -fsSL https://github.com/mekkyz/confq/releases/latest/download/checksums.tx
 python3 packaging/store-files.py 1.2.3 target/checksums.txt . Formula bucket
 ```
 
-5. Measure the [comparison](../docs/comparison.md) again. Write the new confq into
-   [tools.json](../comparison/tools.json): the version, the address, the checksum and the path in `program`. Start the workflow
-   [comparison](../.github/workflows/comparison.yml), and then put the numbers of its `results.json` into the page:
+5. Measure the [comparison](../docs/comparison.md) and [the merges](../docs/merge.md#confq-or-mergiraf) again. Write the new confq into
+   [tools.json](../comparison/tools.json) and [merges.json](../comparison/merges.json): the version, the address, the checksum and the path
+   in `program`. Start the workflow [comparison](../.github/workflows/comparison.yml), and then put the numbers of the two `results.json`
+   into the pages:
 
 <!-- not run: needs the results of the workflow -->
 ```sh
-python3.12 comparison/compare.py --write-page results.json
-```
-
-   If `confq merge` changed, write the new confq into [merges.json](../comparison/merges.json) too, and measure
-   [the merges](../docs/merge.md#confq-or-mergiraf) again on a computer that does nothing else:
-
-<!-- not run: downloads the files and builds Mergiraf -->
-```sh
-python3.12 comparison/merge.py
-python3.12 comparison/merge.py --write-page target/comparison/merges/results.json
+python3.12 comparison/compare.py --write-page comparison/results.json
+python3.12 comparison/merge.py --write-page merges/results.json
 ```
 
 If a job of the release fails, press "Re-run failed jobs". It skips what is already public.

@@ -1,5 +1,5 @@
 {
-  "seed": "ymlio-comparison-1",
+  "seed": "confq-comparison-1",
   "repositories": [
     {
       "kind": "compose",
@@ -7,26 +7,26 @@
       "commit": "c7834a0c050871e89dbb89a9b265768973da71b2",
       "licence": "Apache-2.0",
       "files": {
-        "templates/compose/martin.yaml": "fdbfe76c43d71a1c24a807f52aa4930b279412b6",
-        "templates/compose/snipe-it.yaml": "bcd645351588295f15629c5212c5f6e746013d5b",
-        "templates/compose/passbolt.yaml": "1a4128b93188c68b700763bb08308c774c76ddf5",
-        "templates/compose/simstudio.yaml": "a55347d0336e843b1702185a369b68ce0c08115c",
-        "templates/compose/fider.yaml": "8f5d1e7dbbe23e1ff88ca5da9d399c4bf226bf8f",
-        "templates/compose/imgcompress.yaml": "8630d3077d386fd9450a78a23b41ac13a47dfa40",
-        "templates/compose/bitcoin-core.yaml": "f39cadf144152af717f5d22d29d7e4ea16c9b79e",
-        "templates/compose/forgejo-with-runner-with-postgresql.yaml": "9ea7cc88fb5950fcc31460f083706eb83b72de58",
-        "templates/compose/uptime-kuma-with-mariadb.yaml": "926b2beaa10daf12cb38a1338b1bcd59a80153fd",
-        "templates/compose/swetrix.yaml": "f21a51b4126c5028ca0069a66e336f73a053e117",
-        "docker-compose.prod.yml": "0d2481482e497570507386ffa907e90fc914b69d",
-        "templates/compose/yamtrack.yaml": "c78d2f4bbf1271375df714acc14e46a02300175a",
-        "templates/compose/ollama-with-open-webui.yaml": "78998fab6674c801c94cbed05290872ebf1c6576",
-        "templates/compose/n8n-with-postgresql.yaml": "0dadbd42ec577284def83c4fab7fd09f64ee4df8",
-        "templates/compose/glances.yaml": "b00460cc386580dcc855eb9e16bcba92542d1916",
-        "templates/compose/firefly.yaml": "747d5237553c8560a1db9728a27f613af24597e7",
-        "templates/compose/navidrome.yaml": "2464a9625b6560ced048e4c14cdd64ec0e4c4b07",
-        "templates/compose/nextcloud-with-mariadb.yaml": "e93a926935e5472ea5eb4454ee5a58546e9dbf8f",
-        "templates/compose/n8n-with-postgres-worker-and-ai-assistant.yaml": "670e1227824c8c7858c643733d9359bf78a7c671",
-        "templates/compose/openwa-with-postgresql-and-redis.yaml": "e0e9b3bdb116dcbf0604e847b5c3b1a37d2874d9"
+        "templates/compose/chroma.yaml": "f859356d130864201e949fba581dd7529a84d18b",
+        "templates/compose/libretranslate.yaml": "ae11a82146e2e9f7d5f540691e6717b0e5f2f794",
+        "templates/compose/nitropage.yaml": "50b6726c584f0bc49363c571f81563bd94a17403",
+        "templates/compose/hermes-agent.yaml": "4c8f5d64f70c78b8f88162483a6e479ac2dcb4d4",
+        "templates/compose/browserless.yaml": "5a03c7a9105ee8e3b540f34966411c7ad3d0f7d7",
+        "templates/compose/trigger.yaml": "712e320f502a81048340bd878dcd1110364dc1db",
+        "templates/compose/deno-kv.yaml": "abde109c87f5793907a5daa0c5b0b8f17ce0e2c6",
+        "templates/compose/librespeed.yaml": "e0073d017d7d0a93454f7c46568452c90a2ccb2f",
+        "templates/compose/metamcp.yaml": "6a6c723bebf839e282701861edf87ed5426357b3",
+        "templates/compose/mindsdb.yaml": "4938e16f343f53438ba9a84f5a0ebfdbdec1ba0a",
+        "templates/compose/hi-events.yaml": "07aea379cf0853965852a54bc694f06d960419c1",
+        "templates/compose/airbyte.yaml": "2116de65f65e5f9edf61aa8de880a2638c9dd496",
+        "templates/compose/formbricks.yaml": "ebbd9408c826c7f0b276ae64977f16b3979322d9",
+        "templates/compose/argilla.yaml": "11d4d1b13bad097f75b7a92748f58780d6d69018",
+        "templates/compose/edgedb.yaml": "6406fe06ce73bdee6158dfb441eda7553a204e9c",
+        "templates/compose/onetimesecret.yaml": "bb4cd63b6749ea002b287bfbedebccf7d78e02e5",
+        "templates/compose/ryot.yaml": "6666dfe84d1047204f700b78cd5caef225c6b5c7",
+        "templates/compose/seaweedfs.yaml": "5ea85689bf3232cdb164cd6e686c6c16e47feef2",
+        "templates/compose/gotenberg.yaml": "f05694dd3eb6930d746d50d25abc256d66f8a210",
+        "templates/compose/overseerr.yaml": "9098decd5ef1a75ced1e4b6f3e04e575a7a8330a"
       }
     },
     {
@@ -35,26 +35,26 @@
       "commit": "9b90d4276f84feed6333286afeb7e1250379a1da",
       "licence": "MIT",
       "files": {
-        "aj-report/CNVD-2024-15077/docker-compose.yml": "14c8857a326d2da3bf137bebed1ce942f1503fdf",
-        "metersphere/plugin-rce/docker-compose.yml": "7d8fc29dffe59d021871b5f48903154bd47121ff",
-        "rocketchat/CVE-2021-22911/docker-compose.yml": "1a9d78ee32261b365683a0d21e87d28c2351bd27",
-        "airflow/CVE-2020-11978/docker-compose.yml": "89cf58ab77c1b92d20a57ee0a6706df08921d998",
-        "gitlab/CVE-2026-97229/docker-compose.yml": "c532612f63c639f2e3a26986904707949691b2e2",
-        "zabbix/CVE-2016-10134/docker-compose.yml": "37bc943861fc3df04d2ceb95823cf60c54f21bc8",
-        "v2board/1.6-privilege-escalation/docker-compose.yml": "7f8efb75b845e111df4325803ceb9c56cf322f6a",
         "budibase/CVE-2026-31816/docker-compose.yml": "ee6487b78ddd66bbccc4a8e7ac69f346a243881f",
-        "apisix/CVE-2021-45232/docker-compose.yml": "8473740f6db92723fc98b7fce1c56c289e2c1eff",
-        "cacti/CVE-2025-24367/docker-compose.yml": "639de820acdb8fa6afa626319b079b967d82b7d7",
-        "wordpress/CVE-2026-63030/docker-compose.yml": "559e54ad46bb3e34838bb1b1b0e1926d6a204873",
+        "chartbrew/CVE-2026-25887/docker-compose.yml": "c4dc70486d9eb42c4f90995792ec109950a061a6",
         "hadoop/unauthorized-yarn/docker-compose.yml": "e3970233648cbea9e063f7f4184372066ee8735a",
-        "airflow/CVE-2020-17526/docker-compose.yml": "2c0bf59a016ab04da5176def793f406d8607d92c",
-        "jimureport/CVE-2023-4450/docker-compose.yml": "10e6c80aea4f3a4369011d9243ee72ea0d2a80e3",
+        "metersphere/plugin-rce/docker-compose.yml": "7d8fc29dffe59d021871b5f48903154bd47121ff",
         "zabbix/CVE-2017-2824/docker-compose.yml": "39602fd013f450ee0fd3f4420a517c4c239b5934",
-        "gitlab/CVE-2021-22205/docker-compose.yml": "3d0369009f27fae419c0bce056f9cce1b81e0d1d",
-        "zabbix/CVE-2020-11800/docker-compose.yml": "d0926fa43bd0fc350c63958cdb229f63f3d0f68b",
-        "jumpserver/CVE-2023-42820/docker-compose.yml": "c02659513c1696991113326e71858282881c416b",
         "airflow/CVE-2020-11981/docker-compose.yml": "1e4a9bce99b3803376247af565f26eec8084506e",
-        "metersphere/CVE-2021-45788/docker-compose.yml": "57acd3100a8d901fe75ae5b556649c9ed25b2dd9"
+        "metersphere/CVE-2021-45788/docker-compose.yml": "57acd3100a8d901fe75ae5b556649c9ed25b2dd9",
+        "gitlab/CVE-2016-9086/docker-compose.yml": "1bcac1e468db98ab6858b1da6551e2de68046d98",
+        "minio/CVE-2023-28432/docker-compose.yml": "aa4b4f18c3c91d69a09c7afd599abf9a535a3443",
+        "airflow/CVE-2020-11978/docker-compose.yml": "89cf58ab77c1b92d20a57ee0a6706df08921d998",
+        "cacti/CVE-2023-39361/docker-compose.yml": "7416157c4cdf3bee63fcf267f5a754bb25f53913",
+        "rocketchat/CVE-2021-22911/docker-compose.yml": "1a9d78ee32261b365683a0d21e87d28c2351bd27",
+        "v2board/1.6-privilege-escalation/docker-compose.yml": "7f8efb75b845e111df4325803ceb9c56cf322f6a",
+        "wordpress/CVE-2026-63030/docker-compose.yml": "559e54ad46bb3e34838bb1b1b0e1926d6a204873",
+        "cacti/CVE-2025-24367/docker-compose.yml": "639de820acdb8fa6afa626319b079b967d82b7d7",
+        "airflow/CVE-2020-17526/docker-compose.yml": "2c0bf59a016ab04da5176def793f406d8607d92c",
+        "zabbix/CVE-2016-10134/docker-compose.yml": "37bc943861fc3df04d2ceb95823cf60c54f21bc8",
+        "gitlab/CVE-2021-22205/docker-compose.yml": "3d0369009f27fae419c0bce056f9cce1b81e0d1d",
+        "gitlab/CVE-2026-97229/docker-compose.yml": "c532612f63c639f2e3a26986904707949691b2e2",
+        "jimureport/CVE-2023-4450/docker-compose.yml": "10e6c80aea4f3a4369011d9243ee72ea0d2a80e3"
       }
     },
     {
@@ -63,26 +63,26 @@
       "commit": "ca59b798938846cc6b7fd0311c9852f31984326a",
       "licence": "Apache-2.0",
       "files": {
-        "cluster/addons/calico-policy-controller/networkset-crd.yaml": "0793a040c84feb2a56dd23ee77caebf120f4184a",
-        "cluster/addons/calico-policy-controller/typha-deployment.yaml": "bc31e4b230960b8103bfb7da77ff06dedd5386aa",
-        "cluster/gce/manifests/kube-addon-manager.yaml": "1cd2cad541b8fcbabb96cfd873a1cfb33aca325e",
-        "test/e2e/dra/kind.yaml": "c227ac8589723e308ea8735af5308ac1a7a6c2eb",
-        "test/fixtures/doc-yaml/admin/high-availability/etcd.yaml": "809af663c65ab5772834fe845746d7cabcf3b9bf",
-        "cluster/addons/calico-policy-controller/typha-horizontal-autoscaler-configmap.yaml": "b81724045f3d6f477fe1fe075ccf8096d09b6466",
-        "staging/src/k8s.io/kube-aggregator/artifacts/self-contained/kubernetes-discover-pod.yaml": "d8ec0137fe9a46f229ace4c16391e5ee5dc9b362",
-        "cluster/addons/volumesnapshots/crd/snapshot.storage.k8s.io_volumesnapshotcontents.yaml": "0d9b71ae25eaaee1185d89bc4bab1156f3f9f146",
-        "test/images/apparmor-loader/example-daemon.yaml": "7a558a480f20a385a2f0782e3e37ad73028529ff",
+        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/tls-basic.yaml": "115dc1f7b4bb991ed67b30ebf24dde6c09e6c480",
+        "cluster/addons/volumesnapshots/crd/groupsnapshot.storage.k8s.io_volumegroupsnapshotcontents.yaml": "13b179ce550ff810d568087db76a9059d59b03dc",
+        "cluster/addons/calico-policy-controller/felixconfigurations-crd.yaml": "e2add59f40dfdafcd9417a2b08d450ca39e9aa1f",
+        "test/integration/scheduler_perf/templates/pod-anti-affinity-ns-selector.yaml": "f3fb9b7a1d067c0570d06f7ae8f97e25add10c65",
+        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/http-request-header-remove.yaml": "1cc29dbe52813d4b9fafbf7aa44cecfce3e1a640",
+        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/simple-http-https/gateway.yaml": "9d571ee697fec31c85183cf0008f6bd910e4d7de",
+        "test/integration/scheduler_perf/event_handling/templates/nodeupdate-pod-podtopologyspread.yaml": "fdd077512b9c804a4afc720fc25828f0f25a305a",
+        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/multicluster/httproute-referencegrant.yaml": "5850778c515dd60bfe9a56ad516a58313210c1ed",
+        "test/e2e/testing-manifests/statefulset/etcd/statefulset.yaml": "7b5960d16ad195f21b231ecf6394c1fbc272141c",
+        "test/images/apparmor-loader/example-configmap.yaml": "03ab29538817f27922fb137e95e03df37785c29e",
+        "cluster/addons/volumesnapshots/crd/snapshot.storage.k8s.io_volumesnapshotclasses.yaml": "ebc5934523b5294e733986358580b493ef9b88ce",
         "test/e2e/dra/test-driver/deploy/example/pod-external-toleration.yaml": "a7d608a59da99a5b38dacfe891c192460717ee43",
-        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/http-redirect-rewrite/httproute-redirect-full.yaml": "51a1e0d374bd06a70a2ec00049ebc870142daaba",
-        "cluster/addons/calico-policy-controller/calico-node-daemonset.yaml": "d409232e076d85a72fd25b7df3209d47755b4aa4",
-        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/default-match-http.yaml": "0e70dc20ad04a53bae69894cbd8ac85927ee6ec4",
-        "test/integration/scheduler_perf/workload_preemption/templates/pod-low-priority.yaml": "cfda609772079c91153e4989627846ae7743645f",
-        "cluster/addons/calico-policy-controller/ippool-crd.yaml": "46e24a959a135c85c72877cef4b6b0af81a58a63",
-        "cluster/addons/cloud-controller-manager/cloud-node-controller-role.yaml": "95ee4a4a9de9069a1735f54442b0ea70828bf42a",
-        "cluster/addons/fluentd-gcp/scaler-rbac.yaml": "29280a28b80f62e846cf14bdf240cd7211db39cd",
-        "test/integration/scheduler_perf/templates/pod-affinity-ns-selector.yaml": "1e19144e6e103fd8bf45ba3f8dc289b7162ecd3b",
-        "test/integration/scheduler_perf/event_handling/templates/nodeadd-pod-nodeaffinity.yaml": "6194bfdc9bb8e3961781559ab1c449f72a516158",
-        "cluster/addons/ip-masq-agent/ip-masq-agent.yaml": "60302036ec046562d12c832a20f6187a9e331836"
+        "test/integration/scheduler_perf/event_handling/templates/nodeupdate-node-without-labels-update.yaml": "30ecce0d9eaedd15c49aff58edf2d720c9602c86",
+        "staging/src/k8s.io/apiextensions-apiserver/test/integration/ratcheting_test_cases/valid/cross-namespace-routing/0-namespaces.yaml": "81666c6569b6b7426e7e256491c50bb40a5254d1",
+        "staging/src/k8s.io/apimachinery/pkg/util/managedfields/pod.yaml": "3fb0877d67c5f1c1e93af5ef54e5fd9574e5a126",
+        "test/e2e/testing-manifests/gpu/gce/nvidia-gpu-device-plugin.yaml": "02a62e398742f690542c482fff1d6fa9208c4884",
+        "cluster/addons/rbac/kubelet-cert-rotation/kubelet-certificate-management.yaml": "0d3733594dc62dbec4fe8e1712fb486c181d487a",
+        "test/e2e/testing-manifests/auth/encrypt/kind.yaml": "677988489ce73a6e2fb34fabe67f18d2f646c97a",
+        "cluster/addons/volumesnapshots/crd/snapshot.storage.k8s.io_volumesnapshots.yaml": "8dcca7a9d1ed468c4e1194f19160e6ed84d13a2e",
+        "cluster/gce/addons/loadbalancing/cloud-provider-role.yaml": "ca075720983bbba692b0769ca2dc97ca5b763a31"
       }
     },
     {
@@ -91,26 +91,26 @@
       "commit": "dd8d681e54136c9d59b465877af46d0f1ccf84b7",
       "licence": "Apache-2.0",
       "files": {
-        "samples/helloworld/helloworld-dual-stack.yaml": "ab6b35c7cb242ce146077eb022e9469a185cf618",
-        "releasenotes/notes/54959.yaml": "8ef433b97b950581f3886edd29ede03d1d4d703e",
-        "releasenotes/notes/cni-apparmor-profile-default.yaml": "5eac294f142f90235f03a0f3d53cdee49fffb793",
-        "tests/integration/iop-integration-test-defaults.yaml": "88360350ac2ce509b0aef3c21015fefb4115c8af",
-        "releasenotes/notes/ambient-peer-authentication.yaml": "ddd1f2b58f6002371817d0890fa43dab73ee24a2",
-        "releasenotes/notes/55848.yaml": "4d07efe3b8ae3b922ef020d3cef932f3ddf4f862",
-        "tests/integration/iop-remote-integration-test-gateways.yaml": "2b6e7cd01aab4164c5e6e97fdb12638b1e86f315",
+        "prow/config/calico.yaml": "f7e3bfac7f551e11422e4fb48ffba91700de0308",
+        "samples/addons/grafana.yaml": "1d5d3e7eeea5c849c1cc0d87332a2c18c8937aca",
         "prow/config/ambient-sc.yaml": "0a25dd98b0a28897bb22a493fb664f81e9d2d7e2",
-        "releasenotes/notes/agent-probe-keepalives.yaml": "0454f52f8512b230038c5c4b11fcf4dc8532d9f3",
-        "releasenotes/notes/route-collapse.yaml": "492a403dfa95b935972b6d0366eb3db226f4a0e1",
-        "releasenotes/notes/istioctl_completion-ns.yaml": "5e5488d7cdf81c5435d09df1194055a3e2918b81",
-        "samples/addons/prometheus.yaml": "d54607c1450f399082db2f60f467cea037d26fb8",
-        "samples/health-check/liveness-command.yaml": "247b55e5aabcfec3cc7b3e8ac3066e6d6a561a14",
-        "releasenotes/notes/bug-report-speedup.yaml": "47e1b536f98781b9ea7fb44a21362acffd41266a",
-        "samples/helloworld/helloworld.yaml": "c7c1c5bf4a989a2eef5d09d685e1617c60b383a7",
-        "releasenotes/notes/ghcr-for-manifest-translate.yaml": "0edcd25df8a58e0992c390d1dc473de2c246b417",
-        "samples/ambient-argo/application/reviews.yaml": "723132a7462a5ffa5d4ebb0a7d3e716abfb9bc01",
-        "samples/httpbin/httpbin.yaml": "b985947718db59e95dd7d0a71ec78f55538aa5b8",
-        "samples/httpbin/httpbin-nodeport.yaml": "4344939452ca12e5975ed404313bf832cc3e7d91",
-        "samples/addons/kiali.yaml": "77f45b3b8fcd1bd5154c02898f84ccbe7f3de297"
+        "samples/ambient-argo/istio/cni.yaml": "85024c4302267fd73a4174c8e404daad2e95e983",
+        "tests/integration/security/fuzz/fuzzers/dotdotpwn/dotdotpwn.yaml": "c536a68db9c348fbd81380ae5be0ffa9e150bdff",
+        "tests/integration/iop-externalistiod-config-integration-test-defaults.yaml": "02271078654ba80b45947a0e5c189eb6c74679e8",
+        "tests/integration/security/fuzz/fuzzers/wfuzz/wordlist.yaml": "8d48a7b69eafdfdefb168ebf5a8a7c11b54d796e",
+        "tests/integration/iop-remote-integration-test-gateways.yaml": "2b6e7cd01aab4164c5e6e97fdb12638b1e86f315",
+        "releasenotes/notes/debug-endpoint-authorization.yaml": "a9314fd99b004c4d2b2a436f6ba3d24b8ce5e73c",
+        "releasenotes/notes/verify-sa-for-gateway-secrets.yaml": "c971f3febd9d12dee1bf23ba10e89bbe1f34a145",
+        "samples/health-check/liveness-http-same-port.yaml": "a39a3ff11ef29e4157498e79195584c510148883",
+        "samples/open-telemetry/otel.yaml": "362237733622ba7ae0bc145323f93b2fd56db77d",
+        "samples/ambient-argo/application/details.yaml": "2d3a81a0135ebac0e0589dca1d3347441bb652ea",
+        "samples/helloworld/helloworld-gateway.yaml": "df63614f44dfc7bc50657ddee4d5fa9f4a3adc6f",
+        "samples/helloworld/gateway-api/helloworld-gateway.yaml": "a21f1c67e433b0767d6d4dc0e883a44292266a0a",
+        "releasenotes/notes/add-cluster-id-for-cluster-sync-metrics.yaml": "a9783fed05bd3a1161dcaaa55364541836e72a07",
+        "releasenotes/notes/mesh-service-parent-port-selector.yaml": "ab9f0b52a7c95895a8179fa11671e70d6865f4ed",
+        "tests/integration/security/fuzz/backends/tomcat/tomcat.yaml": "e9c9b4cd4e630a10982e1e7e139df1ce63ca3607",
+        "releasenotes/notes/33455.yaml": "79ee34be9325935292c32c4ebd982aa4264e5476",
+        "samples/mtls-echo/mtls-echo.yaml": "98a7187078cb72378ec5a1ad97a17c437331a66c"
       }
     },
     {
@@ -119,21 +119,21 @@
       "commit": "9ae6f10002ba61c3af7112d2a2df1458e22d872a",
       "licence": "MIT",
       "files": {
-        ".github/workflows/zizmor.yml": "0c54b9a196c93b6e10d120abfd769646365f9601",
         ".github/workflows/stale.yml": "6d123fdf5481b24df2c1215b2fd4c88c3055c958",
-        ".github/workflows/approved-automerge.yml": "50311ca1c65ee5bfe0d8b5cf758e19d648e576ac",
-        ".github/workflows/pr-triage.yml": "c5b87a202eacbfa7c37811d94263a8240b63cfda",
-        ".github/workflows/release.yml": "1728753aaba5ddfbf4d857e3a978b6fde4c00ebf",
+        ".github/workflows/codeql.yml": "88221efef29f91b8a75105cc55001bc9ee3c4322",
+        ".github/workflows/approved-automerge-gate.yml": "60bf5d51bf89909ec74be2357d0cdc7bed351aa9",
         ".github/workflows/checks.yml": "549c4f4e66218f8f30942d77e25ccfb69b702098",
         ".github/workflows/promote.yml": "27d9aafd8b1b6b03a1988ec329cc876a6f4902e3",
-        ".github/workflows/approved-automerge-gate.yml": "60bf5d51bf89909ec74be2357d0cdc7bed351aa9",
-        ".github/workflows/scorecard.yml": "423557c82725a1ab355e2d2d7619e407ed4e4841",
-        ".github/workflows/label-merge-conflicts.yml": "1a56f2a4ebc1212611143e9dda06f33a9501b3a5",
         ".github/workflows/govulncheck.yml": "4ad04ffd11d6733151bc1911472dfb176096b6d1",
-        ".github/workflows/dependabot-automerge.yml": "3e73975bf9e7ecc05d973dd96ffad3a839ff8a29",
+        ".github/workflows/scorecard.yml": "423557c82725a1ab355e2d2d7619e407ed4e4841",
+        ".github/workflows/zizmor.yml": "0c54b9a196c93b6e10d120abfd769646365f9601",
         ".github/workflows/tag-gh-act.yml": "82e5dabd213b66bdf3f1ae55f2f7b6952c89d259",
-        ".github/workflows/codeql.yml": "88221efef29f91b8a75105cc55001bc9ee3c4322",
-        ".github/workflows/codespell.yml": "440266aa2d05d73ae598450140c531dd1c4d64f1"
+        ".github/workflows/label-merge-conflicts.yml": "1a56f2a4ebc1212611143e9dda06f33a9501b3a5",
+        ".github/workflows/codespell.yml": "440266aa2d05d73ae598450140c531dd1c4d64f1",
+        ".github/workflows/dependabot-automerge.yml": "3e73975bf9e7ecc05d973dd96ffad3a839ff8a29",
+        ".github/workflows/approved-automerge.yml": "50311ca1c65ee5bfe0d8b5cf758e19d648e576ac",
+        ".github/workflows/pr-triage.yml": "c5b87a202eacbfa7c37811d94263a8240b63cfda",
+        ".github/workflows/release.yml": "1728753aaba5ddfbf4d857e3a978b6fde4c00ebf"
       }
     },
     {
@@ -142,22 +142,22 @@
       "commit": "2256e819c93aa1a98d6df8fb913adb67c2fd26cc",
       "licence": "MIT",
       "files": {
-        ".github/workflows/release-create-tag.yml": "7459f433ab071be40e6015dd975ff7a6ce5dd1e4",
-        ".github/workflows/files-changed.yml": "aad53d66bfd23c188fe7b49c725d524fcf0a9d4f",
-        ".github/workflows/cache-seeder.yml": "6aaaf9cf3558dfc32db8311cedc6d1b21ef4b0e2",
-        ".github/workflows/giteabot-backport.yml": "52f359ee8c04e1dc8b4d92e2fd065daf7d0d9b68",
-        ".github/workflows/giteabot.yml": "b8c6718a6953f16357b07eb7f1b4392132bfaf74",
         ".github/workflows/pull-docker-dryrun.yml": "cfdd12a5b57bc838903c5eea8492295e5a4cb538",
-        ".github/workflows/cron-translations.yml": "8066f904f426c734a7aa3a2b93e0a7ee39ec5abb",
-        ".github/workflows/release-nightly.yml": "d23b83312ee7ccf0a42cce55596288847f9aecdb",
-        ".github/workflows/cache-prune.yml": "b0affe36b99b3268a49ca77a289310b970786599",
-        ".github/workflows/pull-e2e-tests.yml": "ba0525189a25015ee15232d037c1fef0e3eeaf95",
-        ".github/workflows/cron-licenses.yml": "ef5d9ed7d560bbf630eb2c5ab7a5bdbbe07031d8",
-        ".github/workflows/pull-compliance.yml": "7b1790f7c1ed3a7c8350605a088800f5100ca22d",
         ".github/workflows/cron-renovate.yml": "89e0a01480be7ddbc81cfc3d1eeb0530c4fa46bc",
+        ".github/workflows/giteabot.yml": "b8c6718a6953f16357b07eb7f1b4392132bfaf74",
+        ".github/workflows/pull-compliance.yml": "7b1790f7c1ed3a7c8350605a088800f5100ca22d",
         ".github/workflows/pull-labeler.yml": "57e7423fecdb2b109731780a1cedaf33a5821a90",
-        ".github/workflows/release-tag-version.yml": "eba373ef1fc3493379dafbb0541220585189a6cd",
-        ".github/workflows/pull-db-tests.yml": "fded3f6b82ac2a1ba46cb3f7a5517104bf6d4d69"
+        ".github/workflows/files-changed.yml": "aad53d66bfd23c188fe7b49c725d524fcf0a9d4f",
+        ".github/workflows/cache-prune.yml": "b0affe36b99b3268a49ca77a289310b970786599",
+        ".github/workflows/giteabot-backport.yml": "52f359ee8c04e1dc8b4d92e2fd065daf7d0d9b68",
+        ".github/workflows/pull-db-tests.yml": "fded3f6b82ac2a1ba46cb3f7a5517104bf6d4d69",
+        ".github/workflows/release-nightly.yml": "d23b83312ee7ccf0a42cce55596288847f9aecdb",
+        ".github/workflows/cron-licenses.yml": "ef5d9ed7d560bbf630eb2c5ab7a5bdbbe07031d8",
+        ".github/workflows/cache-seeder.yml": "6aaaf9cf3558dfc32db8311cedc6d1b21ef4b0e2",
+        ".github/workflows/cron-translations.yml": "8066f904f426c734a7aa3a2b93e0a7ee39ec5abb",
+        ".github/workflows/release-create-tag.yml": "7459f433ab071be40e6015dd975ff7a6ce5dd1e4",
+        ".github/workflows/pull-e2e-tests.yml": "ba0525189a25015ee15232d037c1fef0e3eeaf95",
+        ".github/workflows/release-tag-version.yml": "eba373ef1fc3493379dafbb0541220585189a6cd"
       }
     },
     {
@@ -166,15 +166,15 @@
       "commit": "f8c6c147b12bb1c4d3253cc1b06f8b5ef81b10dd",
       "licence": "MIT",
       "files": {
-        ".github/workflows/smokeshow.yml": "e622d39c122741e3426dd6a29ce706f58dc83ec6",
-        ".github/workflows/create-draft-release.yml": "a1b99f95f34a2d637d4019296ce47d1eda94aeca",
-        ".github/workflows/test-backend.yml": "98cad0e7e35e8d489623eeeb812d74ccc3cfd736",
-        ".github/workflows/issue-manager.yml": "897c7f56c54c8acbbfeb734c1bfe1ab6b7bea5cf",
-        ".github/workflows/deploy-docker-compose.yml": "4000c5b21f60ce28125eb182ecbf86fdb8ae1533",
-        ".github/workflows/detect-conflicts.yml": "8d61bec7a3908f72a06f87e96f10ecafa055642e",
-        ".github/workflows/deploy.yml": "163f852efb77e492d338ae2f6c3aa7158bac143d",
         ".github/workflows/guard-dependencies.yml": "e6660383e16f6627daf10956ce8f639f4d5b9216",
-        ".github/workflows/bump-pre-commit-hooks.yml": "dcf4b0933e22a8e69a16daa1d0d9a7490418416d"
+        ".github/workflows/test-docker-compose.yml": "99da1916c1a894c9eb3558ffc42c3c7726f0f4b7",
+        ".github/workflows/zizmor.yml": "1bfc4d07ef4e4d4ddde48c68acdbfbacda6d9a3f",
+        ".github/workflows/add-to-project.yml": "839c7266a5e45591dbf0f6c9a66eaf2484f1d666",
+        ".github/workflows/create-draft-release.yml": "a1b99f95f34a2d637d4019296ce47d1eda94aeca",
+        ".github/workflows/smokeshow.yml": "e622d39c122741e3426dd6a29ce706f58dc83ec6",
+        ".github/workflows/prepare-release.yml": "2c0fb8433508db31137e2209c677d7f8eb4ce62e",
+        ".github/workflows/deploy-docker-compose.yml": "4000c5b21f60ce28125eb182ecbf86fdb8ae1533",
+        ".github/workflows/deploy.yml": "163f852efb77e492d338ae2f6c3aa7158bac143d"
       }
     },
     {
@@ -183,26 +183,26 @@
       "commit": "1decd649140a4593983dfc72bec6c6685675f595",
       "licence": "Apache-2.0",
       "files": {
-        "test/e2e-playwright/static/documents/bugs/5458.yaml": "2ab2b4a2e262725d6e0d51e987f9a0b6db934d32",
-        "test/e2e-playwright/static/documents/bugs/6016-oas3.yaml": "8767ef38d6f4f41fc6e2950c9d6d931b21f3a08b",
-        "test/e2e-playwright/static/documents/bugs/5188.yaml": "9335b45e29ea9f88e0d43009c020fb8e93bee302",
-        "test/e2e-playwright/static/documents/features/request-body/multipart/enum.yaml": "de0f93c97e361d5486effd0fa591fd89a835ef6c",
-        "test/e2e-playwright/static/documents/features/deep-linking.openapi.yaml": "845425db5ee1ac84361fb2be1ddd96ab43937966",
-        "test/e2e-playwright/static/documents/json-schema-document/oas-3-2-dollar-schema.yaml": "2b2ae2a352ae2104f93caa956657231c70b487b3",
-        "test/e2e-playwright/static/documents/json-schema-document/number-formats-oas-3-1.yaml": "ec86ca5acbe57a6d77cb331f1019d0bda68b463a",
-        "test/e2e-selenium/static/test-specs/petstore.openapi.yaml": "2da7b247d368023bb9ad0a24502559c649d75604",
-        "test/e2e-playwright/static/pages/5138/uspto.yaml": "ed6b2415efdbdb8274c4c25261491d9cfb8f38cf",
-        "test/e2e-playwright/static/documents/bugs/4943.yaml": "12b3b2a0aabbfccb6b715c29714d480bddecca7f",
+        "test/e2e-playwright/static/documents/features/json-schema-unified/classic.openapi30.yaml": "5ab9d8ff2150899ddf987f9c199a370b92898485",
+        "test/e2e-playwright/static/pages/json-schema-2020-12-expansion/expansion.yaml": "5e7f7958ce9e6d95c1589b3de5003f9b3a31ba2c",
+        "test/e2e-playwright/static/documents/bugs/6369-oas3-no-display.yaml": "9c428ca6f742459d3e5f59cc8f66c5f595848c51",
+        "test/e2e-playwright/static/documents/bugs/6540.yaml": "e612410275556e96779d032a8690299ee4ab8baa",
+        "test/e2e-selenium/static/test-specs/refs/api1.yaml": "ac8bb40c148117bcb20e7d1a9bb7fcf3d9265a1d",
+        "test/e2e-playwright/static/documents/features/response-empty-examples-object.yaml": "daf01826834e28caa7f4322eaa7aca42a9adf262",
+        "test/e2e-selenium/static/test-specs/features/parameter-enum-rendering.openapi.yaml": "b0b4cf91f956b62a12c510a0566e271b4a0ddd8f",
         "test/e2e-playwright/static/documents/json-schema-document/oas-3-0-dollar-schema.yaml": "1ea9b1b8e5a9f3e3d68a42db2d9100d4fbe90411",
-        "test/e2e-selenium/static/test-specs/bugs/4196.yaml": "602da2394e58b54646203fb0b2cfd8eb346e78c4",
-        "test/e2e-playwright/static/documents/features/json-schema-unified/keywords.openapi31.yaml": "f21642ebea87232b3191f4f4d8841c1f382d43cd",
-        "test/e2e-playwright/static/documents/bugs/4641.yaml": "c5cdacf50e12f9c2f924ba053dd0f2de1bc53308",
-        "test/e2e-playwright/static/documents/features/try-it-out-schema-type-array-with-example.yaml": "22b7912b9280c216954f6457dcff52cc4b490e9d",
-        "test/e2e-selenium/static/test-specs/bugs/4374.yaml": "a9aafe99a2e8b2309144d81a00691d4220b02493",
-        "test/e2e-playwright/static/documents/features/multiple-examples-core.openapi.yaml": "7151f2db8d94f6b37b09ccd8ee200f31b6d85f83",
+        "test/e2e-playwright/static/documents/bugs/6369-oas3-display.yaml": "6805cf8dcb8d92118d0766866c8d9441e2b7bdbc",
+        "test/e2e-playwright/static/documents/features/syntax-highlighting-json-oas3.yaml": "041ea804c71a549241415dec3649b73a466e858c",
+        "test/e2e-playwright/static/documents/features/json-schema-2020-12-title.yaml": "63d82fc9f005fbf9fd662eb4f9e2758c8b752360",
         "test/e2e-playwright/static/documents/json-schema-document/dependencies-oas-3-1.yaml": "1a2712dd27be0d599a7b8c86b7b628847b312bd6",
-        "test/e2e-playwright/static/documents/json-schema-document/oas-3-1-dollar-schema.yaml": "711163ff6f7d75bbf0f7fee784a003999ecb56b8",
-        "test/e2e-playwright/static/documents/features/parameter-schema.yaml": "76c8620fea0740a3c484a49d4362b776fa99ba27"
+        "test/e2e-playwright/static/documents/features/external-docs.swagger.yaml": "10d5275de26a14627b07629e38c5f52d960908eb",
+        "test/e2e-playwright/static/documents/features/spec-parse-to-json.yaml": "c72a9abee259a329a3ab937e3c3977d2b8f73212",
+        "test/e2e-playwright/static/documents/features/oas31-response-empty-content.yaml": "f6c9e12c181e3d84e38e248dc3dd46742e4cd51f",
+        "test/e2e-selenium/static/test-specs/features/parameter-enum-rendering.swagger.yaml": "b81c88d99f9f8f10d922c81226551abe09e31ad4",
+        "test/e2e-playwright/static/documents/bugs/6369-oas2-no-display.yaml": "8e87542824f1d22496872b56543df13d07b00042",
+        "test/e2e-playwright/static/documents/features/external-docs.openapi.yaml": "3bcde278d9d57b207f6dacfc6bfeb20bf35e523c",
+        "test/e2e-selenium/static/test-specs/bugs/frozen-array-input.yaml": "aa4fa85c90a6cc592b8d984a233e839c6bf7bdbd",
+        "test/e2e-selenium/static/test-specs/features/allow-empty-value.openapi.yaml": "82da15b26e398d8270d6c2937ef4a10bb8384db3"
       }
     },
     {
@@ -211,26 +211,26 @@
       "commit": "6cd4168887496fd77ef001c32ffa308da1c0b76c",
       "licence": "MIT",
       "files": {
-        "src/services/spec-convert/__tests__/fixtures/swagger/response-headers-and-examples/swagger.yaml": "8e3b92e7fa06ca232158a9ef966b961eab35c979",
-        "src/services/spec-convert/__tests__/fixtures/swagger/nullable-allof-wrapper/openapi.yaml": "bb451676195999cabc89e893b24719228f3fbc58",
-        "e2e/playwright/fixtures/sync-section.yaml": "0b21944e43720076f3a3d8410b81204677a9a75e",
-        "e2e/playwright/ce/fixtures/swagger-2.yaml": "e245167529d263fb132e93c5422e53740403924e",
-        "src/services/spec-convert/__tests__/fixtures/swagger/collection-formats/swagger.yaml": "ad46438c6b3333514dff0ca4d503e6d052ee0e48",
         "e2e/playwright/fixtures/complex.yaml": "5b82e0c68e21828d53606e19bf7e923cd96e8b46",
-        "src/services/spec-convert/__tests__/fixtures/swagger/operation-level-schemes/openapi.yaml": "08f5e029926cec075a662d6077be170c8501df85",
-        "e2e/playwright/fixtures/menu-with-tag-groups.yaml": "9dc2212f394419a75994520c9e7375278f65927b",
-        "src/services/spec-convert/__tests__/fixtures/swagger/vendor-examples/swagger.yaml": "5b1859624d80da9dd763dc4530ea6d777e1927e6",
+        "src/services/spec-convert/__tests__/fixtures/swagger/shared-request-body/openapi.yaml": "3148485bfb586c70d34bbdbf6ab1be57416d532d",
         "src/services/spec-convert/__tests__/fixtures/swagger/local-ref-with-multiple-produces/swagger.yaml": "e9ee063b5e552c325beaf50bbd935e71e5ea0e6e",
-        "src/services/spec-convert/__tests__/fixtures/swagger/schema-keyword-fixups/swagger.yaml": "e70bf48a24021263a6f3cf86764d7ec0bbf124cc",
-        "src/services/spec-convert/__tests__/fixtures/swagger/root-extensions-with-local-refs/openapi.yaml": "b5494c0c734b890bc3f1ac6e17cc9a1437e202d0",
-        "src/services/spec-convert/__tests__/fixtures/swagger/yaml-anchor-shared-parameter/openapi.yaml": "73b1b9ca5ad4d4899facbd88c85ef95d4cf9eaa2",
-        "src/services/spec-convert/__tests__/fixtures/swagger/array-query-parameter-default-format/openapi.yaml": "9c861c2dc5bbc434d30c141c08e41dd9d2f4ee99",
+        "src/services/spec-convert/__tests__/fixtures/swagger/yaml-anchor-shared-parameter/swagger.yaml": "0a2eae213886cf34afdfb6181ea9fe1cce87b5fe",
+        "src/services/spec-convert/__tests__/fixtures/swagger/formdata-merged-fields/swagger.yaml": "3f1cf81d195fdfd7a4696e616ff97e9a9a857b0b",
+        "playground/specs/cafe.yaml": "8096284ed02827bcf37f0d89d3fc6e61b3eecdd7",
+        "e2e/playwright/fixtures/docker-smoke.yaml": "667d015a5116177bfcc12668fe5f800493234379",
+        "e2e/playwright/fixtures/oneof-anyof-test.yaml": "ed49a310b5b7bdb101383d144b811910a024a360",
+        "src/services/spec-convert/__tests__/fixtures/swagger/form-parameter-refs-with-api-key/swagger.yaml": "1b3fec6d1bee804b18678949bbafbf5d1779f774",
+        "src/services/spec-convert/__tests__/fixtures/swagger/ref-siblings-kept/swagger.yaml": "93010cf1ade3d657d9f8c9837183d25cbea7d689",
         "src/services/spec-convert/__tests__/fixtures/swagger/parameter-extensions/swagger.yaml": "de52843fe6d2fa91e677c9e9b2c36147f8877066",
-        "e2e/playwright/ce/fixtures/malformed.yaml": "0d3c11cbdaec0b270e418c66ffb481927e60a42c",
-        "e2e/playwright/ce/fixtures/code-samples.yaml": "d5c413dd812c150d60a5bfc80d7f0c2ee525cc73",
-        "e2e/playwright/fixtures/discriminator-subschema-ref.yaml": "ec7a23ebf52f6e3e9c5fe9b3abb57cdedc1cee10",
-        "src/services/spec-convert/__tests__/fixtures/swagger/formdata-merged-fields/openapi.yaml": "746da47f6ac33ae8e748b260d7654f76937f09f9",
-        "src/services/spec-convert/__tests__/fixtures/swagger/formdata-merged-fields/swagger.yaml": "3f1cf81d195fdfd7a4696e616ff97e9a9a857b0b"
+        "e2e/playwright/fixtures/sync-section.yaml": "0b21944e43720076f3a3d8410b81204677a9a75e",
+        "e2e/playwright/fixtures/discriminator-allof-body.yaml": "a340bc116cea118de71d532232e7180c30762d07",
+        "src/services/spec-convert/__tests__/fixtures/swagger/response-headers-and-examples/openapi.yaml": "4ab9655243b5360ec1cf2826fcdd0c6b7d46c171",
+        "src/services/spec-convert/__tests__/fixtures/swagger/formdata-file-upload/swagger.yaml": "2f45971d495528c9d60372fa5c77cad9b4dab078",
+        "e2e/playwright/ce/fixtures/host-page.yaml": "762888ab0d9d9f41b0508cb1e4d1ddbd0732042c",
+        "src/services/spec-convert/__tests__/fixtures/swagger/collection-formats/swagger.yaml": "ad46438c6b3333514dff0ca4d503e6d052ee0e48",
+        "src/services/spec-convert/__tests__/fixtures/swagger/array-query-parameter-default-format/openapi.yaml": "9c861c2dc5bbc434d30c141c08e41dd9d2f4ee99",
+        "e2e/playwright/fixtures/cafe.yaml": "706fa98b6560a98d08f7df684b94a8ee02985e92",
+        "e2e/playwright/ce/fixtures/malformed.yaml": "0d3c11cbdaec0b270e418c66ffb481927e60a42c"
       }
     },
     {
@@ -239,20 +239,20 @@
       "commit": "ad2fee9aacc7dff1933959939c1d548c736ec88f",
       "licence": "Apache-2.0",
       "files": {
-        "charts/loki-canary/values.yaml": "eaf239ac14918e59ee50c3dbb01776e886a71dd7",
+        "charts/pdc-agent/values.yaml": "d9b51e0150a10fe4546fc1baf3ba251e203a7efb",
+        "charts/loki-distributed/values.yaml": "eb73c22c0e430fa112ca30dd8512b96e5b9785ff",
+        "charts/fluent-bit/values.yaml": "d2958cbe05bee8df9993cef6c084ddfb629b0555",
+        "charts/agent-operator/values.yaml": "0fb0fc94c4fc9cfb588269be014eea99dfe8b574",
         "charts/lgtm-distributed/values.yaml": "e21edabbb6b33c70e1560ea59160a4aba84f60bd",
+        "charts/enterprise-metrics/values.yaml": "258e880624f3b09c5fd6bcc829d1f8283808b346",
+        "charts/grafana-sampling/values.yaml": "627613b17a3b32c6e0cf15441202e7d1a6e59b3c",
+        "charts/loki-stack/values.yaml": "83ed6f016cbb0fd2d541d8f7c3edae212b90d804",
+        "charts/enterprise-logs/values.yaml": "54607c9e1619815be9e38b0d6612336b10122774",
+        "charts/snyk-exporter/values.yaml": "33de374d40cb6e03a5d47c87cbaa0700ad93b026",
         "charts/promtail/values.yaml": "77a426368ada086d1dfac6e633db4e7826f8c263",
         "charts/rollout-operator/values.yaml": "d35509e8642226c540928240e634e5c20671d81d",
-        "charts/enterprise-metrics/values.yaml": "258e880624f3b09c5fd6bcc829d1f8283808b346",
-        "charts/snyk-exporter/values.yaml": "33de374d40cb6e03a5d47c87cbaa0700ad93b026",
-        "charts/loki-distributed/values.yaml": "eb73c22c0e430fa112ca30dd8512b96e5b9785ff",
-        "charts/pdc-agent/values.yaml": "d9b51e0150a10fe4546fc1baf3ba251e203a7efb",
-        "charts/enterprise-logs/values.yaml": "54607c9e1619815be9e38b0d6612336b10122774",
-        "charts/tempo-distributed/values.yaml": "0f966d2eca24c32ad0e39f92a8161715ea94cd4b",
-        "charts/agent-operator/values.yaml": "0fb0fc94c4fc9cfb588269be014eea99dfe8b574",
-        "charts/fluent-bit/values.yaml": "d2958cbe05bee8df9993cef6c084ddfb629b0555",
-        "charts/grafana-sampling/values.yaml": "627613b17a3b32c6e0cf15441202e7d1a6e59b3c",
-        "charts/loki-stack/values.yaml": "83ed6f016cbb0fd2d541d8f7c3edae212b90d804"
+        "charts/loki-canary/values.yaml": "eaf239ac14918e59ee50c3dbb01776e886a71dd7",
+        "charts/tempo-distributed/values.yaml": "0f966d2eca24c32ad0e39f92a8161715ea94cd4b"
       }
     },
     {
@@ -261,26 +261,26 @@
       "commit": "a54881c53a221ab503777119a293fb03a239e163",
       "licence": "Apache-2.0",
       "files": {
-        "charts/opentsdb/values.yaml": "ac578ed21a653798a8e2370f9d2cc09186da5126",
-        "charts/solrcloud/values.yaml": "0b1a208cf919c8a64d21f5d2ecf1101875082a5e",
-        "charts/qdrant/values.yaml": "5902148a1b5b1c27520bfc383eccb27953129034",
-        "charts/cron-job/values.yaml": "981d35cc290ae698c3332d0f02ef684e64f839dd",
-        "charts/libredb-studio/values.yaml": "5c6de03278b534ae85bb76263c134df57e1ec443",
-        "charts/karpenter-gcp/values.yaml": "ff0447146c997a17b2bdb6fa1d7d1c03ae521fd8",
-        "charts/heyform/values.yaml": "211b9ec96fb465ee0314b589f655dcba2fa62507",
-        "charts/listmonk/values.yaml": "b68174a9e3bcf89e8bb9538288c222231832309e",
-        "charts/clickhouse/values.yaml": "8e64edc7ee9e3a566af0832e3a6cf7d17aa3fba9",
-        "charts/cassandra/values.yaml": "643d0cf87e22ae8f3bd504cfc84feb758ce14914",
-        "charts/kafka/values.yaml": "d4992abd7768081fe7949d0a5a8e2d292b448ed1",
-        "charts/jupyterhub/values.yaml": "652414b25d1629db66164c80991a994cf0670313",
+        "charts/uptime-monitoring/values.yaml": "cf47ecf9a1f03eddb21f53b11736ff840ff451ea",
+        "charts/dgraph/values.yaml": "8f6c8afeede5ccc755f6786fcf202d22a952676f",
+        "charts/chromadb/values.yaml": "393115a4c63eb3d422f8a1bfa89bdbc5015654c8",
         "charts/outline/values.yaml": "5a80dbeb65fe30e1ea326a0dac3677bfbe08e3ed",
-        "charts/wordpress/values.yaml": "d2dc088cee53f74351f4ec4d31fa6560e9fe7fc8",
-        "charts/solr-operator/values.yaml": "8ae680d62102ab99a49fb368eb249a00fecd5637",
-        "charts/solr/values.yaml": "5a54c5c54e605a7ada19822b3b2e6e23f64ab0f3",
-        "charts/zookeeper/values.yaml": "86ca217ca87d0b91f6930125c6efe2c86f09479d",
-        "charts/surrealdb/values.yaml": "630a8bf5bd6ef2187a0214bce5e7612b3a4b9038",
+        "charts/mongodb/values.yaml": "0ca0771b9ab3c69d0c959fb77fb4a5e3527a9f2b",
+        "charts/opentsdb/values.yaml": "ac578ed21a653798a8e2370f9d2cc09186da5126",
+        "charts/superset/values.yaml": "ab9e8c8df202e48c4f0a4239c0a6946d08c5a41f",
+        "charts/chisel/values.yaml": "cf3cecc545e8632952cefde12fcc5cf53b10ef21",
+        "charts/redis/values.yaml": "a31c471f2e1065b76bf415b333c9efecc3051089",
+        "charts/litellm/values.yaml": "828229bac2e9dce5cc164bcc66b4034ba777f285",
+        "charts/mariadb/values.yaml": "6e2c64f75b6e42921d4fe00ae05ca1377b273e76",
         "charts/localai/values.yaml": "93dfa12def9fa8e005e03225c0af2b16b47c57a1",
-        "charts/litellm/values.yaml": "828229bac2e9dce5cc164bcc66b4034ba777f285"
+        "charts/karpenter-gcp/values.yaml": "ff0447146c997a17b2bdb6fa1d7d1c03ae521fd8",
+        "charts/surrealdb/values.yaml": "630a8bf5bd6ef2187a0214bce5e7612b3a4b9038",
+        "charts/cron-job/values.yaml": "981d35cc290ae698c3332d0f02ef684e64f839dd",
+        "charts/clickhouse/values.yaml": "8e64edc7ee9e3a566af0832e3a6cf7d17aa3fba9",
+        "charts/libredb-studio/values.yaml": "5c6de03278b534ae85bb76263c134df57e1ec443",
+        "charts/wordpress/values.yaml": "d2dc088cee53f74351f4ec4d31fa6560e9fe7fc8",
+        "charts/solr/values.yaml": "5a54c5c54e605a7ada19822b3b2e6e23f64ab0f3",
+        "charts/heyform/values.yaml": "211b9ec96fb465ee0314b589f655dcba2fa62507"
       }
     },
     {
@@ -289,12 +289,12 @@
       "commit": "ed6ec82c1e503e93e42f3a2daf5348c7d67f3477",
       "licence": "Apache-2.0",
       "files": {
-        "charts/victoria-logs-single/values.yaml": "22831aec1a73e2f69d87756b16cfb93a84106d10",
-        "charts/victoria-metrics-k8s-stack/values.yaml": "346709659cc9b5000d4da76255f32a179ce27b2a",
-        "charts/victoria-metrics-estimator/values.yaml": "4bbba39cf60dedd60db6ee65f5d025db9cc5f854",
-        "charts/victoria-traces-agent/values.yaml": "a6c714628d10e77f338307ec0c797c4c970a5622",
+        "charts/victoria-logs-mcp/values.yaml": "e79478cbd48f14f606d2353d6cbd048f61912d7f",
+        "charts/victoria-logs-collector/values.yaml": "cadada0de175dbcb1d31267d2e3be0a81b8b18d9",
+        "charts/victoria-metrics-distributed/values.yaml": "cf17b649655c983b7276b3d66c2b95f624d91e76",
+        "charts/victoria-traces-mcp/values.yaml": "8f05105c9e485a97ed0079bc4c4d08bf1715362f",
         "charts/victoria-logs-agent/values.yaml": "71553cd4a46bf0c1182aa0ba34caf570505cc2a3",
-        "charts/victoria-metrics-auth/values.yaml": "892645d6647a2f63cb9d8e52dd1c1d32013e8c5a"
+        "charts/victoria-metrics-operator/values.yaml": "c47fde06aeb91816e1e47814f231e29283028b62"
       }
     },
     {
@@ -303,21 +303,21 @@
       "commit": "1a46d448accba098ab7e5b3657e583a5a154b09f",
       "licence": "Apache-2.0",
       "files": {
-        "roles/netbootxyz/tasks/generate_disks.yml": "b938981d86cc9eecdac3083093db0d46620fe5cc",
-        "roles/netbootxyz/tasks/generate_disks_base.yml": "ab71bdb6b1a1a1d17c4b667bbe709e6dba5cd3cc",
-        "roles/netbootxyz/tasks/generate_disks_rpi.yml": "14b665750d82c52ca608f0d340523fb61ab7cacd",
-        "roles/netbootxyz/tasks/generate_signatures.yml": "d05b5eca8bd86f51e338ac0bfef6bf5c938acba1",
-        "roles/netbootxyz/tasks/generate_disks_efi.yml": "981f9102a2fe705dbc3dfbf686238587ed7923cd",
-        "roles/netbootxyz/tasks/main.yml": "974f591a52b5bd8f2ddf477dbeb38badb41b2631",
-        "roles/netbootxyz/vars/ubuntu.yml": "1d2788e91607161773424e949338f1fccf34df4e",
-        "roles/netbootxyz/tasks/generate_menus.yml": "ba5af7b148c73abd3e0f6952e5eda591b040fa9a",
-        "roles/netbootxyz/tasks/generate_disks_linux.yml": "98719c127d9d6aeff274958fd0171345d294dd09",
         "roles/netbootxyz/tasks/generate_disks_hybrid.yml": "41dd5816dc52aee6407cfaa24eab02c5b1c51b06",
+        "roles/netbootxyz/tasks/generate_signatures.yml": "d05b5eca8bd86f51e338ac0bfef6bf5c938acba1",
+        "roles/netbootxyz/vars/ubuntu.yml": "1d2788e91607161773424e949338f1fccf34df4e",
+        "roles/netbootxyz/tasks/generate_disks_linux.yml": "98719c127d9d6aeff274958fd0171345d294dd09",
+        "roles/netbootxyz/tasks/generate_disks_arm.yml": "43f84416f3e19245e3f76ddcf3cb4d8a55f4f199",
+        "roles/netbootxyz/tasks/generate_disks_rpi.yml": "14b665750d82c52ca608f0d340523fb61ab7cacd",
         "roles/netbootxyz/tasks/generate_disks_legacy.yml": "42a4f948407e3322a342d0153812a8281ddc9ae8",
+        "roles/netbootxyz/defaults/main.yml": "8eccf3494f9aee09c13fbc64966724ec1087c9e0",
+        "roles/netbootxyz/tasks/generate_menus.yml": "ba5af7b148c73abd3e0f6952e5eda591b040fa9a",
         "roles/netbootxyz/tasks/generate_disks_secureboot.yml": "26262c5c6573e168f19deb9115a357daee096ffe",
         "roles/netbootxyz/tasks/generate_checksums.yml": "d90f006b76ed719aa352b0da6dceba7ded9bb8ef",
-        "roles/netbootxyz/tasks/generate_disks_arm.yml": "43f84416f3e19245e3f76ddcf3cb4d8a55f4f199",
-        "roles/netbootxyz/defaults/main.yml": "8eccf3494f9aee09c13fbc64966724ec1087c9e0"
+        "roles/netbootxyz/tasks/generate_disks_efi.yml": "981f9102a2fe705dbc3dfbf686238587ed7923cd",
+        "roles/netbootxyz/tasks/main.yml": "974f591a52b5bd8f2ddf477dbeb38badb41b2631",
+        "roles/netbootxyz/tasks/generate_disks.yml": "b938981d86cc9eecdac3083093db0d46620fe5cc",
+        "roles/netbootxyz/tasks/generate_disks_base.yml": "ab71bdb6b1a1a1d17c4b667bbe709e6dba5cd3cc"
       }
     },
     {
@@ -326,26 +326,26 @@
       "commit": "40a1348eaf62dd34312df74440d577fcec292cf2",
       "licence": "Apache-2.0",
       "files": {
-        "roles/os_hardening/tasks/cron.yml": "6e97c233a3eef47ab185d9d0e6aaf3874ce8d075",
-        "molecule/ssh_hardening_custom_tests/prepare.yml": "6b9322366812e788ec499e919dcbc9cf3351522e",
-        "roles/os_hardening/vars/RedHat.yml": "1dfa56ef03fea9af5a6c620684f4bfc147b4dca0",
-        "roles/ssh_hardening/vars/OpenBSD.yml": "5aa3bb179fa80f582bc9dc11ef685a23047d0b15",
-        "roles/nginx_hardening/defaults/main.yml": "0b03c3ec39cec4b833feb75d727d3c63904fae77",
-        "molecule/nginx_hardening/verify.yml": "90a45eb86bb00953481f8a7690fb942c5aa0c6d3",
-        "roles/os_hardening/vars/main.yml": "90a6dbaa084fe30d7384c3a36310da24d61e0be4",
-        "roles/os_hardening/vars/Archlinux.yml": "45fbe4525174d5c3c033ff55a306a9cc8f5d9e53",
-        "roles/os_hardening/tasks/minimize_access_fs.yml": "7aeaf8d4d731422f4bc088b5144756ce77adb20e",
-        "molecule/os_hardening/verify.yml": "287f542339e725a863f7474736d354c8415f1a51",
-        "molecule/os_hardening_vm/converge.yml": "32bc4e9c881ece19ae89c1b65b00204665397a2a",
-        "roles/os_hardening/handlers/main.yml": "37e5dcddf65f5d36ad8de8aa00955e7acdef89e1",
-        "molecule/ssh_hardening_custom_tests/converge.yml": "c7215ee40d2f6cb1f388b0f9a5d5bdda07905d32",
-        "molecule/os_hardening/prepare.yml": "45c50bc0b93b40d5c66270e1196886f74ac007b0",
-        "roles/os_hardening/tasks/minimize_access.yml": "f56175e1664d53b27a36398d6f6faa1d063f4fb7",
-        "molecule/mysql_hardening/verify.yml": "fd11388c0addebc9d7d7a005365e91898247da37",
+        "molecule/ssh_hardening/prepare.yml": "aaaa45ae6d7444ea6453da8dc4de2220c5138937",
+        "roles/ssh_hardening/tasks/crypto_kex.yml": "a37efd85b1902ada5d77bdfffdbbfec8316f2eb1",
+        "roles/os_hardening/tasks/auditd.yml": "418fdbcef5db6e4b71f101706dd133fe99c5e346",
+        "roles/os_hardening/tasks/sysctl.yml": "4e9efd70fb81c46303a0584a85e56cfd570ff26c",
+        "roles/os_hardening/tasks/suid_sgid.yml": "417d7a5934fb0a1542f13675ff560e8062003401",
+        "roles/os_hardening/defaults/main.yml": "a4c4198be932f97cecda27efca4165d8dae3edb4",
         "roles/ssh_hardening/vars/Alpine.yml": "d18ecc5157d284a289b0286785b47e996579cfa5",
-        "roles/ssh_hardening/tasks/hardening.yml": "990ba19937b54acf3ee74a287d820422df320a34",
-        "roles/ssh_hardening/vars/FreeBSD.yml": "7cad6e0270a6e91ef75537d83f1aeab8c57b890e",
-        "roles/ssh_hardening/vars/Amazon_2.yml": "c14afcc3aa4b2100687ba1f16d9b7f55594ef00f"
+        "roles/os_hardening/tasks/minimize_access_fs.yml": "7aeaf8d4d731422f4bc088b5144756ce77adb20e",
+        "roles/os_hardening/tasks/limits.yml": "faa501c22955795bf59fa363b23348d20205befb",
+        "molecule/os_hardening/prepare.yml": "45c50bc0b93b40d5c66270e1196886f74ac007b0",
+        "roles/ssh_hardening/tasks/crypto_hostkeys.yml": "cd3181349c1ec7a7851b19a04477a9efdb4e24ce",
+        "roles/ssh_hardening/tasks/install.yml": "cae179d69e824ed620837e14ca5cded30e4350d3",
+        "roles/os_hardening/tasks/user_accounts.yml": "3dd793a844b758eb5693f3437f05958a62670588",
+        "roles/os_hardening/tasks/pam.yml": "5e8feead05bbffaf01b8e81e7b7d6d7eb6d013b5",
+        "molecule/ssh_hardening/verify.yml": "630e0a09faf11ae543117e0ed96a94707b7c3c06",
+        "molecule/os_hardening_vm/converge.yml": "32bc4e9c881ece19ae89c1b65b00204665397a2a",
+        "roles/os_hardening/tasks/pam_rhel.yml": "78a5f983c913bf865e9e7f5305d12ce409e99272",
+        "molecule/mysql_hardening/converge.yml": "5949356cb34c19359df7ae332cbec60b480eb4a4",
+        "roles/ssh_hardening/vars/OpenBSD.yml": "5aa3bb179fa80f582bc9dc11ef685a23047d0b15",
+        "roles/os_hardening/vars/Ubuntu.yml": "ddd8abb98ee21cb9b0f8857886857085697faca9"
       }
     },
     {
@@ -354,11 +354,11 @@
       "commit": "a4fd7271271e89ea597d1513f70b3611405c0135",
       "licence": "MIT",
       "files": {
-        "Azure/Ansible/roles/common/tasks/main.yml": "dfac8a93c9d2774423fd8879eb9ffd519997081a",
-        "ESXi/ansible/roles/dc/tasks/main.yml": "ee491cc90f35e94edc851e7b7cae41fc29b27c94",
         "Proxmox/Ansible/roles/logger/tasks/main.yml": "e4fab4c48bfc97991b88a91836e3b460136316b4",
-        "ESXi/ansible/roles/logger/tasks/main.yml": "b63beaa54f2e6ab57718a3eaed83b8399926bd6b",
-        "Azure/Ansible/roles/dc/tasks/main.yml": "4feb68bf09b5d6143d50da1e65d0a49f82f72974"
+        "ESXi/ansible/roles/wef/tasks/main.yml": "0ed33d2ed64f04631f5720a17a7b826a097489ce",
+        "Azure/Ansible/detectionlab.yml": "6b3b3cd60175edc77646039f9b19302646e8e42a",
+        "Azure/Ansible/roles/exchange/tasks/main.yml": "3d36d1e657be907f0c4310d1dd37a26ae120827e",
+        "Proxmox/Ansible/roles/common/tasks/main.yml": "7f0ab8dda0d101224410c4a1caab5ecd5b814659"
       }
     },
     {
@@ -367,26 +367,26 @@
       "commit": "72bcb7d8c604710fe691ffc91e7ee16f79302742",
       "licence": "MIT",
       "files": {
-        "tests/corpus/automation/media-player-source-attribute-trigger.yaml": "9461bbb13c917acb47c38f84286b3d7115083b58",
-        "tests/corpus/automation/state-condition-match-any-attribute.yaml": "45168e9116d1edcad0779be60a95ce1cbbda1ae2",
-        "tests/corpus/automation/zone-triggers-enter-and-leave.yaml": "0e13cd8060756cd0972abad814fbac9ae67e07a0",
-        "tests/corpus/dashboard/picture-elements-state-icon-script-with-card-mod.yaml": "9c35754cb904b0a89f3ca2e5af5c91d6d7c87e0d",
-        "documentation/translations/output/es/data/answers.yml": "fef05704a896d1ae921cd8be9b993f12010bb6b6",
+        "tests/corpus/dashboard/tap-actions.yaml": "26e88d5e359004f55e65b3c540b633d4b5f8916b",
+        "tests/corpus/automation/trigger-id-copied-from-another-automation.yaml": "17d2d76f48f6f48d880e24371c325b38e3371e37",
+        "tests/corpus/dashboard/auto-entities-template-builds-cards.yaml": "da7d8fab0de9d855c051c5d0a5b5c8fad2f30e72",
+        "documentation/translations/output/pt-BR/data/tour/repairs.yml": "0470017509d837e2efd58d24b7f345036dc418c4",
+        "documentation/translations/output/nl/data/tour/manage.yml": "14bf0c7f0a4c379d92f61142fc2d8adfb231e3d7",
+        "tests/corpus/automation/persistent-notification-trigger.yaml": "088ff58d2e5e25fdb45c8d8a5d29562d909f4704",
+        "tests/corpus/automation/templated-entity-id-concatenation.yaml": "407cbcb9b42b8403f88260dbfe6b5d5ca0dec6e0",
+        "tests/corpus/dashboard/mushroom-chips-conditional-chip.yaml": "0c7d02166fd9591ae756eafce9ced2e6e311831e",
+        "documentation/translations/corpus/de/glossary.yml": "0a77e04ba526991fbdaa81780cea9a825a040217",
+        "custom_components/spook/conditions.yaml": "24a7810e786b17d2838096eb6dee8d8627997ae6",
         "tests/corpus/script/system-log-write-logger-and-message.yaml": "2b2d776cc19a53982f58f5f37dd2c401e0f11859",
-        "tests/corpus/automation/disabled-steps.yaml": "21e394ee7ed915adb62e4f29f0bf2382d57df277",
-        "tests/corpus/automation/this-attributes-last-triggered.yaml": "d0a01b343b981c4ddecac423c7e0453f358d2eb8",
-        "tests/corpus/script/blueprint-script-input-everywhere.yaml": "292e5998fe00174e60cd12b71c50b2db9113569a",
-        "documentation/screenshots/seed/www/.blueprints/door_light.yaml": "2dec62076faed94e3bb9406965be735ec0bf876c",
-        "tests/corpus/automation/label-target-automation-toggle.yaml": "5de98a1a85518727e746d2e4b0881f90d38d057b",
-        "tests/corpus/dashboard/call-service-removed-fan-set-speed.yaml": "ee119743a838957903ad49ee1dfaec9ff763cda4",
-        "tests/corpus/automation/state-changed-event-trigger-entity.yaml": "2c68487f01b300933445259ad1bd5bc054ae73ed",
-        "tests/corpus/dashboard/entities-card-rows.yaml": "bcbc5b2ec87c22e5bae5ae69428e9b6da93f046b",
-        "tests/corpus/dashboard/bubble-card-popup-trigger-entity.yaml": "6c086d8559f73ea2a9513c034eae688aead17f74",
-        "tests/corpus/automation/description-with-example-template.yaml": "1c03a0a5e435cbc32834c78964f7600af3f28217",
-        "tests/corpus/dashboard/room-card-info-entities.yaml": "cf008016ca61bb97ebb2b143209c015e03286a06",
-        "tests/corpus/automation/shorthand-or-not-conditions.yaml": "66c7606e88f53d1aea6aa4d4de0bc7ee0a7d4179",
-        "documentation/translations/output/nl/data/tour/repairs.yml": "bbf939fa4df76db57400b9938725d66ffb93aeb4",
-        "documentation/translations/output/de/data/tour/automations.yml": "57183c7f57ce49a49ad1d8d34f154f0fa4aced96"
+        "tests/corpus/dashboard/visibility-or-and-nested-conditions.yaml": "91a1da159b107cc6cbed2df24693dbdf4c3d68ae",
+        "tests/corpus/automation/to-state-brightness-copied-into-helper.yaml": "1b2a41b5f1b16e3e56ce846d517d559517ed97b1",
+        "documentation/translations/output/nl/data/tour/automations.yml": "d6e6c67d7a1f6208a4ef2bd2b2264700a10a15d1",
+        "tests/corpus/automation/notification-tag-shaped-like-entity.yaml": "d2c864869e36f259ab10f33b771f79a52763d8fe",
+        "custom_components/spook/themes/spook.yaml": "ba05ca4f61ef1f96d996181ab0ee3ec6ab450cf4",
+        "documentation/translations/corpus/zh-Hans/glossary.generated.yml": "f599487a339f6b0777b4643500fd77df3b6910a3",
+        "documentation/translations/corpus/do-not-translate.yml": "af7c6e13e6902d82327d8907ac5efde8888f5679",
+        "custom_components/spook/themes/home_assistant_colour_blind_red_green.yaml": "40156ab172b6503dab9aba544cff9b424689f69a",
+        "tests/corpus/automation/blueprint-boolean-input-as-entity.yaml": "afe7ef26f4c60109445637fc1e2aa54a050bc97c"
       }
     },
     {
@@ -395,26 +395,26 @@
       "commit": "f2275ff36551e02319537dfd018bc28794a6cea5",
       "licence": "MIT",
       "files": {
-        "themes/visionos/visionos.yaml": "11a69cbd3ea8f9503d4f2546b4107d5f180e1619",
-        "automations/alarm_clock.yaml": "a9f7b66034bf7df6964dfc93ef5a79557ba198fa",
+        "includes/homeassistant.yaml": "cd47b928bbfbab8e2b42693f1c6cd7b3dba92d16",
+        "automations/arriving.yaml": "6b2aa4013b54a034d8c1fcfcbcd6786a34020100",
+        "automations/vacuum.yaml": "9854f0129998b68f248163a1a3d8301365270846",
+        "automations/media_player.yaml": "6ae96728e9d35fcd92a4c870b8fb931a1cd4ad0d",
+        "includes/lights.yaml": "24d132dd138224cd91de5703be14fcd970d3d78a",
         "includes/sensors.yaml": "5554840afa2f0ef50f6e999e466f8a1f72f7d72b",
-        "appdaemon/appdaemon.yaml": "2202d765fccdb0c4bfbc352cefb5cf03a4a0d643",
-        "automations/control_switches.yaml": "4b03047edf970e160bee30102bafd12a51fd4483",
-        "automations/bike.yaml": "888cef0056a58d92ae78eaccc91d17f366e1bebc",
-        "includes/input_datetimes.yaml": "50d17b2613dd5b618ec63432b43fdc146816dc2c",
-        "includes/adaptive_lighting.yaml": "39da44644e4595157dee15291c4405485ecb3c53",
-        "automations/notifications.yaml": "15dd70e80553f6be34aad06ba39e4dc14baf0837",
-        "automations/light.yaml": "3d46957de6b64e8bbd7dfe3d5c766e2eb9441146",
+        "themes/visionos/System 7.yaml": "fa55294984c251c9972df2013cc00c6c0d9f242c",
         "includes/groups.yaml": "199d964a5365f4b38285334623332a1895830a54",
+        "includes/input_selects.yaml": "6a4e6592d0abc8a1f19c2026d274e19621ad6cc3",
         "themes/visionos/Liquid Glass Tinted.yaml": "9503f1e89c64b12b0f27aeceef09a5505fffceda",
-        "automations/music.yaml": "b4d7cb7f7ae1df0db51fe04bb3b1a45d9b86eb19",
-        "themes/visionos/Liquid Glass.yaml": "eff69e815ebfbeee511dfed942d4e5b408869799",
-        "automations/plant.yaml": "eb49898583aec7ae3e9e37a0bef860e05af2227f",
-        "automations/vacation_mode.yaml": "70353196d4e65eb370dfb7d4f5f24e5dbe4ab7dc",
-        "includes/zones.yaml": "8c5328fa7d8eb96f7746d75f8b63dbf5b5fc254e",
-        "automations/apple_watch.yaml": "e8c5862a31af58e0feb6db13c365cdcf43441da4",
-        "appdaemon/apps/apps.yaml": "f66a466c0b38c33e35fe8f05ee38b880cd994508",
-        "automations/system.yaml": "84c5f90bba677459d0aaabaabae3677928d37c97"
+        "appdaemon/appdaemon.yaml": "2202d765fccdb0c4bfbc352cefb5cf03a4a0d643",
+        "automations/system.yaml": "84c5f90bba677459d0aaabaabae3677928d37c97",
+        "automations/notifications.yaml": "15dd70e80553f6be34aad06ba39e4dc14baf0837",
+        "includes/ios.yaml": "c13be23a2f107e18f89e109cd425dc6ed456029b",
+        "includes/adaptive_lighting.yaml": "39da44644e4595157dee15291c4405485ecb3c53",
+        "includes/intent_script.yaml": "79c5b86c446c1ec11d21ab63bc857c89e6e5153d",
+        "includes/input_numbers.yaml": "48349d7dbf4e53b37431868941c42ac1596612b5",
+        "configuration.yaml": "33ebd2caf6a25f49c302aaf7802f501fdc56089d",
+        "automations/alarm_clock.yaml": "a9f7b66034bf7df6964dfc93ef5a79557ba198fa",
+        "includes/plant.yaml": "b178aec5727afb001977a6a5cd552e6dfc54be50"
       }
     },
     {
@@ -434,7 +434,7 @@
       "licence": "MIT",
       "files": {
         "packages/eslint-plugin/tsconfig.build.json": "82b59e76ba4d8ce488324769ae233230f258482b",
-        "packages/website-eslint/tsconfig.build.json": "4431cc57fb4348168d694bee594c888b43118e71"
+        "packages/eslint-plugin-internal/tsconfig.build.json": "f4f0c7f122c13cebfd06880a1b23ac13deae3b0b"
       }
     },
     {
@@ -480,8 +480,8 @@
       "commit": "f4fdeb394192d487b1485ff0f06f075b46390f5f",
       "licence": "MIT",
       "files": {
-        "packages/babel-helper-replace-supers/tsconfig.json": "9c1a61886bd6c82a2df0dced6fcbcc4bcf118d47",
-        "packages/babel-helper-remap-async-to-generator/tsconfig.json": "bb1cd359e0f142ad76a02fb5445e7c9bd28aa490"
+        "packages/babel-preset-react/tsconfig.json": "0e9c345d8b6cc86428750899c7aeebf47381b4ee",
+        "packages/babel-plugin-proposal-discard-binding/tsconfig.json": "189838a59fad1ba4fdbfd1a1287e84217720bc9b"
       }
     },
     {
@@ -491,7 +491,7 @@
       "licence": "MIT",
       "files": {
         "tsconfig.json": "491d85a860ed39f0b33fb3d05b67cd454f60a790",
-        "tsconfig.typetest.json": "21ef5d28e2cc33f794fe40ed34761012b35a5429"
+        "packages/babel-jest/tsconfig.json": "3535b54c1d86dfd22bf3eb1b7a9bd857cfcb8c6b"
       }
     },
     {
@@ -500,8 +500,8 @@
       "commit": "3bcb6a27ec1f4f1602aeeb0af2f5aec61010d72d",
       "licence": "Apache-2.0",
       "files": {
-        "drizzle-seed/tsconfig.json": "f32902e1084fa61f5460fee0e2f6c4109c6e511c",
-        "tsconfig.json": "0b23000856c6a5b201f189c66deb391abe964066"
+        "tsconfig.json": "0b23000856c6a5b201f189c66deb391abe964066",
+        "drizzle-seed/tsconfig.json": "f32902e1084fa61f5460fee0e2f6c4109c6e511c"
       }
     },
     {
@@ -528,8 +528,8 @@
       "commit": "1da566e46d0b8ce442c17ae16b88c1afbb805cfb",
       "licence": "MIT",
       "files": {
-        "packages/core/auth-js/example/react/tsconfig.e2e.json": "4a6851df802de540a2ababee6925f0704f8a76b6",
-        "packages/core/auth-js/example/react/tsconfig.app.json": "a9b5a59ca647ca0102d2501b56cedd83ad7b6818"
+        "packages/core/auth-js/example/react/tsconfig.node.json": "8a67f62f4ceebff3424e6e8cd4b3c25b17347546",
+        "packages/core/auth-js/example/react/tsconfig.e2e.json": "4a6851df802de540a2ababee6925f0704f8a76b6"
       }
     },
     {
@@ -538,8 +538,8 @@
       "commit": "ddb05ef23be92a90c3ecac5a0220435c65ebbd2a",
       "licence": "MIT",
       "files": {
-        "tests/tsconfig-transpile-only.json": "1a80ab281983dab52b860fac5b8217630ae0bc11",
-        "tsconfig.build-dist.json": "8889d3d9122886f583bb0c42409347d0b83cc6fe"
+        "tests/tsconfig.json": "00dbc5efd74c0bd972e8f97026bf3b152dbea207",
+        "tests/module-types/override-to-cjs/tsconfig.json": "f8d81b073c37b45d3417338c30198bb3e33351e2"
       }
     },
     {
@@ -548,8 +548,8 @@
       "commit": "5edd3a31f7ab8fb31da85213b00d3db54599e1fa",
       "licence": "MIT",
       "files": {
-        "sdk/cosmosdb/cosmos/tsconfig.strict.json": "1d763be3e0f60809687ad7d265b4adbdd6733fe5",
-        "sdk/search/search-documents/config/tsconfig.src.react-native.json": "d33f82c3598c7fef244b693fc353569a731cf29d"
+        "sdk/identity/identity/test/manual-integration/Cloudshell/tsconfig.json": "93c945f87ec432111bc8349a26d785326ab4560e",
+        "sdk/core/core-amqp/config/tsconfig.src.react-native.json": "914b041bb1a7947d974f493bfdab1b26d9159e9e"
       }
     },
     {
@@ -567,7 +567,7 @@
       "commit": "65fc676f591025c3cdd388a7fb2f152235473344",
       "licence": "Apache-2.0",
       "files": {
-        "packages/minifier/tsconfig.json": "48e67eaed7c3d3a4facd86eab6fb48f985454667",
+        "packages/react-compiler/tsconfig.json": "e465bdb68a6c8c2311ed30313574a53b7b84c35c",
         "packages/html/tsconfig.json": "2b7ad90e16b59c4bb958c65d1bbace3b1ce404dc"
       }
     },
@@ -577,8 +577,8 @@
       "commit": "5447c2a86c67b11d2cb60fef3f30977d0d28c5d9",
       "licence": "BSD-3-Clause",
       "files": {
-        "tsconfig.json": "bc96209d47c1f2b67ce6859a37f581b6095724b9",
-        "src/tsconfig.json": "f97d0340ff0bb5fd1fd5e23b4c0a8705f4a8dc14"
+        "src/tsconfig.json": "f97d0340ff0bb5fd1fd5e23b4c0a8705f4a8dc14",
+        "tsconfig.json": "bc96209d47c1f2b67ce6859a37f581b6095724b9"
       }
     },
     {
@@ -587,8 +587,8 @@
       "commit": "f6b0459f8873115869248c14c3f6e3ddee627322",
       "licence": "MIT",
       "files": {
-        "packages/wrangler/tsconfig.emit.json": "7f38bef301cb7d8e01ae79d3b71451b35dc4c4ea",
-        "fixtures/vitest-plugin-examples/context-exports/src/tsconfig.json": "754ab3be5469a0535cdf029d86cabe27408c4c9f"
+        "packages/vite-plugin-cloudflare/e2e/fixtures/basic/tsconfig.app.json": "60c3792b88c1d74c8c731aee6d192b402af57c82",
+        "fixtures/vitest-plugin-examples/module-resolution/src/tsconfig.json": "40ba208a643080e5d9bfa26674053f5326197ac8"
       }
     },
     {
@@ -597,8 +597,8 @@
       "commit": "efb69bc5658ea9d5fb0d3d42c0a8a4d72eb3c1d3",
       "licence": "MIT",
       "files": {
-        "examples/react/simple/tsconfig.json": "22b43163bf96986aa71afd6aa3c9a9b8141fbf70",
-        "examples/lit/simple/tsconfig.json": "79af5f2334fa8a000b4de6d6bb1a8ebcbd2ca5c6"
+        "examples/angular/simple/tsconfig.app.json": "84f1f992d275fa55e1ebf05b9fe05dfa0478ca1e",
+        "examples/preact/simple/tsconfig.json": "bd8198e7b1e4da14a4e116717c2f31324af62c06"
       }
     },
     {
@@ -616,8 +616,8 @@
       "commit": "ea61d0c6791dfde3b3e5865884aa5b768b757e66",
       "licence": "MIT",
       "files": {
-        "tsconfig.tests.json": "0c2d22ca0cfe760e4d75ae9fd7473f365be99366",
-        "tsconfig.tests-ui.json": "82867c15c77f5879767dd7b335a15600154c80bb"
+        "tsconfig.tests-ui.json": "82867c15c77f5879767dd7b335a15600154c80bb",
+        "tsconfig.tests.json": "0c2d22ca0cfe760e4d75ae9fd7473f365be99366"
       }
     },
     {
@@ -635,8 +635,8 @@
       "commit": "1778843d4996a38dabaf19aea9e9f66be0029af7",
       "licence": "MIT",
       "files": {
-        "examples/solid/start-i18n-paraglide/tsconfig.json": "8d23f745d03bf31136d66f9aebbc6b58c2f34852",
-        "examples/solid/start-convex-better-auth/convex/tsconfig.json": "ce1ac8b50a799797a31198e11039cae847169b6e"
+        "packages/solid-start/tsconfig.build.json": "fe351137380177fcdcbd9bfb85e8abe6b0f04f3d",
+        "examples/solid/kitchen-sink-solid-query-file-based/tsconfig.dev.json": "285a09b0dcf1a00c72526d574da7af224535c27c"
       }
     },
     {
@@ -645,8 +645,8 @@
       "commit": "725af4e27fcd113a6171a6e88783ea6924b90d55",
       "licence": "Apache-2.0",
       "files": {
-        "packages/protoc-gen-es/tsconfig.json": "66f4aa512819735ad5f627192ef6fb4509c9bc8b",
-        "packages/typescript-compat/v5.1.x/tsconfig.json": "6affe190436e0688ee5352dc44a5a264acf6d4c9"
+        "packages/protoplugin-test/tsconfig.json": "939b65ae42fc3e0c65b394eb65031fec38d29eab",
+        "packages/typescript-compat/v4.9.x/tsconfig.json": "d886f408ff62817ed2d7124e3ea5cd38f661946a"
       }
     },
     {

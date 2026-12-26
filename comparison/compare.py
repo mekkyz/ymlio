@@ -1263,12 +1263,22 @@ def raw_address(repository, commit, path):
     return f"https://raw.githubusercontent.com/{repository}/{commit}/{urllib.parse.quote(path)}"
 
 
+def files_of(repository, commit):
+    """The mode, the checksum and the path of each file. GitHub cuts a very long list, and then git gives it."""
+    tree = json.loads(ask(f"https://api.github.com/repos/{repository}/git/trees/{commit}?recursive=1"))
+    if not tree["truncated"]:
+        return [(entry["mode"], entry["sha"], entry["path"]) for entry in tree["tree"] if entry["type"] == "blob"]
+    with tempfile.TemporaryDirectory() as folder:
+        git = lambda *words: subprocess.run(["git", "-C", folder, *words], check=True, stdout=subprocess.PIPE, text=True).stdout
+        git("init", "--quiet")
+        git("fetch", "--quiet", "--depth=1", "--filter=blob:none", f"https://github.com/{repository}", commit)
+        lines = git("ls-tree", "-r", "-z", commit).split("\0")
+    return [(*line.split("\t")[0].split(" ")[::2], line.split("\t", 1)[1]) for line in lines if line]
+
+
 def choose_files(source, seed, room):
     """The rule: in the order of their checksums, files of the kind that can be read and have at least 20 lines."""
     repository, commit, is_json = source["repository"], source["commit"], source["kind"] in JSON_KINDS
-    tree = json.loads(ask(f"https://api.github.com/repos/{repository}/git/trees/{commit}?recursive=1"))
-    if tree["truncated"]:
-        sys.exit(f"{repository}: GitHub cuts the list of files")
     pattern = {
         "helm": r"(.*/)?values\.ya?ml",
         "actions": r"\.github/workflows/.*\.ya?ml",
@@ -1276,10 +1286,9 @@ def choose_files(source, seed, room):
         "settings": r"(.*/)?\.vscode/settings\.json",
     }.get(source["kind"], r".*\.ya?ml")
     files = {}
-    for entry in tree["tree"]:
-        is_file = entry["type"] == "blob" and entry["mode"] != "120000"
-        if is_file and re.fullmatch(pattern, entry["path"]) and not LEFT_OUT & set(entry["path"].split("/")[:-1]):
-            files.setdefault(entry["sha"], entry["path"])
+    for mode, checksum, path in files_of(repository, commit):
+        if mode.startswith("100") and re.fullmatch(pattern, path) and not LEFT_OUT & set(path.split("/")[:-1]):
+            files.setdefault(checksum, path)
     taken, passed_over = {}, collections.Counter()
     for checksum, path in sorted(files.items(), key=lambda file: sha256(f"{seed} {repository} {file[1]}".encode())):
         if len(taken) == room:
@@ -1538,8 +1547,9 @@ def blocks(results):
     about_files = f"{kind}, {about['date']}, {about['machine']}: {about['files']} files, {single} with one document in this table and "
     about_files += f"{about['files'] - single} with several further below."
     if about["left out"]:
-        number = f"{len(about['left out'])} of the {about['all files']} files"
-        about_files += f" {number} are left out, because they are templates or have no value that fits."
+        one = len(about["left out"]) == 1
+        reason = "is left out, because it is a template or has" if one else "are left out, because they are templates or have"
+        about_files += f" {len(about['left out'])} of the {about['all files']} files {reason} no value that fits."
     over_lines = len({row["file"] for row in rows if row["task"] == LONG_TEXT and row["lines of the text"] > 1})
     about_texts = f"{block} files with a block text and {long} with a long text, each with one document. "
     about_texts += f"{over_lines} of the long texts stand on several lines.\n"

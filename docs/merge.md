@@ -352,8 +352,8 @@ git, confq and Mergiraf got the same conflicts from real projects:
 | Solved, but a change is lost, or something is there that nobody wrote | 0 | 0 | 54 |
 | Solved, the script cannot tell | 0 | 2 | 18 |
 | The conflict is left | 746 | 634 | 441 |
-| Time for one file, the middle one | 2.6 ms | 12 ms | 26 ms |
-| The longest time | 31 ms | 1.3 s | 11 s |
+| Time for one file, the middle one | 1.6 ms | 7.8 ms | 17 ms |
+| The longest time | 19 ms | 1.0 s | 11 s |
 <!-- end of numbers -->
 
 <!-- numbers: json, written by comparison/merge.py -->
@@ -363,12 +363,12 @@ git, confq and Mergiraf got the same conflicts from real projects:
 | Solved, but a change is lost, or something is there that nobody wrote | 0 | 0 | 8 |
 | Solved, the script cannot tell | 0 | 0 | 3 |
 | The conflict is left | 333 | 261 | 230 |
-| Time for one file, the middle one | 2.6 ms | 13 ms | 42 ms |
-| The longest time | 91 ms | 3.0 s | 12 s |
+| Time for one file, the middle one | 1.7 ms | 8.5 ms | 29 ms |
+| The longest time | 50 ms | 2.3 s | 11 s |
 <!-- end of numbers -->
 
 <!-- numbers: about, written by comparison/merge.py -->
-2026-12-25, a computer with 4 processors: git version 2.52.1, confq version 1.5.0, mergiraf 0.20.0. 30 of the JSON files are lock files such as `package-lock.json`, which confq always leaves to git. 5 of the 8 wrong JSON files are among them.
+2026-12-26, a GitHub machine with 4 processors: git version 2.56.1, confq version 1.7.1, mergiraf 0.20.0. 30 of the JSON files are lock files such as `package-lock.json`, which confq always leaves to git. 5 of the 8 wrong JSON files are among them.
 <!-- end of numbers -->
 
 - **Take Mergiraf** for program code and for all formats that confq does not merge. It is also good for YAML and JSON if you look at each

@@ -47,9 +47,9 @@ compose.yml:5:41: This is read as a number, so 3.10 becomes 3.1. Write "3.10" in
 
 ## Together
 
-`confq set` keeps the layout. We changed one value in each of the 278 files of [the comparison](comparison.md), and two of them had a new
-finding then, because the line was too long with the new text. It was the same with yamllint and its own rules, and with ryl and those of
-`ryl init`.
+`confq set` keeps the layout: in [the comparison](comparison.md), it changed only the line of the value in every file. So yamllint and ryl
+have nothing new to say about blank lines or the indentation. Only the new text itself can cause a finding, for example if the line is too
+long with it.
 
 With [pre-commit](https://pre-commit.com), yamllint and confq both run before each commit:
 

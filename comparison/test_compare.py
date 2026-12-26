@@ -774,7 +774,7 @@ class Tables(unittest.TestCase):
             once = page.read_text()
             compare.write_page(results, page)
             self.assertIn("| confq | 1 of 1 |", once)
-            self.assertIn("1 of the 2 files are left out", once)
+            self.assertIn("1 of the 2 files is left out, because it is a template or has no value that fits.", once)
             self.assertIn("0 files with a block text and 2 with a long text, each with one document. 1 of the long texts", once)
             self.assertNotIn("20 ms", once)
             # a page with a table for JSON keeps it if the numbers come from a run without one

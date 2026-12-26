@@ -1,8 +1,12 @@
-# Measures confq and other tools for docs/comparison.md
+# Measures confq and other tools for docs/comparison.md and docs/merge.md
 name: comparison
 
 on:
   workflow_dispatch:
+    inputs:
+      seed:
+        description: Another text chooses other files. Empty keeps the ones of files.json.
+        default: ""
 
 permissions: {}
 
@@ -19,12 +23,37 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - if: inputs.seed != ''
+        run: python3 comparison/compare.py --choose --seed "$SEED"
+        env:
+          SEED: ${{ inputs.seed }}
+          GITHUB_TOKEN: ${{ github.token }}
       - run: python3 comparison/compare.py --complete
       - run: cat target/comparison/table.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: comparison
           path: |
+            comparison/files.json
             target/comparison/results.json
             target/comparison/table.md
+          if-no-files-found: error
+
+  # on a computer of its own, because it takes the time too
+  merges:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 comparison/merge.py
+      - run: cat target/comparison/merges/table.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merges
+          path: |
+            target/comparison/merges/results.json
+            target/comparison/merges/table.md
           if-no-files-found: error

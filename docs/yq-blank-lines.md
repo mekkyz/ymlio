@@ -77,7 +77,7 @@ can still happen if a file repeats a whole block, so look at `git diff` afterwar
 
 [yq-keep](https://github.com/Jwrede/yq-keep), a small Python program, goes a similar way in one command: `yq-keep EXPRESSION FILE`. Its page
 says that it reads the result again, and writes nothing if the data is not that of yq. In [our comparison](comparison.md#change-one-value),
-it changed the value and nothing else in 247 of 249 files.
+it changed the value and nothing else in all 254 files.
 
 People often use a short form, `yq … compose.yml | diff -Bw compose.yml - | patch compose.yml`. Be careful with it:
 
@@ -117,7 +117,7 @@ that. [edikt](https://github.com/jhheider/edikt), [fig](https://github.com/diary
 leave the other lines alone, and edikt, stury and yqr take expressions like those of yq:
 `edikt -i '.services.db.image = "postgres:18"' compose.yml`.
 
-[The comparison](comparison.md) shows what these tools do with 278 real files.
+[The comparison](comparison.md) shows what these tools do with 279 real files.
 
 In Python, [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps comments and blank lines. Set `preserve_quotes`, the indentation of
 your file and a large `width`, or it changes quotes, indentation and long lines.
