@@ -22,7 +22,7 @@ updates:
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
   - package-ecosystem: github-actions
-    directories: [/, /packaging/apt]
+    directory: /
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups:

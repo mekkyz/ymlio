@@ -231,22 +231,3 @@ jobs:
       - run: gh release edit "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
         env:
           GH_TOKEN: ${{ github.token }}
-
-  apt:
-    needs: github
-    # a skipped job further up would skip this one too
-    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' && contains(vars.PUBLISH_TO, 'apt') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: release
-    permissions: {}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: mekkyz/apt
-          ssh-key: ${{ secrets.APT_DEPLOY_KEY }}
-          path: other
-          persist-credentials: true # zizmor: ignore[artipacked] the push below needs it
-      - run: bash packaging/other-repository.sh "${VERSION_TAG#v}" other

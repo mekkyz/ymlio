@@ -172,7 +172,7 @@ jobs:
         with: { tool: "cargo-deny@0.22.3,cargo-auditable@0.7.8" }
       - name: Licences and known vulnerabilities of all crates
         run: cargo deny --locked --all-features check
-      - run: shellcheck install.sh crates/*.sh packaging/*.sh packaging/apt/*.sh playground/*.sh
+      - run: shellcheck install.sh crates/*.sh packaging/*.sh playground/*.sh
       - run: python3 packaging/test_licences.py
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh

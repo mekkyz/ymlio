@@ -51,11 +51,7 @@ A release always appears on GitHub. The repository variable `PUBLISH_TO` names t
 | `crates` | crates.io | "trusted publishing" for `confq-core` and `confq` |
 | `npm` | npm | the permission [below](#npm) |
 | `pypi` | PyPI | a publisher with `mekkyz/confq`, `release.yml` and the environment `release`, for `confq-cli` |
-| `apt` | `mekkyz/apt` with the files of [apt](apt) | the secret `APT_DEPLOY_KEY`, and a signing key |
 | `image` | the [container images](#container-images) on GitHub | after the first release with this word, make `confq` public once, under "Packages". This cannot be undone |
-
-Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
-the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
 
 Homebrew and Scoop read [Formula](../Formula) and [bucket](../bucket) on the branch `main` of this repository, so they need no word here.
 
